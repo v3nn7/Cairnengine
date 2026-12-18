@@ -37,7 +37,9 @@ Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ 
 - [x] Exporters: glTF 2.0 binary (`.glb`), Wavefront `.obj`
 - [x] Procedural Cairn generator
 - [ ] Importers: glTF 2.0, FBX, EXR, images
-- [ ] `MaterialGraph`, `Landscape`, `WorldStreaming`, `MultiScene`, `Prefab`, `ScenePatch`, `Timeline`, `Particles`
+- [x] `Prefab` (subtree capture/instantiate with ID remapping, `prefab.rs`)
+- [x] `ScenePatch` (serializable incremental mutation ops, `prefab.rs`)
+- [ ] `MaterialGraph`, `Landscape`, `WorldStreaming`, `MultiScene`, `Timeline`, `Particles`
 
 ## 4. Runtime, Fizyka, AI, Audio i Skryptowanie
 - [~] Component data models: `RigidbodyComponent`, `BoxColliderComponent`, `LightComponent`, `CameraComponent`, `ScriptComponent`, `AudioSourceComponent`
@@ -48,7 +50,8 @@ Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ 
 - [ ] `AudioWorld`, `SpatialAcoustics`
 - [ ] Native Rust `cdylib` hot-reload scripting + C ABI
 - [ ] `VisualScript` + graph editor
-- [ ] `GameUi`, `GameMenu`, `UiDocument`, `UiScreens`, `Localization`, `SaveData`, `InputActions`, `ClientPrediction`
+- [x] `InputActions`, `Localization`, `SaveData` (`runtime.rs`)
+- [ ] `GameUi`, `GameMenu`, `UiDocument`, `UiScreens`, `ClientPrediction`
 
 ## 5. Edytor, Hub, MCP i Współpraca
 - [x] `SceneHierarchyPanel` (tree, PPM context menu, drag & drop reparent, inline rename, visibility eye)

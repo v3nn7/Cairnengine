@@ -232,6 +232,8 @@ struct EditorState {
     dirty: bool,
     console: Vec<ConsoleEntry>,
     time: Time,
+    physics: cairn_core::PhysicsWorld,
+    profiler: cairn_core::Profiler,
     pressed_keys: HashSet<KeyCode>,
     right_mouse_down: bool,
     mouse_delta: Vec2,
@@ -565,6 +567,8 @@ impl ApplicationHandler for CairnEditorApp {
             dirty: false,
             console,
             time: Time::new(),
+            physics: cairn_core::PhysicsWorld::new(),
+            profiler: cairn_core::Profiler::new(),
             pressed_keys: HashSet::new(),
             right_mouse_down: false,
             mouse_delta: Vec2::ZERO,
@@ -704,6 +708,13 @@ impl ApplicationHandler for CairnEditorApp {
                             label: Some("Cairn Editor Encoder"),
                         });
 
+                if state.is_playing && !state.is_paused {
+                    let phys_start = std::time::Instant::now();
+                    state.physics.step(&mut state.scene, dt);
+                    state.profiler.record("Physics", phys_start.elapsed());
+                }
+
+                let render_start = std::time::Instant::now();
                 state.scene_renderer.render_to_view_with_mode(
                     &state.gpu.device,
                     &state.gpu.queue,
@@ -716,6 +727,9 @@ impl ApplicationHandler for CairnEditorApp {
                     &state.scene,
                     state.shading_mode,
                 );
+                state
+                    .profiler
+                    .record("RenderEncode", render_start.elapsed());
 
                 let raw_input = state.egui_winit.take_egui_input(&state.window);
                 let mut action_save = false;
@@ -2111,8 +2125,18 @@ impl ApplicationHandler for CairnEditorApp {
                                                 ui.label(egui::RichText::new("Frame Profiler").strong().size(12.0));
                                                 ui.add_space(4.0);
                                                 ui.label(egui::RichText::new(format!("FPS: {fps:.1}  •  Frame Time: {frame_ms:.2} ms")).size(11.5));
-                                                ui.label(egui::RichText::new(format!("Entities: {}  •  Viewport: {}x{}", state.scene.entities.len(), state.offscreen.width, state.offscreen.height)).color(U_MUTED).size(11.5));
-                                                ui.label(egui::RichText::new("Shadow Map: 2048x2048 Depth32Float").color(U_MUTED).size(11.5));
+                                                ui.label(egui::RichText::new(format!("Entities: {}  •  Viewport: {}x{}", state.scene.entities.len(), state.offscreen.width, state.offscreen.height)).color(U_MUTED).size(11.0));
+                                                ui.label(egui::RichText::new("Shadow Map: 2048x2048 Depth32Float").color(U_MUTED).size(11.0));
+                                                for (name, sample) in state.profiler.scopes() {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "{name}: avg {:.2} ms  (max {:.2} ms)",
+                                                            sample.avg_ms, sample.max_ms
+                                                        ))
+                                                        .color(U_BLUE_BRIGHT)
+                                                        .size(11.0),
+                                                    );
+                                                }
                                             });
                                     }
                                 }
@@ -2759,7 +2783,10 @@ impl ApplicationHandler for CairnEditorApp {
                     state.console.clear();
                 }
                 if action_step {
-                    state.log(LogLevel::Info, "Stepped 1 frame.");
+                    let phys_start = std::time::Instant::now();
+                    state.physics.step(&mut state.scene, 1.0 / 60.0);
+                    state.profiler.record("Physics", phys_start.elapsed());
+                    state.log(LogLevel::Info, "Stepped 1 frame (physics dt=1/60s).");
                 }
                 if action_frame_scene {
                     state.frame_scene();

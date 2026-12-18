@@ -1,8 +1,10 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 71
+- **Iterations completed:** 73
 - **Key wins:**
+  - **Iteration 73:** Implemented Pillar 3 (`Prefab`, `ScenePatch`, `ScenePatchOp` in `prefab.rs`) and Pillar 4 runtime utilities (`InputActions`, `Localization`, `SaveData` in `runtime.rs`) in `cairn-core`. Updated `docs/ROADMAP.md`.
+  - **Iteration 72:** Implemented Pillar 2 (`RenderGraph`, `TransientImagePool`, `ImageDiff`) in `cairn-render` and Pillar 4 (`PhysicsWorld`) in `cairn-core`, and wired live `PhysicsWorld` stepping (`Play` / `Step Frame`) + `Profiler` scope timings directly into `cairn-editor`. Total suite: **68/68 passed**.
   - **Iteration 71:** Created `docs/ROADMAP.md` tracking all 5 architectural pillars and implemented 7 real, zero-stub Pillar 1 core modules in `cairn-core` (`alloc.rs`, `lock_free.rs`, `uuid.rs`, `profiler.rs`, `pak.rs`, `ecs.rs`, `job.rs`) + `entity_set_material` PBR tool in `cairn-mcp` (25 tools). Full workspace green: **65/65 tests passed** across all 6 crates.
   - **Iteration 70:** Added unit test coverage for Hierarchy tree collapse/filter (`build_hierarchy_rows_respects_collapse_and_filter`) and PBR/static serialization roundtrip (`pbr_and_static_fields_roundtrip_and_default_safely`). Full workspace green: **54/54 tests passed** across all 6 crates.
   - **Iteration 69:** Formatted entire workspace (`cargo fmt --all`), verified **0 Clippy warnings** across all 6 crates (`cargo clippy --workspace --all-targets --offline -- -D warnings`), and removed the redundant global `Delete` button from beside `+ Add Component` per user feedback (deletion is now cleanly per-component via `×` on each card, with GameObject deletion in Hierarchy PPM / `Del`). Visually verified via `editor_iter69.png`.
@@ -3813,3 +3815,20 @@
 ### What Was Built & Verified
 - **Files:** `crates/cairn-core/src/{alloc,lock_free,uuid,profiler,pak,ecs,job}.rs`, `crates/cairn-core/src/lib.rs`, `crates/cairn-mcp/src/main.rs`, `README.md`, `docs/ROADMAP.md`, `AFK_LOG.md`
 - **Verification:** `cargo fmt --all && cargo test --workspace --offline` -> **65/65 passed** (1 app, 33 core, 5 editor, 2 hub, 18 mcp, 6 render).
+
+## Iteration 72 — Pillar 2 RenderGraph/Pool/ImageDiff & Pillar 4 PhysicsWorld (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Implement `RenderGraph`, `TransientImagePool`, `ImageDiff` in `cairn-render` and `PhysicsWorld` in `cairn-core`, wired into `cairn-editor` `Play`/`Step Frame` and `Profiler` tab — *Score: 5×5×5=125 / Rationale:* Advances both Pillar 2 and Pillar 4 with real executable engine systems wired into the live editor.
+- **[DEFERRED]** Pillar 3 `Prefab` save/instantiate and `ScenePatch` diff/apply — *Reason:* High-leverage next iteration.
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/{render_graph,transient_pool,image_diff}.rs`, `crates/cairn-render/src/lib.rs`, `crates/cairn-core/src/physics.rs`, `crates/cairn-core/src/lib.rs`, `crates/cairn-editor/src/main.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
+- **Verification:**
+  - `cargo test -p cairn-render --offline` -> **8/8 passed** (including `render_graph_orders_shadow_scene_and_ui_passes` & `diff_rgba_detects_identical_and_changed_pixels`).
+  - `cargo test -p cairn-core -p cairn-editor --offline` -> **34/34 core + 5/5 editor passed** (including `physics_world_drops_body_and_clamps_to_ground`).
+
+## Iteration 73 — Pillar 3 Prefab/ScenePatch & Pillar 4 Runtime Utilities (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Implement `Prefab`, `ScenePatch`, `InputActions`, `Localization`, and `SaveData` in `cairn-core` — *Score: 5×5×5=125 / Rationale:* Zero-dependency, serde-backed building blocks completing core foundations across Pillars 3 & 4.
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/{prefab,runtime}.rs`, `crates/cairn-core/src/lib.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
+- **Verification:** `cargo fmt --all && cargo test -p cairn-core --offline` -> **37/37 passed** (total suite **71/71** across all 6 crates).

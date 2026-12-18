@@ -10,8 +10,10 @@ pub mod job;
 pub mod lock_free;
 pub mod pak;
 pub mod physics;
+pub mod prefab;
 pub mod profiler;
 pub mod project;
+pub mod runtime;
 pub mod scene;
 pub mod time;
 pub mod updater;
@@ -24,8 +26,10 @@ pub use job::JobSystem;
 pub use lock_free::LockFreeQueue;
 pub use pak::PakArchive;
 pub use physics::PhysicsWorld;
+pub use prefab::{Prefab, ScenePatch, ScenePatchOp};
 pub use profiler::{Profiler, ScopeSample};
 pub use project::{PROJECT_MANIFEST_FILENAME, ProjectManifest, ProjectTemplate};
+pub use runtime::{InputActions, Localization, SaveData};
 pub use scene::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent, LightKind,
     MeshKind, RigidbodyComponent, Scene, ScriptComponent,

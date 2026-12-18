@@ -27,7 +27,10 @@ impl PhysicsWorld {
     }
 
     pub fn velocity(&self, entity_id: u64) -> Vec3 {
-        self.velocities.get(&entity_id).copied().unwrap_or(Vec3::ZERO)
+        self.velocities
+            .get(&entity_id)
+            .copied()
+            .unwrap_or(Vec3::ZERO)
     }
 
     pub fn set_velocity(&mut self, entity_id: u64, velocity: Vec3) {
