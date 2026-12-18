@@ -261,6 +261,7 @@ struct EditorState {
     rename_buffer: String,
     hierarchy_filter: String,
     asset_filter: String,
+    selected_asset: Option<panels::asset_inspector::InspectedAsset>,
     active_tool: TransformTool,
     is_playing: bool,
     is_paused: bool,
@@ -608,6 +609,7 @@ impl ApplicationHandler for CairnEditorApp {
             rename_buffer: String::new(),
             hierarchy_filter: String::new(),
             asset_filter: String::new(),
+            selected_asset: None,
             active_tool: TransformTool::Move,
             is_playing: false,
             is_paused: false,
@@ -2132,9 +2134,16 @@ impl ApplicationHandler for CairnEditorApp {
                                                                 if !filter_l.is_empty() && !name.to_lowercase().contains(&filter_l) {
                                                                     continue;
                                                                 }
-                                                                egui::Frame::new()
-                                                                    .fill(U_BG_INPUT)
-                                                                    .stroke(egui::Stroke::new(1.0, U_BORDER))
+                                                                let is_selected = state
+                                                                    .selected_asset
+                                                                    .as_ref()
+                                                                    .is_some_and(|a| a.path.ends_with(&name));
+                                                                let card_resp = egui::Frame::new()
+                                                                    .fill(if is_selected { U_SEL_ROW } else { U_BG_INPUT })
+                                                                    .stroke(egui::Stroke::new(
+                                                                        1.0,
+                                                                        if is_selected { U_BLUE_BRIGHT } else { U_BORDER },
+                                                                    ))
                                                                     .corner_radius(6.0)
                                                                     .inner_margin(egui::Margin::symmetric(4, 6))
                                                                     .show(ui, |ui| {
@@ -2150,14 +2159,46 @@ impl ApplicationHandler for CairnEditorApp {
                                                                             ui.add_space(3.0);
                                                                             ui.add(
                                                                                 egui::Label::new(
-                                                                                    egui::RichText::new(name).size(9.5).color(U_TEXT),
+                                                                                    egui::RichText::new(&name).size(9.5).color(U_TEXT),
                                                                                 )
                                                                                 .truncate(),
                                                                             );
                                                                         });
-                                                                    });
+                                                                    })
+                                                                    .response
+                                                                    .interact(egui::Sense::click());
+                                                                if card_resp.clicked() {
+                                                                    let kind_label = match kind {
+                                                                        0 => "Folder",
+                                                                        1 => "Scene",
+                                                                        2 => "Material",
+                                                                        _ => "Shader",
+                                                                    };
+                                                                    let full_path = if let Some(proj) = &state.project {
+                                                                        proj.root_dir.join(name.trim_end_matches('/'))
+                                                                    } else {
+                                                                        PathBuf::from(name.trim_end_matches('/'))
+                                                                    };
+                                                                    let byte_size = std::fs::metadata(&full_path)
+                                                                        .map(|m| m.len())
+                                                                        .unwrap_or(0);
+                                                                    state.selected_asset = Some(
+                                                                        panels::asset_inspector::InspectedAsset::new(
+                                                                            format!("{asset_label}/{name}"),
+                                                                            kind_label,
+                                                                            byte_size,
+                                                                        ),
+                                                                    );
+                                                                }
                                                             }
                                                         });
+                                                        if state.selected_asset.is_some() {
+                                                            ui.add_space(6.0);
+                                                            panels::asset_inspector::show_asset_inspector(
+                                                                ui,
+                                                                state.selected_asset.as_ref(),
+                                                            );
+                                                        }
                                                     });
                                             });
                                     }
@@ -3257,7 +3298,7 @@ impl ApplicationHandler for CairnEditorApp {
                     let snap_active = state.grid_snap || ctrl_snap_held;
                     match state.active_tool {
                         TransformTool::Rotate => {
-                            let step = snap_active.then_some(15.0);
+                            let step = snap_active.then_some(state.editor_settings.rotate_snap_deg);
                             match axis {
                                 0 => {
                                     ent.rotation_deg.x = apply_snapped_delta(
@@ -3286,7 +3327,7 @@ impl ApplicationHandler for CairnEditorApp {
                             }
                         }
                         TransformTool::Scale => {
-                            let step = snap_active.then_some(0.25);
+                            let step = snap_active.then_some(state.editor_settings.scale_snap);
                             match axis {
                                 0 => {
                                     ent.scale.x = apply_snapped_delta(
@@ -3318,7 +3359,7 @@ impl ApplicationHandler for CairnEditorApp {
                             }
                         }
                         _ => {
-                            let step = snap_active.then_some(0.5);
+                            let step = snap_active.then_some(state.editor_settings.move_snap);
                             match axis {
                                 0 => {
                                     ent.position.x = apply_snapped_delta(
