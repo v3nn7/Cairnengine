@@ -3,8 +3,10 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub mod acoustics;
 pub mod alloc;
 pub mod animation;
+pub mod asset_transfer;
 pub mod audio;
 pub mod camera;
 pub mod collab;
@@ -33,6 +35,7 @@ pub mod scene;
 pub mod scripting;
 pub mod time;
 pub mod timeline;
+pub mod ui_screens;
 pub mod updater;
 pub mod uuid;
 pub mod vehicle;

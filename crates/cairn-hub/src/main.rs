@@ -1,5 +1,11 @@
 #[allow(dead_code)]
+mod discord_presence;
+#[allow(dead_code)]
+mod game_exporter;
+#[allow(dead_code)]
 mod registry;
+#[allow(dead_code)]
+mod signature;
 #[allow(dead_code)]
 mod zip_extractor;
 

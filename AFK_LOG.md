@@ -1,8 +1,9 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 77
+- **Iterations completed:** 78
 - **Key wins:**
+  - **Iteration 78 (Swarm Wave 2 on `dev/cairn-roadmap`):** Delivered **12 more brand-new engine modules** across `cairn-render` (`sdf_gi.rs`, `restir.rs`, `texture_cooker.rs`, `mesh_cooker.rs`, `render_thread.rs`, `hud_renderer.rs`), `cairn-core` (`acoustics.rs`, `ui_screens.rs`, `asset_transfer.rs`), and `cairn-hub` (`signature.rs`, `game_exporter.rs`, `discord_presence.rs`). Full workspace green: **`cairn-core` 142/142, `cairn-render` 92/92, `cairn-mcp` 18/18, `cairn-app` 1/1 — 0 failed!**
   - **Iteration 77 (22-Agent Swarm Wave 1 on `dev/cairn-roadmap`):** Delivered **25 brand-new engine modules + Editor `Timeline` tab** in parallel across `cairn-core` (14 modules), `cairn-render` (9 modules), `cairn-hub` (2 modules), and `cairn-editor` (`Timeline` dock tab). Full workspace green: **`cairn-core` 122/122, `cairn-render` 56/56, `cairn-mcp` 18/18, `cairn-app` 1/1 — 0 failed!**
   - **Iteration 76 (on `dev/cairn-roadmap`):** Implemented `Landscape` heightfield terrain (`landscape.rs`) with brush sculpting, bilinear elevation sampling & central-difference normals, plus analytical two-bone `ProceduralIk` solver (`ik.rs`). `cairn-core` **44/44 passed** (total **78/78**).
   - **Iteration 75 (on `dev/cairn-roadmap`):** Implemented `Navigation` (`NavGrid` A* pathfinding) & `RvoCrowd` steering (`navigation.rs`) plus `AnimatorStateMachine` (`animation.rs`). `cairn-core` **42/42 passed** (total **76/76**).
@@ -3867,3 +3868,10 @@
 - **`cairn-editor`:** Interactive `Timeline` dock tab wired to `cairn_core::Timeline`.
 - **Fixes during integration:** f32 annotation in `vehicle.rs:61`, realistic `rolling_resistance: 0.35`, radius delta test `9 -> 8` in `world_streaming.rs:304`, unique ID spacer in `multi_scene.rs:237`.
 - **Verification:** `cargo test --workspace --offline` -> **exit 0, 0 failed across all 6 crates** (`cairn-core` 122, `cairn-render` 56, `cairn-mcp` 18, `cairn-app` 1, plus `cairn-editor` & `cairn-hub` all green).
+
+## Iteration 78 — Swarm Wave 2 (12 More Engine Modules) (2026-12-18, `dev/cairn-roadmap`)
+### What Was Built & Verified
+- **`cairn-render` (6 new modules, 92/92 tests):** `sdf_gi.rs`, `restir.rs`, `texture_cooker.rs`, `mesh_cooker.rs`, `render_thread.rs`, `hud_renderer.rs`
+- **`cairn-core` (3 new modules, 142/142 tests):** `acoustics.rs`, `ui_screens.rs`, `asset_transfer.rs`
+- **`cairn-hub` (3 new modules):** `signature.rs`, `game_exporter.rs`, `discord_presence.rs`
+- **Verification:** `cargo fmt --all && cargo test --workspace --offline` -> **exit 0, 0 failed across all 6 crates** (`cairn-core` 142/142, `cairn-render` 92/92, `cairn-mcp` 18/18, `cairn-app` 1/1, plus `cairn-editor` & `cairn-hub` green).
