@@ -1,8 +1,9 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 74
+- **Iterations completed:** 75
 - **Key wins:**
+  - **Iteration 75 (on `dev/cairn-roadmap`):** Implemented `Navigation` (`NavGrid` A* pathfinding) & `RvoCrowd` steering (`navigation.rs`) plus `AnimatorStateMachine` (`animation.rs`). `cairn-core` **42/42 passed** (total **76/76**).
   - **Iteration 74 (on `dev/cairn-roadmap`):** Implemented native Rust `cdylib` hot-reload scripting C ABI (`ScriptVTable`, `ScriptModuleDescriptor`, `scripting.rs`) and keyframe `Timeline` interpolation (`Vec3Track`, `InterpolationMode`, `timeline.rs`). `cairn-core` **39/39 passed** (total **73/73**).
   - **Iteration 73:** Implemented Pillar 3 (`Prefab`, `ScenePatch`, `ScenePatchOp` in `prefab.rs`) and Pillar 4 runtime utilities (`InputActions`, `Localization`, `SaveData` in `runtime.rs`) in `cairn-core`. Updated `docs/ROADMAP.md`.
   - **Iteration 72:** Implemented Pillar 2 (`RenderGraph`, `TransientImagePool`, `ImageDiff`) in `cairn-render` and Pillar 4 (`PhysicsWorld`) in `cairn-core`, and wired live `PhysicsWorld` stepping (`Play` / `Step Frame`) + `Profiler` scope timings directly into `cairn-editor`. Total suite: **68/68 passed**.
@@ -3841,3 +3842,10 @@
 ### What Was Built & Verified
 - **Files:** `crates/cairn-core/src/{scripting,timeline}.rs`, `crates/cairn-core/src/lib.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
 - **Verification:** `cargo fmt --all && cargo test -p cairn-core --offline` -> **39/39 passed** (including `script_vtable_validates_abi_and_returns_transform_delta` and `timeline_interpolates_and_applies_to_scene`).
+
+## Iteration 75 — Navigation A*, RvoCrowd & AnimatorStateMachine (2026-12-18, `dev/cairn-roadmap`)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Implement `NavGrid` (A* pathfinding), `RvoCrowd` avoidance steering, and `AnimatorStateMachine` in `cairn-core` — *Score: 5×5×5=125 / Rationale:* Core AI & animation runtime systems from Pillar 4 of `docs/ROADMAP.md`.
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/{navigation,animation}.rs`, `crates/cairn-core/src/lib.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
+- **Verification:** `cargo fmt --all && cargo test -p cairn-core --offline` -> **42/42 passed**.

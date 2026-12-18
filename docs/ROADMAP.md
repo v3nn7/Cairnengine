@@ -46,8 +46,10 @@ Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ 
 - [~] Component data models: `RigidbodyComponent`, `BoxColliderComponent`, `LightComponent`, `CameraComponent`, `ScriptComponent`, `AudioSourceComponent`
 - [x] `PhysicsWorld` (3D gravity, drag, `RigidbodyComponent` + `BoxColliderComponent` ground collisions, `physics.rs`)
 - [ ] `ActiveRagdoll`, `VehicleDynamics`
-- [ ] `AnimationSystem`, `AnimatorStateMachine`, `ProceduralIk`, `TimelineSystem`
-- [ ] `Navigation`, `RvoCrowd`
+- [x] `AnimatorStateMachine` (parameter-driven state transitions, `animation.rs`)
+- [ ] `AnimationSystem`, `ProceduralIk`, `TimelineSystem`
+- [x] `Navigation` (grid A* pathfinding, `navigation.rs`)
+- [x] `RvoCrowd` (crowd avoidance steering, `navigation.rs`)
 - [ ] `AudioWorld`, `SpatialAcoustics`
 - [x] Native Rust `cdylib` hot-reload scripting C ABI (`ScriptVTable`, `ScriptModuleDescriptor`, `scripting.rs`)
 - [ ] Dynamic library loader / file watcher for hot-reload execution

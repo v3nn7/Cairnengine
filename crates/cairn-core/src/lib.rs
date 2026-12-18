@@ -4,10 +4,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub mod alloc;
+pub mod animation;
 pub mod camera;
 pub mod ecs;
 pub mod job;
 pub mod lock_free;
+pub mod navigation;
 pub mod pak;
 pub mod physics;
 pub mod prefab;
@@ -22,10 +24,12 @@ pub mod updater;
 pub mod uuid;
 
 pub use alloc::{ArenaAllocator, FrameAllocator, PoolAllocator, PoolHandle};
+pub use animation::{AnimatorStateMachine, StateTransition, TransitionCondition};
 pub use camera::{CameraInput, FlyCamera};
 pub use ecs::{Archetype, ArchetypeStore, EcsEntity};
 pub use job::JobSystem;
 pub use lock_free::LockFreeQueue;
+pub use navigation::{CrowdAgent, GridCell, NavGrid, RvoCrowd};
 pub use pak::PakArchive;
 pub use physics::PhysicsWorld;
 pub use prefab::{Prefab, ScenePatch, ScenePatchOp};
