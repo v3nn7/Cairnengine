@@ -250,7 +250,7 @@ impl LightGrid {
             min_ndc.y = -1.0;
             max_ndc.y = 1.0;
             min_ndc.z = 0.0;
-            max_ndc.z = max_ndc.z.max(0.0).min(1.0);
+            max_ndc.z = max_ndc.z.clamp(0.0, 1.0);
         } else if !min_ndc.is_finite() || !max_ndc.is_finite() {
             return None;
         }

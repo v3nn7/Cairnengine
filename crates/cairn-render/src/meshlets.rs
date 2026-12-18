@@ -183,7 +183,7 @@ pub fn build_meshlets(
     let mut centroids: Vec<[f32; 3]> = Vec::with_capacity(indices.len() / 3);
     let mut vertex_tris: Vec<Vec<usize>> = vec![Vec::new(); vertices.len()];
 
-    for chunk in indices.chunks_exact(3) {
+    for chunk in indices.as_chunks::<3>().0 {
         let a = chunk[0];
         let b = chunk[1];
         let c = chunk[2];
@@ -536,7 +536,7 @@ mod tests {
         for m in &data.meshlets {
             let m_verts = &data.meshlet_vertices[m.vertex_range()];
             let m_tris = &data.meshlet_triangles[m.triangle_index_range()];
-            for tri in m_tris.chunks_exact(3) {
+            for tri in m_tris.as_chunks::<3>().0 {
                 let _ = m_verts[tri[0] as usize];
                 let _ = m_verts[tri[1] as usize];
                 let _ = m_verts[tri[2] as usize];

@@ -433,8 +433,8 @@ pub fn show_landscape_editor(
         painter.rect_filled(rect, CornerRadius::same(2), BG_INPUT);
 
         // Grayscale heightfield cells
-        let cols = landscape.width.min(MAX_PREVIEW_RES).max(1);
-        let rows = landscape.depth.min(MAX_PREVIEW_RES).max(1);
+        let cols = landscape.width.clamp(1, MAX_PREVIEW_RES);
+        let rows = landscape.depth.clamp(1, MAX_PREVIEW_RES);
         let cell_w = rect.width() / cols as f32;
         let cell_h = rect.height() / rows as f32;
 

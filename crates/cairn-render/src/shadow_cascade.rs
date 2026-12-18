@@ -171,6 +171,7 @@ pub fn fit_light_view_proj(
 }
 
 /// Builds all [`ShadowCascade`] slices from a camera frustum and directional light.
+#[allow(clippy::too_many_arguments)]
 pub fn build_shadow_cascades(
     inv_camera_view_proj: Mat4,
     light_dir: Vec3,

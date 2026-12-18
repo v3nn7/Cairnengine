@@ -279,8 +279,7 @@ impl PhysicsWorld2D {
         for i in 0..len {
             let a = &self.bodies[i];
             let aabb_a = a.aabb();
-            for j in (i + 1)..len {
-                let b = &self.bodies[j];
+            for b in self.bodies.iter().skip(i + 1) {
                 if a.is_static && b.is_static {
                     continue;
                 }
@@ -475,7 +474,7 @@ mod tests {
             b.friction = 0.0;
         }
 
-        let initial_p = 2.0 * 3.0 + 1.0 * (-1.0);
+        let initial_p = 2.0 * 3.0 - 1.0;
         for _ in 0..20 {
             world.step(1.0 / 60.0);
         }

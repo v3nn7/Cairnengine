@@ -354,7 +354,7 @@ fn paint_pbr_swatch(ui: &mut Ui, entity: &Entity) {
         let mut x = rect.left() + 1.0;
         let mut col = 0usize;
         while x < rect.right() - 1.0 {
-            if (row + col) % 2 == 0 {
+            if (row + col).is_multiple_of(2) {
                 let c_rect = Rect::from_min_size(Pos2::new(x, y), vec2(cell, cell));
                 clip.rect_filled(c_rect, CornerRadius::ZERO, Color32::from_rgb(22, 26, 33));
             }

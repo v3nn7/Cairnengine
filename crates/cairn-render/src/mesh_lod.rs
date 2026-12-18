@@ -206,7 +206,7 @@ impl MeshLod {
         let mut out_indices = Vec::with_capacity(indices.len());
         let mut degenerate_triangles_removed = 0usize;
 
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             let (Some(&a), Some(&b), Some(&c)) = (
                 remap.get(tri[0] as usize),
                 remap.get(tri[1] as usize),

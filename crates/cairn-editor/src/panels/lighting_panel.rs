@@ -322,22 +322,22 @@ fn draw_sun_compass(ui: &mut Ui, state: &mut LightingPanelState, scene: &Scene, 
     let center = rect.center();
     let radius = size * 0.40;
 
-    if response.dragged() || response.clicked() {
-        if let Some(pos) = response.interact_pointer_pos() {
-            let delta = pos - center;
-            let dist = delta.length();
-            if dist > 2.0 {
-                let mut az = delta.x.atan2(-delta.y).to_degrees();
-                if az < 0.0 {
-                    az += 360.0;
-                }
-                state.azimuth = az;
+    if (response.dragged() || response.clicked())
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        let delta = pos - center;
+        let dist = delta.length();
+        if dist > 2.0 {
+            let mut az = delta.x.atan2(-delta.y).to_degrees();
+            if az < 0.0 {
+                az += 360.0;
             }
-            let norm_r = (dist / radius).clamp(0.0, 1.0);
-            state.elevation = ((1.0 - norm_r) * MAX_ELEVATION_DEG).clamp(0.0, MAX_ELEVATION_DEG);
-            state.active_preset = None;
-            changed = true;
+            state.azimuth = az;
         }
+        let norm_r = (dist / radius).clamp(0.0, 1.0);
+        state.elevation = ((1.0 - norm_r) * MAX_ELEVATION_DEG).clamp(0.0, MAX_ELEVATION_DEG);
+        state.active_preset = None;
+        changed = true;
     }
 
     let painter = ui.painter_at(rect);

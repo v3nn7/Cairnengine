@@ -196,10 +196,10 @@ impl ConsoleFilter {
         if msg.text.to_ascii_lowercase().contains(&needle_lower) {
             return true;
         }
-        if let Some(source) = &msg.source {
-            if source.to_ascii_lowercase().contains(&needle_lower) {
-                return true;
-            }
+        if let Some(source) = &msg.source
+            && source.to_ascii_lowercase().contains(&needle_lower)
+        {
+            return true;
         }
         false
     }
@@ -381,7 +381,7 @@ fn draw_level_toggle(ui: &mut egui::Ui, level: ConsoleLevel, count: usize, enabl
 }
 
 fn draw_message_row(ui: &mut egui::Ui, row_index: usize, msg: &ConsoleMessage) {
-    let bg = if row_index % 2 == 0 {
+    let bg = if row_index.is_multiple_of(2) {
         C_BG_PANEL
     } else {
         C_BG_ROW_ALT
@@ -510,8 +510,10 @@ mod tests {
         let msg =
             ConsoleMessage::warn("Fallback texture bound").with_source("cairn_render::material");
 
-        let mut filter = ConsoleFilter::default();
-        filter.query = "FALLBACK".to_owned();
+        let mut filter = ConsoleFilter {
+            query: "FALLBACK".to_owned(),
+            ..Default::default()
+        };
         assert!(filter.matches(&msg));
 
         filter.query = "material".to_owned();

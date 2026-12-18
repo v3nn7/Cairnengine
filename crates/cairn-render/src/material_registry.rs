@@ -275,15 +275,15 @@ impl MaterialRegistry {
     /// Saves the registry to `path` as pretty-printed JSON, creating parent directories if needed.
     pub fn save_to_path(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent).with_context(|| {
-                    format!(
-                        "failed to create parent directories for material registry '{}'",
-                        path.display()
-                    )
-                })?;
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).with_context(|| {
+                format!(
+                    "failed to create parent directories for material registry '{}'",
+                    path.display()
+                )
+            })?;
         }
         let json = self
             .to_json_pretty()

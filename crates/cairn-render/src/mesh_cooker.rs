@@ -273,7 +273,7 @@ impl MeshCooker {
         let mut unique_vertices = HashSet::new();
         let mut cache: VecDeque<u16> = VecDeque::with_capacity(self.cache_size);
 
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             let a = tri[0];
             let b = tri[1];
             let c = tri[2];

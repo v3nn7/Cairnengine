@@ -150,7 +150,7 @@ pub fn format_auto_save_interval(secs: u32) -> String {
         "Disabled".to_owned()
     } else if secs < 60 {
         format!("{secs}s")
-    } else if secs % 60 == 0 {
+    } else if secs.is_multiple_of(60) {
         format!("{}m", secs / 60)
     } else {
         format!("{}m {}s", secs / 60, secs % 60)

@@ -125,7 +125,7 @@ pub fn estimate_acmr(indices: &[u16], cache_size: usize) -> CacheStats {
     let mut hits = 0usize;
     let mut misses = 0usize;
 
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         triangle_count += 1;
         for &v in tri {
             unique.insert(v);
@@ -210,7 +210,7 @@ pub fn optimize_fifo_cache(indices: &[u16], cache_size: usize) -> MeshOptimizeRe
     let mut triangles = Vec::with_capacity(tri_count);
     let mut adjacency: HashMap<u16, Vec<usize>> = HashMap::new();
 
-    for (ti, chunk) in indices.chunks_exact(3).enumerate() {
+    for (ti, chunk) in indices.as_chunks::<3>().0.iter().enumerate() {
         let tri = [chunk[0], chunk[1], chunk[2]];
         triangles.push(tri);
         for &v in &tri {
@@ -328,10 +328,7 @@ mod tests {
     }
 
     fn scramble_triangles(indices: &[u16]) -> Vec<u16> {
-        let tris: Vec<[u16; 3]> = indices
-            .chunks_exact(3)
-            .map(|c| [c[0], c[1], c[2]])
-            .collect();
+        let tris: Vec<[u16; 3]> = indices.as_chunks::<3>().0.to_vec();
         let n = tris.len();
         // Deterministic coprime stride permutation over triangles.
         let mut order: Vec<usize> = (0..n).collect();
@@ -351,10 +348,7 @@ mod tests {
     }
 
     fn sorted_triangles(indices: &[u16]) -> Vec<[u16; 3]> {
-        let mut tris: Vec<[u16; 3]> = indices
-            .chunks_exact(3)
-            .map(|c| [c[0], c[1], c[2]])
-            .collect();
+        let mut tris: Vec<[u16; 3]> = indices.as_chunks::<3>().0.to_vec();
         tris.sort_unstable();
         tris
     }

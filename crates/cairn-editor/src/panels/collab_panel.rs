@@ -481,8 +481,10 @@ mod tests {
 
     #[test]
     fn can_connect_rejects_blank_inputs() {
-        let mut state = CollabUiState::default();
-        state.host_address = "   ".to_owned();
+        let mut state = CollabUiState {
+            host_address: "   ".to_owned(),
+            ..Default::default()
+        };
         assert!(!state.can_connect());
 
         state.host_address = "127.0.0.1:7878".to_owned();

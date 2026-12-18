@@ -310,12 +310,9 @@ impl Octree {
     }
 
     fn find_containing_child(&self, children: [usize; 8], bounds: &OctreeBounds) -> Option<usize> {
-        for child_idx in children {
-            if self.nodes[child_idx].bounds.contains_bounds(bounds) {
-                return Some(child_idx);
-            }
-        }
-        None
+        children
+            .into_iter()
+            .find(|&child_idx| self.nodes[child_idx].bounds.contains_bounds(bounds))
     }
 
     fn subdivide_node(&mut self, node_idx: usize, depth: usize) {

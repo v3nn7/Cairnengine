@@ -645,25 +645,25 @@ mod tests {
             plan.entries
                 .iter()
                 .any(|e| e.kind == ManifestEntryKind::DebugSymbols
-                    && e.dest_relative_path == PathBuf::from("my-awesome-game.pdb"))
+                    && e.dest_relative_path == *"my-awesome-game.pdb")
         );
 
         assert!(
             plan.pak_entries()
                 .iter()
-                .any(|e| e.dest_relative_path == PathBuf::from("assets.pak"))
+                .any(|e| e.dest_relative_path == *"assets.pak")
         );
         assert!(
             plan.entries
                 .iter()
                 .any(|e| e.kind == ManifestEntryKind::Manifest
-                    && e.dest_relative_path == PathBuf::from("pak_manifest.json"))
+                    && e.dest_relative_path == *"pak_manifest.json")
         );
         assert!(
             plan.entries
                 .iter()
                 .any(|e| e.kind == ManifestEntryKind::Manifest
-                    && e.dest_relative_path == PathBuf::from("export_manifest.json"))
+                    && e.dest_relative_path == *"export_manifest.json")
         );
     }
 

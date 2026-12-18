@@ -60,11 +60,8 @@ impl Prefab {
         let mut id_map = BTreeMap::new();
         let mut new_root = None;
         let max_existing = scene.entities.iter().map(|e| e.id).max().unwrap_or(0);
-        let mut next_new = max_existing + 1;
-
-        for src in &self.entities {
-            let nid = next_new;
-            next_new += 1;
+        for (offset, src) in self.entities.iter().enumerate() {
+            let nid = max_existing + 1 + offset as u64;
             id_map.insert(src.id, nid);
             if src.id == self.root_id {
                 new_root = Some(nid);
