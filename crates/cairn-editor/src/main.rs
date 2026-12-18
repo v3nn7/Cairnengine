@@ -45,6 +45,7 @@ enum BottomTab {
     Project,
     Mcp,
     Profiler,
+    Timeline,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,9 +54,10 @@ enum RightTab {
     Lighting,
 }
 
-fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>) {
+fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>, Option<BottomTab>) {
     let mut project = None;
     let mut screenshot = None;
+    let mut bottom_tab = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--project" {
@@ -66,9 +68,43 @@ fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>) {
             screenshot = args.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--screenshot=") {
             screenshot = Some(PathBuf::from(rest));
+        } else if arg == "--bottom-tab" {
+            bottom_tab = args.next().as_deref().and_then(parse_bottom_tab);
+        } else if let Some(rest) = arg.strip_prefix("--bottom-tab=") {
+            bottom_tab = parse_bottom_tab(rest);
         }
     }
-    (project, screenshot)
+    (project, screenshot, bottom_tab)
+}
+
+fn parse_bottom_tab(s: &str) -> Option<BottomTab> {
+    match s.to_ascii_lowercase().as_str() {
+        "project" | "assets" | "asset-browser" => Some(BottomTab::Project),
+        "mcp" => Some(BottomTab::Mcp),
+        "profiler" => Some(BottomTab::Profiler),
+        "timeline" => Some(BottomTab::Timeline),
+        _ => None,
+    }
+}
+
+fn add_position_keyframe(
+    timeline: &mut cairn_core::Timeline,
+    entity_id: u64,
+    time: f32,
+    position: glam::Vec3,
+) {
+    if let Some(track) = timeline
+        .position_tracks
+        .iter_mut()
+        .find(|t| t.entity_id == entity_id)
+    {
+        track.add_keyframe(time, position);
+    } else {
+        let mut track =
+            cairn_core::Vec3Track::new(entity_id, cairn_core::InterpolationMode::SmoothStep);
+        track.add_keyframe(time, position);
+        timeline.position_tracks.push(track);
+    }
 }
 
 // Cairn Graphite Dark Theme palette (inspired by reference design)
@@ -234,6 +270,7 @@ struct EditorState {
     time: Time,
     physics: cairn_core::PhysicsWorld,
     profiler: cairn_core::Profiler,
+    timeline: cairn_core::Timeline,
     pressed_keys: HashSet<KeyCode>,
     right_mouse_down: bool,
     mouse_delta: Vec2,
@@ -405,6 +442,7 @@ impl EditorState {
 struct CairnEditorApp {
     project_arg: Option<PathBuf>,
     screenshot_arg: Option<PathBuf>,
+    bottom_tab_arg: Option<BottomTab>,
     state: Option<EditorState>,
 }
 
@@ -556,7 +594,7 @@ impl ApplicationHandler for CairnEditorApp {
             shading_mode: cairn_render::ShadingMode::Shaded,
             gizmo_drag_accum: 0.0,
             center_tab: CenterTab::Scene,
-            bottom_tab: BottomTab::Project,
+            bottom_tab: self.bottom_tab_arg.unwrap_or(BottomTab::Project),
             right_tab: RightTab::Inspector,
             sun_azimuth_deg: 215.0,
             sun_elevation_deg: 58.0,
@@ -569,6 +607,7 @@ impl ApplicationHandler for CairnEditorApp {
             time: Time::new(),
             physics: cairn_core::PhysicsWorld::new(),
             profiler: cairn_core::Profiler::new(),
+            timeline: cairn_core::Timeline::default(),
             pressed_keys: HashSet::new(),
             right_mouse_down: false,
             mouse_delta: Vec2::ZERO,
@@ -713,6 +752,10 @@ impl ApplicationHandler for CairnEditorApp {
                     state.physics.step(&mut state.scene, dt);
                     state.profiler.record("Physics", phys_start.elapsed());
                 }
+                if state.timeline.playing {
+                    state.timeline.advance(dt);
+                    state.timeline.apply_to_scene(&mut state.scene);
+                }
 
                 let render_start = std::time::Instant::now();
                 state.scene_renderer.render_to_view_with_mode(
@@ -751,6 +794,7 @@ impl ApplicationHandler for CairnEditorApp {
                 let mut action_delete_selected = false;
                 let mut action_run = false;
                 let mut action_clear_console = false;
+                let mut action_timeline_log: Option<String> = None;
                 let mut action_step = false;
                 let mut action_undo = false;
                 let mut action_redo = false;
@@ -886,6 +930,10 @@ impl ApplicationHandler for CairnEditorApp {
                                         }
                                         if ui.button("Profiler").clicked() {
                                             state.bottom_tab = BottomTab::Profiler;
+                                            ui.close();
+                                        }
+                                        if ui.button("Timeline").clicked() {
+                                            state.bottom_tab = BottomTab::Timeline;
                                             ui.close();
                                         }
                                     });
@@ -2008,14 +2056,14 @@ impl ApplicationHandler for CairnEditorApp {
                             });
                         });
 
-                    // 5. Split Bottom Dock: Asset Browser / MCP / Profiler (Left) | Console (Right)
+                    // 5. Split Bottom Dock: Asset Browser / MCP / Profiler / Timeline (Left) | Console (Right)
                     egui::Panel::bottom("bottom_dock")
                         .default_size(190.0)
                         .resizable(true)
                         .frame(egui::Frame::new().fill(U_BG_PANEL).stroke(egui::Stroke::new(1.0, U_BORDER)))
                         .show(ui, |ui| {
                             ui.columns(2, |cols| {
-                                // Left half: Asset Browser / MCP Server / Profiler
+                                // Left half: Asset Browser / MCP Server / Profiler / Timeline
                                 let left_ui = &mut cols[0];
                                 if let Some(tab_idx) = unity_tab_bar(
                                     left_ui,
@@ -2023,12 +2071,14 @@ impl ApplicationHandler for CairnEditorApp {
                                         ("Asset Browser", state.bottom_tab == BottomTab::Project),
                                         ("MCP Server", state.bottom_tab == BottomTab::Mcp),
                                         ("Profiler", state.bottom_tab == BottomTab::Profiler),
+                                        ("Timeline", state.bottom_tab == BottomTab::Timeline),
                                     ],
                                 ) {
                                     state.bottom_tab = match tab_idx {
                                         0 => BottomTab::Project,
                                         1 => BottomTab::Mcp,
-                                        _ => BottomTab::Profiler,
+                                        2 => BottomTab::Profiler,
+                                        _ => BottomTab::Timeline,
                                     };
                                 }
                                 match state.bottom_tab {
@@ -2137,6 +2187,210 @@ impl ApplicationHandler for CairnEditorApp {
                                                         .size(11.0),
                                                     );
                                                 }
+                                            });
+                                    }
+                                    BottomTab::Timeline => {
+                                        egui::Frame::new()
+                                            .inner_margin(egui::Margin::symmetric(10, 8))
+                                            .show(left_ui, |ui| {
+                                                let track_count = state.timeline.position_tracks.len();
+                                                let key_count: usize = state
+                                                    .timeline
+                                                    .position_tracks
+                                                    .iter()
+                                                    .map(|t| t.keyframes.len())
+                                                    .sum();
+                                                ui.horizontal(|ui| {
+                                                    ui.label(egui::RichText::new("Timeline").strong().size(12.0));
+                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(format!(
+                                                                "Tracks: {track_count}  •  Keys: {key_count}"
+                                                            ))
+                                                            .color(U_MUTED)
+                                                            .size(11.0),
+                                                        );
+                                                    });
+                                                });
+                                                ui.add_space(4.0);
+                                                let mut log_kf: Option<String> = None;
+                                                ui.horizontal(|ui| {
+                                                    let play_label = if state.timeline.playing {
+                                                        "Pause"
+                                                    } else {
+                                                        "Play"
+                                                    };
+                                                    let play_btn = egui::Button::new(
+                                                        egui::RichText::new(play_label)
+                                                            .color(U_TEXT)
+                                                            .size(11.0),
+                                                    )
+                                                    .fill(if state.timeline.playing {
+                                                        U_BLUE
+                                                    } else {
+                                                        U_BG_WIDGET
+                                                    })
+                                                    .stroke(egui::Stroke::new(
+                                                        1.0,
+                                                        if state.timeline.playing {
+                                                            U_BLUE_BRIGHT
+                                                        } else {
+                                                            U_BORDER
+                                                        },
+                                                    ));
+                                                    if ui.add(play_btn).clicked() {
+                                                        state.timeline.playing = !state.timeline.playing;
+                                                    }
+                                                    ui.checkbox(
+                                                        &mut state.timeline.looping,
+                                                        egui::RichText::new("Loop").size(11.0),
+                                                    );
+                                                    ui.separator();
+                                                    let selected_ent = state.selected_entity_id.and_then(|id| {
+                                                        state.scene.entities.iter().find(|e| e.id == id)
+                                                    });
+                                                    let can_key = selected_ent.is_some();
+                                                    let kf_btn = egui::Button::new(
+                                                        egui::RichText::new("+ Add Keyframe")
+                                                            .color(if can_key { U_TEXT } else { U_MUTED })
+                                                            .size(11.0),
+                                                    );
+                                                    if ui.add_enabled(can_key, kf_btn).clicked()
+                                                        && let Some(ent) = selected_ent
+                                                    {
+                                                        let t = state.timeline.current_time;
+                                                        let eid = ent.id;
+                                                        let ename = ent.name.clone();
+                                                        let pos = ent.position;
+                                                        add_position_keyframe(&mut state.timeline, eid, t, pos);
+                                                        log_kf = Some(format!(
+                                                            "Added keyframe for '{ename}' at t={t:.2}s ({:.2}, {:.2}, {:.2}).",
+                                                            pos.x, pos.y, pos.z
+                                                        ));
+                                                    }
+                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                        ui.add(
+                                                            egui::DragValue::new(&mut state.timeline.duration)
+                                                                .range(0.1..=600.0)
+                                                                .speed(0.1)
+                                                                .suffix("s"),
+                                                        );
+                                                        ui.label(
+                                                            egui::RichText::new("Dur")
+                                                                .color(U_MUTED)
+                                                                .size(10.5),
+                                                        );
+                                                    });
+                                                });
+                                                if let Some(msg) = log_kf {
+                                                    action_timeline_log = Some(msg);
+                                                }
+                                                let max_t = state.timeline.duration.max(0.1);
+                                                state.timeline.current_time =
+                                                    state.timeline.current_time.clamp(0.0, max_t);
+                                                ui.add_space(4.0);
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().slider_width =
+                                                        (ui.available_width() - 88.0).max(80.0);
+                                                    let scrub = ui.add(
+                                                        egui::Slider::new(
+                                                            &mut state.timeline.current_time,
+                                                            0.0..=max_t,
+                                                        )
+                                                        .suffix("s")
+                                                        .max_decimals(2),
+                                                    );
+                                                    if scrub.changed() {
+                                                        state.timeline.apply_to_scene(&mut state.scene);
+                                                    }
+                                                });
+                                                ui.add_space(6.0);
+                                                egui::Frame::new()
+                                                    .fill(U_BG_INPUT)
+                                                    .stroke(egui::Stroke::new(1.0, U_BORDER))
+                                                    .corner_radius(3.0)
+                                                    .inner_margin(egui::Margin::symmetric(8, 6))
+                                                    .show(ui, |ui| {
+                                                        let bar_w = ui.available_width().max(60.0);
+                                                        let bar_h = 44.0;
+                                                        let (rect, _) = ui.allocate_exact_size(
+                                                            egui::vec2(bar_w, bar_h),
+                                                            egui::Sense::hover(),
+                                                        );
+                                                        let p = ui.painter();
+                                                        let playhead_x = rect.left()
+                                                            + (state.timeline.current_time / max_t)
+                                                                .clamp(0.0, 1.0)
+                                                                * rect.width();
+                                                        // Subtle vertical grid ticks
+                                                        for step in 0..=4 {
+                                                            let x = rect.left()
+                                                                + (step as f32 / 4.0) * rect.width();
+                                                            p.line_segment(
+                                                                [
+                                                                    egui::pos2(x, rect.top()),
+                                                                    egui::pos2(x, rect.bottom()),
+                                                                ],
+                                                                egui::Stroke::new(1.0, U_BORDER),
+                                                            );
+                                                        }
+                                                        if state.timeline.position_tracks.is_empty() {
+                                                            p.text(
+                                                                rect.center(),
+                                                                egui::Align2::CENTER_CENTER,
+                                                                "Select an entity and click + Add Keyframe",
+                                                                egui::FontId::proportional(11.0),
+                                                                U_MUTED,
+                                                            );
+                                                        } else {
+                                                            let row_h = (rect.height()
+                                                                / state.timeline.position_tracks.len() as f32)
+                                                                .clamp(8.0, 16.0);
+                                                            for (idx, track) in state
+                                                                .timeline
+                                                                .position_tracks
+                                                                .iter()
+                                                                .enumerate()
+                                                            {
+                                                                let y = rect.top()
+                                                                    + row_h * (idx as f32 + 0.5);
+                                                                if y > rect.bottom() {
+                                                                    break;
+                                                                }
+                                                                p.line_segment(
+                                                                    [
+                                                                        egui::pos2(rect.left(), y),
+                                                                        egui::pos2(rect.right(), y),
+                                                                    ],
+                                                                    egui::Stroke::new(1.0, U_SUB_BORDER),
+                                                                );
+                                                                for kf in &track.keyframes {
+                                                                    let kx = rect.left()
+                                                                        + (kf.time / max_t)
+                                                                            .clamp(0.0, 1.0)
+                                                                            * rect.width();
+                                                                    let r = 3.5;
+                                                                    p.add(egui::Shape::convex_polygon(
+                                                                        vec![
+                                                                            egui::pos2(kx, y - r),
+                                                                            egui::pos2(kx + r, y),
+                                                                            egui::pos2(kx, y + r),
+                                                                            egui::pos2(kx - r, y),
+                                                                        ],
+                                                                        U_GREEN_OK,
+                                                                        egui::Stroke::new(1.0, U_BG_DEEP),
+                                                                    ));
+                                                                }
+                                                            }
+                                                        }
+                                                        p.line_segment(
+                                                            [
+                                                                egui::pos2(playhead_x, rect.top()),
+                                                                egui::pos2(playhead_x, rect.bottom()),
+                                                            ],
+                                                            egui::Stroke::new(1.5, U_BLUE_BRIGHT),
+                                                        );
+                                                    });
                                             });
                                     }
                                 }
@@ -2782,6 +3036,9 @@ impl ApplicationHandler for CairnEditorApp {
                 if action_clear_console {
                     state.console.clear();
                 }
+                if let Some(msg) = action_timeline_log {
+                    state.log(LogLevel::Info, msg);
+                }
                 if action_step {
                     let phys_start = std::time::Instant::now();
                     state.physics.step(&mut state.scene, 1.0 / 60.0);
@@ -3249,13 +3506,14 @@ fn apply_snapped_delta(current: f32, accum: &mut f32, delta: f32, step: Option<f
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let (project_arg, screenshot_arg) = parse_cli_args();
+    let (project_arg, screenshot_arg, bottom_tab_arg) = parse_cli_args();
 
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = CairnEditorApp {
         project_arg,
         screenshot_arg,
+        bottom_tab_arg,
         state: None,
     };
     event_loop.run_app(&mut app)?;
@@ -3265,7 +3523,8 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_entity_rename, apply_snapped_delta, build_hierarchy_rows, classify_asset_kind,
+        add_position_keyframe, apply_entity_rename, apply_snapped_delta, build_hierarchy_rows,
+        classify_asset_kind,
     };
     use cairn_core::{MeshKind, Scene};
     use std::collections::HashSet;
@@ -3328,5 +3587,19 @@ mod tests {
         pos = apply_snapped_delta(pos, &mut accum, 0.2, Some(0.5));
         assert!((pos - 0.5).abs() < 1e-6);
         assert!((accum - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn add_position_keyframe_creates_and_appends_track() {
+        let mut tl = cairn_core::Timeline::default();
+        add_position_keyframe(&mut tl, 7, 0.0, glam::Vec3::new(1.0, 2.0, 3.0));
+        add_position_keyframe(&mut tl, 7, 2.0, glam::Vec3::new(4.0, 5.0, 6.0));
+        add_position_keyframe(&mut tl, 9, 1.0, glam::Vec3::ZERO);
+
+        assert_eq!(tl.position_tracks.len(), 2);
+        assert_eq!(tl.position_tracks[0].entity_id, 7);
+        assert_eq!(tl.position_tracks[0].keyframes.len(), 2);
+        assert_eq!(tl.position_tracks[1].entity_id, 9);
+        assert_eq!(tl.position_tracks[1].keyframes.len(), 1);
     }
 }

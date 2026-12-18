@@ -1,17 +1,28 @@
 pub mod camera_uniform;
 pub mod context;
 pub mod depth;
+pub mod environment;
+pub mod gpu_culling;
 pub mod image_diff;
+pub mod light_grid;
 pub mod mesh;
+pub mod mesh_lod;
+pub mod meshlets;
+pub mod particles;
+pub mod probes;
 pub mod render_graph;
 pub mod renderer;
 pub mod shader_check;
+pub mod sprites;
 pub mod transient_pool;
+pub mod vsm;
 
 pub use camera_uniform::{CameraUniform, ShadingMode};
 pub use context::{GpuContext, HeadlessGpu};
 pub use depth::DepthTexture;
+pub use environment::{EnvironmentCache, EnvironmentKey, EnvironmentMap};
 pub use image_diff::{ImageDiffReport, diff_rgba};
+pub use mesh_lod::{MeshLod, MeshLodReport};
 pub use render_graph::{PassId, RenderGraph, RenderPassNode, ResourceId};
 pub use renderer::{
     OffscreenTarget, SceneRenderer, readback_texture_rgba, render_headless_frame_to_png,

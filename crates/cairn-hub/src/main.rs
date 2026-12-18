@@ -1,3 +1,8 @@
+#[allow(dead_code)]
+mod registry;
+#[allow(dead_code)]
+mod zip_extractor;
+
 use anyhow::Result;
 use cairn_core::{
     DEFAULT_UPDATE_MANIFEST_URL, ProjectManifest, ProjectTemplate, UpdateStatus, check_for_updates,
