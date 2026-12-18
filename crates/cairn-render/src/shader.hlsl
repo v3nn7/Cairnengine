@@ -15,6 +15,8 @@ cbuffer CameraUniform : register(b0, space0)
     float4 debug_flags;
     float4 point_light_pos[4];
     float4 point_light_color[4];
+    float4x4 refl_box_inv[16];
+    float4 refl_box_color[16];
 };
 
 Texture2D<float> shadow_map : register(t0, space1);
@@ -101,6 +103,74 @@ float sample_shadow_pcf(float4 light_clip_pos, float ndotl)
         }
     }
     return sum / 9.0;
+}
+
+float2 intersect_unit_box(float3 ro_l, float3 rd_l)
+{
+    float3 inv_d = 1.0 / rd_l;
+    float3 t0 = (-0.5 - ro_l) * inv_d;
+    float3 t1 = (0.5 - ro_l) * inv_d;
+    float3 tmin_v = min(t0, t1);
+    float3 tmax_v = max(t0, t1);
+    float tmin = max(max(tmin_v.x, tmin_v.y), tmin_v.z);
+    float tmax = min(min(tmax_v.x, tmax_v.y), tmax_v.z);
+    return float2(tmin, tmax);
+}
+
+float4 trace_scene_reflection(float3 ro, float3 rd, float3 sun_l, float3 horizon_col, float3 sky_fill)
+{
+    float best_t = 1e9;
+    float3 hit_col = float3(0.0, 0.0, 0.0);
+    bool hit = false;
+
+    int box_count = (int)(debug_flags.z + 0.5);
+    for (int i = 0; i < 16; i++)
+    {
+        if (i >= box_count) { break; }
+        float4x4 inv_m = refl_box_inv[i];
+        float3 ro_l = mul(inv_m, float4(ro, 1.0)).xyz;
+        float3 rd_l = mul(inv_m, float4(rd, 0.0)).xyz;
+        float2 hit_tt = intersect_unit_box(ro_l, rd_l);
+        if (hit_tt.y > hit_tt.x && hit_tt.x > 0.01 && hit_tt.x < best_t)
+        {
+            best_t = hit_tt.x;
+            float3 p_l = ro_l + rd_l * hit_tt.x;
+            float3 ap = abs(p_l);
+            float3 n_l = float3(0.0, 1.0, 0.0);
+            if (ap.x >= ap.y && ap.x >= ap.z) { n_l = float3(sign(p_l.x), 0.0, 0.0); }
+            else if (ap.y >= ap.x && ap.y >= ap.z) { n_l = float3(0.0, sign(p_l.y), 0.0); }
+            else { n_l = float3(0.0, 0.0, sign(p_l.z)); }
+            float3 n_w = normalize(mul(transpose(inv_m), float4(n_l, 0.0)).xyz);
+            float box_ndotl = max(dot(n_w, sun_l), 0.0);
+            float3 albedo = refl_box_color[i].rgb;
+            hit_col = albedo * (sun_color.rgb * box_ndotl * 0.9 + ambient_color.rgb + sky_fill * 0.55);
+            hit = true;
+        }
+    }
+
+    if (rd.y < -0.001)
+    {
+        float tg = -ro.y / rd.y;
+        if (tg > 0.02 && tg < best_t)
+        {
+            best_t = tg;
+            float3 gp = ro + rd * tg;
+            float3 gcol = float3(0.18, 0.21, 0.26);
+            float2 g_minor = abs(frac(gp.xz - 0.5) - 0.5);
+            float2 g_major = abs(frac(gp.xz * 0.2 - 0.5) - 0.5);
+            float minor_hit = smoothstep(0.035, 0.0, min(g_minor.x, g_minor.y));
+            float major_hit = smoothstep(0.015, 0.0, min(g_major.x, g_major.y));
+            float radial = clamp(1.0 - length(gp.xz) / 20.0, 0.0, 1.0);
+            gcol = lerp(gcol, float3(0.38, 0.43, 0.52), minor_hit * 0.55 * radial);
+            gcol = lerp(gcol, float3(0.72, 0.54, 0.34), major_hit * 0.72 * radial);
+            float3 g_lit = gcol * (sun_color.rgb * max(sun_l.y, 0.0) + ambient_color.rgb + sky_fill * 0.4);
+            float g_fade = smoothstep(8.5, 22.0, length(gp.xz));
+            hit_col = lerp(g_lit, horizon_col, g_fade);
+            hit = true;
+        }
+    }
+
+    return float4(hit_col, hit ? 1.0 : 0.0);
 }
 
 float4 fs_main(VertexOutput input) : SV_Target0
@@ -204,6 +274,16 @@ float4 fs_main(VertexOutput input) : SV_Target0
         + horizon_col * horizon_band * 0.45 + sun_color.rgb * (sun_sharp + sun_halo);
     float3 env_blur = lerp(ground_bounce, (zenith_col + horizon_col) * 0.5, 0.5 + 0.5 * refl.y);
     float3 env_radiance = lerp(env_sharp, env_blur, roughness * roughness);
+
+    if (metallic > 0.05 && roughness < 0.75)
+    {
+        float4 rt_refl = trace_scene_reflection(input.world_pos + n * 0.035, refl, l, horizon_col, sky_fill);
+        if (rt_refl.a > 0.5)
+        {
+            float sharpness = (1.0 - roughness) * (1.0 - roughness);
+            env_radiance = lerp(env_radiance, rt_refl.rgb, sharpness);
+        }
+    }
 
     float shadow = sample_shadow_pcf(input.light_clip_pos, ndotl);
     float3 direct_radiance = sun_color.rgb * ndotl * shadow;

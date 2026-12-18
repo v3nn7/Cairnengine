@@ -54,12 +54,16 @@ pub struct CameraUniform {
     pub sun_color: [f32; 4],
     pub ambient_color: [f32; 4],
     pub sky_color: [f32; 4],
-    /// `[shading_mode, point_light_count, 0.0, 0.0]`
+    /// `[shading_mode, point_light_count, refl_box_count, 0.0]`
     pub debug_flags: [f32; 4],
     /// Up to 4 active point/spot lights: `[world_x, world_y, world_z, range]`.
     pub point_light_pos: [[f32; 4]; 4],
     /// Up to 4 active point/spot lights: `[r, g, b, intensity]`.
     pub point_light_color: [[f32; 4]; 4],
+    /// Inverse model matrices for up to 16 scene reflector boxes (unit cube `[-0.5, 0.5]^3` in local space).
+    pub refl_box_inv: [[[f32; 4]; 4]; 16],
+    /// Albedo RGB + roughness in W for each reflector box.
+    pub refl_box_color: [[f32; 4]; 16],
 }
 
 impl CameraUniform {
@@ -110,6 +114,33 @@ impl CameraUniform {
             }
         }
 
+        let mut refl_box_inv = [[[0.0_f32; 4]; 4]; 16];
+        let mut refl_box_color = [[0.0_f32; 4]; 16];
+        let mut refl_count = 0usize;
+        for ent in &scene.entities {
+            if !scene.is_effectively_visible(ent.id) {
+                continue;
+            }
+            if ent.has_mesh_renderer
+                && ent.mesh == cairn_core::MeshKind::Cube
+                && refl_count < 16
+                && ent.scale.y > 0.15
+            {
+                let model = scene.world_matrix(ent.id);
+                let inv = model.inverse();
+                if inv.is_finite() {
+                    refl_box_inv[refl_count] = inv.to_cols_array_2d();
+                    refl_box_color[refl_count] = [
+                        ent.color[0],
+                        ent.color[1],
+                        ent.color[2],
+                        ent.roughness.clamp(0.0, 1.0),
+                    ];
+                    refl_count += 1;
+                }
+            }
+        }
+
         Self {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: inv_vp.to_cols_array_2d(),
@@ -134,9 +165,16 @@ impl CameraUniform {
                 scene.sky_color[2],
                 1.0,
             ],
-            debug_flags: [shading_mode.as_f32(), light_count as f32, 0.0, 0.0],
+            debug_flags: [
+                shading_mode.as_f32(),
+                light_count as f32,
+                refl_count as f32,
+                0.0,
+            ],
             point_light_pos,
             point_light_color,
+            refl_box_inv,
+            refl_box_color,
         }
     }
 }
