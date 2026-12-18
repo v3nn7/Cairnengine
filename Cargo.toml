@@ -13,7 +13,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MPL-2.0"
 authors = ["Cairn Engine Contributors"]
-repository = "https://github.com/example/cairn-engine"
+repository = "https://github.com/v3nn7/Cairnengine"
 
 [workspace.dependencies]
 cairn-core = { path = "crates/cairn-core" }
