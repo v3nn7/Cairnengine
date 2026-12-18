@@ -1,0 +1,65 @@
+# Cairn Engine — Master Architecture Roadmap
+
+Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ ]` planned
+
+## 1. Architektura i Rdzeń (`cairn-core`)
+- [x] `MemoryAllocators`: `ArenaAllocator`, `FrameAllocator`, `PoolAllocator<T>` (`alloc.rs`)
+- [x] `LockFreeQueue<T>`: bounded wait-free SPSC ring queue (`lock_free.rs`)
+- [x] `Uuid`: zero-dep 128-bit UUID v4 (`uuid.rs`)
+- [x] `Profiler`: scope timing & EMA telemetry (`profiler.rs`)
+- [x] `PakArchive`: `CAIRNPAK` v1 binary archive with FNV-1a checksums (`pak.rs`)
+- [x] `ProjectTemplates`: `ProjectManifest`, `ProjectTemplate` (`project.rs`)
+- [x] Workflowy GitHub Actions (`ci.yml`, `pages.yml`, `release-r2.yml`)
+- [x] `JobSystem` (multi-threaded worker pool scheduler & `parallel_for`, `job.rs`)
+- [x] `ArchetypeStore` (archetype-based ECS with swap-remove columns, `ecs.rs`)
+- [ ] `CrashHandler`, structured `Log` sink
+- [ ] Cross-platform parity: Windows, Linux (`WaylandPointerLock`), Android, WebGPU/Wasm
+
+## 2. Zaawansowany Renderer (`cairn-render`, `wgpu 30`)
+- [x] Multi-backend `wgpu` (Vulkan, D3D12, WebGPU)
+- [x] Windowed & headless (`new_headless`, `render_to_png`, `readback_texture_rgba`)
+- [x] Cook-Torrance GGX PBR (`InstanceRaw` roughness/metallic/ao/normal_map)
+- [x] Directional sun shadow map (2048×2048 `Depth32Float`, 3×3 PCF)
+- [x] Local real-time Point/Spot lights (up to 4)
+- [x] Shading modes (`Shaded`, `Wireframe`, `Shaded+Wire`, `Unlit`, `Normals`)
+- [x] Atmospheric fullscreen sky (`sky.wgsl`) & ACES tone mapping
+- [x] `RenderGraph` (`render_graph.rs`) & `TransientImagePool` (`transient_pool.rs`)
+- [x] `ImageDiff` (`image_diff.rs`)
+- [ ] `RenderThread`
+- [ ] `GpuCulling`, `Meshlets`, `VirtualShadowMap`, `SdfGi`, `RestirLighting`
+- [ ] `LightGrid`, `LightProbes`, `ReflectionProbes`, `EnvironmentMap` / `EnvironmentCache`
+- [ ] `GpuParticles`, `HudRenderer`, `Sprites`
+- [ ] `TextureCompression`, `TextureCooker`, `MeshCooker`, `MeshLod`, `MeshOptimize`
+
+## 3. Assety i Scena
+- [x] Parent/child scene hierarchy (`world_matrix`, cycle-safe reparent, recursive delete)
+- [x] Ray-picking (`pick_entity`)
+- [x] Exporters: glTF 2.0 binary (`.glb`), Wavefront `.obj`
+- [x] Procedural Cairn generator
+- [ ] Importers: glTF 2.0, FBX, EXR, images
+- [ ] `MaterialGraph`, `Landscape`, `WorldStreaming`, `MultiScene`, `Prefab`, `ScenePatch`, `Timeline`, `Particles`
+
+## 4. Runtime, Fizyka, AI, Audio i Skryptowanie
+- [~] Component data models: `RigidbodyComponent`, `BoxColliderComponent`, `LightComponent`, `CameraComponent`, `ScriptComponent`, `AudioSourceComponent`
+- [ ] `PhysicsWorld` (3D/2D), `ActiveRagdoll`, `VehicleDynamics`
+- [ ] `AnimationSystem`, `AnimatorStateMachine`, `ProceduralIk`, `TimelineSystem`
+- [ ] `Navigation`, `RvoCrowd`
+- [ ] `AudioWorld`, `SpatialAcoustics`
+- [ ] Native Rust `cdylib` hot-reload scripting + C ABI
+- [ ] `VisualScript` + graph editor
+- [ ] `GameUi`, `GameMenu`, `UiDocument`, `UiScreens`, `Localization`, `SaveData`, `InputActions`, `ClientPrediction`
+
+## 5. Edytor, Hub, MCP i Współpraca
+- [x] `SceneHierarchyPanel` (tree, PPM context menu, drag & drop reparent, inline rename, visibility eye)
+- [x] `InspectorPanel` (Entity ID/Static, Tag/Layer, Transform, Mesh Renderer, PBR Material Properties, per-component remove `×`, `+ Add Component`)
+- [x] `ContentBrowserPanel` (Asset Browser with search + live project dir scan)
+- [x] `ConsolePanel` (live log stream + `MCP: Ready` status badge)
+- [x] `ProfilerPanel` (FPS / frame time / entity & viewport readout)
+- [x] `TransformGizmo` (Move, Rotate, Scale + grid snap) & `ColliderGizmo` (world-space wireframe)
+- [x] `McpServer` (`cairn-mcp`, stdio JSON-RPC 2.0, 25 tools incl. `entity_set_material`)
+- [x] Hub & Launcher (`cairn-hub`, project list, starter templates, `UpdateManifest`)
+- [x] `StandalonePlayer` (`cairn-app`)
+- [ ] `MaterialEditor`, `GraphEditorPanel`, `CodeEditorPanel`, `LandscapeEditorPanel`, `TilemapPalettePanel`, `TimelinePanel`, `UiEditorPanel`, `QuickOpen`, `Thumbnails`
+- [ ] `EditorInstaller`, `EditorRegistry`, `Signature`, `ZipExtractor`, `HubUpdate`
+- [ ] `CollabServer`, `CollabClient`, `SceneSync`, `AssetTransfer`, `HostIdentity`, `CollabUi`
+- [ ] `GameExporter`, `DiscordPresence`, `Gamepad`

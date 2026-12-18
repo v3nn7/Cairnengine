@@ -261,14 +261,20 @@ impl Scene {
             next_id: 6,
             entities: vec![
                 {
-                    let mut e = Entity::new(1, "Ground Plane", Vec3::new(0.0, -0.05, 0.0), MeshKind::Plane);
+                    let mut e = Entity::new(
+                        1,
+                        "Ground Plane",
+                        Vec3::new(0.0, -0.05, 0.0),
+                        MeshKind::Plane,
+                    );
                     e.scale = Vec3::new(48.0, 0.1, 48.0);
                     e.color = [0.22, 0.24, 0.27];
                     e.box_collider = Some(BoxColliderComponent::default());
                     e
                 },
                 {
-                    let mut e = Entity::new(2, "Cairn Base", Vec3::new(0.0, 0.45, 0.0), MeshKind::Cube);
+                    let mut e =
+                        Entity::new(2, "Cairn Base", Vec3::new(0.0, 0.45, 0.0), MeshKind::Cube);
                     e.rotation_deg = Vec3::new(0.0, 12.0, 0.0);
                     e.scale = Vec3::new(2.2, 0.9, 2.2);
                     e.color = [0.55, 0.57, 0.60];
@@ -276,21 +282,36 @@ impl Scene {
                     e
                 },
                 {
-                    let mut e = Entity::new(3, "Cairn Midstone", Vec3::new(0.0, 1.35, 0.0), MeshKind::Cube);
+                    let mut e = Entity::new(
+                        3,
+                        "Cairn Midstone",
+                        Vec3::new(0.0, 1.35, 0.0),
+                        MeshKind::Cube,
+                    );
                     e.rotation_deg = Vec3::new(0.0, 35.0, 0.0);
                     e.scale = Vec3::new(1.4, 0.85, 1.4);
                     e.color = [0.68, 0.70, 0.73];
                     e
                 },
                 {
-                    let mut e = Entity::new(4, "Cairn Capstone", Vec3::new(0.0, 2.12, 0.0), MeshKind::Cube);
+                    let mut e = Entity::new(
+                        4,
+                        "Cairn Capstone",
+                        Vec3::new(0.0, 2.12, 0.0),
+                        MeshKind::Cube,
+                    );
                     e.rotation_deg = Vec3::new(0.0, -18.0, 0.0);
                     e.scale = Vec3::new(0.75, 0.65, 0.75);
                     e.color = [0.88, 0.58, 0.28];
                     e
                 },
                 {
-                    let mut e = Entity::new(5, "Accent Monolith", Vec3::new(-3.2, 1.0, -2.0), MeshKind::Cube);
+                    let mut e = Entity::new(
+                        5,
+                        "Accent Monolith",
+                        Vec3::new(-3.2, 1.0, -2.0),
+                        MeshKind::Cube,
+                    );
                     e.rotation_deg = Vec3::new(0.0, 25.0, 0.0);
                     e.scale = Vec3::new(0.9, 2.0, 0.9);
                     e.color = [0.30, 0.56, 0.78];
@@ -333,7 +354,9 @@ impl Scene {
         self.entities
             .iter()
             .filter(|e| match parent_id {
-                None => e.parent_id.is_none_or(|pid| !self.entities.iter().any(|p| p.id == pid)),
+                None => e
+                    .parent_id
+                    .is_none_or(|pid| !self.entities.iter().any(|p| p.id == pid)),
                 Some(pid) => e.parent_id == Some(pid),
             })
             .map(|e| e.id)
@@ -349,7 +372,11 @@ impl Scene {
             if cid == ancestor {
                 return true;
             }
-            current = self.entities.iter().find(|e| e.id == cid).and_then(|e| e.parent_id);
+            current = self
+                .entities
+                .iter()
+                .find(|e| e.id == cid)
+                .and_then(|e| e.parent_id);
         }
         false
     }
@@ -981,9 +1008,18 @@ mod tests {
     fn parent_child_world_matrix_and_recursive_delete() {
         let mut scene = Scene::default_demo();
         let parent = scene.add_empty("Parent", None);
-        scene.entities.iter_mut().find(|e| e.id == parent).unwrap().position =
-            Vec3::new(10.0, 2.0, -3.0);
-        let child = scene.add_entity_with_mesh("Child", Vec3::new(1.0, 0.5, 0.0), MeshKind::Cube, Some(parent));
+        scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == parent)
+            .unwrap()
+            .position = Vec3::new(10.0, 2.0, -3.0);
+        let child = scene.add_entity_with_mesh(
+            "Child",
+            Vec3::new(1.0, 0.5, 0.0),
+            MeshKind::Cube,
+            Some(parent),
+        );
         let wp = scene.world_position(child);
         assert!((wp - Vec3::new(11.0, 2.5, -3.0)).length() < 1e-4);
 
@@ -992,12 +1028,43 @@ mod tests {
         assert!(!scene.set_parent(parent, Some(parent)));
 
         // Hiding parent hides child
-        scene.entities.iter_mut().find(|e| e.id == parent).unwrap().visible = false;
+        scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == parent)
+            .unwrap()
+            .visible = false;
         assert!(!scene.is_effectively_visible(child));
 
         // Recursive delete removes both parent and child
         let removed = scene.delete_entity_recursive(parent);
         assert_eq!(removed, 2);
-        assert!(!scene.entities.iter().any(|e| e.id == parent || e.id == child));
+        assert!(
+            !scene
+                .entities
+                .iter()
+                .any(|e| e.id == parent || e.id == child)
+        );
+    }
+
+    #[test]
+    fn pbr_and_static_fields_roundtrip_and_default_safely() {
+        let mut scene = Scene::default_demo();
+        let id = scene.add_cube("Brass", Vec3::new(1.0, 2.0, 3.0));
+        if let Some(ent) = scene.entities.iter_mut().find(|e| e.id == id) {
+            ent.is_static = true;
+            ent.roughness = 0.25;
+            ent.metallic = 0.92;
+            ent.ao = 0.85;
+            ent.normal_map = true;
+        }
+        let json = serde_json::to_string(&scene).unwrap();
+        let parsed: Scene = serde_json::from_str(&json).unwrap();
+        let brass = parsed.entities.iter().find(|e| e.id == id).unwrap();
+        assert!(brass.is_static);
+        assert!((brass.roughness - 0.25).abs() < 1e-6);
+        assert!((brass.metallic - 0.92).abs() < 1e-6);
+        assert!((brass.ao - 0.85).abs() < 1e-6);
+        assert!(brass.normal_map);
     }
 }

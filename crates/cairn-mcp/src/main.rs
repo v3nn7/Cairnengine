@@ -243,6 +243,51 @@ impl McpEngineState {
         }))
     }
 
+    fn entity_set_material(
+        &mut self,
+        id: u64,
+        color: Option<[f32; 3]>,
+        roughness: Option<f32>,
+        metallic: Option<f32>,
+        ao: Option<f32>,
+        normal_map: Option<bool>,
+    ) -> Result<Value> {
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        if let Some(c) = color {
+            ent.color = [
+                c[0].clamp(0.0, 1.0),
+                c[1].clamp(0.0, 1.0),
+                c[2].clamp(0.0, 1.0),
+            ];
+        }
+        if let Some(r) = roughness {
+            ent.roughness = r.clamp(0.04, 1.0);
+        }
+        if let Some(m) = metallic {
+            ent.metallic = m.clamp(0.0, 1.0);
+        }
+        if let Some(a) = ao {
+            ent.ao = a.clamp(0.0, 1.0);
+        }
+        if let Some(nm) = normal_map {
+            ent.normal_map = nm;
+        }
+        Ok(json!({
+            "id": ent.id,
+            "name": ent.name,
+            "color": ent.color,
+            "roughness": ent.roughness,
+            "metallic": ent.metallic,
+            "ao": ent.ao,
+            "normal_map": ent.normal_map,
+        }))
+    }
+
     fn entity_delete(&mut self, id: u64) -> Result<Value> {
         let before = self.scene.entities.len();
         self.scene.entities.retain(|e| e.id != id);
@@ -687,6 +732,22 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "entity_set_material",
+            "description": "Update PBR material properties (color, roughness, metallic, ao, normal_map) for an entity by id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "color": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "roughness": { "type": "number", "minimum": 0.04, "maximum": 1.0 },
+                    "metallic": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "ao": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "normal_map": { "type": "boolean" }
+                },
+                "required": ["id"]
+            }
+        },
+        {
             "name": "entity_delete",
             "description": "Delete an entity from the active scene by id.",
             "inputSchema": {
@@ -897,6 +958,28 @@ fn dispatch_tool(state: &mut McpEngineState, name: &str, args: &Value) -> Result
                 .transpose()?;
             let visible = args.get("visible").and_then(|v| v.as_bool());
             state.entity_set_color(id, color, visible)
+        }
+        "entity_set_material" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let color = args
+                .get("color")
+                .is_some()
+                .then(|| parse_vec3_arg(args, "color"))
+                .transpose()?;
+            let roughness = args
+                .get("roughness")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32);
+            let metallic = args
+                .get("metallic")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32);
+            let ao = args.get("ao").and_then(|v| v.as_f64()).map(|v| v as f32);
+            let normal_map = args.get("normal_map").and_then(|v| v.as_bool());
+            state.entity_set_material(id, color, roughness, metallic, ao, normal_map)
         }
         "entity_delete" => {
             let id = args
@@ -1243,7 +1326,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 24);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 25);
     }
 
     #[test]
@@ -1484,6 +1567,34 @@ mod tests {
         .unwrap();
         assert_eq!(loaded["entity_count"], 6);
         let _ = std::fs::remove_file(&temp_scene);
+    }
+
+    #[test]
+    fn mcp_entity_set_material_updates_pbr_fields() {
+        let mut state = McpEngineState::default();
+        let spawned = dispatch_tool(
+            &mut state,
+            "entity_spawn",
+            &json!({ "name": "GoldBlock", "position": [0.0, 1.5, 0.0] }),
+        )
+        .unwrap();
+        let id = spawned["id"].as_u64().unwrap();
+        let res = dispatch_tool(
+            &mut state,
+            "entity_set_material",
+            &json!({
+                "id": id,
+                "color": [0.95, 0.78, 0.35],
+                "roughness": 0.18,
+                "metallic": 0.95,
+                "ao": 0.9,
+                "normal_map": true
+            }),
+        )
+        .unwrap();
+        assert!((res["roughness"].as_f64().unwrap() - 0.18).abs() < 1e-4);
+        assert!((res["metallic"].as_f64().unwrap() - 0.95).abs() < 1e-4);
+        assert_eq!(res["normal_map"], true);
     }
 
     #[test]

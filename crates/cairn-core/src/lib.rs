@@ -3,20 +3,34 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub mod alloc;
 pub mod camera;
+pub mod ecs;
+pub mod job;
+pub mod lock_free;
+pub mod pak;
+pub mod profiler;
 pub mod project;
 pub mod scene;
 pub mod time;
 pub mod updater;
+pub mod uuid;
 
+pub use alloc::{ArenaAllocator, FrameAllocator, PoolAllocator, PoolHandle};
 pub use camera::{CameraInput, FlyCamera};
+pub use ecs::{Archetype, ArchetypeStore, EcsEntity};
+pub use job::JobSystem;
+pub use lock_free::LockFreeQueue;
+pub use pak::PakArchive;
+pub use profiler::{Profiler, ScopeSample};
 pub use project::{PROJECT_MANIFEST_FILENAME, ProjectManifest, ProjectTemplate};
 pub use scene::{
-    AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent,
-    LightKind, MeshKind, RigidbodyComponent, Scene, ScriptComponent,
+    AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent, LightKind,
+    MeshKind, RigidbodyComponent, Scene, ScriptComponent,
 };
 pub use time::Time;
 pub use updater::{DEFAULT_UPDATE_MANIFEST_URL, UpdateManifest, UpdateStatus, check_for_updates};
+pub use uuid::Uuid;
 
 static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 

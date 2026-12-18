@@ -1,8 +1,12 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 67
+- **Iterations completed:** 71
 - **Key wins:**
+  - **Iteration 71:** Created `docs/ROADMAP.md` tracking all 5 architectural pillars and implemented 7 real, zero-stub Pillar 1 core modules in `cairn-core` (`alloc.rs`, `lock_free.rs`, `uuid.rs`, `profiler.rs`, `pak.rs`, `ecs.rs`, `job.rs`) + `entity_set_material` PBR tool in `cairn-mcp` (25 tools). Full workspace green: **65/65 tests passed** across all 6 crates.
+  - **Iteration 70:** Added unit test coverage for Hierarchy tree collapse/filter (`build_hierarchy_rows_respects_collapse_and_filter`) and PBR/static serialization roundtrip (`pbr_and_static_fields_roundtrip_and_default_safely`). Full workspace green: **54/54 tests passed** across all 6 crates.
+  - **Iteration 69:** Formatted entire workspace (`cargo fmt --all`), verified **0 Clippy warnings** across all 6 crates (`cargo clippy --workspace --all-targets --offline -- -D warnings`), and removed the redundant global `Delete` button from beside `+ Add Component` per user feedback (deletion is now cleanly per-component via `×` on each card, with GameObject deletion in Hierarchy PPM / `Del`). Visually verified via `editor_iter69.png`.
+  - **Iteration 68:** Upgraded `Asset Browser` in `cairn-editor` with live `Search assets...` filter, project breadcrumb, scrollable single-line cards, and real directory scanning (`list_asset_entries` + `classify_asset_kind` + unit test) when `--project` is loaded. Visually verified via `editor_iter68.png`.
   - **Iteration 67:** Added real-time local Point/Spot Light support (up to 4 active lights packed into `CameraUniform`, evaluated with inverse-square range falloff and specular in `shader.wgsl` & `shader.hlsl`, `sky.wgsl` synced). Full workspace green: **51/51 tests passed**.
   - **Iteration 66:** Wired per-instance PBR (`roughness`, `metallic`, `ao`, `normal_map`) from `Entity` → `InstanceRaw` → Cook-Torrance GGX BRDF in both `shader.wgsl` and `shader.hlsl` (1:1 parity, verified with `naga`), and replaced the wide crimson `Delete GameObject` bar with sleek balanced `+ Add Component` | `Delete` buttons in `cairn-editor` based on user feedback.
   - **Iteration 65:** Redesigned `cairn-editor` to match the user's reference UI screenshot (graphite dark palette, centered `Project:` menu bar, telemetry toolbar, `Entity: ID` + `Static`, `PBR Material Properties` card, split `Asset Browser`/`MCP Server`/`Profiler` + `Console` bottom dock with `MCP: Ready` pill, fixed monospace font fallback & Undo/Redo glyphs, verified visually via headless screenshot).
@@ -3770,3 +3774,42 @@
 ### What Was Built & Verified
 - **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-render/src/sky.wgsl`, `AFK_LOG.md`
 - **Verification:** `cargo test --workspace --offline` -> **51/51 passed** across all 6 crates (1 app, 22 core, 3 editor, 2 hub, 17 mcp, 6 render including `point_lights_are_packed_into_camera_uniform` and `built_in_wgsl_shaders_validate_cleanly`).
+
+## Iteration 68 — Live Asset Browser Search & Directory Scanning (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Add `Search assets...` filter, breadcrumb, scrollable cards, and live `std::fs::read_dir` project scanning to `Asset Browser` — *Score: 5×4×5=100 / Rationale:* Brings the bottom-left dock directly up to parity with the reference UI and makes `--project` mode immediately browseable.
+- **[DEFERRED]** Combined Move+Rotate+Scale gizmo ring overlay — *Reason:* Nice visual upgrade for a follow-up slice.
+- **[DEFERRED]** `Spot Light` directional cone attenuation in `shader.wgsl` — *Reason:* Useful enhancement on top of Iteration 67.
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `AFK_LOG.md`
+- **Verification:**
+  - `cargo test -p cairn-editor --offline` -> **4/4 passed** (including new `classify_asset_kind_maps_extensions`).
+  - `cairn-editor --screenshot editor_iter68.png` -> visually verified clean breadcrumb, search box, single-line truncated cards, and zero errors.
+
+## Iteration 69 — CI Parity (`fmt` + `clippy -D warnings`) & Per-Component Delete (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Run `cargo fmt --all` + `cargo clippy --workspace --all-targets --offline -- -D warnings` + remove global `Delete` button from Inspector per user comment on `editor_iter68.png` — *Score: 5×5×5=125 / Rationale:* Exact user request + guarantees CI parity across all 6 crates.
+- **[DEFERRED]** Combined Move+Rotate+Scale gizmo ring overlay — *Reason:* Good next visual slice.
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `crates/cairn-core/src/lib.rs`, `crates/cairn-core/src/scene.rs`, `AFK_LOG.md`
+- **Verification:**
+  - `cargo fmt --all` -> exit 0.
+  - `cargo clippy --workspace --all-targets --offline -- -D warnings` -> **0 warnings, 0 errors**.
+  - `cairn-editor --screenshot editor_iter69.png` -> visually verified clean full-width `+ Add Component` button and per-component `×` delete buttons.
+
+## Iteration 70 — Hierarchy & PBR Serialization Test Hardening (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Add unit tests for `build_hierarchy_rows` (nesting, collapse/expand, search flattening) and `Entity` PBR/static roundtrip serialization — *Score: 4×5×5=100 / Rationale:* Locks in correctness of our recent Hierarchy and PBR features.
+- **[DEFERRED]** Combined Move+Rotate+Scale gizmo overlay — *Reason:* Good next visual polish slice.
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `crates/cairn-core/src/scene.rs`, `AFK_LOG.md`
+- **Verification:** `cargo fmt --all && cargo test --workspace --offline` -> **54/54 passed** (1 app, 23 core, 5 editor, 2 hub, 17 mcp, 6 render).
+
+## Iteration 71 — Pillar 1 Core Foundations & MCP PBR Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Implement 7 zero-dependency Pillar 1 core modules (`ArenaAllocator`/`FrameAllocator`/`PoolAllocator`, `LockFreeQueue`, `Uuid`, `Profiler`, `PakArchive`, `ArchetypeStore`, `JobSystem`) + `docs/ROADMAP.md` + `entity_set_material` in `cairn-mcp` — *Score: 5×5×5=125 / Rationale:* Directly executes the user's 5-pillar architecture roadmap with real, tested implementations.
+- **[DEFERRED]** `RenderGraph` + `TransientImagePool` (Pillar 2) — *Reason:* Natural next pillar slice.
+- **[DEFERRED]** `PhysicsWorld` step loop wired to `RigidbodyComponent` + `BoxColliderComponent` (Pillar 4) — *Reason:* Great runtime follow-up.
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/{alloc,lock_free,uuid,profiler,pak,ecs,job}.rs`, `crates/cairn-core/src/lib.rs`, `crates/cairn-mcp/src/main.rs`, `README.md`, `docs/ROADMAP.md`, `AFK_LOG.md`
+- **Verification:** `cargo fmt --all && cargo test --workspace --offline` -> **65/65 passed** (1 app, 33 core, 5 editor, 2 hub, 18 mcp, 6 render).

@@ -73,6 +73,7 @@ Core crates (`cairn-core` and `cairn-render`) compile as native dynamic librarie
 - `batch_spawn(entities)` — spawn multiple entities with optional scale/color in one call
 - `entity_set_transform(id, position, rotation, scale)` — update entity transform
 - `entity_set_color(id, color, visible?)` — update entity RGB color and visibility
+- `entity_set_material(id, color?, roughness?, metallic?, ao?, normal_map?)` — update PBR material properties
 - `entity_delete(id)` — remove an entity from the active scene
 - `entity_duplicate(id, offset?)` — clone an entity with an optional position offset
 - `entity_rename(id, name)` — rename an entity in the active scene

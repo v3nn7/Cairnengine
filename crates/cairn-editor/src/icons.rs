@@ -413,7 +413,10 @@ pub fn draw_light_gizmo(
     for i in 0..8 {
         let ang = (i as f32) * std::f32::consts::FRAC_PI_4;
         let d = egui::vec2(ang.cos(), ang.sin());
-        clipped.line_segment([pt + d * (r + 2.0), pt + d * (r + 5.0)], Stroke::new(1.1, c));
+        clipped.line_segment(
+            [pt + d * (r + 2.0), pt + d * (r + 5.0)],
+            Stroke::new(1.1, c),
+        );
     }
 }
 
@@ -438,9 +441,18 @@ pub fn draw_camera_gizmo(
     };
     let body = Rect::from_center_size(pt, egui::vec2(14.0, 10.0));
     clipped.rect_stroke(body, 2.0, Stroke::new(1.3, c), egui::StrokeKind::Inside);
-    clipped.line_segment([body.right_center(), pt + egui::vec2(12.0, -5.0)], Stroke::new(1.2, c));
-    clipped.line_segment([body.right_center(), pt + egui::vec2(12.0, 5.0)], Stroke::new(1.2, c));
-    clipped.line_segment([pt + egui::vec2(12.0, -5.0), pt + egui::vec2(12.0, 5.0)], Stroke::new(1.2, c));
+    clipped.line_segment(
+        [body.right_center(), pt + egui::vec2(12.0, -5.0)],
+        Stroke::new(1.2, c),
+    );
+    clipped.line_segment(
+        [body.right_center(), pt + egui::vec2(12.0, 5.0)],
+        Stroke::new(1.2, c),
+    );
+    clipped.line_segment(
+        [pt + egui::vec2(12.0, -5.0), pt + egui::vec2(12.0, 5.0)],
+        Stroke::new(1.2, c),
+    );
 }
 
 fn project_world_point(mvp: glam::Mat4, world: glam::Vec3, viewport_rect: Rect) -> Option<Pos2> {
