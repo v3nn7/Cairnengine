@@ -1,8 +1,9 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 75
+- **Iterations completed:** 76
 - **Key wins:**
+  - **Iteration 76 (on `dev/cairn-roadmap`):** Implemented `Landscape` heightfield terrain (`landscape.rs`) with brush sculpting, bilinear elevation sampling & central-difference normals, plus analytical two-bone `ProceduralIk` solver (`ik.rs`). `cairn-core` **44/44 passed** (total **78/78**).
   - **Iteration 75 (on `dev/cairn-roadmap`):** Implemented `Navigation` (`NavGrid` A* pathfinding) & `RvoCrowd` steering (`navigation.rs`) plus `AnimatorStateMachine` (`animation.rs`). `cairn-core` **42/42 passed** (total **76/76**).
   - **Iteration 74 (on `dev/cairn-roadmap`):** Implemented native Rust `cdylib` hot-reload scripting C ABI (`ScriptVTable`, `ScriptModuleDescriptor`, `scripting.rs`) and keyframe `Timeline` interpolation (`Vec3Track`, `InterpolationMode`, `timeline.rs`). `cairn-core` **39/39 passed** (total **73/73**).
   - **Iteration 73:** Implemented Pillar 3 (`Prefab`, `ScenePatch`, `ScenePatchOp` in `prefab.rs`) and Pillar 4 runtime utilities (`InputActions`, `Localization`, `SaveData` in `runtime.rs`) in `cairn-core`. Updated `docs/ROADMAP.md`.
@@ -3849,3 +3850,10 @@
 ### What Was Built & Verified
 - **Files:** `crates/cairn-core/src/{navigation,animation}.rs`, `crates/cairn-core/src/lib.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
 - **Verification:** `cargo fmt --all && cargo test -p cairn-core --offline` -> **42/42 passed**.
+
+## Iteration 76 — Landscape Heightfield & Analytical Two-Bone IK (2026-12-18, `dev/cairn-roadmap`)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Implement `Landscape` heightfield terrain (`landscape.rs`) and `solve_two_bone_ik` (`ik.rs`) in `cairn-core` — *Score: 5×5×5=125 / Rationale:* Foundational Pillars 3 & 4 math systems with clean unit tests.
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/{landscape,ik}.rs`, `crates/cairn-core/src/lib.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
+- **Verification:** `cargo fmt --all && cargo test -p cairn-core --offline` -> **44/44 passed**.

@@ -40,14 +40,16 @@ Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ 
 - [x] `Prefab` (subtree capture/instantiate with ID remapping, `prefab.rs`)
 - [x] `ScenePatch` (serializable incremental mutation ops, `prefab.rs`)
 - [x] `Timeline` (`Vec3Track`, `InterpolationMode`, keyframe playback, `timeline.rs`)
-- [ ] `MaterialGraph`, `Landscape`, `WorldStreaming`, `MultiScene`, `Particles`
+- [x] `Landscape` (heightfield sculpting, bilinear height & normal queries, `landscape.rs`)
+- [ ] `MaterialGraph`, `WorldStreaming`, `MultiScene`, `Particles`
 
 ## 4. Runtime, Fizyka, AI, Audio i Skryptowanie
 - [~] Component data models: `RigidbodyComponent`, `BoxColliderComponent`, `LightComponent`, `CameraComponent`, `ScriptComponent`, `AudioSourceComponent`
 - [x] `PhysicsWorld` (3D gravity, drag, `RigidbodyComponent` + `BoxColliderComponent` ground collisions, `physics.rs`)
 - [ ] `ActiveRagdoll`, `VehicleDynamics`
 - [x] `AnimatorStateMachine` (parameter-driven state transitions, `animation.rs`)
-- [ ] `AnimationSystem`, `ProceduralIk`, `TimelineSystem`
+- [x] `ProceduralIk` (analytical two-bone IK solver, `ik.rs`)
+- [ ] `AnimationSystem`, `TimelineSystem`
 - [x] `Navigation` (grid A* pathfinding, `navigation.rs`)
 - [x] `RvoCrowd` (crowd avoidance steering, `navigation.rs`)
 - [ ] `AudioWorld`, `SpatialAcoustics`
