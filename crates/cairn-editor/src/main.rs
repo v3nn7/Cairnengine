@@ -257,6 +257,7 @@ struct EditorState {
     selected_entity_id: Option<u64>,
     collapsed_entities: HashSet<u64>,
     dragging_entity_id: Option<u64>,
+    dragging_asset: Option<(u8, String)>,
     renaming_entity_id: Option<u64>,
     rename_buffer: String,
     hierarchy_filter: String,
@@ -295,6 +296,7 @@ struct EditorState {
     editor_settings: panels::settings_panel::EditorSettings,
     ui_editor: panels::ui_editor::UiEditorState,
     pressed_keys: HashSet<KeyCode>,
+    modifiers: winit::keyboard::ModifiersState,
     right_mouse_down: bool,
     mouse_delta: Vec2,
     screenshot_path: Option<PathBuf>,
@@ -605,6 +607,7 @@ impl ApplicationHandler for CairnEditorApp {
             selected_entity_id,
             collapsed_entities: HashSet::new(),
             dragging_entity_id: None,
+            dragging_asset: None,
             renaming_entity_id: None,
             rename_buffer: String::new(),
             hierarchy_filter: String::new(),
@@ -643,6 +646,7 @@ impl ApplicationHandler for CairnEditorApp {
             editor_settings: panels::settings_panel::EditorSettings::default(),
             ui_editor: panels::ui_editor::UiEditorState::default(),
             pressed_keys: HashSet::new(),
+            modifiers: winit::keyboard::ModifiersState::empty(),
             right_mouse_down: false,
             mouse_delta: Vec2::ZERO,
             screenshot_path: self.screenshot_arg.clone(),
@@ -692,13 +696,27 @@ impl ApplicationHandler for CairnEditorApp {
             } => {
                 state.right_mouse_down = btn_state == ElementState::Pressed;
             }
+            WindowEvent::ModifiersChanged(new_mods) => {
+                state.modifiers = new_mods.state();
+            }
+            WindowEvent::Focused(false) => {
+                state.pressed_keys.clear();
+                state.modifiers = winit::keyboard::ModifiersState::empty();
+                state.right_mouse_down = false;
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match event.state {
                         ElementState::Pressed => {
-                            let ctrl = state.pressed_keys.contains(&KeyCode::ControlLeft)
+                            let ctrl = state.modifiers.control_key()
+                                || state.pressed_keys.contains(&KeyCode::ControlLeft)
                                 || state.pressed_keys.contains(&KeyCode::ControlRight);
-                            if ctrl && code == KeyCode::KeyZ {
+                            let shift = state.modifiers.shift_key()
+                                || state.pressed_keys.contains(&KeyCode::ShiftLeft)
+                                || state.pressed_keys.contains(&KeyCode::ShiftRight);
+                            if ctrl && shift && code == KeyCode::KeyZ {
+                                state.redo();
+                            } else if ctrl && code == KeyCode::KeyZ {
                                 state.undo();
                             } else if ctrl && code == KeyCode::KeyY {
                                 state.redo();
@@ -706,7 +724,8 @@ impl ApplicationHandler for CairnEditorApp {
                                 state.duplicate_selected();
                             } else if ctrl && code == KeyCode::KeyS {
                                 state.save_scene();
-                            } else if !state.right_mouse_down
+                            } else if !ctrl
+                                && !state.right_mouse_down
                                 && !state.egui_ctx.egui_wants_keyboard_input()
                             {
                                 match code {
@@ -826,6 +845,10 @@ impl ApplicationHandler for CairnEditorApp {
                 let mut action_focus_entity: Option<u64> = None;
                 let mut action_reparent: Option<(u64, Option<u64>)> = None;
                 let mut action_rename_entity: Option<u64> = None;
+                let mut inspector_panel_rect: Option<egui::Rect> = None;
+                let mut viewport_panel_rect: Option<egui::Rect> = None;
+                let mut dropped_asset_on_scene: Option<(u8, String, egui::Pos2)> = None;
+                let mut dropped_asset_on_inspector: Option<(u8, String)> = None;
                 let mut action_delete_selected = false;
                 let mut action_run = false;
                 let mut action_clear_console = false;
@@ -1479,7 +1502,7 @@ impl ApplicationHandler for CairnEditorApp {
                         });
 
                     // 4. Right Panel: Inspector / Lighting
-                    egui::Panel::right("inspector")
+                    let inspector_resp = egui::Panel::right("inspector")
                         .default_size(330.0)
                         .resizable(true)
                         .frame(egui::Frame::new().fill(U_BG_PANEL).stroke(egui::Stroke::new(1.0, U_BORDER)))
@@ -2058,6 +2081,7 @@ impl ApplicationHandler for CairnEditorApp {
                                     });
                             });
                         });
+                    inspector_panel_rect = Some(inspector_resp.response.rect);
 
                     // 5. Split Bottom Dock: Asset Browser / MCP / Profiler / Timeline (Left) | Console (Right)
                     egui::Panel::bottom("bottom_dock")
@@ -2123,6 +2147,7 @@ impl ApplicationHandler for CairnEditorApp {
                                                         (1u8, "MainScene.cairn".to_string()),
                                                         (2u8, "DefaultLit.mat".to_string()),
                                                         (3u8, "shader.wgsl".to_string()),
+                                                        (4u8, "PlayerController.rs".to_string()),
                                                     ]
                                                 };
                                                 egui::ScrollArea::vertical()
@@ -2154,6 +2179,7 @@ impl ApplicationHandler for CairnEditorApp {
                                                                                 0 => icons::draw_folder_icon(ui.painter(), thumb_r, egui::Color32::from_rgb(180, 190, 205)),
                                                                                 1 => icons::draw_cube_icon(ui.painter(), thumb_r, U_BLUE_BRIGHT),
                                                                                 2 => icons::draw_material_sphere(ui.painter(), thumb_r, egui::Color32::from_rgb(220, 150, 82)),
+                                                                                4 => icons::draw_shader_icon(ui.painter(), thumb_r, egui::Color32::from_rgb(76, 209, 178)),
                                                                                 _ => icons::draw_shader_icon(ui.painter(), thumb_r, egui::Color32::from_rgb(166, 128, 224)),
                                                                             }
                                                                             ui.add_space(3.0);
@@ -2166,12 +2192,16 @@ impl ApplicationHandler for CairnEditorApp {
                                                                         });
                                                                     })
                                                                     .response
-                                                                    .interact(egui::Sense::click());
+                                                                    .interact(egui::Sense::click_and_drag());
+                                                                if card_resp.drag_started() && kind != 0 {
+                                                                    state.dragging_asset = Some((kind, name.clone()));
+                                                                }
                                                                 if card_resp.clicked() {
                                                                     let kind_label = match kind {
                                                                         0 => "Folder",
                                                                         1 => "Scene",
                                                                         2 => "Material",
+                                                                        4 => "Script",
                                                                         _ => "Shader",
                                                                     };
                                                                     let full_path = if let Some(proj) = &state.project {
@@ -2719,6 +2749,7 @@ impl ApplicationHandler for CairnEditorApp {
                             let img = egui::Image::new((state.viewport_tex_id, avail))
                                 .sense(egui::Sense::click_and_drag());
                             let resp = ui.add(img);
+                            viewport_panel_rect = Some(resp.rect);
                             state.viewport_hovered = resp.hovered();
                             if state.viewport_hovered && state.center_tab == CenterTab::Scene {
                                 viewport_scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
@@ -2954,6 +2985,77 @@ impl ApplicationHandler for CairnEditorApp {
                             }
                         });
 
+                    // Drag-and-drop overlay & release handling for Asset Browser -> Scene / Inspector
+                    if let Some((drag_kind, drag_name)) = state.dragging_asset.clone() {
+                        let ptr_pos = ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()));
+                        let any_down = ui.input(|i| i.pointer.any_down());
+
+                        if let Some(pos) = ptr_pos {
+                            let over_inspector = inspector_panel_rect
+                                .is_some_and(|r| r.contains(pos))
+                                && state.right_tab == RightTab::Inspector;
+                            let over_viewport = viewport_panel_rect
+                                .is_some_and(|r| r.contains(pos))
+                                && state.center_tab == CenterTab::Scene;
+
+                            let fg = ui.ctx().layer_painter(egui::LayerId::new(
+                                egui::Order::Foreground,
+                                egui::Id::unique("asset_drag_overlay"),
+                            ));
+
+                            if over_inspector && let Some(r) = inspector_panel_rect {
+                                fg.rect_stroke(
+                                    r.shrink(2.0),
+                                    4.0,
+                                    egui::Stroke::new(2.0, egui::Color32::from_rgb(76, 209, 178)),
+                                    egui::StrokeKind::Inside,
+                                );
+                                if !any_down {
+                                    dropped_asset_on_inspector = Some((drag_kind, drag_name.clone()));
+                                }
+                            } else if over_viewport && let Some(r) = viewport_panel_rect {
+                                fg.rect_stroke(
+                                    r.shrink(2.0),
+                                    4.0,
+                                    egui::Stroke::new(2.0, U_BLUE_BRIGHT),
+                                    egui::StrokeKind::Inside,
+                                );
+                                if !any_down {
+                                    dropped_asset_on_scene = Some((drag_kind, drag_name.clone(), pos));
+                                }
+                            }
+
+                            let badge_label = if over_inspector {
+                                format!("Attach to Inspector: {drag_name}")
+                            } else if over_viewport {
+                                format!("Drop into Scene: {drag_name}")
+                            } else {
+                                drag_name.clone()
+                            };
+                            let badge_pos = pos + egui::vec2(14.0, 12.0);
+                            let badge_w = (badge_label.len() as f32 * 6.5 + 20.0).clamp(100.0, 280.0);
+                            let badge_rect = egui::Rect::from_min_size(badge_pos, egui::vec2(badge_w, 22.0));
+                            fg.rect_filled(badge_rect, 5.0, U_BG_PANEL);
+                            fg.rect_stroke(
+                                badge_rect,
+                                5.0,
+                                egui::Stroke::new(1.0, if drag_kind == 4 { egui::Color32::from_rgb(76, 209, 178) } else { U_BLUE_BRIGHT }),
+                                egui::StrokeKind::Inside,
+                            );
+                            fg.text(
+                                egui::pos2(badge_rect.left() + 10.0, badge_rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                badge_label,
+                                egui::FontId::proportional(11.0),
+                                U_TEXT,
+                            );
+                        }
+
+                        if !any_down {
+                            state.dragging_asset = None;
+                        }
+                    }
+
                     // Quick Open (Ctrl+P) command & entity palette
                     let mut qo_items = vec![
                         panels::quick_open::QuickOpenItem::new("cmd:save", "Save Scene", "Command", "Ctrl+S"),
@@ -3061,6 +3163,128 @@ impl ApplicationHandler for CairnEditorApp {
                 }
                 if action_save {
                     state.save_scene();
+                }
+                if let Some((kind, name)) = dropped_asset_on_inspector {
+                    if let Some(sel_id) = state.selected_entity_id {
+                        let stem = asset_stem_name(&name);
+                        match kind {
+                            4 => {
+                                state.push_undo();
+                                if let Some(ent) =
+                                    state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+                                {
+                                    ent.script = Some(cairn_core::ScriptComponent {
+                                        name: stem.clone(),
+                                        enabled: true,
+                                    });
+                                    let ent_name = ent.name.clone();
+                                    state.log(
+                                        LogLevel::Ok,
+                                        format!("Attached script '{stem}' to '{ent_name}'."),
+                                    );
+                                }
+                            }
+                            2 => {
+                                state.push_undo();
+                                if let Some(ent) =
+                                    state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+                                {
+                                    ent.roughness = 0.45;
+                                    ent.metallic = 0.35;
+                                    ent.ao = 0.95;
+                                    let ent_name = ent.name.clone();
+                                    state.log(
+                                        LogLevel::Ok,
+                                        format!("Applied material '{name}' to '{ent_name}'."),
+                                    );
+                                }
+                            }
+                            _ => {
+                                state.log(
+                                    LogLevel::Info,
+                                    format!("Asset '{name}' dropped on Inspector (select a Script or Material to attach)."),
+                                );
+                            }
+                        }
+                    } else {
+                        state.log(
+                            LogLevel::Warn,
+                            format!("Select a GameObject before dropping '{name}' onto Inspector."),
+                        );
+                    }
+                }
+                if let Some((kind, name, drop_pos)) = dropped_asset_on_scene
+                    && let Some(vr) = viewport_panel_rect
+                {
+                    let uv_x = ((drop_pos.x - vr.left()) / vr.width().max(1.0)).clamp(0.0, 1.0);
+                    let uv_y = ((drop_pos.y - vr.top()) / vr.height().max(1.0)).clamp(0.0, 1.0);
+                    let aspect = vr.width() / vr.height().max(1.0);
+                    let (origin, dir) = state.camera.screen_ray(Vec2::new(uv_x, uv_y), aspect);
+                    let hit_id = state.scene.pick_entity(origin, dir);
+                    let stem = asset_stem_name(&name);
+
+                    if kind == 4 {
+                        if let Some(id) = hit_id {
+                            state.push_undo();
+                            state.selected_entity_id = Some(id);
+                            if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == id)
+                            {
+                                ent.script = Some(cairn_core::ScriptComponent {
+                                    name: stem.clone(),
+                                    enabled: true,
+                                });
+                                let ent_name = ent.name.clone();
+                                state.log(
+                                    LogLevel::Ok,
+                                    format!("Attached script '{stem}' to '{ent_name}'."),
+                                );
+                            }
+                        } else {
+                            state.log(
+                                LogLevel::Warn,
+                                format!(
+                                    "Drop script '{name}' directly onto an entity or the Inspector."
+                                ),
+                            );
+                        }
+                    } else if kind == 2 {
+                        if let Some(id) = hit_id {
+                            state.push_undo();
+                            state.selected_entity_id = Some(id);
+                            if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == id)
+                            {
+                                ent.roughness = 0.45;
+                                ent.metallic = 0.35;
+                                ent.ao = 0.95;
+                                let ent_name = ent.name.clone();
+                                state.log(
+                                    LogLevel::Ok,
+                                    format!("Applied material '{name}' to '{ent_name}'."),
+                                );
+                            }
+                        } else {
+                            state.log(
+                                LogLevel::Warn,
+                                format!(
+                                    "Drop material '{name}' directly onto an entity in Scene View."
+                                ),
+                            );
+                        }
+                    } else {
+                        let spawn_pos = if dir.y.abs() > 0.001 && (-origin.y / dir.y) > 0.0 {
+                            let t = (-origin.y / dir.y).clamp(1.0, 24.0);
+                            origin + dir * t + glam::Vec3::new(0.0, 0.5, 0.0)
+                        } else {
+                            origin + dir * 6.0
+                        };
+                        state.push_undo();
+                        let id = state.scene.add_cube(stem.clone(), spawn_pos);
+                        state.selected_entity_id = Some(id);
+                        state.log(
+                            LogLevel::Ok,
+                            format!("Spawned '{stem}' [id={id}] from Asset Browser."),
+                        );
+                    }
                 }
                 if action_add_cube {
                     state.push_undo();
@@ -3607,6 +3831,16 @@ fn build_hierarchy_rows(
     rows
 }
 
+fn asset_stem_name(name: &str) -> String {
+    let clean = name.trim_end_matches('/');
+    std::path::Path::new(clean)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(clean)
+        .to_string()
+}
+
 fn classify_asset_kind(name: &str, is_dir: bool) -> u8 {
     if is_dir {
         return 0;
@@ -3620,6 +3854,12 @@ fn classify_asset_kind(name: &str, is_dir: bool) -> u8 {
         1
     } else if lower.ends_with(".mat") {
         2
+    } else if lower.ends_with(".rs")
+        || lower.ends_with(".wasm")
+        || lower.ends_with(".dll")
+        || lower.ends_with(".so")
+    {
+        4
     } else {
         3
     }
@@ -3699,8 +3939,8 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        add_position_keyframe, apply_entity_rename, apply_snapped_delta, build_hierarchy_rows,
-        classify_asset_kind,
+        add_position_keyframe, apply_entity_rename, apply_snapped_delta, asset_stem_name,
+        build_hierarchy_rows, classify_asset_kind,
     };
     use cairn_core::{MeshKind, Scene};
     use std::collections::HashSet;
@@ -3733,6 +3973,8 @@ mod tests {
         assert_eq!(classify_asset_kind("model.glb", false), 1);
         assert_eq!(classify_asset_kind("DefaultLit.mat", false), 2);
         assert_eq!(classify_asset_kind("shader.wgsl", false), 3);
+        assert_eq!(classify_asset_kind("PlayerController.rs", false), 4);
+        assert_eq!(asset_stem_name("PlayerController.rs"), "PlayerController");
     }
 
     #[test]
