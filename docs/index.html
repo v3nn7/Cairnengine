@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cairn Engine — Refreshingly Simple 3D Game Engine in Rust</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <span class="brand-mark">▲</span>
+        <span class="brand-name">CAIRN</span>
+        <span class="brand-tag">0.1</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#code">Example</a>
+        <a href="#get-started">Get Started</a>
+        <a class="nav-github" href="https://github.com/example/cairn-engine" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-glow"></div>
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="pill">RUST EDITION 2024 • MPL-2.0 • MODULAR DYLIBS</div>
+          <h1>A refreshingly modular<br /><span class="accent-text">3D game engine</span><br />built in Rust.</h1>
+          <p class="hero-sub">
+            Cairn Engine is a lightweight, data-driven 2D/3D engine ecosystem with a
+            <code>wgpu</code> offscreen-capable renderer, dynamic <code>.so</code>/<code>.dll</code>
+            subsystems, an immediate-mode <code>egui</code> editor, and a project hub.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#get-started">Get Started</a>
+            <a class="btn btn-secondary" href="#architecture">Explore Crates</a>
+          </div>
+          <div class="hero-meta">
+            <span>✓ Native <code>wgpu</code> + <code>Depth32Float</code></span>
+            <span>✓ Zero-copy Editor Viewport</span>
+            <span>✓ Dynamic <code>.so</code> / <code>.dll</code> Modules</span>
+          </div>
+        </div>
+
+        <div class="hero-code-card">
+          <div class="code-header">
+            <span class="dot red"></span>
+            <span class="dot yellow"></span>
+            <span class="dot green"></span>
+            <span class="code-title">crates/cairn-core/src/scene.rs</span>
+          </div>
+          <pre><code><span class="kw">use</span> cairn_core::{FlyCamera, ProjectManifest, Scene};
+
+<span class="kw">fn</span> <span class="fn">main</span>() -&gt; anyhow::Result&lt;()&gt; {
+    <span class="kw">let</span> manifest = ProjectManifest::load(<span class="str">"./MyWorld"</span>.as_ref())?;
+    <span class="kw">let mut</span> scene = Scene::default_demo();
+
+    <span class="kw">let</span> monolith = scene.add_cube(
+        <span class="str">"Obsidian Pillar"</span>,
+        glam::Vec3::new(<span class="num">2.5</span>, <span class="num">1.2</span>, -<span class="num">1.5</span>),
+    );
+    println!(<span class="str">"Loaded {} (entity #{monolith})"</span>, manifest.name);
+    <span class="kw">Ok</span>(())
+}</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Why Cairn?</h2>
+          <p>Designed for clarity, fast iteration, and clean separation between runtime, renderer, and tooling.</p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature-card">
+            <div class="feature-icon">⚡</div>
+            <h3>Modular Dynamic Libraries</h3>
+            <p>
+              Core subsystems (<code>cairn-core</code> and <code>cairn-render</code>) compile as native
+              <code>.so</code> / <code>.dll</code> libraries with <code>$ORIGIN</code> rpath resolution for fast linking and clean boundaries.
+            </p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon">🎨</div>
+            <h3>Modern wgpu 3D Pipeline</h3>
+            <p>
+              Instanced forward 3D rendering with <code>Depth32Float</code>, right-handed <code>[0, 1]</code>
+              projection, hemisphere fill lighting, and atmospheric distance fog.
+            </p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon">🛠️</div>
+            <h3>Integrated Cairn Editor</h3>
+            <p>
+              Panel-based <code>egui</code> workspace featuring a Scene Hierarchy, Inspector, Console,
+              and a live 3D Viewport backed directly by an offscreen <code>wgpu::TextureView</code>.
+            </p>
+          </article>
+          <article class="feature-card">
+            <div class="feature-icon">📦</div>
+            <h3>Cairn Hub &amp; Standalone App</h3>
+            <p>
+              Manage recent projects, scaffold new <code>project.cairn</code> workspaces on disk,
+              and launch directly into the Editor or standalone <code>cairn-app</code> runtime.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>Workspace Architecture</h2>
+          <p>Five focused crates working together across runtime, rendering, and desktop tooling.</p>
+        </div>
+        <div class="crate-grid">
+          <div class="crate-card">
+            <div class="crate-badge">dylib (.so / .dll)</div>
+            <h3>cairn-core</h3>
+            <p>Frame <code>Time</code>, 3D <code>FlyCamera</code> (WASD + mouse, Z in <code>[0, 1]</code>), serializable <code>Scene</code>, and <code>project.cairn</code> manifest.</p>
+          </div>
+          <div class="crate-card">
+            <div class="crate-badge">dylib (.so / .dll)</div>
+            <h3>cairn-render</h3>
+            <p><code>GpuContext</code>, <code>DepthTexture</code>, <code>CameraUniform</code>, instanced 3D <code>SceneRenderer</code>, and <code>OffscreenTarget</code>.</p>
+          </div>
+          <div class="crate-card">
+            <div class="crate-badge">binary</div>
+            <h3>cairn-editor</h3>
+            <p>Desktop 3D editor with Scene Hierarchy, Inspector, Console, and live offscreen <code>wgpu</code> Viewport.</p>
+          </div>
+          <div class="crate-card">
+            <div class="crate-badge">binary</div>
+            <h3>cairn-hub</h3>
+            <p>Project launcher with recent project catalog, scaffolding, and one-click <em>Open in Editor</em>.</p>
+          </div>
+          <div class="crate-card">
+            <div class="crate-badge">binary</div>
+            <h3>cairn-app</h3>
+            <p>Lightweight standalone player executing any project via <code>--project &lt;path&gt;</code>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="code" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Clean, Readable Rust</h2>
+          <p>Built on <code>winit 0.30</code> ApplicationHandler, <code>glam</code>, and <code>wgpu</code>.</p>
+        </div>
+        <div class="hero-code-card wide-code">
+          <div class="code-header">
+            <span class="dot red"></span>
+            <span class="dot yellow"></span>
+            <span class="dot green"></span>
+            <span class="code-title">Offscreen &amp; Swapchain Rendering</span>
+          </div>
+          <pre><code><span class="cm">// Render the 3D scene either to an offscreen TextureView (Editor) or directly to a window surface (Runtime)</span>
+scene_renderer.render_to_view(
+    &amp;gpu.device,
+    &amp;gpu.queue,
+    &amp;mut encoder,
+    &amp;offscreen.view,
+    &amp;offscreen.depth.view,
+    offscreen.width,
+    offscreen.height,
+    &amp;camera,
+    &amp;scene,
+);</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="get-started" class="section section-alt">
+      <div class="container cta-box">
+        <div>
+          <h2>Start building with Cairn</h2>
+          <p>Clone the repository and launch the Hub, Editor, or Standalone Runtime in seconds.</p>
+        </div>
+        <pre class="cli-box"><code>cargo test --workspace
+cargo run -p cairn-hub
+cargo run -p cairn-editor
+cargo run -p cairn-app -- --project ./MyProject</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>Cairn Engine • Rust Edition 2024</span>
+      <span>Licensed under MPL-2.0</span>
+    </div>
+  </footer>
+</body>
+</html>
