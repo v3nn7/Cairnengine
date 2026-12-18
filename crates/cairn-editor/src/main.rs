@@ -841,8 +841,8 @@ impl ApplicationHandler for CairnEditorApp {
                     // Grounded FPS player controller (no flying — XZ walk + gravity + Space jump)
                     if state.viewport_hovered {
                         state.camera.yaw -= state.mouse_delta.x * 0.003;
-                        state.camera.pitch = (state.camera.pitch - state.mouse_delta.y * 0.003)
-                            .clamp(-1.45, 1.45);
+                        state.camera.pitch =
+                            (state.camera.pitch - state.mouse_delta.y * 0.003).clamp(-1.45, 1.45);
                     }
                     let mut fwd = state.camera.forward();
                     fwd.y = 0.0;
@@ -880,17 +880,21 @@ impl ApplicationHandler for CairnEditorApp {
                     const EYE_HEIGHT: f32 = 1.7;
                     const GRAVITY: f32 = 18.0;
                     const JUMP_VELOCITY: f32 = 6.5;
+                    let prev_y = state.camera.position.y;
                     if state.play_grounded && state.pressed_keys.contains(&KeyCode::Space) {
                         state.play_velocity_y = JUMP_VELOCITY;
                         state.play_grounded = false;
                     }
                     state.play_velocity_y -= GRAVITY * dt;
                     state.camera.position.y += state.play_velocity_y * dt;
-                    if state.camera.position.y <= EYE_HEIGHT {
-                        state.camera.position.y = EYE_HEIGHT;
-                        state.play_velocity_y = 0.0;
-                        state.play_grounded = true;
-                    }
+                    state.camera.position = resolve_player_collision(
+                        state.camera.position,
+                        prev_y,
+                        EYE_HEIGHT,
+                        &mut state.play_velocity_y,
+                        &mut state.play_grounded,
+                        &state.scene,
+                    );
                 } else if state.right_mouse_down && state.viewport_hovered {
                     let cam_input = CameraInput {
                         forward: state.pressed_keys.contains(&KeyCode::KeyW),
@@ -4003,6 +4007,76 @@ fn build_hierarchy_rows(
     rows
 }
 
+fn resolve_player_collision(
+    mut pos: glam::Vec3,
+    prev_y: f32,
+    eye_height: f32,
+    vel_y: &mut f32,
+    grounded: &mut bool,
+    scene: &Scene,
+) -> glam::Vec3 {
+    const HALF_W: f32 = 0.32;
+    const STEP_SNAP: f32 = 0.2;
+    let prev_feet = prev_y - eye_height;
+    let mut support_y = 0.0_f32;
+
+    for ent in &scene.entities {
+        if !ent.has_mesh_renderer
+            || ent.mesh != cairn_core::MeshKind::Cube
+            || !scene.is_effectively_visible(ent.id)
+        {
+            continue;
+        }
+        let center = scene.world_position(ent.id);
+        let half = ent.scale.abs() * 0.5;
+        let min_x = center.x - half.x;
+        let max_x = center.x + half.x;
+        let min_z = center.z - half.z;
+        let max_z = center.z + half.z;
+        let box_bot = center.y - half.y;
+        let box_top = center.y + half.y;
+
+        let overlap_x = (pos.x + HALF_W > min_x) && (pos.x - HALF_W < max_x);
+        let overlap_z = (pos.z + HALF_W > min_z) && (pos.z - HALF_W < max_z);
+        if !overlap_x || !overlap_z {
+            continue;
+        }
+
+        if prev_feet >= box_top - STEP_SNAP && *vel_y <= 0.0 {
+            support_y = support_y.max(box_top);
+            continue;
+        }
+
+        let feet = pos.y - eye_height;
+        let head = pos.y + 0.1;
+        if head > box_bot && feet < box_top {
+            let push_left = (pos.x + HALF_W) - min_x;
+            let push_right = max_x - (pos.x - HALF_W);
+            let push_back = (pos.z + HALF_W) - min_z;
+            let push_front = max_z - (pos.z - HALF_W);
+            let min_push = push_left.min(push_right).min(push_back).min(push_front);
+            if (min_push - push_left).abs() < 1e-4 {
+                pos.x -= push_left;
+            } else if (min_push - push_right).abs() < 1e-4 {
+                pos.x += push_right;
+            } else if (min_push - push_back).abs() < 1e-4 {
+                pos.z -= push_back;
+            } else {
+                pos.z += push_front;
+            }
+        }
+    }
+
+    if pos.y - eye_height <= support_y {
+        pos.y = support_y + eye_height;
+        *vel_y = 0.0;
+        *grounded = true;
+    } else {
+        *grounded = false;
+    }
+    pos
+}
+
 fn asset_stem_name(name: &str) -> String {
     let clean = name.trim_end_matches('/');
     std::path::Path::new(clean)
@@ -4112,7 +4186,7 @@ fn main() -> Result<()> {
 mod tests {
     use super::{
         add_position_keyframe, apply_entity_rename, apply_snapped_delta, asset_stem_name,
-        build_hierarchy_rows, classify_asset_kind,
+        build_hierarchy_rows, classify_asset_kind, resolve_player_collision,
     };
     use cairn_core::{MeshKind, Scene};
     use std::collections::HashSet;
@@ -4136,6 +4210,39 @@ mod tests {
 
         let filtered = build_hierarchy_rows(&scene, &collapsed, "child");
         assert_eq!(filtered, vec![(child, 0, false)]);
+    }
+
+    #[test]
+    fn player_collision_pushes_out_of_wall_and_lands_on_cube() {
+        let scene = Scene::default_demo();
+        // Cairn Base is at (0, 0.45, 0) with scale (2.2, 0.9, 2.2) -> top at y=0.9, x/z in [-1.1, 1.1]
+        let mut vel_y = 0.0;
+        let mut grounded = false;
+        let pushed = resolve_player_collision(
+            glam::Vec3::new(1.25, 1.7, 0.0),
+            1.7,
+            1.7,
+            &mut vel_y,
+            &mut grounded,
+            &scene,
+        );
+        assert!(pushed.x >= 1.1 + 0.31);
+        assert!(grounded);
+
+        // Landing cleanly on top of Cairn Base (top = 0.9 -> eye_y = 2.6)
+        let mut fall_v = -2.0;
+        let mut on_ground = false;
+        let landed = resolve_player_collision(
+            glam::Vec3::new(0.0, 2.55, 0.0),
+            2.75,
+            1.7,
+            &mut fall_v,
+            &mut on_ground,
+            &scene,
+        );
+        assert!((landed.y - 2.6).abs() < 1e-4);
+        assert!(on_ground);
+        assert_eq!(fall_v, 0.0);
     }
 
     #[test]
