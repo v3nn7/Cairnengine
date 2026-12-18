@@ -542,16 +542,10 @@ impl ApplicationHandler for CairnEditorApp {
             return;
         }
 
-        let mut console = vec![
-            ConsoleEntry {
-                level: LogLevel::Info,
-                message: "Cairn Engine 0.1.0 initialized (wgpu 30 + egui).".to_string(),
-            },
-            ConsoleEntry {
-                level: LogLevel::Ok,
-                message: "Loaded Main Scene (5 GameObjects, 1 Directional Light).".to_string(),
-            },
-        ];
+        let mut console = vec![ConsoleEntry {
+            level: LogLevel::Info,
+            message: "Cairn Engine 0.1.0 initialized (wgpu 30 + egui).".to_string(),
+        }];
 
         let (project, scene, title) = if let Some(path) = &self.project_arg {
             match ProjectManifest::load(path) {
@@ -609,6 +603,10 @@ impl ApplicationHandler for CairnEditorApp {
                 "Cairn Editor — Main Scene — Vulkan".to_string(),
             )
         };
+        console.push(ConsoleEntry {
+            level: LogLevel::Ok,
+            message: format!("Loaded {} ({} objects).", scene.name, scene.entities.len()),
+        });
 
         let attrs = Window::default_attributes()
             .with_title(title)
