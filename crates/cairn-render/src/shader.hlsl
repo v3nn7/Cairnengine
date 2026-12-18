@@ -163,37 +163,54 @@ float4 fs_main(VertexOutput input) : SV_Target0
     }
     else
     {
-        // Subtle procedural stone/architectural grain & crisp edge bevel highlight
-        float3 grain_seed = floor(input.world_pos * 18.0);
-        float grain = frac(sin(dot(grain_seed, float3(12.9898, 78.233, 37.719))) * 43758.5453);
-        base_color *= (0.96 + grain * 0.07);
-
+        // Subtle architectural edge bevel (fades out on smooth/metallic mirrors)
         float3 ap = abs(input.local_pos);
         float edge_dist = max(max(min(ap.x, ap.y), min(ap.y, ap.z)), min(ap.x, ap.z));
-        float edge_glow = smoothstep(0.45, 0.498, edge_dist);
-        base_color = lerp(base_color, base_color * 1.20 + float3(0.045, 0.045, 0.045), edge_glow * 0.60);
+        float edge_glow = smoothstep(0.46, 0.498, edge_dist);
+        float bevel_strength = 0.35 * (1.0 - metallic * 0.85) * (0.35 + roughness * 0.65);
+        base_color = lerp(base_color, base_color * 1.16 + float3(0.03, 0.03, 0.03), edge_glow * bevel_strength);
     }
 
     // Cook-Torrance GGX PBR BRDF driven by per-instance roughness, metallic, and AO
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), base_color, metallic);
-    float alpha = roughness * roughness;
+    float r_clamp = clamp(roughness, 0.04, 1.0);
+    float alpha = r_clamp * r_clamp;
     float alpha2 = alpha * alpha;
     float denom = ndoth * ndoth * (alpha2 - 1.0) + 1.0;
     float d_ggx = alpha2 / max(3.14159265 * denom * denom, 0.0001);
-    float k = ((roughness + 1.0) * (roughness + 1.0)) / 8.0;
+    float k = ((r_clamp + 1.0) * (r_clamp + 1.0)) / 8.0;
     float g_v = ndotv / max(ndotv * (1.0 - k) + k, 0.0001);
     float g_l = ndotl / max(ndotl * (1.0 - k) + k, 0.0001);
     float g = g_v * g_l;
     float3 fresnel = f0 + (float3(1.0, 1.0, 1.0) - f0) * pow(1.0 - vdoth, 5.0);
-    float3 fresnel_v = f0 + (float3(1.0, 1.0, 1.0) - f0) * pow(1.0 - ndotv, 5.0);
+    float3 rough_fresnel = max(float3(1.0 - roughness, 1.0 - roughness, 1.0 - roughness), f0);
+    float3 fresnel_v = f0 + (rough_fresnel - f0) * pow(1.0 - ndotv, 5.0);
     float3 specular = (d_ggx * g * fresnel) / max(4.0 * ndotv * ndotl, 0.001);
     float3 k_d = (float3(1.0, 1.0, 1.0) - fresnel) * (1.0 - metallic);
+
+    // Analytical sky + sun + ground reflection for true mirror / chrome metallic look
+    float3 refl = reflect(-v, n);
+    float3 zenith_col = sky_color.rgb * float3(0.72, 0.90, 1.38) + float3(0.04, 0.08, 0.16);
+    float3 ground_bounce = ambient_color.rgb * 0.42 + float3(0.04, 0.045, 0.055);
+    float sky_t = clamp(refl.y * 1.4, 0.0, 1.0);
+    float horizon_band = exp(-abs(refl.y) * lerp(16.0, 3.0, roughness));
+    float3 upper_env = lerp(horizon_col * 1.25, zenith_col, sky_t);
+    float refl_sun_cos = max(dot(refl, l), 0.0);
+    float sun_sharp = pow(refl_sun_cos, lerp(512.0, 12.0, roughness)) * lerp(4.5, 0.35, roughness);
+    float sun_halo = pow(refl_sun_cos, lerp(32.0, 4.0, roughness)) * 0.35;
+    float3 env_sharp = ((refl.y >= 0.0)
+        ? upper_env
+        : lerp(horizon_col * 0.95, ground_bounce, clamp(-refl.y * 3.0, 0.0, 1.0)))
+        + horizon_col * horizon_band * 0.45 + sun_color.rgb * (sun_sharp + sun_halo);
+    float3 env_blur = lerp(ground_bounce, (zenith_col + horizon_col) * 0.5, 0.5 + 0.5 * refl.y);
+    float3 env_radiance = lerp(env_sharp, env_blur, roughness * roughness);
 
     float shadow = sample_shadow_pcf(input.light_clip_pos, ndotl);
     float3 direct_radiance = sun_color.rgb * ndotl * shadow;
     float3 ambient = (ambient_color.rgb + sky_fill * 0.55) * mat_ao;
-    float3 ibl_spec = horizon_col * fresnel_v * (1.0 - roughness * 0.72) * (0.14 + metallic * 0.35) * mat_ao;
-    float3 lit = base_color * (k_d * direct_radiance + ambient * (1.0 - metallic * 0.45))
+    float ibl_strength = lerp(0.22, 1.0, metallic) * (1.0 - roughness * 0.45);
+    float3 ibl_spec = env_radiance * fresnel_v * ibl_strength * mat_ao;
+    float3 lit = base_color * (k_d * direct_radiance + ambient * (1.0 - metallic))
         + specular * direct_radiance
         + ibl_spec;
 

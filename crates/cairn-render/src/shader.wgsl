@@ -154,37 +154,55 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let ao_mono = exp(-dot(mono_d, mono_d) * 0.85) * 0.38;
         base_color *= (1.0 - clamp(ao_center + ao_mono, 0.0, 0.6));
     } else {
-        // Subtle procedural stone/architectural grain & crisp edge bevel highlight
-        let grain_seed = floor(in.world_pos * 18.0);
-        let grain = fract(sin(dot(grain_seed, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
-        base_color *= (0.96 + grain * 0.07);
-
+        // Subtle architectural edge bevel (fades out on smooth/metallic mirrors)
         let ap = abs(in.local_pos);
         let edge_dist = max(max(min(ap.x, ap.y), min(ap.y, ap.z)), min(ap.x, ap.z));
-        let edge_glow = smoothstep(0.45, 0.498, edge_dist);
-        base_color = mix(base_color, base_color * 1.20 + vec3<f32>(0.045), edge_glow * 0.60);
+        let edge_glow = smoothstep(0.46, 0.498, edge_dist);
+        let bevel_strength = 0.35 * (1.0 - metallic * 0.85) * (0.35 + roughness * 0.65);
+        base_color = mix(base_color, base_color * 1.16 + vec3<f32>(0.03), edge_glow * bevel_strength);
     }
 
     // Cook-Torrance GGX PBR BRDF driven by per-instance roughness, metallic, and AO
     let f0 = mix(vec3<f32>(0.04), base_color, metallic);
-    let alpha = roughness * roughness;
+    let r_clamp = clamp(roughness, 0.04, 1.0);
+    let alpha = r_clamp * r_clamp;
     let alpha2 = alpha * alpha;
     let denom = ndoth * ndoth * (alpha2 - 1.0) + 1.0;
     let d_ggx = alpha2 / max(3.14159265 * denom * denom, 0.0001);
-    let k = ((roughness + 1.0) * (roughness + 1.0)) / 8.0;
+    let k = ((r_clamp + 1.0) * (r_clamp + 1.0)) / 8.0;
     let g_v = ndotv / max(ndotv * (1.0 - k) + k, 0.0001);
     let g_l = ndotl / max(ndotl * (1.0 - k) + k, 0.0001);
     let g = g_v * g_l;
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - vdoth, 5.0);
-    let fresnel_v = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - ndotv, 5.0);
+    let rough_fresnel = max(vec3<f32>(1.0 - roughness), f0);
+    let fresnel_v = f0 + (rough_fresnel - f0) * pow(1.0 - ndotv, 5.0);
     let specular = (d_ggx * g * fresnel) / max(4.0 * ndotv * ndotl, 0.001);
     let k_d = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
+
+    // Analytical sky + sun + ground reflection for true mirror / chrome metallic look
+    let refl = reflect(-v, n);
+    let zenith_col = camera.sky_color.rgb * vec3<f32>(0.72, 0.90, 1.38) + vec3<f32>(0.04, 0.08, 0.16);
+    let ground_bounce = camera.ambient_color.rgb * 0.42 + vec3<f32>(0.04, 0.045, 0.055);
+    let sky_t = clamp(refl.y * 1.4, 0.0, 1.0);
+    let horizon_band = exp(-abs(refl.y) * mix(16.0, 3.0, roughness));
+    let upper_env = mix(horizon_col * 1.25, zenith_col, sky_t);
+    let refl_sun_cos = max(dot(refl, l), 0.0);
+    let sun_sharp = pow(refl_sun_cos, mix(512.0, 12.0, roughness)) * mix(4.5, 0.35, roughness);
+    let sun_halo = pow(refl_sun_cos, mix(32.0, 4.0, roughness)) * 0.35;
+    let env_sharp = select(
+        mix(horizon_col * 0.95, ground_bounce, clamp(-refl.y * 3.0, 0.0, 1.0)),
+        upper_env,
+        refl.y >= 0.0,
+    ) + horizon_col * horizon_band * 0.45 + camera.sun_color.rgb * (sun_sharp + sun_halo);
+    let env_blur = mix(ground_bounce, (zenith_col + horizon_col) * 0.5, 0.5 + 0.5 * refl.y);
+    let env_radiance = mix(env_sharp, env_blur, roughness * roughness);
 
     let shadow = sample_shadow_pcf(in.light_clip_pos, ndotl);
     let direct_radiance = camera.sun_color.rgb * ndotl * shadow;
     let ambient = (camera.ambient_color.rgb + sky_fill * 0.55) * mat_ao;
-    let ibl_spec = horizon_col * fresnel_v * (1.0 - roughness * 0.72) * (0.14 + metallic * 0.35) * mat_ao;
-    var lit = base_color * (k_d * direct_radiance + ambient * (1.0 - metallic * 0.45))
+    let ibl_strength = mix(0.22, 1.0, metallic) * (1.0 - roughness * 0.45);
+    let ibl_spec = env_radiance * fresnel_v * ibl_strength * mat_ao;
+    var lit = base_color * (k_d * direct_radiance + ambient * (1.0 - metallic))
         + specular * direct_radiance
         + ibl_spec;
 
