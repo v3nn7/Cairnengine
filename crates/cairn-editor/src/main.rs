@@ -3063,14 +3063,44 @@ impl ApplicationHandler for CairnEditorApp {
 
                             if resp.clicked() && state.hovered_gizmo_axis.is_none()
                                 && let Some(pos) = resp.interact_pointer_pos() {
-                                    let uv = Vec2::new(
-                                        (pos.x - resp.rect.left()) / resp.rect.width().max(1.0),
-                                        (pos.y - resp.rect.top()) / resp.rect.height().max(1.0),
-                                    );
-                                    let aspect =
-                                        (resp.rect.width() / resp.rect.height().max(1.0)).max(0.01);
-                                    let (origin, dir) = state.camera.screen_ray(uv, aspect);
-                                    picked_entity_id = Some(state.scene.pick_entity(origin, dir));
+                                    let icon_hit = if state.show_gizmos {
+                                        state
+                                            .scene
+                                            .entities
+                                            .iter()
+                                            .filter(|e| {
+                                                state.scene.is_effectively_visible(e.id)
+                                                    && (e.light.is_some()
+                                                        || e.camera_component.is_some())
+                                            })
+                                            .filter_map(|e| {
+                                                let wp = state.scene.world_position(e.id);
+                                                icons::hit_test_gizmo_icon(
+                                                    resp.rect,
+                                                    &state.camera,
+                                                    wp,
+                                                    pos,
+                                                    18.0,
+                                                )
+                                                .map(|d| (e.id, d))
+                                            })
+                                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                                            .map(|(id, _)| id)
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(id) = icon_hit {
+                                        picked_entity_id = Some(Some(id));
+                                    } else {
+                                        let uv = Vec2::new(
+                                            (pos.x - resp.rect.left()) / resp.rect.width().max(1.0),
+                                            (pos.y - resp.rect.top()) / resp.rect.height().max(1.0),
+                                        );
+                                        let aspect = (resp.rect.width() / resp.rect.height().max(1.0))
+                                            .max(0.01);
+                                        let (origin, dir) = state.camera.screen_ray(uv, aspect);
+                                        picked_entity_id = Some(state.scene.pick_entity(origin, dir));
+                                    }
                                 }
 
                             if state.center_tab == CenterTab::Scene {

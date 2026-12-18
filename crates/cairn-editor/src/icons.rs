@@ -455,6 +455,21 @@ pub fn draw_camera_gizmo(
     );
 }
 
+/// Returns `true` if `pointer_pos` lies within a clickable radius of a projected 3D gizmo icon.
+pub fn hit_test_gizmo_icon(
+    viewport_rect: Rect,
+    camera: &FlyCamera,
+    world_pos: glam::Vec3,
+    pointer_pos: Pos2,
+    radius_px: f32,
+) -> Option<f32> {
+    let aspect = (viewport_rect.width() / viewport_rect.height().max(1.0)).max(0.01);
+    let mvp = camera.view_projection_matrix(aspect);
+    let pt = project_world_point(mvp, world_pos, viewport_rect)?;
+    let dist = pt.distance(pointer_pos);
+    (dist <= radius_px).then_some(dist)
+}
+
 /// Draws a 3D perspective camera frustum wireframe in Scene View when a Camera entity is selected.
 pub fn draw_camera_frustum(
     p: &egui::Painter,
