@@ -268,6 +268,8 @@ struct EditorState {
     is_paused: bool,
     play_scene_backup: Option<Scene>,
     play_camera_backup: Option<FlyCamera>,
+    play_velocity_y: f32,
+    play_grounded: bool,
     show_gizmos: bool,
     grid_snap: bool,
     shading_mode: cairn_render::ShadingMode,
@@ -324,6 +326,8 @@ impl EditorState {
         self.play_camera_backup = Some(self.camera.clone());
         self.is_playing = true;
         self.is_paused = false;
+        self.play_velocity_y = 0.0;
+        self.play_grounded = true;
         self.center_tab = CenterTab::Game;
 
         let main_cam = self
@@ -335,7 +339,9 @@ impl EditorState {
         if let Some(ent) = main_cam
             && let Some(cam_comp) = &ent.camera_component
         {
-            self.camera.position = self.scene.world_position(ent.id);
+            let mut pos = self.scene.world_position(ent.id);
+            pos.y = pos.y.max(1.7);
+            self.camera.position = pos;
             self.camera.yaw = ent.rotation_deg.y.to_radians();
             self.camera.pitch = ent.rotation_deg.x.to_radians();
             self.camera.fov_y_radians = cam_comp.fov_deg.clamp(25.0, 110.0).to_radians();
@@ -345,9 +351,11 @@ impl EditorState {
                 format!("Entered Play Mode via camera '{}'. (Esc to Stop)", ent.name),
             );
         } else {
+            self.camera.position.y = 1.7;
+            self.camera.is_2d = false;
             self.log(
                 LogLevel::Ok,
-                "Entered Play Mode. WASD/Arrows: Move, Space/Q: Up/Down, Mouse: Look, Esc: Stop.",
+                "Entered Play Mode (grounded FPS). WASD: Walk, Space: Jump, Shift: Sprint, Mouse: Look, Esc: Stop.",
             );
         }
     }
@@ -675,6 +683,8 @@ impl ApplicationHandler for CairnEditorApp {
             is_paused: false,
             play_scene_backup: None,
             play_camera_backup: None,
+            play_velocity_y: 0.0,
+            play_grounded: true,
             show_gizmos: true,
             grid_snap: false,
             shading_mode: cairn_render::ShadingMode::Shaded,
@@ -827,29 +837,72 @@ impl ApplicationHandler for CairnEditorApp {
 
                 let play_controls =
                     state.is_playing && !state.is_paused && state.center_tab == CenterTab::Game;
-                if (state.right_mouse_down && state.viewport_hovered) || play_controls {
-                    let look_delta =
-                        if state.right_mouse_down || (play_controls && state.viewport_hovered) {
-                            state.mouse_delta
+                if play_controls {
+                    // Grounded FPS player controller (no flying — XZ walk + gravity + Space jump)
+                    if state.viewport_hovered {
+                        state.camera.yaw -= state.mouse_delta.x * 0.003;
+                        state.camera.pitch = (state.camera.pitch - state.mouse_delta.y * 0.003)
+                            .clamp(-1.45, 1.45);
+                    }
+                    let mut fwd = state.camera.forward();
+                    fwd.y = 0.0;
+                    let fwd = fwd.normalize_or_zero();
+                    let right = fwd.cross(glam::Vec3::Y).normalize_or_zero();
+                    let mut move_dir = glam::Vec3::ZERO;
+                    if state.pressed_keys.contains(&KeyCode::KeyW)
+                        || state.pressed_keys.contains(&KeyCode::ArrowUp)
+                    {
+                        move_dir += fwd;
+                    }
+                    if state.pressed_keys.contains(&KeyCode::KeyS)
+                        || state.pressed_keys.contains(&KeyCode::ArrowDown)
+                    {
+                        move_dir -= fwd;
+                    }
+                    if state.pressed_keys.contains(&KeyCode::KeyD)
+                        || state.pressed_keys.contains(&KeyCode::ArrowRight)
+                    {
+                        move_dir += right;
+                    }
+                    if state.pressed_keys.contains(&KeyCode::KeyA)
+                        || state.pressed_keys.contains(&KeyCode::ArrowLeft)
+                    {
+                        move_dir -= right;
+                    }
+                    if move_dir.length_squared() > 0.0 {
+                        let speed = if state.pressed_keys.contains(&KeyCode::ShiftLeft) {
+                            8.5
                         } else {
-                            Vec2::ZERO
+                            4.5
                         };
+                        state.camera.position += move_dir.normalize() * speed * dt;
+                    }
+                    const EYE_HEIGHT: f32 = 1.7;
+                    const GRAVITY: f32 = 18.0;
+                    const JUMP_VELOCITY: f32 = 6.5;
+                    if state.play_grounded && state.pressed_keys.contains(&KeyCode::Space) {
+                        state.play_velocity_y = JUMP_VELOCITY;
+                        state.play_grounded = false;
+                    }
+                    state.play_velocity_y -= GRAVITY * dt;
+                    state.camera.position.y += state.play_velocity_y * dt;
+                    if state.camera.position.y <= EYE_HEIGHT {
+                        state.camera.position.y = EYE_HEIGHT;
+                        state.play_velocity_y = 0.0;
+                        state.play_grounded = true;
+                    }
+                } else if state.right_mouse_down && state.viewport_hovered {
                     let cam_input = CameraInput {
-                        forward: state.pressed_keys.contains(&KeyCode::KeyW)
-                            || (play_controls && state.pressed_keys.contains(&KeyCode::ArrowUp)),
-                        backward: state.pressed_keys.contains(&KeyCode::KeyS)
-                            || (play_controls && state.pressed_keys.contains(&KeyCode::ArrowDown)),
-                        left: state.pressed_keys.contains(&KeyCode::KeyA)
-                            || (play_controls && state.pressed_keys.contains(&KeyCode::ArrowLeft)),
-                        right: state.pressed_keys.contains(&KeyCode::KeyD)
-                            || (play_controls && state.pressed_keys.contains(&KeyCode::ArrowRight)),
+                        forward: state.pressed_keys.contains(&KeyCode::KeyW),
+                        backward: state.pressed_keys.contains(&KeyCode::KeyS),
+                        left: state.pressed_keys.contains(&KeyCode::KeyA),
+                        right: state.pressed_keys.contains(&KeyCode::KeyD),
                         up: state.pressed_keys.contains(&KeyCode::KeyE)
                             || state.pressed_keys.contains(&KeyCode::Space),
                         down: state.pressed_keys.contains(&KeyCode::KeyQ)
-                            || (!play_controls
-                                && state.pressed_keys.contains(&KeyCode::ControlLeft)),
+                            || state.pressed_keys.contains(&KeyCode::ControlLeft),
                         boost: state.pressed_keys.contains(&KeyCode::ShiftLeft),
-                        mouse_delta: look_delta,
+                        mouse_delta: state.mouse_delta,
                     };
                     state.camera.update(&cam_input, dt);
                 }
@@ -3057,7 +3110,7 @@ impl ApplicationHandler for CairnEditorApp {
                                 }
                                 let hud_text = if state.is_playing {
                                     format!(
-                                        "● PLAYING  •  WASD / Arrows: Move  •  Mouse: Look  •  Space/Q: Up/Down  •  Esc: Stop  •  FOV {:.0}°",
+                                        "● PLAYING  •  WASD: Walk  •  Space: Jump  •  Shift: Sprint  •  Mouse: Look  •  Esc: Stop  •  FOV {:.0}°",
                                         state.camera.fov_y_radians.to_degrees()
                                     )
                                 } else {
