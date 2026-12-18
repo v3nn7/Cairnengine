@@ -266,6 +266,8 @@ struct EditorState {
     active_tool: TransformTool,
     is_playing: bool,
     is_paused: bool,
+    play_scene_backup: Option<Scene>,
+    play_camera_backup: Option<FlyCamera>,
     show_gizmos: bool,
     grid_snap: bool,
     shading_mode: cairn_render::ShadingMode,
@@ -312,6 +314,61 @@ impl EditorState {
         if self.console.len() > 200 {
             self.console.remove(0);
         }
+    }
+
+    fn enter_play_mode(&mut self) {
+        if self.is_playing {
+            return;
+        }
+        self.play_scene_backup = Some(self.scene.clone());
+        self.play_camera_backup = Some(self.camera.clone());
+        self.is_playing = true;
+        self.is_paused = false;
+        self.center_tab = CenterTab::Game;
+
+        let main_cam = self
+            .scene
+            .entities
+            .iter()
+            .filter(|e| e.visible && e.camera_component.is_some())
+            .max_by_key(|e| e.camera_component.as_ref().is_some_and(|c| c.is_main));
+        if let Some(ent) = main_cam
+            && let Some(cam_comp) = &ent.camera_component
+        {
+            self.camera.position = self.scene.world_position(ent.id);
+            self.camera.yaw = ent.rotation_deg.y.to_radians();
+            self.camera.pitch = ent.rotation_deg.x.to_radians();
+            self.camera.fov_y_radians = cam_comp.fov_deg.clamp(25.0, 110.0).to_radians();
+            self.camera.is_2d = false;
+            self.log(
+                LogLevel::Ok,
+                format!("Entered Play Mode via camera '{}'. (Esc to Stop)", ent.name),
+            );
+        } else {
+            self.log(
+                LogLevel::Ok,
+                "Entered Play Mode. WASD/Arrows: Move, Space/Q: Up/Down, Mouse: Look, Esc: Stop.",
+            );
+        }
+    }
+
+    fn exit_play_mode(&mut self) {
+        if !self.is_playing {
+            return;
+        }
+        self.is_playing = false;
+        self.is_paused = false;
+        if let Some(scene_bak) = self.play_scene_backup.take() {
+            self.scene = scene_bak;
+        }
+        if let Some(cam_bak) = self.play_camera_backup.take() {
+            self.camera = cam_bak;
+        }
+        self.center_tab = CenterTab::Scene;
+        self.log(
+            LogLevel::Info,
+            "Stopped Play Mode (scene & camera restored).",
+        );
     }
 
     fn push_undo(&mut self) {
@@ -616,6 +673,8 @@ impl ApplicationHandler for CairnEditorApp {
             active_tool: TransformTool::Move,
             is_playing: false,
             is_paused: false,
+            play_scene_backup: None,
+            play_camera_backup: None,
             show_gizmos: true,
             grid_snap: false,
             shading_mode: cairn_render::ShadingMode::Shaded,
@@ -724,7 +783,10 @@ impl ApplicationHandler for CairnEditorApp {
                                 state.duplicate_selected();
                             } else if ctrl && code == KeyCode::KeyS {
                                 state.save_scene();
+                            } else if state.is_playing && code == KeyCode::Escape {
+                                state.exit_play_mode();
                             } else if !ctrl
+                                && !state.is_playing
                                 && !state.right_mouse_down
                                 && !state.egui_ctx.egui_wants_keyboard_input()
                             {
@@ -763,18 +825,31 @@ impl ApplicationHandler for CairnEditorApp {
                 let dt = state.time.tick();
                 state.profiler_panel.push_frame_ms(dt * 1000.0);
 
-                if state.right_mouse_down && state.viewport_hovered {
+                let play_controls =
+                    state.is_playing && !state.is_paused && state.center_tab == CenterTab::Game;
+                if (state.right_mouse_down && state.viewport_hovered) || play_controls {
+                    let look_delta =
+                        if state.right_mouse_down || (play_controls && state.viewport_hovered) {
+                            state.mouse_delta
+                        } else {
+                            Vec2::ZERO
+                        };
                     let cam_input = CameraInput {
-                        forward: state.pressed_keys.contains(&KeyCode::KeyW),
-                        backward: state.pressed_keys.contains(&KeyCode::KeyS),
-                        left: state.pressed_keys.contains(&KeyCode::KeyA),
-                        right: state.pressed_keys.contains(&KeyCode::KeyD),
+                        forward: state.pressed_keys.contains(&KeyCode::KeyW)
+                            || (play_controls && state.pressed_keys.contains(&KeyCode::ArrowUp)),
+                        backward: state.pressed_keys.contains(&KeyCode::KeyS)
+                            || (play_controls && state.pressed_keys.contains(&KeyCode::ArrowDown)),
+                        left: state.pressed_keys.contains(&KeyCode::KeyA)
+                            || (play_controls && state.pressed_keys.contains(&KeyCode::ArrowLeft)),
+                        right: state.pressed_keys.contains(&KeyCode::KeyD)
+                            || (play_controls && state.pressed_keys.contains(&KeyCode::ArrowRight)),
                         up: state.pressed_keys.contains(&KeyCode::KeyE)
                             || state.pressed_keys.contains(&KeyCode::Space),
                         down: state.pressed_keys.contains(&KeyCode::KeyQ)
-                            || state.pressed_keys.contains(&KeyCode::ControlLeft),
+                            || (!play_controls
+                                && state.pressed_keys.contains(&KeyCode::ControlLeft)),
                         boost: state.pressed_keys.contains(&KeyCode::ShiftLeft),
-                        mouse_delta: state.mouse_delta,
+                        mouse_delta: look_delta,
                     };
                     state.camera.update(&cam_input, dt);
                 }
@@ -851,6 +926,7 @@ impl ApplicationHandler for CairnEditorApp {
                 let mut dropped_asset_on_inspector: Option<(u8, String)> = None;
                 let mut action_delete_selected = false;
                 let mut action_run = false;
+                let mut action_toggle_play = false;
                 let mut action_clear_console = false;
                 let mut action_timeline_log: Option<String> = None;
                 let mut action_step = false;
@@ -1055,11 +1131,13 @@ impl ApplicationHandler for CairnEditorApp {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 3.0;
                                         let sz = egui::vec2(28.0, 22.0);
-                                        if icons::icon_button(ui, sz, state.is_playing, U_BLUE, U_BG_WIDGET, "Play", icons::draw_play).clicked() {
-                                            state.is_playing = !state.is_playing;
-                                            if state.is_playing {
-                                                action_run = true;
-                                            }
+                                        let play_tip = if state.is_playing {
+                                            "Stop Play Mode (Esc)"
+                                        } else {
+                                            "Play in Editor (Game View)"
+                                        };
+                                        if icons::icon_button(ui, sz, state.is_playing, U_BLUE, U_BG_WIDGET, play_tip, icons::draw_play).clicked() {
+                                            action_toggle_play = true;
                                         }
                                         if icons::icon_button(ui, sz, state.is_paused, U_BLUE, U_BG_WIDGET, "Pause", icons::draw_pause).clicked() {
                                             state.is_paused = !state.is_paused;
@@ -2970,17 +3048,51 @@ impl ApplicationHandler for CairnEditorApp {
                                     U_TEXT,
                                 );
                             } else {
-                                ui.painter().text(
-                                    egui::pos2(resp.rect.left() + 12.0, resp.rect.top() + 12.0),
-                                    egui::Align2::LEFT_TOP,
+                                if state.is_playing {
+                                    // Subtle crosshair in center of Game View during Play Mode
+                                    let c = resp.rect.center();
+                                    let ch_col = egui::Color32::from_rgba_unmultiplied(240, 245, 255, 190);
+                                    ui.painter().circle_filled(c, 2.5, ch_col);
+                                    ui.painter().circle_stroke(c, 7.0, egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(76, 158, 245, 150)));
+                                }
+                                let hud_text = if state.is_playing {
+                                    format!(
+                                        "● PLAYING  •  WASD / Arrows: Move  •  Mouse: Look  •  Space/Q: Up/Down  •  Esc: Stop  •  FOV {:.0}°",
+                                        state.camera.fov_y_radians.to_degrees()
+                                    )
+                                } else {
                                     format!(
                                         "GAME VIEW  •  {}x{}  •  FOV {:.0}°",
                                         state.offscreen.width,
                                         state.offscreen.height,
                                         state.camera.fov_y_radians.to_degrees()
+                                    )
+                                };
+                                let pill_w = (hud_text.len() as f32 * 6.0 + 22.0).clamp(200.0, resp.rect.width() - 24.0);
+                                let pill_rect = egui::Rect::from_min_size(
+                                    egui::pos2(resp.rect.left() + 10.0, resp.rect.top() + 10.0),
+                                    egui::vec2(pill_w, 22.0),
+                                );
+                                ui.painter().rect_filled(
+                                    pill_rect,
+                                    5.0,
+                                    egui::Color32::from_rgba_unmultiplied(20, 24, 30, 200),
+                                );
+                                ui.painter().rect_stroke(
+                                    pill_rect,
+                                    5.0,
+                                    egui::Stroke::new(
+                                        1.0,
+                                        if state.is_playing { U_GREEN_OK } else { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28) },
                                     ),
-                                    egui::FontId::proportional(11.5),
-                                    egui::Color32::from_rgba_unmultiplied(220, 220, 220, 180),
+                                    egui::StrokeKind::Inside,
+                                );
+                                ui.painter().text(
+                                    egui::pos2(pill_rect.left() + 10.0, pill_rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    hud_text,
+                                    egui::FontId::proportional(11.0),
+                                    if state.is_playing { U_GREEN_OK } else { egui::Color32::from_rgba_unmultiplied(220, 220, 220, 200) },
                                 );
                             }
                         });
@@ -3429,6 +3541,13 @@ impl ApplicationHandler for CairnEditorApp {
                         LogLevel::Info,
                         format!("Deleted GameObject id={sel_id} ({removed} total)."),
                     );
+                }
+                if action_toggle_play {
+                    if state.is_playing {
+                        state.exit_play_mode();
+                    } else {
+                        state.enter_play_mode();
+                    }
                 }
                 if action_run {
                     state.launch_standalone();
