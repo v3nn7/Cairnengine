@@ -3658,7 +3658,7 @@ impl ApplicationHandler for CairnEditorApp {
                 if action_help_controls {
                     state.log(
                         LogLevel::Info,
-                        "Controls: Right-Drag+WASD/Q/E fly | Alt+Left-Drag orbit | Middle-Drag pan | Scroll zoom | F focus | Home frame | Q/W/E/R tools | Ctrl+Z/Y/D/S | Del delete",
+                        "Controls: Right-Drag+WASD/Q/E fly | Alt+Left-Drag orbit | Middle-Drag pan | Scroll zoom | F focus | Home frame | Q/W/E/R tools | Ctrl+Z/Shift+Z/Y/D/S/P | Play: WASD+Space+Shift+Esc | Del delete",
                     );
                 }
                 if viewport_scroll_y.abs() > 0.0 {

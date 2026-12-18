@@ -1340,7 +1340,7 @@ mod tests {
         .unwrap();
         let res = dispatch_tool(&mut state, "scene_reset", &json!({})).unwrap();
         assert_eq!(res["status"], "reset");
-        assert_eq!(res["entity_count"], 5);
+        assert_eq!(res["entity_count"], 7);
     }
 
     #[test]
@@ -1565,7 +1565,7 @@ mod tests {
             &json!({ "path": temp_scene.display().to_string() }),
         )
         .unwrap();
-        assert_eq!(loaded["entity_count"], 6);
+        assert_eq!(loaded["entity_count"], 8);
         let _ = std::fs::remove_file(&temp_scene);
     }
 
