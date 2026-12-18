@@ -309,15 +309,17 @@ pub fn draw_orientation_gizmo(p: &egui::Painter, viewport_rect: Rect, camera: &F
     p.rect_filled(pivot, 1.5, Color32::from_rgb(195, 200, 210));
 }
 
-/// Projects the selected entity's oriented bounding box into the 3D Viewport as a selection wireframe.
-pub fn draw_selection_wireframe(
+/// Projects an oriented unit box transformed by `world_matrix` into the 3D Viewport as a wireframe.
+pub fn draw_box_wireframe(
     p: &egui::Painter,
     viewport_rect: Rect,
     camera: &FlyCamera,
-    entity: &cairn_core::Entity,
+    world_matrix: glam::Mat4,
+    color: Color32,
+    width: f32,
 ) {
     let aspect = (viewport_rect.width() / viewport_rect.height().max(1.0)).max(0.01);
-    let mvp = camera.view_projection_matrix(aspect) * entity.model_matrix();
+    let mvp = camera.view_projection_matrix(aspect) * world_matrix;
 
     let local_corners = [
         glam::Vec3::new(-0.5, -0.5, -0.5),
@@ -360,12 +362,85 @@ pub fn draw_selection_wireframe(
     ];
 
     let clipped = p.with_clip_rect(viewport_rect);
-    let stroke = Stroke::new(1.5, Color32::from_rgb(240, 158, 66));
+    let stroke = Stroke::new(width, color);
     for (a, b) in edges {
         if let (Some(pa), Some(pb)) = (screen_pts[a], screen_pts[b]) {
             clipped.line_segment([pa, pb], stroke);
         }
     }
+}
+
+/// Projects the selected entity's oriented bounding box into the 3D Viewport as a selection wireframe.
+pub fn draw_selection_wireframe(
+    p: &egui::Painter,
+    viewport_rect: Rect,
+    camera: &FlyCamera,
+    world_matrix: glam::Mat4,
+) {
+    draw_box_wireframe(
+        p,
+        viewport_rect,
+        camera,
+        world_matrix,
+        Color32::from_rgb(240, 158, 66),
+        1.5,
+    );
+}
+
+/// Draws a compact sun/bulb gizmo icon at a Light entity's world position.
+pub fn draw_light_gizmo(
+    p: &egui::Painter,
+    viewport_rect: Rect,
+    camera: &FlyCamera,
+    world_pos: glam::Vec3,
+    light_color: [f32; 3],
+    selected: bool,
+) {
+    let aspect = (viewport_rect.width() / viewport_rect.height().max(1.0)).max(0.01);
+    let mvp = camera.view_projection_matrix(aspect);
+    let Some(pt) = project_world_point(mvp, world_pos, viewport_rect) else {
+        return;
+    };
+    let clipped = p.with_clip_rect(viewport_rect);
+    let c = Color32::from_rgb(
+        (light_color[0].clamp(0.0, 1.0) * 255.0) as u8,
+        (light_color[1].clamp(0.0, 1.0) * 255.0) as u8,
+        (light_color[2].clamp(0.0, 1.0) * 255.0) as u8,
+    );
+    let r = if selected { 8.0 } else { 6.0 };
+    clipped.circle_filled(pt, r * 0.55, c);
+    clipped.circle_stroke(pt, r, Stroke::new(1.3, c));
+    for i in 0..8 {
+        let ang = (i as f32) * std::f32::consts::FRAC_PI_4;
+        let d = egui::vec2(ang.cos(), ang.sin());
+        clipped.line_segment([pt + d * (r + 2.0), pt + d * (r + 5.0)], Stroke::new(1.1, c));
+    }
+}
+
+/// Draws a compact camera badge icon at a Camera entity's world position.
+pub fn draw_camera_gizmo(
+    p: &egui::Painter,
+    viewport_rect: Rect,
+    camera: &FlyCamera,
+    world_pos: glam::Vec3,
+    selected: bool,
+) {
+    let aspect = (viewport_rect.width() / viewport_rect.height().max(1.0)).max(0.01);
+    let mvp = camera.view_projection_matrix(aspect);
+    let Some(pt) = project_world_point(mvp, world_pos, viewport_rect) else {
+        return;
+    };
+    let clipped = p.with_clip_rect(viewport_rect);
+    let c = if selected {
+        Color32::from_rgb(130, 235, 195)
+    } else {
+        Color32::from_rgb(120, 200, 175)
+    };
+    let body = Rect::from_center_size(pt, egui::vec2(14.0, 10.0));
+    clipped.rect_stroke(body, 2.0, Stroke::new(1.3, c), egui::StrokeKind::Inside);
+    clipped.line_segment([body.right_center(), pt + egui::vec2(12.0, -5.0)], Stroke::new(1.2, c));
+    clipped.line_segment([body.right_center(), pt + egui::vec2(12.0, 5.0)], Stroke::new(1.2, c));
+    clipped.line_segment([pt + egui::vec2(12.0, -5.0), pt + egui::vec2(12.0, 5.0)], Stroke::new(1.2, c));
 }
 
 fn project_world_point(mvp: glam::Mat4, world: glam::Vec3, viewport_rect: Rect) -> Option<Pos2> {

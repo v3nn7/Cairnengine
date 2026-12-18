@@ -54,7 +54,12 @@ pub struct CameraUniform {
     pub sun_color: [f32; 4],
     pub ambient_color: [f32; 4],
     pub sky_color: [f32; 4],
+    /// `[shading_mode, point_light_count, 0.0, 0.0]`
     pub debug_flags: [f32; 4],
+    /// Up to 4 active point/spot lights: `[world_x, world_y, world_z, range]`.
+    pub point_light_pos: [[f32; 4]; 4],
+    /// Up to 4 active point/spot lights: `[r, g, b, intensity]`.
+    pub point_light_color: [[f32; 4]; 4],
 }
 
 impl CameraUniform {
@@ -80,6 +85,31 @@ impl CameraUniform {
         let light_view = glam::Mat4::look_at_rh(light_pos, glam::Vec3::ZERO, up);
         let light_proj = glam::Mat4::orthographic_rh(-14.0, 14.0, -14.0, 14.0, 1.0, 48.0);
         let light_vp = light_proj * light_view;
+        let mut point_light_pos = [[0.0_f32; 4]; 4];
+        let mut point_light_color = [[0.0_f32; 4]; 4];
+        let mut light_count = 0usize;
+        for ent in &scene.entities {
+            if light_count >= 4 {
+                break;
+            }
+            if !scene.is_effectively_visible(ent.id) {
+                continue;
+            }
+            if let Some(light) = &ent.light
+                && light.kind != cairn_core::LightKind::Directional
+            {
+                let wp = scene.world_position(ent.id);
+                point_light_pos[light_count] = [wp.x, wp.y, wp.z, light.range.max(0.1)];
+                point_light_color[light_count] = [
+                    light.color[0],
+                    light.color[1],
+                    light.color[2],
+                    light.intensity.max(0.0),
+                ];
+                light_count += 1;
+            }
+        }
+
         Self {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: inv_vp.to_cols_array_2d(),
@@ -104,7 +134,9 @@ impl CameraUniform {
                 scene.sky_color[2],
                 1.0,
             ],
-            debug_flags: [shading_mode.as_f32(), 0.0, 0.0, 0.0],
+            debug_flags: [shading_mode.as_f32(), light_count as f32, 0.0, 0.0],
+            point_light_pos,
+            point_light_color,
         }
     }
 }
@@ -147,5 +179,25 @@ mod tests {
         assert_eq!(u.debug_flags[0], 1.0);
         assert_eq!(mode.next().next(), ShadingMode::Unlit);
         assert_eq!(ShadingMode::Normals.next(), ShadingMode::Shaded);
+    }
+
+    #[test]
+    fn point_lights_are_packed_into_camera_uniform() {
+        let cam = FlyCamera::default();
+        let mut scene = Scene::default_demo();
+        let lid = scene.add_empty("Warm Light", None);
+        if let Some(ent) = scene.entities.iter_mut().find(|e| e.id == lid) {
+            ent.position = glam::Vec3::new(2.0, 3.0, 1.0);
+            ent.light = Some(cairn_core::LightComponent {
+                kind: cairn_core::LightKind::Point,
+                color: [1.0, 0.6, 0.2],
+                intensity: 3.5,
+                range: 12.0,
+            });
+        }
+        let u = CameraUniform::from_camera_and_scene(&cam, &scene, 16.0 / 9.0);
+        assert_eq!(u.debug_flags[1], 1.0);
+        assert_eq!(u.point_light_pos[0], [2.0, 3.0, 1.0, 12.0]);
+        assert_eq!(u.point_light_color[0], [1.0, 0.6, 0.2, 3.5]);
     }
 }

@@ -537,10 +537,16 @@ impl SceneRenderer {
         let instances: Vec<InstanceRaw> = scene
             .entities
             .iter()
-            .filter(|e| e.visible)
+            .filter(|e| e.has_mesh_renderer && scene.is_effectively_visible(e.id))
             .map(|e| InstanceRaw {
-                model: e.model_matrix().to_cols_array_2d(),
+                model: scene.world_matrix(e.id).to_cols_array_2d(),
                 color: [e.color[0], e.color[1], e.color[2], 1.0],
+                pbr: [
+                    e.roughness.clamp(0.04, 1.0),
+                    e.metallic.clamp(0.0, 1.0),
+                    e.ao.clamp(0.0, 1.0),
+                    if e.normal_map { 1.0 } else { 0.0 },
+                ],
             })
             .collect();
 

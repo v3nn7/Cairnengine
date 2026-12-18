@@ -11,7 +11,10 @@ pub mod updater;
 
 pub use camera::{CameraInput, FlyCamera};
 pub use project::{PROJECT_MANIFEST_FILENAME, ProjectManifest, ProjectTemplate};
-pub use scene::{Entity, MeshKind, Scene};
+pub use scene::{
+    AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent,
+    LightKind, MeshKind, RigidbodyComponent, Scene, ScriptComponent,
+};
 pub use time::Time;
 pub use updater::{DEFAULT_UPDATE_MANIFEST_URL, UpdateManifest, UpdateStatus, check_for_updates};
 

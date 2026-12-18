@@ -13,6 +13,8 @@ cbuffer CameraUniform : register(b0, space0)
     float4 ambient_color;
     float4 sky_color;
     float4 debug_flags;
+    float4 point_light_pos[4];
+    float4 point_light_color[4];
 };
 
 Texture2D<float> shadow_map : register(t0, space1);
@@ -27,6 +29,7 @@ struct VertexInput
     float4 model_2  : TEXCOORD2;
     float4 model_3  : TEXCOORD3;
     float4 color    : COLOR0;
+    float4 pbr      : TEXCOORD4;
 };
 
 struct VertexOutput
@@ -37,6 +40,7 @@ struct VertexOutput
     float3 local_pos      : TEXCOORD2;
     float3 color          : COLOR0;
     float4 light_clip_pos : TEXCOORD3;
+    float4 pbr            : TEXCOORD4;
 };
 
 float4 vs_shadow(VertexInput input) : SV_Position
@@ -70,6 +74,7 @@ VertexOutput vs_main(VertexInput input)
     output.local_pos = input.position;
     output.color = input.color.rgb;
     output.light_clip_pos = mul(world_pos4, light_view_proj);
+    output.pbr = input.pbr;
     return output;
 }
 
@@ -101,6 +106,22 @@ float sample_shadow_pcf(float4 light_clip_pos, float ndotl)
 float4 fs_main(VertexOutput input) : SV_Target0
 {
     float3 n = normalize(input.world_normal);
+    float roughness = clamp(input.pbr.x, 0.04, 1.0);
+    float metallic = clamp(input.pbr.y, 0.0, 1.0);
+    float mat_ao = clamp(input.pbr.z, 0.0, 1.0);
+    bool use_normal_map = input.pbr.w > 0.5;
+
+    if (use_normal_map)
+    {
+        float3 p = input.world_pos * 14.0;
+        float3 bump = float3(
+            sin(p.y * 1.7 + p.z * 1.3),
+            sin(p.z * 1.9 + p.x * 1.1),
+            sin(p.x * 1.5 + p.y * 1.4)
+        ) * 0.14;
+        n = normalize(n + bump);
+    }
+
     float3 l = normalize(-sun_dir.xyz);
     float3 v = normalize(camera_pos.xyz - input.world_pos);
     float3 h = normalize(l + v);
@@ -108,10 +129,7 @@ float4 fs_main(VertexOutput input) : SV_Target0
     float ndotl = max(dot(n, l), 0.0);
     float ndotv = max(dot(n, v), 0.0);
     float ndoth = max(dot(n, h), 0.0);
-
-    // Schlick Fresnel + GGX-like specular lobe
-    float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 5.0);
-    float spec = pow(ndoth, 48.0) * (0.25 + fresnel * 0.85) * ndotl;
+    float vdoth = max(dot(v, h), 0.0);
 
     // Hemisphere sky/ground irradiance
     float hemi = 0.5 * n.y + 0.5;
@@ -119,7 +137,7 @@ float4 fs_main(VertexOutput input) : SV_Target0
     float3 sky_fill = lerp(float3(0.06, 0.075, 0.10), horizon_col + float3(0.12, 0.16, 0.24), hemi);
 
     float3 base_color = input.color;
-    bool is_ground = abs(n.y) > 0.95 && abs(input.world_pos.y) < 0.15;
+    bool is_ground = abs(input.world_normal.y) > 0.95 && abs(input.world_pos.y) < 0.15;
 
     if (is_ground)
     {
@@ -156,11 +174,55 @@ float4 fs_main(VertexOutput input) : SV_Target0
         base_color = lerp(base_color, base_color * 1.20 + float3(0.045, 0.045, 0.045), edge_glow * 0.60);
     }
 
+    // Cook-Torrance GGX PBR BRDF driven by per-instance roughness, metallic, and AO
+    float3 f0 = lerp(float3(0.04, 0.04, 0.04), base_color, metallic);
+    float alpha = roughness * roughness;
+    float alpha2 = alpha * alpha;
+    float denom = ndoth * ndoth * (alpha2 - 1.0) + 1.0;
+    float d_ggx = alpha2 / max(3.14159265 * denom * denom, 0.0001);
+    float k = ((roughness + 1.0) * (roughness + 1.0)) / 8.0;
+    float g_v = ndotv / max(ndotv * (1.0 - k) + k, 0.0001);
+    float g_l = ndotl / max(ndotl * (1.0 - k) + k, 0.0001);
+    float g = g_v * g_l;
+    float3 fresnel = f0 + (float3(1.0, 1.0, 1.0) - f0) * pow(1.0 - vdoth, 5.0);
+    float3 fresnel_v = f0 + (float3(1.0, 1.0, 1.0) - f0) * pow(1.0 - ndotv, 5.0);
+    float3 specular = (d_ggx * g * fresnel) / max(4.0 * ndotv * ndotl, 0.001);
+    float3 k_d = (float3(1.0, 1.0, 1.0) - fresnel) * (1.0 - metallic);
+
     float shadow = sample_shadow_pcf(input.light_clip_pos, ndotl);
-    float3 direct = sun_color.rgb * ndotl * shadow;
-    float3 lit = base_color * (ambient_color.rgb + sky_fill * 0.55 + direct)
-        + sun_color.rgb * spec * shadow
-        + horizon_col * fresnel * 0.14;
+    float3 direct_radiance = sun_color.rgb * ndotl * shadow;
+    float3 ambient = (ambient_color.rgb + sky_fill * 0.55) * mat_ao;
+    float3 ibl_spec = horizon_col * fresnel_v * (1.0 - roughness * 0.72) * (0.14 + metallic * 0.35) * mat_ao;
+    float3 lit = base_color * (k_d * direct_radiance + ambient * (1.0 - metallic * 0.45))
+        + specular * direct_radiance
+        + ibl_spec;
+
+    // Real-time local Point / Spot lights (up to 4)
+    int pl_count = (int)(debug_flags.y + 0.5);
+    [unroll]
+    for (int i = 0; i < 4; i++)
+    {
+        if (i < pl_count)
+        {
+            float3 pl_pos = point_light_pos[i].xyz;
+            float pl_range = max(point_light_pos[i].w, 0.1);
+            float3 pl_col = point_light_color[i].rgb;
+            float pl_intensity = point_light_color[i].w;
+            float3 to_light = pl_pos - input.world_pos;
+            float d = length(to_light);
+            if (d < pl_range)
+            {
+                float3 pl_l = to_light / max(d, 0.0001);
+                float pl_ndotl = max(dot(n, pl_l), 0.0);
+                float3 pl_h = normalize(pl_l + v);
+                float pl_ndoth = max(dot(n, pl_h), 0.0);
+                float atten_lin = clamp(1.0 - d / pl_range, 0.0, 1.0);
+                float atten = atten_lin * atten_lin * pl_intensity;
+                float pl_spec = pow(pl_ndoth, lerp(96.0, 8.0, roughness)) * (0.18 + metallic * 0.65);
+                lit += (base_color * k_d + f0 * pl_spec) * pl_col * (pl_ndotl * atten);
+            }
+        }
+    }
 
     float dist = length(camera_pos.xyz - input.world_pos);
     float dist_fog = clamp((dist - 12.0) / 46.0, 0.0, 1.0);

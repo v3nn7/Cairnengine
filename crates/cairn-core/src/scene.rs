@@ -10,20 +10,213 @@ pub enum MeshKind {
     Plane,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LightKind {
+    Directional,
+    Point,
+    Spot,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RigidbodyComponent {
+    pub mass: f32,
+    pub use_gravity: bool,
+    pub is_kinematic: bool,
+    pub drag: f32,
+}
+
+impl Default for RigidbodyComponent {
+    fn default() -> Self {
+        Self {
+            mass: 1.0,
+            use_gravity: true,
+            is_kinematic: false,
+            drag: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BoxColliderComponent {
+    pub is_trigger: bool,
+    pub center: Vec3,
+    pub size: Vec3,
+}
+
+impl Default for BoxColliderComponent {
+    fn default() -> Self {
+        Self {
+            is_trigger: false,
+            center: Vec3::ZERO,
+            size: Vec3::ONE,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LightComponent {
+    pub kind: LightKind,
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub range: f32,
+}
+
+impl Default for LightComponent {
+    fn default() -> Self {
+        Self {
+            kind: LightKind::Point,
+            color: [1.0, 0.95, 0.85],
+            intensity: 1.0,
+            range: 10.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CameraComponent {
+    pub fov_deg: f32,
+    pub near: f32,
+    pub far: f32,
+    pub is_main: bool,
+}
+
+impl Default for CameraComponent {
+    fn default() -> Self {
+        Self {
+            fov_deg: 60.0,
+            near: 0.1,
+            far: 500.0,
+            is_main: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScriptComponent {
+    pub name: String,
+    pub enabled: bool,
+}
+
+impl Default for ScriptComponent {
+    fn default() -> Self {
+        Self {
+            name: "NewBehaviour".to_string(),
+            enabled: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioSourceComponent {
+    pub clip: String,
+    pub volume: f32,
+    pub looping: bool,
+    pub play_on_awake: bool,
+}
+
+impl Default for AudioSourceComponent {
+    fn default() -> Self {
+        Self {
+            clip: String::new(),
+            volume: 1.0,
+            looping: false,
+            play_on_awake: false,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_tag() -> String {
+    "Untagged".to_string()
+}
+
+fn default_layer() -> String {
+    "Default".to_string()
+}
+
+fn default_roughness() -> f32 {
+    0.65
+}
+
+fn default_ao() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entity {
     pub id: u64,
     pub name: String,
+    #[serde(default)]
+    pub parent_id: Option<u64>,
+    #[serde(default)]
+    pub is_static: bool,
+    #[serde(default = "default_tag")]
+    pub tag: String,
+    #[serde(default = "default_layer")]
+    pub layer: String,
     pub position: Vec3,
     /// Euler angles in degrees (X, Y, Z).
     pub rotation_deg: Vec3,
     pub scale: Vec3,
     pub color: [f32; 3],
+    #[serde(default = "default_roughness")]
+    pub roughness: f32,
+    #[serde(default)]
+    pub metallic: f32,
+    #[serde(default = "default_ao")]
+    pub ao: f32,
+    #[serde(default)]
+    pub normal_map: bool,
     pub mesh: MeshKind,
     pub visible: bool,
+    #[serde(default = "default_true")]
+    pub has_mesh_renderer: bool,
+    #[serde(default)]
+    pub rigidbody: Option<RigidbodyComponent>,
+    #[serde(default)]
+    pub box_collider: Option<BoxColliderComponent>,
+    #[serde(default)]
+    pub light: Option<LightComponent>,
+    #[serde(default)]
+    pub camera_component: Option<CameraComponent>,
+    #[serde(default)]
+    pub script: Option<ScriptComponent>,
+    #[serde(default)]
+    pub audio_source: Option<AudioSourceComponent>,
 }
 
 impl Entity {
+    pub fn new(id: u64, name: impl Into<String>, position: Vec3, mesh: MeshKind) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            parent_id: None,
+            is_static: false,
+            tag: default_tag(),
+            layer: default_layer(),
+            position,
+            rotation_deg: Vec3::ZERO,
+            scale: Vec3::ONE,
+            color: [0.75, 0.75, 0.78],
+            roughness: default_roughness(),
+            metallic: 0.05,
+            ao: default_ao(),
+            normal_map: false,
+            mesh,
+            visible: true,
+            has_mesh_renderer: true,
+            rigidbody: None,
+            box_collider: None,
+            light: None,
+            camera_component: None,
+            script: None,
+            audio_source: None,
+        }
+    }
+
     pub fn model_matrix(&self) -> Mat4 {
         let rot = Quat::from_euler(
             EulerRot::YXZ,
@@ -67,74 +260,173 @@ impl Scene {
             sky_color: default_sky_color(),
             next_id: 6,
             entities: vec![
-                Entity {
-                    id: 1,
-                    name: "Ground Plane".to_string(),
-                    position: Vec3::new(0.0, -0.05, 0.0),
-                    rotation_deg: Vec3::ZERO,
-                    scale: Vec3::new(48.0, 0.1, 48.0),
-                    color: [0.22, 0.24, 0.27],
-                    mesh: MeshKind::Plane,
-                    visible: true,
+                {
+                    let mut e = Entity::new(1, "Ground Plane", Vec3::new(0.0, -0.05, 0.0), MeshKind::Plane);
+                    e.scale = Vec3::new(48.0, 0.1, 48.0);
+                    e.color = [0.22, 0.24, 0.27];
+                    e.box_collider = Some(BoxColliderComponent::default());
+                    e
                 },
-                Entity {
-                    id: 2,
-                    name: "Cairn Base".to_string(),
-                    position: Vec3::new(0.0, 0.45, 0.0),
-                    rotation_deg: Vec3::new(0.0, 12.0, 0.0),
-                    scale: Vec3::new(2.2, 0.9, 2.2),
-                    color: [0.55, 0.57, 0.60],
-                    mesh: MeshKind::Cube,
-                    visible: true,
+                {
+                    let mut e = Entity::new(2, "Cairn Base", Vec3::new(0.0, 0.45, 0.0), MeshKind::Cube);
+                    e.rotation_deg = Vec3::new(0.0, 12.0, 0.0);
+                    e.scale = Vec3::new(2.2, 0.9, 2.2);
+                    e.color = [0.55, 0.57, 0.60];
+                    e.box_collider = Some(BoxColliderComponent::default());
+                    e
                 },
-                Entity {
-                    id: 3,
-                    name: "Cairn Midstone".to_string(),
-                    position: Vec3::new(0.0, 1.35, 0.0),
-                    rotation_deg: Vec3::new(0.0, 35.0, 0.0),
-                    scale: Vec3::new(1.4, 0.85, 1.4),
-                    color: [0.68, 0.70, 0.73],
-                    mesh: MeshKind::Cube,
-                    visible: true,
+                {
+                    let mut e = Entity::new(3, "Cairn Midstone", Vec3::new(0.0, 1.35, 0.0), MeshKind::Cube);
+                    e.rotation_deg = Vec3::new(0.0, 35.0, 0.0);
+                    e.scale = Vec3::new(1.4, 0.85, 1.4);
+                    e.color = [0.68, 0.70, 0.73];
+                    e
                 },
-                Entity {
-                    id: 4,
-                    name: "Cairn Capstone".to_string(),
-                    position: Vec3::new(0.0, 2.12, 0.0),
-                    rotation_deg: Vec3::new(0.0, -18.0, 0.0),
-                    scale: Vec3::new(0.75, 0.65, 0.75),
-                    color: [0.88, 0.58, 0.28],
-                    mesh: MeshKind::Cube,
-                    visible: true,
+                {
+                    let mut e = Entity::new(4, "Cairn Capstone", Vec3::new(0.0, 2.12, 0.0), MeshKind::Cube);
+                    e.rotation_deg = Vec3::new(0.0, -18.0, 0.0);
+                    e.scale = Vec3::new(0.75, 0.65, 0.75);
+                    e.color = [0.88, 0.58, 0.28];
+                    e
                 },
-                Entity {
-                    id: 5,
-                    name: "Accent Monolith".to_string(),
-                    position: Vec3::new(-3.2, 1.0, -2.0),
-                    rotation_deg: Vec3::new(0.0, 25.0, 0.0),
-                    scale: Vec3::new(0.9, 2.0, 0.9),
-                    color: [0.30, 0.56, 0.78],
-                    mesh: MeshKind::Cube,
-                    visible: true,
+                {
+                    let mut e = Entity::new(5, "Accent Monolith", Vec3::new(-3.2, 1.0, -2.0), MeshKind::Cube);
+                    e.rotation_deg = Vec3::new(0.0, 25.0, 0.0);
+                    e.scale = Vec3::new(0.9, 2.0, 0.9);
+                    e.color = [0.30, 0.56, 0.78];
+                    e
                 },
             ],
         }
     }
 
     pub fn add_cube(&mut self, name: impl Into<String>, position: Vec3) -> u64 {
+        self.add_entity_with_mesh(name, position, MeshKind::Cube, None)
+    }
+
+    pub fn add_entity_with_mesh(
+        &mut self,
+        name: impl Into<String>,
+        position: Vec3,
+        mesh: MeshKind,
+        parent_id: Option<u64>,
+    ) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        self.entities.push(Entity {
-            id,
-            name: name.into(),
-            position,
-            rotation_deg: Vec3::ZERO,
-            scale: Vec3::ONE,
-            color: [0.75, 0.75, 0.78],
-            mesh: MeshKind::Cube,
-            visible: true,
-        });
+        let mut entity = Entity::new(id, name, position, mesh);
+        entity.parent_id = parent_id.filter(|pid| self.entities.iter().any(|e| e.id == *pid));
+        self.entities.push(entity);
         id
+    }
+
+    pub fn add_empty(&mut self, name: impl Into<String>, parent_id: Option<u64>) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut entity = Entity::new(id, name, Vec3::ZERO, MeshKind::Cube);
+        entity.has_mesh_renderer = false;
+        entity.parent_id = parent_id.filter(|pid| self.entities.iter().any(|e| e.id == *pid));
+        self.entities.push(entity);
+        id
+    }
+
+    pub fn children_of(&self, parent_id: Option<u64>) -> Vec<u64> {
+        self.entities
+            .iter()
+            .filter(|e| match parent_id {
+                None => e.parent_id.is_none_or(|pid| !self.entities.iter().any(|p| p.id == pid)),
+                Some(pid) => e.parent_id == Some(pid),
+            })
+            .map(|e| e.id)
+            .collect()
+    }
+
+    pub fn is_descendant(&self, potential_child: u64, ancestor: u64) -> bool {
+        let mut current = Some(potential_child);
+        for _ in 0..64 {
+            let Some(cid) = current else {
+                return false;
+            };
+            if cid == ancestor {
+                return true;
+            }
+            current = self.entities.iter().find(|e| e.id == cid).and_then(|e| e.parent_id);
+        }
+        false
+    }
+
+    pub fn set_parent(&mut self, child_id: u64, new_parent: Option<u64>) -> bool {
+        if let Some(pid) = new_parent {
+            if pid == child_id || self.is_descendant(pid, child_id) {
+                return false;
+            }
+            if !self.entities.iter().any(|e| e.id == pid) {
+                return false;
+            }
+        }
+        if let Some(ent) = self.entities.iter_mut().find(|e| e.id == child_id) {
+            ent.parent_id = new_parent;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn delete_entity_recursive(&mut self, root_id: u64) -> usize {
+        let mut to_delete = vec![root_id];
+        let mut i = 0;
+        while i < to_delete.len() {
+            let cur = to_delete[i];
+            i += 1;
+            for e in &self.entities {
+                if e.parent_id == Some(cur) && !to_delete.contains(&e.id) {
+                    to_delete.push(e.id);
+                }
+            }
+        }
+        let before = self.entities.len();
+        self.entities.retain(|e| !to_delete.contains(&e.id));
+        before - self.entities.len()
+    }
+
+    pub fn is_effectively_visible(&self, entity_id: u64) -> bool {
+        let mut current = Some(entity_id);
+        for _ in 0..64 {
+            let Some(cid) = current else {
+                return true;
+            };
+            let Some(ent) = self.entities.iter().find(|e| e.id == cid) else {
+                return false;
+            };
+            if !ent.visible {
+                return false;
+            }
+            current = ent.parent_id;
+        }
+        true
+    }
+
+    pub fn world_matrix(&self, entity_id: u64) -> Mat4 {
+        let mut chain = Vec::new();
+        let mut current = Some(entity_id);
+        for _ in 0..64 {
+            let Some(cid) = current else {
+                break;
+            };
+            let Some(ent) = self.entities.iter().find(|e| e.id == cid) else {
+                break;
+            };
+            chain.push(ent.model_matrix());
+            current = ent.parent_id;
+        }
+        let mut world = Mat4::IDENTITY;
+        for m in chain.into_iter().rev() {
+            world *= m;
+        }
+        world
+    }
+
+    pub fn world_position(&self, entity_id: u64) -> Vec3 {
+        self.world_matrix(entity_id).transform_point3(Vec3::ZERO)
     }
 
     /// Spawns a balanced procedural stack of tapered, rotated cairn stones at `base_xz`
@@ -168,20 +460,20 @@ impl Scene {
             self.next_id += 1;
             last_id = id;
 
-            self.entities.push(Entity {
+            let mut ent = Entity::new(
                 id,
-                name: format!("Cairn Stone #{id}"),
-                position: Vec3::new(
+                format!("Cairn Stone #{id}"),
+                Vec3::new(
                     base_x + jitter_x,
                     current_y + height * 0.5,
                     base_z + jitter_z,
                 ),
-                rotation_deg: Vec3::new(0.0, yaw, 0.0),
-                scale: Vec3::new(width, height, width * 0.92),
-                color: stone_color,
-                mesh: MeshKind::Cube,
-                visible: true,
-            });
+                MeshKind::Cube,
+            );
+            ent.rotation_deg = Vec3::new(0.0, yaw, 0.0);
+            ent.scale = Vec3::new(width, height, width * 0.92);
+            ent.color = stone_color;
+            self.entities.push(ent);
 
             current_y += height;
         }
@@ -235,12 +527,12 @@ impl Scene {
         let mut vert_offset = 1usize;
 
         for entity in &self.entities {
-            if !entity.visible {
+            if !entity.has_mesh_renderer || !self.is_effectively_visible(entity.id) {
                 continue;
             }
             let clean_name = entity.name.replace(' ', "_");
             out.push_str(&format!("o {clean_name}\n"));
-            let model = entity.model_matrix();
+            let model = self.world_matrix(entity.id);
             for v in &cube_verts {
                 let p = model.transform_point3(Vec3::from_array(*v));
                 out.push_str(&format!("v {:.5} {:.5} {:.5}\n", p.x, p.y, p.z));
@@ -486,9 +778,13 @@ impl Scene {
         let mut max_v = Vec3::splat(f32::NEG_INFINITY);
         let mut any = false;
 
-        for ent in self.entities.iter().filter(|e| e.visible) {
+        for ent in self
+            .entities
+            .iter()
+            .filter(|e| e.has_mesh_renderer && self.is_effectively_visible(e.id))
+        {
             any = true;
-            let mat = ent.model_matrix();
+            let mat = self.world_matrix(ent.id);
             for sx in [-0.5_f32, 0.5] {
                 for sy in [-0.5_f32, 0.5] {
                     for sz in [-0.5_f32, 0.5] {
@@ -521,10 +817,11 @@ impl Scene {
     pub fn pick_entity(&self, ray_origin: Vec3, ray_dir: Vec3) -> Option<u64> {
         let mut closest: Option<(f32, u64)> = None;
         for entity in &self.entities {
-            if !entity.visible {
+            if !entity.has_mesh_renderer || !self.is_effectively_visible(entity.id) {
                 continue;
             }
-            if let Some(t) = intersect_ray_unit_obb(ray_origin, ray_dir, entity)
+            let model = self.world_matrix(entity.id);
+            if let Some(t) = intersect_ray_unit_obb(ray_origin, ray_dir, model)
                 && closest.is_none_or(|(best_t, _)| t < best_t)
             {
                 closest = Some((t, entity.id));
@@ -534,8 +831,8 @@ impl Scene {
     }
 }
 
-fn intersect_ray_unit_obb(ray_origin: Vec3, ray_dir: Vec3, entity: &Entity) -> Option<f32> {
-    let inv_model = entity.model_matrix().inverse();
+fn intersect_ray_unit_obb(ray_origin: Vec3, ray_dir: Vec3, model: Mat4) -> Option<f32> {
+    let inv_model = model.inverse();
     let local_origin = inv_model.transform_point3(ray_origin);
     let local_dir = inv_model.transform_vector3(ray_dir);
 
@@ -566,9 +863,7 @@ fn intersect_ray_unit_obb(ray_origin: Vec3, ray_dir: Vec3, entity: &Entity) -> O
 
     let hit_t = if t_min >= 0.0 { t_min } else { t_max };
     if hit_t >= 0.0 {
-        let world_hit = entity
-            .model_matrix()
-            .transform_point3(local_origin + local_dir * hit_t);
+        let world_hit = model.transform_point3(local_origin + local_dir * hit_t);
         Some(world_hit.distance(ray_origin))
     } else {
         None
@@ -680,5 +975,29 @@ mod tests {
         let (min_v, max_v) = scene.bounds().unwrap();
         assert!(min_v.x <= -7.9 && max_v.x >= 7.9);
         assert!(min_v.y < 0.0 && max_v.y > 2.0);
+    }
+
+    #[test]
+    fn parent_child_world_matrix_and_recursive_delete() {
+        let mut scene = Scene::default_demo();
+        let parent = scene.add_empty("Parent", None);
+        scene.entities.iter_mut().find(|e| e.id == parent).unwrap().position =
+            Vec3::new(10.0, 2.0, -3.0);
+        let child = scene.add_entity_with_mesh("Child", Vec3::new(1.0, 0.5, 0.0), MeshKind::Cube, Some(parent));
+        let wp = scene.world_position(child);
+        assert!((wp - Vec3::new(11.0, 2.5, -3.0)).length() < 1e-4);
+
+        // Cycle prevention
+        assert!(!scene.set_parent(parent, Some(child)));
+        assert!(!scene.set_parent(parent, Some(parent)));
+
+        // Hiding parent hides child
+        scene.entities.iter_mut().find(|e| e.id == parent).unwrap().visible = false;
+        assert!(!scene.is_effectively_visible(child));
+
+        // Recursive delete removes both parent and child
+        let removed = scene.delete_entity_recursive(parent);
+        assert_eq!(removed, 2);
+        assert!(!scene.entities.iter().any(|e| e.id == parent || e.id == child));
     }
 }

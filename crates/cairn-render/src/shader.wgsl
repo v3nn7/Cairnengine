@@ -8,6 +8,8 @@ struct CameraUniform {
     ambient_color: vec4<f32>,
     sky_color: vec4<f32>,
     debug_flags: vec4<f32>,
+    point_light_pos: array<vec4<f32>, 4>,
+    point_light_color: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0)
@@ -29,6 +31,7 @@ struct InstanceInput {
     @location(4) model_2: vec4<f32>,
     @location(5) model_3: vec4<f32>,
     @location(6) color: vec4<f32>,
+    @location(7) pbr: vec4<f32>,
 };
 
 struct VertexOutput {
@@ -38,6 +41,7 @@ struct VertexOutput {
     @location(2) local_pos: vec3<f32>,
     @location(3) color: vec3<f32>,
     @location(4) light_clip_pos: vec4<f32>,
+    @location(5) pbr: vec4<f32>,
 };
 
 @vertex
@@ -70,6 +74,7 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     out.local_pos = vert.position;
     out.color = inst.color.rgb;
     out.light_clip_pos = camera.light_view_proj * world_pos4;
+    out.pbr = inst.pbr;
     return out;
 }
 
@@ -94,7 +99,23 @@ fn sample_shadow_pcf(light_clip_pos: vec4<f32>, ndotl: f32) -> f32 {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let n = normalize(in.world_normal);
+    var n = normalize(in.world_normal);
+    let roughness = clamp(in.pbr.x, 0.04, 1.0);
+    let metallic = clamp(in.pbr.y, 0.0, 1.0);
+    let mat_ao = clamp(in.pbr.z, 0.0, 1.0);
+    let use_normal_map = in.pbr.w > 0.5;
+
+    if (use_normal_map) {
+        // Procedural tangent-free micro-relief bump perturbation for stone/metal surfaces
+        let p = in.world_pos * 14.0;
+        let bump = vec3<f32>(
+            sin(p.y * 1.7 + p.z * 1.3),
+            sin(p.z * 1.9 + p.x * 1.1),
+            sin(p.x * 1.5 + p.y * 1.4),
+        ) * 0.14;
+        n = normalize(n + bump);
+    }
+
     let l = normalize(-camera.sun_dir.xyz);
     let v = normalize(camera.camera_pos.xyz - in.world_pos);
     let h = normalize(l + v);
@@ -102,10 +123,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let ndotl = max(dot(n, l), 0.0);
     let ndotv = max(dot(n, v), 0.0);
     let ndoth = max(dot(n, h), 0.0);
-
-    // Schlick Fresnel + GGX-like specular lobe
-    let fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 5.0);
-    let spec = pow(ndoth, 48.0) * (0.25 + fresnel * 0.85) * ndotl;
+    let vdoth = max(dot(v, h), 0.0);
 
     // Hemisphere sky/ground irradiance
     let hemi = 0.5 * n.y + 0.5;
@@ -113,7 +131,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let sky_fill = mix(vec3<f32>(0.06, 0.075, 0.10), horizon_col + vec3<f32>(0.12, 0.16, 0.24), hemi);
 
     var base_color = in.color;
-    let is_ground = abs(n.y) > 0.95 && abs(in.world_pos.y) < 0.15;
+    let is_ground = abs(in.world_normal.y) > 0.95 && abs(in.world_pos.y) < 0.15;
 
     if (is_ground) {
         let coord = in.world_pos.xz;
@@ -147,11 +165,52 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         base_color = mix(base_color, base_color * 1.20 + vec3<f32>(0.045), edge_glow * 0.60);
     }
 
+    // Cook-Torrance GGX PBR BRDF driven by per-instance roughness, metallic, and AO
+    let f0 = mix(vec3<f32>(0.04), base_color, metallic);
+    let alpha = roughness * roughness;
+    let alpha2 = alpha * alpha;
+    let denom = ndoth * ndoth * (alpha2 - 1.0) + 1.0;
+    let d_ggx = alpha2 / max(3.14159265 * denom * denom, 0.0001);
+    let k = ((roughness + 1.0) * (roughness + 1.0)) / 8.0;
+    let g_v = ndotv / max(ndotv * (1.0 - k) + k, 0.0001);
+    let g_l = ndotl / max(ndotl * (1.0 - k) + k, 0.0001);
+    let g = g_v * g_l;
+    let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - vdoth, 5.0);
+    let fresnel_v = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - ndotv, 5.0);
+    let specular = (d_ggx * g * fresnel) / max(4.0 * ndotv * ndotl, 0.001);
+    let k_d = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
+
     let shadow = sample_shadow_pcf(in.light_clip_pos, ndotl);
-    let direct = camera.sun_color.rgb * ndotl * shadow;
-    let lit = base_color * (camera.ambient_color.rgb + sky_fill * 0.55 + direct)
-        + camera.sun_color.rgb * spec * shadow
-        + horizon_col * fresnel * 0.14;
+    let direct_radiance = camera.sun_color.rgb * ndotl * shadow;
+    let ambient = (camera.ambient_color.rgb + sky_fill * 0.55) * mat_ao;
+    let ibl_spec = horizon_col * fresnel_v * (1.0 - roughness * 0.72) * (0.14 + metallic * 0.35) * mat_ao;
+    var lit = base_color * (k_d * direct_radiance + ambient * (1.0 - metallic * 0.45))
+        + specular * direct_radiance
+        + ibl_spec;
+
+    // Real-time local Point / Spot lights (up to 4)
+    let pl_count = i32(camera.debug_flags.y + 0.5);
+    for (var i = 0; i < 4; i = i + 1) {
+        if (i >= pl_count) {
+            break;
+        }
+        let pl_pos = camera.point_light_pos[i].xyz;
+        let pl_range = max(camera.point_light_pos[i].w, 0.1);
+        let pl_col = camera.point_light_color[i].rgb;
+        let pl_intensity = camera.point_light_color[i].w;
+        let to_light = pl_pos - in.world_pos;
+        let d = length(to_light);
+        if (d < pl_range) {
+            let pl_l = to_light / max(d, 0.0001);
+            let pl_ndotl = max(dot(n, pl_l), 0.0);
+            let pl_h = normalize(pl_l + v);
+            let pl_ndoth = max(dot(n, pl_h), 0.0);
+            let atten_lin = clamp(1.0 - d / pl_range, 0.0, 1.0);
+            let atten = atten_lin * atten_lin * pl_intensity;
+            let pl_spec = pow(pl_ndoth, mix(96.0, 8.0, roughness)) * (0.18 + metallic * 0.65);
+            lit += (base_color * k_d + f0 * pl_spec) * pl_col * (pl_ndotl * atten);
+        }
+    }
 
     // Atmospheric distance fog + seamless ground-to-horizon edge fade
     let dist = length(camera.camera_pos.xyz - in.world_pos);

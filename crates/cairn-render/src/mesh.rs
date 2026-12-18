@@ -33,6 +33,8 @@ impl Vertex {
 pub struct InstanceRaw {
     pub model: [[f32; 4]; 4],
     pub color: [f32; 4],
+    /// `[roughness, metallic, ao, normal_map_enabled]`
+    pub pbr: [f32; 4],
 }
 
 impl InstanceRaw {
@@ -64,6 +66,11 @@ impl InstanceRaw {
                 wgpu::VertexAttribute {
                     offset: 64,
                     shader_location: 6,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 80,
+                    shader_location: 7,
                     format: wgpu::VertexFormat::Float32x4,
                 },
             ],

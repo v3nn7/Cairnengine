@@ -1,8 +1,11 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 64
+- **Iterations completed:** 67
 - **Key wins:**
+  - **Iteration 67:** Added real-time local Point/Spot Light support (up to 4 active lights packed into `CameraUniform`, evaluated with inverse-square range falloff and specular in `shader.wgsl` & `shader.hlsl`, `sky.wgsl` synced). Full workspace green: **51/51 tests passed**.
+  - **Iteration 66:** Wired per-instance PBR (`roughness`, `metallic`, `ao`, `normal_map`) from `Entity` → `InstanceRaw` → Cook-Torrance GGX BRDF in both `shader.wgsl` and `shader.hlsl` (1:1 parity, verified with `naga`), and replaced the wide crimson `Delete GameObject` bar with sleek balanced `+ Add Component` | `Delete` buttons in `cairn-editor` based on user feedback.
+  - **Iteration 65:** Redesigned `cairn-editor` to match the user's reference UI screenshot (graphite dark palette, centered `Project:` menu bar, telemetry toolbar, `Entity: ID` + `Static`, `PBR Material Properties` card, split `Asset Browser`/`MCP Server`/`Profiler` + `Console` bottom dock with `MCP: Ready` pill, fixed monospace font fallback & Undo/Redo glyphs, verified visually via headless screenshot).
   - **Iteration 1:** Added 3D ray-picking (`FlyCamera::screen_ray` + `Scene::pick_entity` via OBB slab intersection) and projected 3D selection wireframe in `cairn-editor` Viewport.
   - **Iteration 2:** Fixed Wayland/Vulkan teardown segfaults via `ApplicationHandler::exiting` in `cairn-editor`, `cairn-hub`, and `cairn-app` (clean exit code `0`).
   - **Iteration 3:** Built interactive 3D Move Gizmo (X/Y/Z axis arrows + drag-along-axis translation) in `cairn-editor` Viewport.
@@ -3728,3 +3731,42 @@
 - **Files:** `crates/cairn-core/src/lib.rs`, `crates/cairn-core/src/scene.rs`
 - **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`49 passed; 0 failed` across all 6 crates: `cairn-app`: 1, `cairn-core`: 21, `cairn-editor`: 3, `cairn-hub`: 2, `cairn-mcp`: 17, `cairn-render`: 5).
 - **Status:** Stopped cleanly on `/afk stop`.
+
+## Iteration 65 — Reference UI Redesign & Visual Polish (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Match User Reference UI (`cairn-editor` graphite theme, split Asset Browser + Console bottom dock, `PBR Material Properties` Inspector card, telemetry toolbar) — *Score: 5×5×5=125 / Rationale:* Directly requested by the user's uploaded reference screenshot.
+- **[DEFERRED]** Wire per-instance `roughness` / `metallic` / `ao` into `InstanceRaw` and WGSL/HLSL PBR shaders — *Reason:* High-impact next iteration right after UI layout lands cleanly.
+- **[DEFERRED]** Real-time `Point Light` component evaluation in `shader.wgsl` — *Reason:* Natural follow-up once per-instance PBR parameters are plumbed through.
+- **[DEFERRED]** Combined Move+Rotate+Scale gizmo ring overlay matching reference screenshot — *Reason:* Nice visual refinement after core lighting/PBR shaders.
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`, `AFK_LOG.md`
+- **Verification:**
+  - `cargo test -p cairn-core -p cairn-render -p cairn-editor --offline` -> **30/30 passed** (22 core, 3 editor, 5 render).
+  - `cargo build -p cairn-editor --offline` -> exit 0, zero warnings in `cairn-editor`.
+  - `cairn-editor --screenshot editor_iter65.png` -> visually inspected screenshot, caught & fixed missing `FontFamily::Monospace` fallback (`□□□` in Console), replaced unsupported Unicode Undo/Redo arrows with crisp `Undo`/`Redo` buttons, widened Inspector to `330px`, shrank Asset Browser cards to fit cleanly, and verified clean second screenshot.
+- **New Sparks Added to Backlog:**
+  - Plumb `roughness`, `metallic`, `ao` from `Entity` -> `InstanceRaw` -> `shader.wgsl` / `shader.hlsl` so the Inspector PBR sliders visibly change rendered materials in real time!
+  - Evaluate up to 4 active `Point` / `Spot` `LightComponent` entities in `shader.wgsl`!
+
+## Iteration 66 — Real-Time Per-Instance GGX PBR & Inspector Action Polish (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Plumb per-instance PBR (`roughness`, `metallic`, `ao`, `normal_map`) into `InstanceRaw` + Cook-Torrance GGX BRDF in `shader.wgsl` & `shader.hlsl` + replace awkward `Delete GameObject` bar — *Score: 5×5×5=125 / Rationale:* Makes Inspector PBR sliders directly drive real-time GPU rendering and resolves the user's screenshot comment.
+- **[DEFERRED]** Real-time `Point Light` component evaluation in `shader.wgsl` (up to 4 lights) — *Reason:* Best next rendering slice.
+- **[DEFERRED]** Asset Browser live directory scanning & search filter — *Reason:* Lower leverage than live lighting.
+- **[REJECTED]** Full deferred rendering rewrite — *Reason:* Unnecessary complexity for current forward pipeline.
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/mesh.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-editor/src/main.rs`, `AFK_LOG.md`
+- **Verification:**
+  - `cargo test -p cairn-core -p cairn-render -p cairn-editor --offline` -> **30/30 passed** (including `naga` WGSL validation of the updated GGX PBR shader).
+  - `cairn-editor --screenshot editor_iter66.png` -> visually verified crisp balanced `+ Add Component` | `Delete` buttons and clean GGX PBR shading with zero console/font errors.
+- **New Sparks Added to Backlog:**
+  - Add up to 4 real-time `Point` / `Spot` `LightComponent` entities to `CameraUniform` and evaluate them in `shader.wgsl` & `shader.hlsl`.
+
+## Iteration 67 — Real-Time Point/Spot Lights in GPU Shaders (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Pack up to 4 active `Point`/`Spot` `LightComponent` entities into `CameraUniform` and evaluate them in `shader.wgsl` & `shader.hlsl` — *Score: 5×5×5=125 / Rationale:* Makes right-click *Create Point Light* and Inspector `Light` components visibly illuminate the 3D scene in real time.
+- **[DEFERRED]** Combined Move+Rotate+Scale gizmo ring overlay — *Reason:* Nice visual upgrade for next iteration.
+- **[REJECTED]** Point light cubemap shadow maps — *Reason:* Excessive complexity for current slice.
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-render/src/sky.wgsl`, `AFK_LOG.md`
+- **Verification:** `cargo test --workspace --offline` -> **51/51 passed** across all 6 crates (1 app, 22 core, 3 editor, 2 hub, 17 mcp, 6 render including `point_lights_are_packed_into_camera_uniform` and `built_in_wgsl_shaders_validate_cleanly`).
