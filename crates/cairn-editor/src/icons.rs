@@ -455,6 +455,59 @@ pub fn draw_camera_gizmo(
     );
 }
 
+/// Draws a 3D perspective camera frustum wireframe in Scene View when a Camera entity is selected.
+pub fn draw_camera_frustum(
+    p: &egui::Painter,
+    viewport_rect: Rect,
+    camera: &FlyCamera,
+    world_pos: glam::Vec3,
+    rotation_deg: glam::Vec3,
+    fov_deg: f32,
+) {
+    let aspect = (viewport_rect.width() / viewport_rect.height().max(1.0)).max(0.01);
+    let mvp = camera.view_projection_matrix(aspect);
+    let clipped = p.with_clip_rect(viewport_rect);
+
+    let yaw = rotation_deg.y.to_radians();
+    let pitch = rotation_deg.x.to_radians();
+    let fwd = glam::Vec3::new(
+        yaw.sin() * pitch.cos(),
+        pitch.sin(),
+        -yaw.cos() * pitch.cos(),
+    )
+    .normalize_or_zero();
+    let right = fwd.cross(glam::Vec3::Y).normalize_or_zero();
+    let up = right.cross(fwd).normalize_or_zero();
+
+    let depth = 3.2_f32;
+    let half_h = (fov_deg.clamp(15.0, 120.0).to_radians() * 0.5).tan() * depth;
+    let half_w = half_h * 1.6;
+    let far_c = world_pos + fwd * depth;
+
+    let corners = [
+        far_c - right * half_w + up * half_h,
+        far_c + right * half_w + up * half_h,
+        far_c + right * half_w - up * half_h,
+        far_c - right * half_w - up * half_h,
+    ];
+    let stroke = Stroke::new(1.25, Color32::from_rgba_unmultiplied(130, 235, 195, 200));
+
+    if let Some(apex) = project_world_point(mvp, world_pos, viewport_rect) {
+        let proj: Vec<Option<Pos2>> = corners
+            .iter()
+            .map(|c| project_world_point(mvp, *c, viewport_rect))
+            .collect();
+        for c in proj.iter().flatten() {
+            clipped.line_segment([apex, *c], stroke);
+        }
+        for i in 0..4 {
+            if let (Some(a), Some(b)) = (proj[i], proj[(i + 1) % 4]) {
+                clipped.line_segment([a, b], stroke);
+            }
+        }
+    }
+}
+
 fn project_world_point(mvp: glam::Mat4, world: glam::Vec3, viewport_rect: Rect) -> Option<Pos2> {
     let clip = mvp * glam::Vec4::new(world.x, world.y, world.z, 1.0);
     if clip.w <= 0.001 {

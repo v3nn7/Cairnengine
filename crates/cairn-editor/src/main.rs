@@ -2917,6 +2917,16 @@ impl ApplicationHandler for CairnEditorApp {
                                             wp,
                                             is_sel,
                                         );
+                                        if is_sel && let Some(cam_c) = &ent.camera_component {
+                                            icons::draw_camera_frustum(
+                                                ui.painter(),
+                                                resp.rect,
+                                                &state.camera,
+                                                wp,
+                                                ent.rotation_deg,
+                                                cam_c.fov_deg,
+                                            );
+                                        }
                                     }
                                 }
                             }
