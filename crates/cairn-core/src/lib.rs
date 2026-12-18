@@ -1,3 +1,8 @@
+use anyhow::{Context, Result};
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 pub mod camera;
 pub mod project;
 pub mod scene;
@@ -9,3 +14,59 @@ pub use project::{PROJECT_MANIFEST_FILENAME, ProjectManifest, ProjectTemplate};
 pub use scene::{Entity, MeshKind, Scene};
 pub use time::Time;
 pub use updater::{DEFAULT_UPDATE_MANIFEST_URL, UpdateManifest, UpdateStatus, check_for_updates};
+
+static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Atomically writes `contents` to `path` via a unique sibling temp file and rename.
+pub fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(
+        ".{}.{}.{}.tmp",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("cairn"),
+        std::process::id(),
+        seq
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    if let Err(err) = fs::write(&tmp_path, contents) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err)
+            .with_context(|| format!("Failed to write temp file: {}", tmp_path.display()));
+    }
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err)
+            .with_context(|| format!("Failed to atomically replace file: {}", path.display()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atomic_write_creates_overwrites_and_cleans_temp() {
+        let dir = std::env::temp_dir().join("cairn_core_atomic_write_test");
+        let _ = fs::remove_dir_all(&dir);
+        let target = dir.join("nested/state.json");
+
+        atomic_write(&target, b"{\"v\":1}").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"v\":1}");
+
+        atomic_write(&target, b"{\"v\":2}").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"v\":2}");
+
+        let entries: Vec<_> = fs::read_dir(dir.join("nested"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["state.json"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

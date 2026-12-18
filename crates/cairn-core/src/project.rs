@@ -60,17 +60,13 @@ impl ProjectManifest {
         } else {
             path.to_path_buf()
         };
-        if let Some(parent) = manifest_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let json = serde_json::to_string_pretty(self)?;
-        fs::write(&manifest_path, json).with_context(|| {
+        crate::atomic_write(&manifest_path, json.as_bytes()).with_context(|| {
             format!(
                 "Failed to write project manifest: {}",
                 manifest_path.display()
             )
-        })?;
-        Ok(())
+        })
     }
 
     /// Scaffolds a new Cairn project directory on disk and returns the manifest path.

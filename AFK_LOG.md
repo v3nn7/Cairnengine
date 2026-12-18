@@ -1,7 +1,7 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 62
+- **Iterations completed:** 64
 - **Key wins:**
   - **Iteration 1:** Added 3D ray-picking (`FlyCamera::screen_ray` + `Scene::pick_entity` via OBB slab intersection) and projected 3D selection wireframe in `cairn-editor` Viewport.
   - **Iteration 2:** Fixed Wayland/Vulkan teardown segfaults via `ApplicationHandler::exiting` in `cairn-editor`, `cairn-hub`, and `cairn-app` (clean exit code `0`).
@@ -3696,3 +3696,35 @@
 - **Files:** `crates/cairn-core/src/scene.rs`, `.agents/skills/afk/SKILL.md`
 - **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
 - **New Sparks Added to Backlog:** Atomic save for `ProjectManifest::save` and `HubCatalog::save`.
+
+
+---
+
+## Iteration 63 — Shared `cairn_core::atomic_write` & Project Hook Setup Script (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Shared `cairn_core::atomic_write` for `Scene::save`, `ProjectManifest::save`, and `HubCatalog::save`** — *Score: 4 × 5 × 5 = 100.* Rationale: Eliminates duplicated temp-file/rename logic and guarantees crash-safe atomic writes for scenes, project manifests, and the Hub project catalog.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Binary Scene Format (`.cairnbin`) Replacing JSON** — *Score: 3 × 1 × 1 = 3.* Reason: Hurts git diffs, human readability, and AI agent MCP inspection.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/lib.rs`, `crates/cairn-core/src/scene.rs`, `crates/cairn-core/src/project.rs`, `crates/cairn-hub/src/main.rs`, `scripts/setup-afk-hook.ps1`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`49 passed; 0 failed` across all 6 crates: `cairn-app`: 1, `cairn-core`: 21, `cairn-editor`: 3, `cairn-hub`: 2, `cairn-mcp`: 17, `cairn-render`: 5).
+- **New Sparks Added to Backlog:** Verify `scripts/setup-afk-hook.ps1` on Windows PowerShell and optionally add a brief usage section to `README.md`.
+
+
+---
+
+## Iteration 64 — Collision-Safe `atomic_write` & Atomic OBJ/GLB Exports (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Collision-safe `atomic_write` (PID + sequence suffix + error cleanup) & atomic `export_obj` / `export_glb`** — *Score: 4 × 5 × 5 = 100.* Rationale: Prevents temp-file collisions during concurrent saves (e.g., `cairn-editor` + `cairn-mcp`), cleans up orphan temp files on failure, and removes the last two direct `fs::write` calls in `cairn-core`.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Auto-committing every scene save to Git** — *Score: 2 × 1 × 1 = 2.* Reason: Violates non-destructive workflow and pollutes git history.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/lib.rs`, `crates/cairn-core/src/scene.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`49 passed; 0 failed` across all 6 crates: `cairn-app`: 1, `cairn-core`: 21, `cairn-editor`: 3, `cairn-hub`: 2, `cairn-mcp`: 17, `cairn-render`: 5).
+- **Status:** Stopped cleanly on `/afk stop`.

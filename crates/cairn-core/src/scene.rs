@@ -260,14 +260,8 @@ impl Scene {
     }
 
     pub fn export_obj(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, self.to_obj_string())
-            .with_context(|| format!("Failed to export OBJ: {}", path.display()))?;
-        Ok(())
+        crate::atomic_write(path, self.to_obj_string().as_bytes())
+            .with_context(|| format!("Failed to export OBJ: {}", path.display()))
     }
 
     /// Serializes visible scene entities into a self-contained glTF 2.0 binary (`.glb`) buffer.
@@ -481,15 +475,9 @@ impl Scene {
     }
 
     pub fn export_glb(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
-        }
         let bytes = self.to_glb_bytes()?;
-        fs::write(path, bytes)
-            .with_context(|| format!("Failed to export GLB: {}", path.display()))?;
-        Ok(())
+        crate::atomic_write(path, &bytes)
+            .with_context(|| format!("Failed to export GLB: {}", path.display()))
     }
 
     /// Computes the world-space axis-aligned bounding box `(min, max)` of all visible entities.
