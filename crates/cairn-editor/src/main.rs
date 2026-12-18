@@ -39,6 +39,9 @@ enum TransformTool {
 enum CenterTab {
     Scene,
     Game,
+    Graph,
+    Code,
+    Ui,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,12 +50,17 @@ enum BottomTab {
     Mcp,
     Profiler,
     Timeline,
+    Landscape,
+    Tilemap,
+    Collab,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RightTab {
     Inspector,
+    Material,
     Lighting,
+    Settings,
 }
 
 fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>, Option<BottomTab>) {
@@ -84,6 +92,9 @@ fn parse_bottom_tab(s: &str) -> Option<BottomTab> {
         "mcp" => Some(BottomTab::Mcp),
         "profiler" => Some(BottomTab::Profiler),
         "timeline" => Some(BottomTab::Timeline),
+        "landscape" => Some(BottomTab::Landscape),
+        "tilemap" => Some(BottomTab::Tilemap),
+        "collab" => Some(BottomTab::Collab),
         _ => None,
     }
 }
@@ -260,8 +271,6 @@ struct EditorState {
     center_tab: CenterTab,
     bottom_tab: BottomTab,
     right_tab: RightTab,
-    sun_azimuth_deg: f32,
-    sun_elevation_deg: f32,
     active_gizmo_axis: Option<usize>,
     hovered_gizmo_axis: Option<usize>,
     undo_stack: Vec<Scene>,
@@ -272,6 +281,18 @@ struct EditorState {
     physics: cairn_core::PhysicsWorld,
     profiler: cairn_core::Profiler,
     timeline: cairn_core::Timeline,
+    landscape: cairn_core::Landscape,
+    game_ui: cairn_core::game_ui::GameUi,
+    quick_open: panels::quick_open::QuickOpenState,
+    graph_editor: panels::graph_editor::GraphEditorState,
+    code_editor: panels::code_editor::CodeEditorState,
+    landscape_editor: panels::landscape_editor::LandscapeEditorState,
+    tilemap_palette: panels::tilemap_palette::TilemapPaletteState,
+    collab_ui: panels::collab_panel::CollabUiState,
+    lighting_panel: panels::lighting_panel::LightingPanelState,
+    profiler_panel: panels::profiler_panel::ProfilerPanelState,
+    editor_settings: panels::settings_panel::EditorSettings,
+    ui_editor: panels::ui_editor::UiEditorState,
     pressed_keys: HashSet<KeyCode>,
     right_mouse_down: bool,
     mouse_delta: Vec2,
@@ -597,8 +618,6 @@ impl ApplicationHandler for CairnEditorApp {
             center_tab: CenterTab::Scene,
             bottom_tab: self.bottom_tab_arg.unwrap_or(BottomTab::Project),
             right_tab: RightTab::Inspector,
-            sun_azimuth_deg: 215.0,
-            sun_elevation_deg: 58.0,
             active_gizmo_axis: None,
             hovered_gizmo_axis: None,
             undo_stack: Vec::new(),
@@ -609,6 +628,18 @@ impl ApplicationHandler for CairnEditorApp {
             physics: cairn_core::PhysicsWorld::new(),
             profiler: cairn_core::Profiler::new(),
             timeline: cairn_core::Timeline::default(),
+            landscape: cairn_core::Landscape::new(32, 32, 1.0),
+            game_ui: cairn_core::game_ui::GameUi::default(),
+            quick_open: panels::quick_open::QuickOpenState::default(),
+            graph_editor: panels::graph_editor::GraphEditorState::default(),
+            code_editor: panels::code_editor::CodeEditorState::default(),
+            landscape_editor: panels::landscape_editor::LandscapeEditorState::default(),
+            tilemap_palette: panels::tilemap_palette::TilemapPaletteState::default(),
+            collab_ui: panels::collab_panel::CollabUiState::default(),
+            lighting_panel: panels::lighting_panel::LightingPanelState::default(),
+            profiler_panel: panels::profiler_panel::ProfilerPanelState::default(),
+            editor_settings: panels::settings_panel::EditorSettings::default(),
+            ui_editor: panels::ui_editor::UiEditorState::default(),
             pressed_keys: HashSet::new(),
             right_mouse_down: false,
             mouse_delta: Vec2::ZERO,
@@ -709,6 +740,7 @@ impl ApplicationHandler for CairnEditorApp {
             }
             WindowEvent::RedrawRequested => {
                 let dt = state.time.tick();
+                state.profiler_panel.push_frame_ms(dt * 1000.0);
 
                 if state.right_mouse_down && state.viewport_hovered {
                     let cam_input = CameraInput {
@@ -1454,13 +1486,16 @@ impl ApplicationHandler for CairnEditorApp {
                                 ui,
                                 &[
                                     ("Inspector", state.right_tab == RightTab::Inspector),
+                                    ("Material", state.right_tab == RightTab::Material),
                                     ("Lighting", state.right_tab == RightTab::Lighting),
+                                    ("Settings", state.right_tab == RightTab::Settings),
                                 ],
                             ) {
-                                state.right_tab = if tab_idx == 0 {
-                                    RightTab::Inspector
-                                } else {
-                                    RightTab::Lighting
+                                state.right_tab = match tab_idx {
+                                    0 => RightTab::Inspector,
+                                    1 => RightTab::Material,
+                                    2 => RightTab::Lighting,
+                                    _ => RightTab::Settings,
                                 };
                             }
 
@@ -1970,74 +2005,39 @@ impl ApplicationHandler for CairnEditorApp {
                                                 ui.label("Select a GameObject in the Hierarchy.");
                                             }
                                         }
-                                        RightTab::Lighting => {
-                                            egui::CollapsingHeader::new(
-                                                egui::RichText::new("Environment").strong().size(12.5),
-                                            )
-                                            .default_open(true)
-                                            .show(ui, |ui| {
-                                                ui.horizontal(|ui| {
-                                                    ui.label("Sun Color");
-                                                    ui.color_edit_button_rgb(&mut state.scene.sun_color);
-                                                });
-                                                ui.horizontal(|ui| {
-                                                    ui.label("Ambient Color");
-                                                    ui.color_edit_button_rgb(&mut state.scene.ambient_color);
-                                                });
-                                                ui.horizontal(|ui| {
-                                                    ui.label("Sky / Fog Color");
-                                                    ui.color_edit_button_rgb(&mut state.scene.sky_color);
-                                                });
-                                                ui.add_space(4.0);
-                                                let mut dir_changed = false;
-                                                ui.horizontal(|ui| {
-                                                    ui.label("Sun Azimuth");
-                                                    if ui.add(egui::Slider::new(&mut state.sun_azimuth_deg, 0.0..=360.0)).changed() {
-                                                        dir_changed = true;
-                                                    }
-                                                });
-                                                ui.horizontal(|ui| {
-                                                    ui.label("Sun Elevation");
-                                                    if ui.add(egui::Slider::new(&mut state.sun_elevation_deg, 5.0..=89.0)).changed() {
-                                                        dir_changed = true;
-                                                    }
-                                                });
-                                                if dir_changed {
-                                                    let az = state.sun_azimuth_deg.to_radians();
-                                                    let el = state.sun_elevation_deg.to_radians();
-                                                    state.scene.sun_direction = glam::Vec3::new(
-                                                        el.cos() * az.cos(),
-                                                        -el.sin(),
-                                                        el.cos() * az.sin(),
-                                                    )
-                                                    .normalize();
+                                        RightTab::Material => {
+                                            if let Some(sel_id) = state.selected_entity_id
+                                                && let Some(ent) = state
+                                                    .scene
+                                                    .entities
+                                                    .iter_mut()
+                                                    .find(|e| e.id == sel_id)
+                                            {
+                                                if panels::material_editor::show_material_editor(ui, ent) {
+                                                    action_push_undo = true;
                                                 }
-                                                ui.add_space(4.0);
-                                                ui.horizontal(|ui| {
-                                                    ui.label(egui::RichText::new("Presets").color(U_MUTED).size(11.5));
-                                                    for (label, az, el, sun_c, amb_c, sky_c) in [
-                                                        ("Noon", 215.0_f32, 68.0_f32, [1.0, 0.98, 0.94], [0.16, 0.19, 0.24], [0.10, 0.14, 0.20]),
-                                                        ("Golden Hour", 255.0_f32, 16.0_f32, [1.0, 0.72, 0.42], [0.18, 0.14, 0.18], [0.16, 0.10, 0.11]),
-                                                        ("Twilight", 300.0_f32, 10.0_f32, [0.58, 0.68, 0.95], [0.10, 0.12, 0.19], [0.04, 0.05, 0.09]),
-                                                    ] {
-                                                        if ui.small_button(label).clicked() {
-                                                            state.sun_azimuth_deg = az;
-                                                            state.sun_elevation_deg = el;
-                                                            let ar = az.to_radians();
-                                                            let er = el.to_radians();
-                                                            state.scene.sun_direction = glam::Vec3::new(
-                                                                er.cos() * ar.cos(),
-                                                                -er.sin(),
-                                                                er.cos() * ar.sin(),
-                                                            )
-                                                            .normalize();
-                                                            state.scene.sun_color = sun_c;
-                                                            state.scene.ambient_color = amb_c;
-                                                            state.scene.sky_color = sky_c;
-                                                        }
-                                                    }
-                                                });
-                                            });
+                                            } else {
+                                                ui.label(
+                                                    egui::RichText::new("Select an entity to edit its PBR material.")
+                                                        .color(U_MUTED)
+                                                        .size(11.5),
+                                                );
+                                            }
+                                        }
+                                        RightTab::Settings => {
+                                            if panels::settings_panel::show_settings_panel(
+                                                ui,
+                                                &mut state.editor_settings,
+                                            ) {
+                                                state.dirty = true;
+                                            }
+                                        }
+                                        RightTab::Lighting => {
+                                            panels::lighting_panel::show_lighting_panel(
+                                                ui,
+                                                &mut state.lighting_panel,
+                                                &mut state.scene,
+                                            );
                                             ui.separator();
                                             egui::CollapsingHeader::new(
                                                 egui::RichText::new("Scene Camera").strong().size(12.5),
@@ -2069,17 +2069,23 @@ impl ApplicationHandler for CairnEditorApp {
                                 if let Some(tab_idx) = unity_tab_bar(
                                     left_ui,
                                     &[
-                                        ("Asset Browser", state.bottom_tab == BottomTab::Project),
-                                        ("MCP Server", state.bottom_tab == BottomTab::Mcp),
+                                        ("Assets", state.bottom_tab == BottomTab::Project),
+                                        ("MCP", state.bottom_tab == BottomTab::Mcp),
                                         ("Profiler", state.bottom_tab == BottomTab::Profiler),
                                         ("Timeline", state.bottom_tab == BottomTab::Timeline),
+                                        ("Terrain", state.bottom_tab == BottomTab::Landscape),
+                                        ("Tilemap", state.bottom_tab == BottomTab::Tilemap),
+                                        ("Collab", state.bottom_tab == BottomTab::Collab),
                                     ],
                                 ) {
                                     state.bottom_tab = match tab_idx {
                                         0 => BottomTab::Project,
                                         1 => BottomTab::Mcp,
                                         2 => BottomTab::Profiler,
-                                        _ => BottomTab::Timeline,
+                                        3 => BottomTab::Timeline,
+                                        4 => BottomTab::Landscape,
+                                        5 => BottomTab::Tilemap,
+                                        _ => BottomTab::Collab,
                                     };
                                 }
                                 match state.bottom_tab {
@@ -2168,26 +2174,61 @@ impl ApplicationHandler for CairnEditorApp {
                                             });
                                     }
                                     BottomTab::Profiler => {
-                                        egui::Frame::new()
-                                            .inner_margin(egui::Margin::same(10))
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("bottom_profiler_scroll")
                                             .show(left_ui, |ui| {
-                                                let fps = state.time.fps();
-                                                let frame_ms = if fps > 0.1 { 1000.0 / fps } else { 0.0 };
-                                                ui.label(egui::RichText::new("Frame Profiler").strong().size(12.0));
-                                                ui.add_space(4.0);
-                                                ui.label(egui::RichText::new(format!("FPS: {fps:.1}  •  Frame Time: {frame_ms:.2} ms")).size(11.5));
-                                                ui.label(egui::RichText::new(format!("Entities: {}  •  Viewport: {}x{}", state.scene.entities.len(), state.offscreen.width, state.offscreen.height)).color(U_MUTED).size(11.0));
-                                                ui.label(egui::RichText::new("Shadow Map: 2048x2048 Depth32Float").color(U_MUTED).size(11.0));
-                                                for (name, sample) in state.profiler.scopes() {
-                                                    ui.label(
-                                                        egui::RichText::new(format!(
-                                                            "{name}: avg {:.2} ms  (max {:.2} ms)",
-                                                            sample.avg_ms, sample.max_ms
-                                                        ))
-                                                        .color(U_BLUE_BRIGHT)
-                                                        .size(11.0),
-                                                    );
-                                                }
+                                                egui::Frame::new()
+                                                    .inner_margin(egui::Margin::same(8))
+                                                    .show(ui, |ui| {
+                                                        panels::profiler_panel::show_profiler_panel(
+                                                            ui,
+                                                            &mut state.profiler_panel,
+                                                            &state.profiler,
+                                                        );
+                                                    });
+                                            });
+                                    }
+                                    BottomTab::Landscape => {
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("bottom_landscape_scroll")
+                                            .show(left_ui, |ui| {
+                                                egui::Frame::new()
+                                                    .inner_margin(egui::Margin::same(8))
+                                                    .show(ui, |ui| {
+                                                        panels::landscape_editor::show_landscape_editor(
+                                                            ui,
+                                                            &mut state.landscape_editor,
+                                                            &mut state.landscape,
+                                                        );
+                                                    });
+                                            });
+                                    }
+                                    BottomTab::Tilemap => {
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("bottom_tilemap_scroll")
+                                            .show(left_ui, |ui| {
+                                                egui::Frame::new()
+                                                    .inner_margin(egui::Margin::same(8))
+                                                    .show(ui, |ui| {
+                                                        panels::tilemap_palette::show_tilemap_palette(
+                                                            ui,
+                                                            &mut state.tilemap_palette,
+                                                        );
+                                                    });
+                                            });
+                                    }
+                                    BottomTab::Collab => {
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("bottom_collab_scroll")
+                                            .show(left_ui, |ui| {
+                                                egui::Frame::new()
+                                                    .inner_margin(egui::Margin::same(8))
+                                                    .show(ui, |ui| {
+                                                        panels::collab_panel::show_collab_panel(
+                                                            ui,
+                                                            &mut state.collab_ui,
+                                                        );
+                                                    });
                                             });
                                     }
                                     BottomTab::Timeline => {
@@ -2458,13 +2499,50 @@ impl ApplicationHandler for CairnEditorApp {
                                 &[
                                     ("# Scene", state.center_tab == CenterTab::Scene),
                                     ("Game", state.center_tab == CenterTab::Game),
+                                    ("Graph", state.center_tab == CenterTab::Graph),
+                                    ("Code", state.center_tab == CenterTab::Code),
+                                    ("UI", state.center_tab == CenterTab::Ui),
                                 ],
                             ) {
-                                state.center_tab = if tab_idx == 0 {
-                                    CenterTab::Scene
-                                } else {
-                                    CenterTab::Game
+                                state.center_tab = match tab_idx {
+                                    0 => CenterTab::Scene,
+                                    1 => CenterTab::Game,
+                                    2 => CenterTab::Graph,
+                                    3 => CenterTab::Code,
+                                    _ => CenterTab::Ui,
                                 };
+                            }
+
+                            if matches!(
+                                state.center_tab,
+                                CenterTab::Graph | CenterTab::Code | CenterTab::Ui
+                            ) {
+                                state.viewport_hovered = false;
+                                egui::Frame::new()
+                                    .inner_margin(egui::Margin::same(8))
+                                    .show(ui, |ui| match state.center_tab {
+                                        CenterTab::Graph => {
+                                            panels::graph_editor::show_graph_editor(
+                                                ui,
+                                                &mut state.graph_editor,
+                                            );
+                                        }
+                                        CenterTab::Code => {
+                                            panels::code_editor::show_code_editor(
+                                                ui,
+                                                &mut state.code_editor,
+                                            );
+                                        }
+                                        CenterTab::Ui => {
+                                            panels::ui_editor::show_ui_editor_panel(
+                                                ui,
+                                                &mut state.game_ui,
+                                                &mut state.ui_editor,
+                                            );
+                                        }
+                                        _ => {}
+                                    });
+                                return;
                             }
 
                             // Scene View sub-toolbar (Shaded | 2D | Lighting | Gizmos)
@@ -2834,6 +2912,62 @@ impl ApplicationHandler for CairnEditorApp {
                                 );
                             }
                         });
+
+                    // Quick Open (Ctrl+P) command & entity palette
+                    let mut qo_items = vec![
+                        panels::quick_open::QuickOpenItem::new("cmd:save", "Save Scene", "Command", "Ctrl+S"),
+                        panels::quick_open::QuickOpenItem::new("cmd:add_cube", "Add Cube", "Command", "Create primitive"),
+                        panels::quick_open::QuickOpenItem::new("cmd:frame", "Frame Scene", "Command", "Home"),
+                        panels::quick_open::QuickOpenItem::new("tab:scene", "Switch to Scene View", "Tab", "Center"),
+                        panels::quick_open::QuickOpenItem::new("tab:graph", "Switch to Graph Editor", "Tab", "Visual Scripting"),
+                        panels::quick_open::QuickOpenItem::new("tab:code", "Switch to Code Editor", "Tab", "Rust Script"),
+                        panels::quick_open::QuickOpenItem::new("tab:ui", "Switch to UI Editor", "Tab", "Game UI"),
+                        panels::quick_open::QuickOpenItem::new("tab:material", "Open Material Editor", "Tab", "Inspector"),
+                        panels::quick_open::QuickOpenItem::new("tab:lighting", "Open Lighting Panel", "Tab", "Inspector"),
+                        panels::quick_open::QuickOpenItem::new("tab:settings", "Open Editor Settings", "Tab", "Inspector"),
+                        panels::quick_open::QuickOpenItem::new("tab:terrain", "Open Landscape Editor", "Tab", "Bottom"),
+                        panels::quick_open::QuickOpenItem::new("tab:tilemap", "Open Tilemap Palette", "Tab", "Bottom"),
+                        panels::quick_open::QuickOpenItem::new("tab:collab", "Open Collab Panel", "Tab", "Bottom"),
+                        panels::quick_open::QuickOpenItem::new("tab:profiler", "Open Frame Profiler", "Tab", "Bottom"),
+                    ];
+                    for ent in &state.scene.entities {
+                        qo_items.push(panels::quick_open::QuickOpenItem::new(
+                            format!("ent:{}", ent.id),
+                            ent.name.clone(),
+                            "Entity",
+                            format!("id={}", ent.id),
+                        ));
+                    }
+                    if let Some(picked) = panels::quick_open::show_quick_open(
+                        ui.ctx(),
+                        &mut state.quick_open,
+                        &qo_items,
+                    ) {
+                        if let Some(id_str) = picked.strip_prefix("ent:") {
+                            if let Ok(id) = id_str.parse::<u64>() {
+                                state.selected_entity_id = Some(id);
+                                state.center_tab = CenterTab::Scene;
+                            }
+                        } else {
+                            match picked.as_str() {
+                                "cmd:save" => action_save = true,
+                                "cmd:add_cube" => action_add_cube = true,
+                                "cmd:frame" => action_frame_scene = true,
+                                "tab:scene" => state.center_tab = CenterTab::Scene,
+                                "tab:graph" => state.center_tab = CenterTab::Graph,
+                                "tab:code" => state.center_tab = CenterTab::Code,
+                                "tab:ui" => state.center_tab = CenterTab::Ui,
+                                "tab:material" => state.right_tab = RightTab::Material,
+                                "tab:lighting" => state.right_tab = RightTab::Lighting,
+                                "tab:settings" => state.right_tab = RightTab::Settings,
+                                "tab:terrain" => state.bottom_tab = BottomTab::Landscape,
+                                "tab:tilemap" => state.bottom_tab = BottomTab::Tilemap,
+                                "tab:collab" => state.bottom_tab = BottomTab::Collab,
+                                "tab:profiler" => state.bottom_tab = BottomTab::Profiler,
+                                _ => {}
+                            }
+                        }
+                    }
                 });
 
                 if action_push_undo {
