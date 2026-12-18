@@ -258,7 +258,7 @@ impl Scene {
             sun_color: [1.0, 0.96, 0.90],
             ambient_color: [0.14, 0.17, 0.22],
             sky_color: default_sky_color(),
-            next_id: 6,
+            next_id: 8,
             entities: vec![
                 {
                     let mut e = Entity::new(
@@ -315,6 +315,34 @@ impl Scene {
                     e.rotation_deg = Vec3::new(0.0, 25.0, 0.0);
                     e.scale = Vec3::new(0.9, 2.0, 0.9);
                     e.color = [0.30, 0.56, 0.78];
+                    e
+                },
+                {
+                    let mut e = Entity::new(
+                        6,
+                        "Main Camera",
+                        Vec3::new(0.0, 1.7, 6.8),
+                        MeshKind::Cube,
+                    );
+                    e.has_mesh_renderer = false;
+                    e.camera_component = Some(CameraComponent::default());
+                    e
+                },
+                {
+                    let mut e = Entity::new(
+                        7,
+                        "Directional Light",
+                        Vec3::new(0.0, 5.5, 0.0),
+                        MeshKind::Cube,
+                    );
+                    e.has_mesh_renderer = false;
+                    e.rotation_deg = Vec3::new(-55.0, 35.0, 0.0);
+                    e.light = Some(LightComponent {
+                        kind: LightKind::Directional,
+                        color: [1.0, 0.96, 0.90],
+                        intensity: 1.0,
+                        range: 100.0,
+                    });
                     e
                 },
             ],
@@ -939,8 +967,13 @@ mod tests {
         assert!(obj.contains("o Cairn_Capstone"));
         let v_count = obj.lines().filter(|l| l.starts_with("v ")).count();
         let f_count = obj.lines().filter(|l| l.starts_with("f ")).count();
-        assert_eq!(v_count, scene.entities.len() * 8);
-        assert_eq!(f_count, scene.entities.len() * 12);
+        let mesh_count = scene
+            .entities
+            .iter()
+            .filter(|e| e.has_mesh_renderer)
+            .count();
+        assert_eq!(v_count, mesh_count * 8);
+        assert_eq!(f_count, mesh_count * 12);
     }
 
     #[test]
