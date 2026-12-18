@@ -1,6 +1,6 @@
 use anyhow::Result;
 use cairn_core::{CameraInput, FlyCamera, ProjectManifest, Scene, Time};
-use cairn_render::{DepthTexture, GpuContext, SceneRenderer};
+use cairn_render::{DepthTexture, GpuContext, SceneRenderer, render_headless_frame_to_png};
 use glam::Vec2;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -11,17 +11,56 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-fn parse_project_arg() -> Option<PathBuf> {
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
+struct CliArgs {
+    project: Option<PathBuf>,
+    scene: Option<PathBuf>,
+    screenshot: Option<PathBuf>,
+}
+
+fn parse_cli_args_from<I>(args: I) -> CliArgs
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut out = CliArgs {
+        project: None,
+        scene: None,
+        screenshot: None,
+    };
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
         if arg == "--project" {
-            return args.next().map(PathBuf::from);
-        }
-        if let Some(rest) = arg.strip_prefix("--project=") {
-            return Some(PathBuf::from(rest));
+            out.project = iter.next().map(PathBuf::from);
+        } else if let Some(rest) = arg.strip_prefix("--project=") {
+            out.project = Some(PathBuf::from(rest));
+        } else if arg == "--scene" {
+            out.scene = iter.next().map(PathBuf::from);
+        } else if let Some(rest) = arg.strip_prefix("--scene=") {
+            out.scene = Some(PathBuf::from(rest));
+        } else if arg == "--screenshot" {
+            out.screenshot = iter.next().map(PathBuf::from);
+        } else if let Some(rest) = arg.strip_prefix("--screenshot=") {
+            out.screenshot = Some(PathBuf::from(rest));
         }
     }
-    None
+    out
+}
+
+fn load_scene_from_args(args: &CliArgs) -> (String, Scene) {
+    if let Some(scene_path) = &args.scene {
+        match Scene::load(scene_path) {
+            Ok(scene) => {
+                let title = format!("Cairn Runtime — {}", scene.name);
+                return (title, scene);
+            }
+            Err(err) => {
+                log::warn!(
+                    "Failed to load --scene '{}': {err:#}. Falling back.",
+                    scene_path.display()
+                );
+            }
+        }
+    }
+    load_scene_from_project(args.project.clone())
 }
 
 fn load_scene_from_project(project_path: Option<PathBuf>) -> (String, Scene) {
@@ -36,11 +75,18 @@ fn load_scene_from_project(project_path: Option<PathBuf>) -> (String, Scene) {
                 let scene_path = root.join(&manifest.entry_scene);
                 match Scene::load(&scene_path) {
                     Ok(scene) => {
-                        log::info!("Loaded project '{}' from {}", manifest.name, scene_path.display());
+                        log::info!(
+                            "Loaded project '{}' from {}",
+                            manifest.name,
+                            scene_path.display()
+                        );
                         return (format!("Cairn Runtime — {}", manifest.name), scene);
                     }
                     Err(err) => {
-                        log::warn!("Failed to load scene '{}': {err:#}. Using default scene.", scene_path.display());
+                        log::warn!(
+                            "Failed to load scene '{}': {err:#}. Using default scene.",
+                            scene_path.display()
+                        );
                     }
                 }
             }
@@ -49,12 +95,15 @@ fn load_scene_from_project(project_path: Option<PathBuf>) -> (String, Scene) {
             }
         }
     }
-    ("Cairn Runtime — Standalone".to_string(), Scene::default_demo())
+    (
+        "Cairn Runtime — Standalone".to_string(),
+        Scene::default_demo(),
+    )
 }
 
 struct AppState {
-    window: Arc<Window>,
     gpu: GpuContext,
+    window: Arc<Window>,
     depth: DepthTexture,
     renderer: SceneRenderer,
     camera: FlyCamera,
@@ -111,12 +160,11 @@ impl ApplicationHandler for CairnApp {
         _device_id: winit::event::DeviceId,
         event: DeviceEvent,
     ) {
-        if let Some(state) = &mut self.state {
-            if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-                if state.right_mouse_down {
-                    state.mouse_delta += Vec2::new(dx as f32, dy as f32);
-                }
-            }
+        if let Some(state) = &mut self.state
+            && let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && state.right_mouse_down
+        {
+            state.mouse_delta += Vec2::new(dx as f32, dy as f32);
         }
     }
 
@@ -180,7 +228,13 @@ impl ApplicationHandler for CairnApp {
                 state.mouse_delta = Vec2::ZERO;
                 state.camera.update(&cam_input, dt);
 
-                let frame = match state.gpu.surface.get_current_texture() {
+                let frame = match state
+                    .gpu
+                    .surface
+                    .as_ref()
+                    .expect("windowed surface")
+                    .get_current_texture()
+                {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
                     wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
@@ -188,7 +242,8 @@ impl ApplicationHandler for CairnApp {
                         state.gpu.resize(size.width, size.height);
                         return;
                     }
-                    wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                    wgpu::CurrentSurfaceTexture::Timeout
+                    | wgpu::CurrentSurfaceTexture::Occluded => {
                         return;
                     }
                     other => {
@@ -233,12 +288,26 @@ impl ApplicationHandler for CairnApp {
             state.window.request_redraw();
         }
     }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.state = None;
+    }
 }
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let project_arg = parse_project_arg();
-    let (title, scene) = load_scene_from_project(project_arg);
+    let cli = parse_cli_args_from(std::env::args().skip(1));
+    let (title, scene) = load_scene_from_args(&cli);
+
+    if let Some(shot_path) = cli.screenshot {
+        let gpu = GpuContext::new_headless(1280, 720)?;
+        render_headless_frame_to_png(&gpu, &FlyCamera::default(), &scene, 1280, 720, &shot_path)?;
+        log::info!(
+            "Saved headless runtime screenshot to {}",
+            shot_path.display()
+        );
+        return Ok(());
+    }
 
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
@@ -249,4 +318,27 @@ fn main() -> Result<()> {
     };
     event_loop.run_app(&mut app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_cli_args_from;
+    use std::path::PathBuf;
+
+    #[test]
+    fn cli_parses_project_scene_and_screenshot_flags() {
+        let args = parse_cli_args_from([
+            "--project".to_string(),
+            "/tmp/proj".to_string(),
+            "--scene=/tmp/custom.cairn_scene.json".to_string(),
+            "--screenshot".to_string(),
+            "/tmp/shot.png".to_string(),
+        ]);
+        assert_eq!(args.project, Some(PathBuf::from("/tmp/proj")));
+        assert_eq!(
+            args.scene,
+            Some(PathBuf::from("/tmp/custom.cairn_scene.json"))
+        );
+        assert_eq!(args.screenshot, Some(PathBuf::from("/tmp/shot.png")));
+    }
 }

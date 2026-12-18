@@ -16,3 +16,5 @@ bytemuck.workspace = true
 anyhow.workspace = true
 pollster.workspace = true
 log.workspace = true
+image.workspace = true
+naga.workspace = true

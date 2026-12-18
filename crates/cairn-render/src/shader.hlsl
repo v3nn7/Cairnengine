@@ -1,0 +1,189 @@
+// HLSL reference shader for Cairn Engine 3D SceneRenderer (1:1 parity with shader.wgsl).
+// Note: wgpu/naga accepts WGSL, GLSL, or SPIR-V natively (no built-in HLSL frontend).
+// Compile with DXC to SPIR-V (`dxc -spirv -T vs_6_0 -E vs_main ...`) when targeting SPIR-V pipelines.
+
+cbuffer CameraUniform : register(b0, space0)
+{
+    float4x4 view_proj;
+    float4x4 inv_view_proj;
+    float4x4 light_view_proj;
+    float4 camera_pos;
+    float4 sun_dir;
+    float4 sun_color;
+    float4 ambient_color;
+    float4 sky_color;
+    float4 debug_flags;
+};
+
+Texture2D<float> shadow_map : register(t0, space1);
+SamplerComparisonState shadow_sampler : register(s1, space1);
+
+struct VertexInput
+{
+    float3 position : POSITION;
+    float3 normal   : NORMAL;
+    float4 model_0  : TEXCOORD0;
+    float4 model_1  : TEXCOORD1;
+    float4 model_2  : TEXCOORD2;
+    float4 model_3  : TEXCOORD3;
+    float4 color    : COLOR0;
+};
+
+struct VertexOutput
+{
+    float4 clip_position  : SV_Position;
+    float3 world_pos      : TEXCOORD0;
+    float3 world_normal   : TEXCOORD1;
+    float3 local_pos      : TEXCOORD2;
+    float3 color          : COLOR0;
+    float4 light_clip_pos : TEXCOORD3;
+};
+
+float4 vs_shadow(VertexInput input) : SV_Position
+{
+    float4x4 model = float4x4(
+        input.model_0,
+        input.model_1,
+        input.model_2,
+        input.model_3
+    );
+    float4 world_pos4 = mul(float4(input.position, 1.0), model);
+    return mul(world_pos4, light_view_proj);
+}
+
+VertexOutput vs_main(VertexInput input)
+{
+    float4x4 model = float4x4(
+        input.model_0,
+        input.model_1,
+        input.model_2,
+        input.model_3
+    );
+
+    float4 world_pos4 = mul(float4(input.position, 1.0), model);
+    float3 world_normal = normalize(mul(float4(input.normal, 0.0), model).xyz);
+
+    VertexOutput output;
+    output.clip_position = mul(world_pos4, view_proj);
+    output.world_pos = world_pos4.xyz;
+    output.world_normal = world_normal;
+    output.local_pos = input.position;
+    output.color = input.color.rgb;
+    output.light_clip_pos = mul(world_pos4, light_view_proj);
+    return output;
+}
+
+float sample_shadow_pcf(float4 light_clip_pos, float ndotl)
+{
+    float3 proj = light_clip_pos.xyz / max(light_clip_pos.w, 0.0001);
+    float2 uv = float2(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || proj.z < 0.0 || proj.z > 1.0)
+    {
+        return 1.0;
+    }
+
+    float bias = max(0.0018 * (1.0 - ndotl), 0.00045);
+    float texel = 1.0 / 2048.0;
+    float sum = 0.0;
+    [unroll]
+    for (int y = -1; y <= 1; y++)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; x++)
+        {
+            float2 offset = float2((float)x, (float)y) * texel;
+            sum += shadow_map.SampleCmpLevelZero(shadow_sampler, uv + offset, proj.z - bias);
+        }
+    }
+    return sum / 9.0;
+}
+
+float4 fs_main(VertexOutput input) : SV_Target0
+{
+    float3 n = normalize(input.world_normal);
+    float3 l = normalize(-sun_dir.xyz);
+    float3 v = normalize(camera_pos.xyz - input.world_pos);
+    float3 h = normalize(l + v);
+
+    float ndotl = max(dot(n, l), 0.0);
+    float ndotv = max(dot(n, v), 0.0);
+    float ndoth = max(dot(n, h), 0.0);
+
+    // Schlick Fresnel + GGX-like specular lobe
+    float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 5.0);
+    float spec = pow(ndoth, 48.0) * (0.25 + fresnel * 0.85) * ndotl;
+
+    // Hemisphere sky/ground irradiance
+    float hemi = 0.5 * n.y + 0.5;
+    float3 horizon_col = sky_color.rgb * 1.45 + float3(0.05, 0.06, 0.08);
+    float3 sky_fill = lerp(float3(0.06, 0.065, 0.08), horizon_col + float3(0.12, 0.15, 0.22), hemi);
+
+    float3 base_color = input.color;
+    bool is_ground = abs(n.y) > 0.95 && abs(input.world_pos.y) < 0.15;
+
+    if (is_ground)
+    {
+        float2 coord = input.world_pos.xz;
+        float2 grid = abs(frac(coord - 0.5) - 0.5) / fwidth(coord);
+        float line_v = min(grid.x, grid.y);
+        float grid_alpha = 1.0 - min(line_v, 1.0);
+
+        float2 major_coord = input.world_pos.xz * 0.2;
+        float2 major_grid = abs(frac(major_coord - 0.5) - 0.5) / fwidth(major_coord);
+        float major_line = min(major_grid.x, major_grid.y);
+        float major_alpha = 1.0 - min(major_line, 1.0);
+
+        float radial = clamp(1.0 - length(input.world_pos.xz) / 14.0, 0.0, 1.0);
+        base_color = lerp(base_color, float3(0.36, 0.40, 0.46), grid_alpha * 0.35 * radial);
+        base_color = lerp(base_color, float3(0.68, 0.50, 0.32), major_alpha * 0.55 * radial);
+
+        // Soft contact ambient occlusion under central cairn & monolith
+        float ao_center = exp(-dot(input.world_pos.xz, input.world_pos.xz) * 0.32) * 0.45;
+        float2 mono_d = input.world_pos.xz - float2(-3.2, -2.0);
+        float ao_mono = exp(-dot(mono_d, mono_d) * 0.85) * 0.38;
+        base_color *= (1.0 - clamp(ao_center + ao_mono, 0.0, 0.6));
+    }
+    else
+    {
+        float3 ap = abs(input.local_pos);
+        float edge_dist = max(max(min(ap.x, ap.y), min(ap.y, ap.z)), min(ap.x, ap.z));
+        float edge_glow = smoothstep(0.45, 0.498, edge_dist);
+        base_color = lerp(base_color, base_color * 1.18 + float3(0.04, 0.04, 0.04), edge_glow * 0.55);
+    }
+
+    float shadow = sample_shadow_pcf(input.light_clip_pos, ndotl);
+    float3 direct = sun_color.rgb * ndotl * shadow;
+    float3 lit = base_color * (ambient_color.rgb + sky_fill * 0.55 + direct)
+        + sun_color.rgb * spec * shadow
+        + horizon_col * fresnel * 0.14;
+
+    float dist = length(camera_pos.xyz - input.world_pos);
+    float fog = clamp((dist - 12.0) / 55.0, 0.0, 1.0);
+    float3 final_rgb = lerp(lit, horizon_col, fog * fog);
+
+    float mode = debug_flags.x;
+    if (mode > 3.5)
+    {
+        return float4(n * 0.5 + 0.5, 1.0);
+    }
+    if (mode > 2.5)
+    {
+        return float4(input.color, 1.0);
+    }
+    if (mode > 0.5)
+    {
+        float3 ap_w = abs(input.local_pos);
+        float edge_d = max(max(min(ap_w.x, ap_w.y), min(ap_w.y, ap_w.z)), min(ap_w.x, ap_w.z));
+        float fw = max(fwidth(edge_d), 0.002);
+        float wire_alpha = smoothstep(0.5 - fw * 2.0, 0.5 - fw * 0.4, edge_d);
+        if (mode < 1.5)
+        {
+            return float4(lerp(float3(0.08, 0.10, 0.13), float3(0.25, 0.72, 0.98), wire_alpha), 1.0);
+        }
+        final_rgb = lerp(final_rgb, float3(0.18, 0.65, 0.95), wire_alpha * 0.75);
+    }
+
+    // Simple ACES-inspired tone-mapping curve
+    float3 mapped = (final_rgb * (2.51 * final_rgb + 0.03)) / (final_rgb * (2.43 * final_rgb + 0.59) + 0.14);
+    return float4(clamp(mapped, float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0)), 1.0);
+}

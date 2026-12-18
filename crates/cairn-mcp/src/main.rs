@@ -1,0 +1,1506 @@
+use anyhow::{Context, Result, anyhow};
+use cairn_core::{FlyCamera, ProjectManifest, ProjectTemplate, Scene};
+use cairn_render::{GpuContext, SceneRenderer, ShadingMode, validate_wgsl_file};
+use glam::Vec3;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+
+struct McpEngineState {
+    scene: Scene,
+    loaded_scene_path: Option<PathBuf>,
+    camera: FlyCamera,
+    sim_time: f64,
+    frame_count: u64,
+    gpu: Option<GpuContext>,
+    renderer: Option<SceneRenderer>,
+}
+
+impl Default for McpEngineState {
+    fn default() -> Self {
+        Self {
+            scene: Scene::default_demo(),
+            loaded_scene_path: None,
+            camera: FlyCamera::default(),
+            sim_time: 0.0,
+            frame_count: 0,
+            gpu: None,
+            renderer: None,
+        }
+    }
+}
+
+impl McpEngineState {
+    fn ensure_headless_renderer(&mut self, width: u32, height: u32) -> Result<()> {
+        if self.gpu.is_none() {
+            let gpu = GpuContext::new_headless(width, height)?;
+            let renderer = SceneRenderer::new_headless(&gpu.device);
+            self.gpu = Some(gpu);
+            self.renderer = Some(renderer);
+        }
+        Ok(())
+    }
+
+    fn load_scene(&mut self, path: &Path) -> Result<Value> {
+        let (resolved_scene_path, scene) = if path.is_dir()
+            || path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n == cairn_core::PROJECT_MANIFEST_FILENAME)
+        {
+            let manifest = ProjectManifest::load(path)?;
+            let root = if path.is_dir() {
+                path.to_path_buf()
+            } else {
+                path.parent().unwrap_or(path).to_path_buf()
+            };
+            let scene_path = root.join(&manifest.entry_scene);
+            (scene_path.clone(), Scene::load(&scene_path)?)
+        } else {
+            (path.to_path_buf(), Scene::load(path)?)
+        };
+
+        let count = scene.entities.len();
+        let name = scene.name.clone();
+        self.scene = scene;
+        self.loaded_scene_path = Some(resolved_scene_path.clone());
+        Ok(json!({
+            "scene_name": name,
+            "entity_count": count,
+            "loaded_from": resolved_scene_path.display().to_string(),
+        }))
+    }
+
+    fn save_scene(&mut self, path: Option<&Path>) -> Result<Value> {
+        let target = path
+            .map(Path::to_path_buf)
+            .or_else(|| self.loaded_scene_path.clone())
+            .ok_or_else(|| anyhow!("No scene path provided and no scene previously loaded"))?;
+        self.scene.save(&target)?;
+        self.loaded_scene_path = Some(target.clone());
+        Ok(json!({
+            "status": "saved",
+            "path": target.display().to_string(),
+            "entity_count": self.scene.entities.len(),
+        }))
+    }
+
+    fn create_project(
+        &mut self,
+        path: &Path,
+        name: &str,
+        template: ProjectTemplate,
+    ) -> Result<Value> {
+        let manifest_path =
+            ProjectManifest::create_project_dir_with_template(path, name, template)?;
+        let load_info = self.load_scene(path)?;
+        Ok(json!({
+            "status": "created",
+            "manifest_path": manifest_path.display().to_string(),
+            "scene": load_info,
+        }))
+    }
+
+    fn scene_tree(&self) -> Value {
+        json!({
+            "scene_name": self.scene.name,
+            "sim_time": self.sim_time,
+            "frame_count": self.frame_count,
+            "camera": {
+                "position": [self.camera.position.x, self.camera.position.y, self.camera.position.z],
+                "yaw_deg": self.camera.yaw.to_degrees(),
+                "pitch_deg": self.camera.pitch.to_degrees(),
+                "fov_deg": self.camera.fov_y_radians.to_degrees(),
+            },
+            "entities": self.scene.entities.iter().map(|e| json!({
+                "id": e.id,
+                "name": e.name,
+                "position": [e.position.x, e.position.y, e.position.z],
+                "rotation_deg": [e.rotation_deg.x, e.rotation_deg.y, e.rotation_deg.z],
+                "scale": [e.scale.x, e.scale.y, e.scale.z],
+                "color": e.color,
+                "mesh": format!("{:?}", e.mesh),
+                "visible": e.visible,
+            })).collect::<Vec<_>>()
+        })
+    }
+
+    fn entity_spawn(&mut self, name: String, position: [f32; 3]) -> Value {
+        let id = self
+            .scene
+            .add_cube(name.clone(), Vec3::from_array(position));
+        json!({
+            "id": id,
+            "name": name,
+            "position": position,
+        })
+    }
+
+    fn batch_spawn(&mut self, items: &[Value]) -> Result<Value> {
+        let mut spawned = Vec::with_capacity(items.len());
+        for item in items {
+            let name = item
+                .get("name")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Each batch item requires string 'name'"))?
+                .to_string();
+            let pos = parse_vec3_arg(item, "position")?;
+            let id = self.scene.add_cube(name.clone(), Vec3::from_array(pos));
+            if let Some(ent) = self.scene.entities.iter_mut().find(|e| e.id == id) {
+                if item.get("scale").is_some() {
+                    let s = parse_vec3_arg(item, "scale")?;
+                    ent.scale = Vec3::from_array(s);
+                }
+                if item.get("color").is_some() {
+                    let c = parse_vec3_arg(item, "color")?;
+                    ent.color = [
+                        c[0].clamp(0.0, 1.0),
+                        c[1].clamp(0.0, 1.0),
+                        c[2].clamp(0.0, 1.0),
+                    ];
+                }
+            }
+            spawned.push(json!({ "id": id, "name": name }));
+        }
+        Ok(json!({
+            "spawned": spawned,
+            "entity_count": self.scene.entities.len(),
+        }))
+    }
+
+    fn entity_set_transform(
+        &mut self,
+        id: u64,
+        position: Option<[f32; 3]>,
+        rotation: Option<[f32; 3]>,
+        scale: Option<[f32; 3]>,
+    ) -> Result<Value> {
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        if let Some(p) = position {
+            ent.position = Vec3::from_array(p);
+        }
+        if let Some(r) = rotation {
+            ent.rotation_deg = Vec3::from_array(r);
+        }
+        if let Some(s) = scale {
+            ent.scale = Vec3::from_array(s);
+        }
+        Ok(json!({
+            "id": ent.id,
+            "name": ent.name,
+            "position": [ent.position.x, ent.position.y, ent.position.z],
+            "rotation_deg": [ent.rotation_deg.x, ent.rotation_deg.y, ent.rotation_deg.z],
+            "scale": [ent.scale.x, ent.scale.y, ent.scale.z],
+        }))
+    }
+
+    fn entity_set_color(
+        &mut self,
+        id: u64,
+        color: Option<[f32; 3]>,
+        visible: Option<bool>,
+    ) -> Result<Value> {
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        if let Some(c) = color {
+            ent.color = [
+                c[0].clamp(0.0, 1.0),
+                c[1].clamp(0.0, 1.0),
+                c[2].clamp(0.0, 1.0),
+            ];
+        }
+        if let Some(v) = visible {
+            ent.visible = v;
+        }
+        Ok(json!({
+            "id": ent.id,
+            "name": ent.name,
+            "color": ent.color,
+            "visible": ent.visible,
+        }))
+    }
+
+    fn entity_delete(&mut self, id: u64) -> Result<Value> {
+        let before = self.scene.entities.len();
+        self.scene.entities.retain(|e| e.id != id);
+        if self.scene.entities.len() == before {
+            return Err(anyhow!("Entity with id={id} not found"));
+        }
+        Ok(json!({
+            "deleted_id": id,
+            "remaining_entities": self.scene.entities.len(),
+        }))
+    }
+
+    fn entity_duplicate(&mut self, id: u64, offset: Option<[f32; 3]>) -> Result<Value> {
+        let source_pos = self
+            .scene
+            .entities
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.position)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        let new_id = self
+            .scene
+            .duplicate_entity(id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == new_id)
+            .context("Duplicated entity missing")?;
+        if let Some(off) = offset {
+            ent.position = source_pos + Vec3::from_array(off);
+        }
+        Ok(json!({
+            "id": ent.id,
+            "name": ent.name,
+            "position": [ent.position.x, ent.position.y, ent.position.z],
+        }))
+    }
+
+    fn entity_rename(&mut self, id: u64, name: &str) -> Result<Value> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(anyhow!("Entity name cannot be empty"));
+        }
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        ent.name = trimmed.to_string();
+        Ok(json!({
+            "id": ent.id,
+            "name": ent.name,
+        }))
+    }
+
+    fn entity_find(&self, query: &str) -> Value {
+        let needle = query.trim().to_ascii_lowercase();
+        let matches: Vec<Value> = self
+            .scene
+            .entities
+            .iter()
+            .filter(|e| needle.is_empty() || e.name.to_ascii_lowercase().contains(&needle))
+            .map(|e| {
+                json!({
+                    "id": e.id,
+                    "name": e.name,
+                    "position": [e.position.x, e.position.y, e.position.z],
+                    "visible": e.visible,
+                })
+            })
+            .collect();
+        json!({
+            "count": matches.len(),
+            "matches": matches,
+        })
+    }
+
+    fn export_glb(&self, path: &Path) -> Result<Value> {
+        self.scene.export_glb(path)?;
+        Ok(json!({
+            "status": "exported",
+            "path": path.display().to_string(),
+            "entity_count": self.scene.entities.iter().filter(|e| e.visible).count(),
+        }))
+    }
+
+    fn export_obj(&self, path: &Path) -> Result<Value> {
+        self.scene.export_obj(path)?;
+        Ok(json!({
+            "status": "exported",
+            "path": path.display().to_string(),
+            "entity_count": self.scene.entities.iter().filter(|e| e.visible).count(),
+        }))
+    }
+
+    fn set_environment(
+        &mut self,
+        sun_azimuth_deg: Option<f32>,
+        sun_elevation_deg: Option<f32>,
+        sky_color: Option<[f32; 3]>,
+        sun_color: Option<[f32; 3]>,
+    ) -> Value {
+        if sun_azimuth_deg.is_some() || sun_elevation_deg.is_some() {
+            let az = sun_azimuth_deg.unwrap_or(215.0).to_radians();
+            let el = sun_elevation_deg
+                .unwrap_or(58.0)
+                .clamp(5.0, 89.0)
+                .to_radians();
+            self.scene.sun_direction =
+                Vec3::new(el.cos() * az.cos(), -el.sin(), el.cos() * az.sin()).normalize();
+        }
+        if let Some(sky) = sky_color {
+            self.scene.sky_color = [
+                sky[0].clamp(0.0, 1.0),
+                sky[1].clamp(0.0, 1.0),
+                sky[2].clamp(0.0, 1.0),
+            ];
+        }
+        if let Some(sun) = sun_color {
+            self.scene.sun_color = [
+                sun[0].clamp(0.0, 1.0),
+                sun[1].clamp(0.0, 1.0),
+                sun[2].clamp(0.0, 1.0),
+            ];
+        }
+        json!({
+            "sun_direction": [
+                self.scene.sun_direction.x,
+                self.scene.sun_direction.y,
+                self.scene.sun_direction.z
+            ],
+            "sky_color": self.scene.sky_color,
+            "sun_color": self.scene.sun_color,
+        })
+    }
+
+    fn spawn_procedural_cairn(&mut self, x: f32, z: f32, seed: u64) -> Value {
+        let capstone_id = self.scene.spawn_procedural_cairn(x, z, seed);
+        json!({
+            "capstone_id": capstone_id,
+            "x": x,
+            "z": z,
+            "seed": seed,
+            "entity_count": self.scene.entities.len(),
+        })
+    }
+
+    fn raycast(&self, uv_x: f32, uv_y: f32, aspect: f32) -> Value {
+        let uv = glam::Vec2::new(uv_x.clamp(0.0, 1.0), uv_y.clamp(0.0, 1.0));
+        let (origin, dir) = self.camera.screen_ray(uv, aspect.max(0.01));
+        let hit_id = self.scene.pick_entity(origin, dir);
+        let hit_entity = hit_id.and_then(|id| self.scene.entities.iter().find(|e| e.id == id));
+        json!({
+            "hit_id": hit_id,
+            "hit_name": hit_entity.map(|e| e.name.as_str()),
+            "ray_origin": [origin.x, origin.y, origin.z],
+            "ray_dir": [dir.x, dir.y, dir.z],
+        })
+    }
+
+    fn scene_bounds(&self) -> Value {
+        match self.scene.bounds() {
+            Some((min_v, max_v)) => {
+                let center = (min_v + max_v) * 0.5;
+                let extent = (max_v - min_v).max_element();
+                json!({
+                    "empty": false,
+                    "min": [min_v.x, min_v.y, min_v.z],
+                    "max": [max_v.x, max_v.y, max_v.z],
+                    "center": [center.x, center.y, center.z],
+                    "extent": extent,
+                })
+            }
+            None => json!({ "empty": true }),
+        }
+    }
+
+    fn camera_frame_scene(&mut self, fov_deg: Option<f32>) -> Value {
+        if let Some(fov) = fov_deg {
+            self.camera.fov_y_radians = fov.clamp(15.0, 120.0).to_radians();
+        }
+        if let Some((min_v, max_v)) = self.scene.bounds() {
+            let center = (min_v + max_v) * 0.5;
+            let extent = ((max_v - min_v).length() * 0.35).max(2.0);
+            self.camera.focus_on(center, extent);
+            json!({
+                "framed": true,
+                "center": [center.x, center.y, center.z],
+                "camera_position": [self.camera.position.x, self.camera.position.y, self.camera.position.z],
+                "fov_deg": self.camera.fov_y_radians.to_degrees(),
+            })
+        } else {
+            json!({ "framed": false })
+        }
+    }
+
+    fn camera_set(&mut self, position: [f32; 3], target: [f32; 3], fov_deg: f32) -> Value {
+        let pos = Vec3::from_array(position);
+        let tgt = Vec3::from_array(target);
+        let dir = (tgt - pos).normalize_or_zero();
+        if dir.length_squared() > 0.0 {
+            self.camera.yaw = dir.z.atan2(dir.x);
+            let max_pitch = 89.0_f32.to_radians();
+            self.camera.pitch = dir.y.clamp(-1.0, 1.0).asin().clamp(-max_pitch, max_pitch);
+        }
+        self.camera.position = pos;
+        self.camera.fov_y_radians = fov_deg.clamp(15.0, 120.0).to_radians();
+        json!({
+            "position": position,
+            "target": target,
+            "fov_deg": self.camera.fov_y_radians.to_degrees(),
+            "yaw_deg": self.camera.yaw.to_degrees(),
+            "pitch_deg": self.camera.pitch.to_degrees(),
+        })
+    }
+
+    fn step_frames(&mut self, n: u64, dt: f64) -> Value {
+        let safe_dt = dt.max(0.0);
+        for _ in 0..n {
+            self.sim_time += safe_dt;
+            self.frame_count += 1;
+        }
+        json!({
+            "stepped_frames": n,
+            "dt": safe_dt,
+            "sim_time": self.sim_time,
+            "frame_count": self.frame_count,
+        })
+    }
+
+    fn render_frame(
+        &mut self,
+        width: u32,
+        height: u32,
+        output_path: &Path,
+        shading_mode: ShadingMode,
+    ) -> Result<Value> {
+        let w = width.clamp(16, 4096);
+        let h = height.clamp(16, 4096);
+        self.ensure_headless_renderer(w, h)?;
+        let gpu = self.gpu.as_ref().context("Headless GPU not initialized")?;
+        let renderer = self
+            .renderer
+            .as_mut()
+            .context("SceneRenderer not initialized")?;
+        renderer.render_to_png(
+            &gpu.device,
+            &gpu.queue,
+            w,
+            h,
+            &self.camera,
+            &self.scene,
+            shading_mode,
+            output_path,
+        )?;
+        Ok(json!({
+            "width": w,
+            "height": h,
+            "shading_mode": shading_mode.label(),
+            "output_path": output_path.display().to_string(),
+        }))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct JsonRpcRequest {
+    #[allow(dead_code)]
+    jsonrpc: Option<String>,
+    id: Option<Value>,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+fn tool_definitions() -> Value {
+    json!([
+        {
+            "name": "load_scene",
+            "description": "Load a Cairn Engine scene (.cairn_scene.json) or project directory/manifest (project.cairn).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Path to scene file, project.cairn, or project directory" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "create_project",
+            "description": "Scaffold a new Cairn Engine project directory on disk and load its entry scene.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Target project directory path" },
+                    "name": { "type": "string", "description": "Project display name" },
+                    "template": {
+                        "type": "string",
+                        "enum": ["demo", "empty"],
+                        "description": "Optional starter template (defaults to demo)"
+                    }
+                },
+                "required": ["path", "name"]
+            }
+        },
+        {
+            "name": "scene_tree",
+            "description": "Return the current scene hierarchy, entity transforms, and camera state as JSON.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "entity_spawn",
+            "description": "Spawn a new Cube entity in the active scene at the given world position.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "position": {
+                        "type": "array",
+                        "items": { "type": "number" },
+                        "minItems": 3,
+                        "maxItems": 3
+                    }
+                },
+                "required": ["name", "position"]
+            }
+        },
+        {
+            "name": "batch_spawn",
+            "description": "Spawn multiple Cube entities in one call with optional scale and color per entity.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "entities": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string" },
+                                "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                                "scale": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                                "color": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+                            },
+                            "required": ["name", "position"]
+                        }
+                    }
+                },
+                "required": ["entities"]
+            }
+        },
+        {
+            "name": "entity_set_transform",
+            "description": "Update position, Euler rotation (degrees), and/or scale for an entity by id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "rotation": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "scale": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "camera_set",
+            "description": "Position the 3D camera, aim it at target, and set vertical FOV in degrees.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "target": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "fov_deg": { "type": "number" }
+                },
+                "required": ["position", "target", "fov_deg"]
+            }
+        },
+        {
+            "name": "step_frames",
+            "description": "Advance simulation time by n frames of dt seconds each.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "n": { "type": "integer", "minimum": 0 },
+                    "dt": { "type": "number", "minimum": 0 }
+                },
+                "required": ["n", "dt"]
+            }
+        },
+        {
+            "name": "render_frame",
+            "description": "Render the current scene in headless wgpu mode (Rgba8UnormSrgb) and save to a PNG file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "width": { "type": "integer", "minimum": 16 },
+                    "height": { "type": "integer", "minimum": 16 },
+                    "output_path": { "type": "string" },
+                    "shading_mode": {
+                        "type": "string",
+                        "enum": ["shaded", "wireframe", "shaded_wire", "unlit", "normals"],
+                        "description": "Optional shading mode (defaults to shaded)"
+                    }
+                },
+                "required": ["width", "height", "output_path"]
+            }
+        },
+        {
+            "name": "save_scene",
+            "description": "Save the current scene to disk (defaults to the last loaded scene path if path is omitted).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Optional output scene file path" }
+                }
+            }
+        },
+        {
+            "name": "entity_set_color",
+            "description": "Update RGB albedo color ([0..1]^3) and/or visibility for an entity by id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "color": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "visible": { "type": "boolean" }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "entity_delete",
+            "description": "Delete an entity from the active scene by id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "entity_duplicate",
+            "description": "Duplicate an entity by id with an optional [x, y, z] position offset.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "offset": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "entity_rename",
+            "description": "Rename an entity in the active scene by id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "name": { "type": "string" }
+                },
+                "required": ["id", "name"]
+            }
+        },
+        {
+            "name": "entity_find",
+            "description": "Find entities whose names match a case-insensitive substring.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name_contains": { "type": "string" }
+                },
+                "required": ["name_contains"]
+            }
+        },
+        {
+            "name": "export_glb",
+            "description": "Export visible entities in the current scene to a glTF 2.0 binary (.glb) file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "export_obj",
+            "description": "Export visible entities in the current scene to a Wavefront OBJ (.obj) file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "set_environment",
+            "description": "Update sun azimuth/elevation (degrees), sky_color, and/or sun_color in the active scene.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sun_azimuth_deg": { "type": "number" },
+                    "sun_elevation_deg": { "type": "number" },
+                    "sky_color": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "sun_color": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+                }
+            }
+        },
+        {
+            "name": "spawn_procedural_cairn",
+            "description": "Spawn a balanced 5-stone procedural cairn stack at (x, z) with an optional deterministic seed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "x": { "type": "number" },
+                    "z": { "type": "number" },
+                    "seed": { "type": "integer" }
+                },
+                "required": ["x", "z"]
+            }
+        },
+        {
+            "name": "raycast",
+            "description": "Cast a picking ray from normalized viewport UV coordinates (0..1) and return the hit entity if any.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "uv_x": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "uv_y": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "aspect": { "type": "number", "minimum": 0.1 }
+                },
+                "required": ["uv_x", "uv_y"]
+            }
+        },
+        {
+            "name": "scene_bounds",
+            "description": "Compute the world-space AABB (min, max, center, extent) of all visible entities.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "camera_frame_scene",
+            "description": "Automatically frame all visible entities in the scene using Scene::bounds(), optionally setting vertical FOV.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "fov_deg": { "type": "number" }
+                }
+            }
+        },
+        {
+            "name": "check_shaders",
+            "description": "Validate a WGSL shader file with naga and return a readable location error if invalid.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" }
+                },
+                "required": ["path"]
+            }
+        }
+    ])
+}
+
+fn parse_shading_mode(raw: Option<&str>) -> Result<ShadingMode> {
+    match raw.unwrap_or("shaded") {
+        "shaded" => Ok(ShadingMode::Shaded),
+        "wireframe" => Ok(ShadingMode::Wireframe),
+        "shaded_wire" => Ok(ShadingMode::ShadedWire),
+        "unlit" => Ok(ShadingMode::Unlit),
+        "normals" => Ok(ShadingMode::Normals),
+        other => Err(anyhow!(
+            "Invalid shading_mode '{other}' (expected shaded, wireframe, shaded_wire, unlit, or normals)"
+        )),
+    }
+}
+
+fn parse_vec3_arg(val: &Value, key: &str) -> Result<[f32; 3]> {
+    let arr = val
+        .get(key)
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| anyhow!("Missing array parameter '{key}'"))?;
+    if arr.len() != 3 {
+        return Err(anyhow!("Parameter '{key}' must have exactly 3 numbers"));
+    }
+    Ok([
+        arr[0].as_f64().context("Invalid x")? as f32,
+        arr[1].as_f64().context("Invalid y")? as f32,
+        arr[2].as_f64().context("Invalid z")? as f32,
+    ])
+}
+
+fn dispatch_tool(state: &mut McpEngineState, name: &str, args: &Value) -> Result<Value> {
+    match name {
+        "load_scene" => {
+            let path = args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'path'"))?;
+            state.load_scene(Path::new(path))
+        }
+        "create_project" => {
+            let path = args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'path'"))?;
+            let name = args
+                .get("name")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'name'"))?;
+            let tpl = match args
+                .get("template")
+                .and_then(|v| v.as_str())
+                .unwrap_or("demo")
+            {
+                "empty" => ProjectTemplate::Empty3DWorld,
+                _ => ProjectTemplate::Cairn3DDemo,
+            };
+            state.create_project(Path::new(path), name, tpl)
+        }
+        "save_scene" => {
+            let path = args.get("path").and_then(|v| v.as_str()).map(Path::new);
+            state.save_scene(path)
+        }
+        "entity_set_color" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let color = args
+                .get("color")
+                .is_some()
+                .then(|| parse_vec3_arg(args, "color"))
+                .transpose()?;
+            let visible = args.get("visible").and_then(|v| v.as_bool());
+            state.entity_set_color(id, color, visible)
+        }
+        "entity_delete" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            state.entity_delete(id)
+        }
+        "entity_duplicate" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let offset = args
+                .get("offset")
+                .is_some()
+                .then(|| parse_vec3_arg(args, "offset"))
+                .transpose()?;
+            state.entity_duplicate(id, offset)
+        }
+        "entity_rename" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let name = args
+                .get("name")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'name'"))?;
+            state.entity_rename(id, name)
+        }
+        "entity_find" => {
+            let query = args
+                .get("name_contains")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'name_contains'"))?;
+            Ok(state.entity_find(query))
+        }
+        "export_glb" => {
+            let path = args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'path'"))?;
+            state.export_glb(Path::new(path))
+        }
+        "export_obj" => {
+            let path = args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'path'"))?;
+            state.export_obj(Path::new(path))
+        }
+        "set_environment" => {
+            let az = args
+                .get("sun_azimuth_deg")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32);
+            let el = args
+                .get("sun_elevation_deg")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32);
+            let sky = args
+                .get("sky_color")
+                .is_some()
+                .then(|| parse_vec3_arg(args, "sky_color"))
+                .transpose()?;
+            let sun = args
+                .get("sun_color")
+                .is_some()
+                .then(|| parse_vec3_arg(args, "sun_color"))
+                .transpose()?;
+            Ok(state.set_environment(az, el, sky, sun))
+        }
+        "spawn_procedural_cairn" => {
+            let x = args
+                .get("x")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| anyhow!("Missing number parameter 'x'"))? as f32;
+            let z = args
+                .get("z")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| anyhow!("Missing number parameter 'z'"))? as f32;
+            let seed = args.get("seed").and_then(|v| v.as_u64()).unwrap_or(42);
+            Ok(state.spawn_procedural_cairn(x, z, seed))
+        }
+        "raycast" => {
+            let uv_x = args
+                .get("uv_x")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| anyhow!("Missing number parameter 'uv_x'"))?
+                as f32;
+            let uv_y = args
+                .get("uv_y")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| anyhow!("Missing number parameter 'uv_y'"))?
+                as f32;
+            let aspect = args
+                .get("aspect")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(16.0 / 9.0) as f32;
+            Ok(state.raycast(uv_x, uv_y, aspect))
+        }
+        "scene_bounds" => Ok(state.scene_bounds()),
+        "camera_frame_scene" => {
+            let fov = args
+                .get("fov_deg")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32);
+            Ok(state.camera_frame_scene(fov))
+        }
+        "scene_tree" => Ok(state.scene_tree()),
+        "entity_spawn" => {
+            let ent_name = args
+                .get("name")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'name'"))?
+                .to_string();
+            let pos = parse_vec3_arg(args, "position")?;
+            Ok(state.entity_spawn(ent_name, pos))
+        }
+        "batch_spawn" => {
+            let items = args
+                .get("entities")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| anyhow!("Missing array parameter 'entities'"))?;
+            state.batch_spawn(items)
+        }
+        "entity_set_transform" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let pos = args
+                .get("position")
+                .is_some()
+                .then(|| parse_vec3_arg(args, "position"))
+                .transpose()?;
+            let rot = args
+                .get("rotation")
+                .is_some()
+                .then(|| parse_vec3_arg(args, "rotation"))
+                .transpose()?;
+            let scale = args
+                .get("scale")
+                .is_some()
+                .then(|| parse_vec3_arg(args, "scale"))
+                .transpose()?;
+            state.entity_set_transform(id, pos, rot, scale)
+        }
+        "camera_set" => {
+            let pos = parse_vec3_arg(args, "position")?;
+            let target = parse_vec3_arg(args, "target")?;
+            let fov_deg = args
+                .get("fov_deg")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| anyhow!("Missing number parameter 'fov_deg'"))?
+                as f32;
+            Ok(state.camera_set(pos, target, fov_deg))
+        }
+        "step_frames" => {
+            let n = args
+                .get("n")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'n'"))?;
+            let dt = args
+                .get("dt")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| anyhow!("Missing number parameter 'dt'"))?;
+            Ok(state.step_frames(n, dt))
+        }
+        "render_frame" => {
+            let width = args
+                .get("width")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'width'"))?
+                as u32;
+            let height = args
+                .get("height")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'height'"))?
+                as u32;
+            let output_path = args
+                .get("output_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'output_path'"))?;
+            let mode = parse_shading_mode(args.get("shading_mode").and_then(|v| v.as_str()))?;
+            state.render_frame(width, height, &PathBuf::from(output_path), mode)
+        }
+        "check_shaders" => {
+            let path = args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'path'"))?;
+            validate_wgsl_file(Path::new(path))?;
+            Ok(json!({
+                "status": "valid",
+                "path": path,
+            }))
+        }
+        _ => Err(anyhow!("Unknown tool: {name}")),
+    }
+}
+
+fn handle_request(state: &mut McpEngineState, req: JsonRpcRequest) -> Option<Value> {
+    let id = req.id?;
+    let response = match req.method.as_str() {
+        "initialize" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {
+                    "tools": {}
+                },
+                "serverInfo": {
+                    "name": "cairn-mcp",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            }
+        }),
+        "ping" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {}
+        }),
+        "tools/list" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "tools": tool_definitions()
+            }
+        }),
+        "tools/call" => {
+            let tool_name = req
+                .params
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let args = req.params.get("arguments").cloned().unwrap_or(json!({}));
+            match dispatch_tool(state, tool_name, &args) {
+                Ok(payload) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "content": [{
+                            "type": "text",
+                            "text": serde_json::to_string_pretty(&payload).unwrap_or_default()
+                        }],
+                        "isError": false
+                    }
+                }),
+                Err(err) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "content": [{
+                            "type": "text",
+                            "text": format!("{err:#}")
+                        }],
+                        "isError": true
+                    }
+                }),
+            }
+        }
+        other => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {
+                "code": -32601,
+                "message": format!("Method not found: {other}")
+            }
+        }),
+    };
+    Some(response)
+}
+
+fn main() -> Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
+        .target(env_logger::Target::Stderr)
+        .init();
+
+    let stdin = io::stdin();
+    let mut stdout = io::stdout().lock();
+    let mut state = McpEngineState::default();
+
+    for line in stdin.lock().lines() {
+        let line = line?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<JsonRpcRequest>(trimmed) {
+            Ok(req) => {
+                if let Some(resp) = handle_request(&mut state, req) {
+                    writeln!(stdout, "{}", serde_json::to_string(&resp)?)?;
+                    stdout.flush()?;
+                }
+            }
+            Err(err) => {
+                let err_resp = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": {
+                        "code": -32700,
+                        "message": format!("Parse error: {err}")
+                    }
+                });
+                writeln!(stdout, "{}", serde_json::to_string(&err_resp)?)?;
+                stdout.flush()?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_initialize_and_tools_list_work() {
+        let mut state = McpEngineState::default();
+        let init = handle_request(
+            &mut state,
+            JsonRpcRequest {
+                jsonrpc: Some("2.0".to_string()),
+                id: Some(json!(1)),
+                method: "initialize".to_string(),
+                params: json!({}),
+            },
+        )
+        .unwrap();
+        assert_eq!(init["result"]["serverInfo"]["name"], "cairn-mcp");
+
+        let list = handle_request(
+            &mut state,
+            JsonRpcRequest {
+                jsonrpc: Some("2.0".to_string()),
+                id: Some(json!(2)),
+                method: "tools/list".to_string(),
+                params: json!({}),
+            },
+        )
+        .unwrap();
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 23);
+    }
+
+    #[test]
+    fn mcp_entity_find_matches_case_insensitively() {
+        let mut state = McpEngineState::default();
+        let res = dispatch_tool(
+            &mut state,
+            "entity_find",
+            &json!({ "name_contains": "cairn" }),
+        )
+        .unwrap();
+        assert_eq!(res["count"], 3);
+    }
+
+    #[test]
+    fn mcp_entity_rename_updates_and_rejects_blank() {
+        let mut state = McpEngineState::default();
+        let renamed = dispatch_tool(
+            &mut state,
+            "entity_rename",
+            &json!({ "id": 2, "name": "  Obsidian Base  " }),
+        )
+        .unwrap();
+        assert_eq!(renamed["name"], "Obsidian Base");
+        assert!(
+            dispatch_tool(
+                &mut state,
+                "entity_rename",
+                &json!({ "id": 2, "name": "  " })
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn mcp_create_project_scaffolds_and_loads_scene() {
+        let mut state = McpEngineState::default();
+        let proj_dir = std::env::temp_dir().join("cairn_mcp_create_proj_test");
+        let _ = std::fs::remove_dir_all(&proj_dir);
+        let res = dispatch_tool(
+            &mut state,
+            "create_project",
+            &json!({
+                "path": proj_dir.display().to_string(),
+                "name": "AgentGame",
+                "template": "empty"
+            }),
+        )
+        .unwrap();
+        assert_eq!(res["status"], "created");
+        assert_eq!(res["scene"]["entity_count"], 1);
+        let _ = std::fs::remove_dir_all(&proj_dir);
+    }
+
+    #[test]
+    fn mcp_entity_duplicate_clones_with_offset() {
+        let mut state = McpEngineState::default();
+        let dup = dispatch_tool(
+            &mut state,
+            "entity_duplicate",
+            &json!({ "id": 2, "offset": [3.0, 0.0, 0.0] }),
+        )
+        .unwrap();
+        assert_eq!(dup["name"], "Cairn Base (Copy)");
+        assert!((dup["position"][0].as_f64().unwrap() - 3.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn mcp_camera_frame_scene_frames_visible_entities() {
+        let mut state = McpEngineState::default();
+        let res = dispatch_tool(
+            &mut state,
+            "camera_frame_scene",
+            &json!({ "fov_deg": 45.0 }),
+        )
+        .unwrap();
+        assert_eq!(res["framed"], true);
+        assert!((res["fov_deg"].as_f64().unwrap() - 45.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn mcp_scene_bounds_returns_center_and_extent() {
+        let mut state = McpEngineState::default();
+        let bounds = dispatch_tool(&mut state, "scene_bounds", &json!({})).unwrap();
+        assert_eq!(bounds["empty"], false);
+        assert!(bounds["extent"].as_f64().unwrap() >= 15.0);
+    }
+
+    #[test]
+    fn mcp_batch_spawn_adds_multiple_entities() {
+        let mut state = McpEngineState::default();
+        let before = state.scene.entities.len();
+        let res = dispatch_tool(
+            &mut state,
+            "batch_spawn",
+            &json!({
+                "entities": [
+                    { "name": "WallA", "position": [-2.0, 0.5, 0.0], "scale": [1.0, 2.0, 1.0] },
+                    { "name": "WallB", "position": [2.0, 0.5, 0.0], "color": [0.9, 0.4, 0.2] }
+                ]
+            }),
+        )
+        .unwrap();
+        assert_eq!(res["spawned"].as_array().unwrap().len(), 2);
+        assert_eq!(res["entity_count"], before + 2);
+    }
+
+    #[test]
+    fn mcp_export_obj_writes_obj_file() {
+        let mut state = McpEngineState::default();
+        let temp_obj = std::env::temp_dir().join("cairn_mcp_export_test.obj");
+        let _ = std::fs::remove_file(&temp_obj);
+        let res = dispatch_tool(
+            &mut state,
+            "export_obj",
+            &json!({ "path": temp_obj.display().to_string() }),
+        )
+        .unwrap();
+        assert_eq!(res["status"], "exported");
+        assert!(temp_obj.exists());
+        let _ = std::fs::remove_file(&temp_obj);
+    }
+
+    #[test]
+    fn mcp_raycast_hits_center_cairn() {
+        let mut state = McpEngineState::default();
+        let hit = dispatch_tool(
+            &mut state,
+            "raycast",
+            &json!({ "uv_x": 0.5, "uv_y": 0.5, "aspect": 16.0 / 9.0 }),
+        )
+        .unwrap();
+        assert!(hit["hit_id"].as_u64().is_some());
+    }
+
+    #[test]
+    fn mcp_spawn_procedural_cairn_adds_five_stones() {
+        let mut state = McpEngineState::default();
+        let before = state.scene.entities.len();
+        let res = dispatch_tool(
+            &mut state,
+            "spawn_procedural_cairn",
+            &json!({ "x": 3.0, "z": -2.0, "seed": 7 }),
+        )
+        .unwrap();
+        assert_eq!(res["entity_count"], before + 5);
+    }
+
+    #[test]
+    fn mcp_set_environment_updates_sun_and_sky() {
+        let mut state = McpEngineState::default();
+        let res = dispatch_tool(
+            &mut state,
+            "set_environment",
+            &json!({
+                "sun_azimuth_deg": 45.0,
+                "sun_elevation_deg": 20.0,
+                "sky_color": [0.2, 0.1, 0.15]
+            }),
+        )
+        .unwrap();
+        assert!((res["sky_color"][0].as_f64().unwrap() - 0.2).abs() < 1e-5);
+        assert!(res["sun_direction"][1].as_f64().unwrap() < 0.0);
+    }
+
+    #[test]
+    fn mcp_delete_and_export_glb_work() {
+        let mut state = McpEngineState::default();
+        let spawned = dispatch_tool(
+            &mut state,
+            "entity_spawn",
+            &json!({ "name": "TempBlock", "position": [0.0, 2.0, 0.0] }),
+        )
+        .unwrap();
+        let id = spawned["id"].as_u64().unwrap();
+        let del = dispatch_tool(&mut state, "entity_delete", &json!({ "id": id })).unwrap();
+        assert_eq!(del["deleted_id"], id);
+
+        let temp_glb = std::env::temp_dir().join("cairn_mcp_export_test.glb");
+        let _ = std::fs::remove_file(&temp_glb);
+        let exp = dispatch_tool(
+            &mut state,
+            "export_glb",
+            &json!({ "path": temp_glb.display().to_string() }),
+        )
+        .unwrap();
+        assert_eq!(exp["status"], "exported");
+        assert!(temp_glb.exists());
+        let _ = std::fs::remove_file(&temp_glb);
+    }
+
+    #[test]
+    fn mcp_color_and_save_scene_roundtrip() {
+        let mut state = McpEngineState::default();
+        let spawned = dispatch_tool(
+            &mut state,
+            "entity_spawn",
+            &json!({ "name": "RubyCube", "position": [0.0, 1.0, 0.0] }),
+        )
+        .unwrap();
+        let id = spawned["id"].as_u64().unwrap();
+
+        let colored = dispatch_tool(
+            &mut state,
+            "entity_set_color",
+            &json!({ "id": id, "color": [0.9, 0.2, 0.2], "visible": true }),
+        )
+        .unwrap();
+        assert_eq!(colored["color"][0], 0.9_f64 as f32 as f64);
+
+        let temp_scene = std::env::temp_dir().join("cairn_mcp_save_test.cairn_scene.json");
+        let _ = std::fs::remove_file(&temp_scene);
+        dispatch_tool(
+            &mut state,
+            "save_scene",
+            &json!({ "path": temp_scene.display().to_string() }),
+        )
+        .unwrap();
+        let loaded = dispatch_tool(
+            &mut state,
+            "load_scene",
+            &json!({ "path": temp_scene.display().to_string() }),
+        )
+        .unwrap();
+        assert_eq!(loaded["entity_count"], 6);
+        let _ = std::fs::remove_file(&temp_scene);
+    }
+
+    #[test]
+    fn mcp_spawn_transform_camera_and_step_frames() {
+        let mut state = McpEngineState::default();
+        let spawned = dispatch_tool(
+            &mut state,
+            "entity_spawn",
+            &json!({ "name": "Sentinel", "position": [1.0, 2.0, 3.0] }),
+        )
+        .unwrap();
+        let id = spawned["id"].as_u64().unwrap();
+
+        let updated = dispatch_tool(
+            &mut state,
+            "entity_set_transform",
+            &json!({ "id": id, "rotation": [0.0, 45.0, 0.0], "scale": [2.0, 2.0, 2.0] }),
+        )
+        .unwrap();
+        assert_eq!(updated["rotation_deg"][1], 45.0);
+
+        let cam = dispatch_tool(
+            &mut state,
+            "camera_set",
+            &json!({ "position": [0.0, 4.0, 10.0], "target": [0.0, 0.0, 0.0], "fov_deg": 60.0 }),
+        )
+        .unwrap();
+        assert!((cam["fov_deg"].as_f64().unwrap() - 60.0).abs() < 1e-3);
+
+        let stepped =
+            dispatch_tool(&mut state, "step_frames", &json!({ "n": 10, "dt": 0.016 })).unwrap();
+        assert_eq!(stepped["frame_count"], 10);
+    }
+
+    #[test]
+    fn mcp_parse_shading_mode_validates_options() {
+        assert_eq!(parse_shading_mode(None).unwrap(), ShadingMode::Shaded);
+        assert_eq!(
+            parse_shading_mode(Some("wireframe")).unwrap(),
+            ShadingMode::Wireframe
+        );
+        assert_eq!(
+            parse_shading_mode(Some("shaded_wire")).unwrap(),
+            ShadingMode::ShadedWire
+        );
+        assert_eq!(
+            parse_shading_mode(Some("unlit")).unwrap(),
+            ShadingMode::Unlit
+        );
+        assert_eq!(
+            parse_shading_mode(Some("normals")).unwrap(),
+            ShadingMode::Normals
+        );
+        assert!(parse_shading_mode(Some("unknown")).is_err());
+    }
+}

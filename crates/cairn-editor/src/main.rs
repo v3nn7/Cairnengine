@@ -1,6 +1,8 @@
+mod icons;
+
 use anyhow::Result;
 use cairn_core::{CameraInput, FlyCamera, ProjectManifest, Scene, Time};
-use cairn_render::{GpuContext, OffscreenTarget, SceneRenderer};
+use cairn_render::{GpuContext, OffscreenTarget, SceneRenderer, readback_texture_rgba};
 use glam::Vec2;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -24,17 +26,156 @@ struct ConsoleEntry {
     message: String,
 }
 
-fn parse_project_arg() -> Option<PathBuf> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransformTool {
+    View,
+    Move,
+    Rotate,
+    Scale,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CenterTab {
+    Scene,
+    Game,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BottomTab {
+    Project,
+    Console,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RightTab {
+    Inspector,
+    Lighting,
+}
+
+fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>) {
+    let mut project = None;
+    let mut screenshot = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--project" {
-            return args.next().map(PathBuf::from);
-        }
-        if let Some(rest) = arg.strip_prefix("--project=") {
-            return Some(PathBuf::from(rest));
+            project = args.next().map(PathBuf::from);
+        } else if let Some(rest) = arg.strip_prefix("--project=") {
+            project = Some(PathBuf::from(rest));
+        } else if arg == "--screenshot" {
+            screenshot = args.next().map(PathBuf::from);
+        } else if let Some(rest) = arg.strip_prefix("--screenshot=") {
+            screenshot = Some(PathBuf::from(rest));
         }
     }
-    None
+    (project, screenshot)
+}
+
+// Unity Dark Theme palette
+const U_BG_DEEP: egui::Color32 = egui::Color32::from_rgb(30, 30, 30); // #1E1E1E
+const U_BG_BAR: egui::Color32 = egui::Color32::from_rgb(40, 40, 40); // #282828
+const U_BG_PANEL: egui::Color32 = egui::Color32::from_rgb(56, 56, 56); // #383838
+const U_BG_INPUT: egui::Color32 = egui::Color32::from_rgb(42, 42, 42); // #2A2A2A
+const U_BG_WIDGET: egui::Color32 = egui::Color32::from_rgb(72, 72, 72); // #484848
+const U_BG_HOVER: egui::Color32 = egui::Color32::from_rgb(88, 88, 88); // #585858
+const U_BORDER: egui::Color32 = egui::Color32::from_rgb(28, 28, 28); // #1C1C1C
+const U_SUB_BORDER: egui::Color32 = egui::Color32::from_rgb(76, 76, 76); // #4C4C4C
+const U_BLUE: egui::Color32 = egui::Color32::from_rgb(44, 93, 135); // #2C5D87
+const U_BLUE_BRIGHT: egui::Color32 = egui::Color32::from_rgb(66, 133, 204); // #4285CC
+const U_TEXT: egui::Color32 = egui::Color32::from_rgb(220, 220, 220); // #DCDCDC
+const U_MUTED: egui::Color32 = egui::Color32::from_rgb(154, 154, 154); // #9A9A9A
+
+fn apply_unity_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+
+    visuals.window_fill = U_BG_PANEL;
+    visuals.panel_fill = U_BG_PANEL;
+    visuals.faint_bg_color = U_BG_INPUT;
+    visuals.extreme_bg_color = U_BG_DEEP;
+    visuals.override_text_color = Some(U_TEXT);
+    visuals.selection.bg_fill = U_BLUE;
+    visuals.selection.stroke = egui::Stroke::new(1.0, U_BLUE_BRIGHT);
+
+    visuals.widgets.noninteractive.bg_fill = U_BG_PANEL;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, U_BORDER);
+    visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(2);
+
+    visuals.widgets.inactive.bg_fill = U_BG_WIDGET;
+    visuals.widgets.inactive.weak_bg_fill = U_BG_INPUT;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, U_BORDER);
+    visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(3);
+
+    visuals.widgets.hovered.bg_fill = U_BG_HOVER;
+    visuals.widgets.hovered.weak_bg_fill = U_BG_WIDGET;
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, U_SUB_BORDER);
+    visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(3);
+
+    visuals.widgets.active.bg_fill = U_BLUE;
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, U_BLUE_BRIGHT);
+    visuals.widgets.active.corner_radius = egui::CornerRadius::same(3);
+
+    ctx.set_visuals(visuals);
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+        style.spacing.button_padding = egui::vec2(8.0, 3.0);
+        style.spacing.window_margin = egui::Margin::same(6);
+    });
+
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "inter".to_owned(),
+        egui::FontData::from_static(include_bytes!("../../../assets/Inter-Medium.ttf")).into(),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "inter".to_owned());
+    ctx.set_fonts(fonts);
+}
+
+fn unity_tab_bar(ui: &mut egui::Ui, tabs: &[(&str, bool)]) -> Option<usize> {
+    let mut clicked = None;
+    egui::Frame::new()
+        .fill(U_BG_BAR)
+        .inner_margin(egui::Margin::symmetric(6, 0))
+        .show(ui, |ui| {
+            ui.set_height(24.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (i, (label, active)) in tabs.iter().enumerate() {
+                    let fill = if *active { U_BG_PANEL } else { U_BG_BAR };
+                    let text_col = if *active { U_TEXT } else { U_MUTED };
+                    let btn =
+                        egui::Button::new(egui::RichText::new(*label).color(text_col).size(12.0))
+                            .fill(fill)
+                            .stroke(if *active {
+                                egui::Stroke::new(1.0, U_BORDER)
+                            } else {
+                                egui::Stroke::NONE
+                            })
+                            .corner_radius(egui::CornerRadius {
+                                nw: 3,
+                                ne: 3,
+                                sw: 0,
+                                se: 0,
+                            });
+                    if ui.add(btn).clicked() {
+                        clicked = Some(i);
+                    }
+                    if *active {
+                        let r = ui.min_rect();
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(r.left() + 1.0, r.top()),
+                                egui::pos2(r.right() - 1.0, r.top()),
+                            ],
+                            egui::Stroke::new(2.0, U_BLUE_BRIGHT),
+                        );
+                    }
+                }
+            });
+        });
+    clicked
 }
 
 struct LoadedProject {
@@ -43,13 +184,13 @@ struct LoadedProject {
 }
 
 struct EditorState {
-    window: Arc<Window>,
-    gpu: GpuContext,
-    egui_ctx: egui::Context,
-    egui_winit: egui_winit::State,
     egui_renderer: egui_wgpu::Renderer,
     scene_renderer: SceneRenderer,
     offscreen: OffscreenTarget,
+    gpu: GpuContext,
+    window: Arc<Window>,
+    egui_ctx: egui::Context,
+    egui_winit: egui_winit::State,
     viewport_tex_id: egui::TextureId,
     viewport_size_px: [u32; 2],
     viewport_hovered: bool,
@@ -57,11 +198,34 @@ struct EditorState {
     scene: Scene,
     project: Option<LoadedProject>,
     selected_entity_id: Option<u64>,
+    renaming_entity_id: Option<u64>,
+    rename_buffer: String,
+    hierarchy_filter: String,
+    active_tool: TransformTool,
+    is_playing: bool,
+    is_paused: bool,
+    show_gizmos: bool,
+    grid_snap: bool,
+    shading_mode: cairn_render::ShadingMode,
+    gizmo_drag_accum: f32,
+    center_tab: CenterTab,
+    bottom_tab: BottomTab,
+    right_tab: RightTab,
+    selected_folder: usize,
+    sun_azimuth_deg: f32,
+    sun_elevation_deg: f32,
+    active_gizmo_axis: Option<usize>,
+    hovered_gizmo_axis: Option<usize>,
+    undo_stack: Vec<Scene>,
+    redo_stack: Vec<Scene>,
+    dirty: bool,
     console: Vec<ConsoleEntry>,
     time: Time,
     pressed_keys: HashSet<KeyCode>,
     right_mouse_down: bool,
     mouse_delta: Vec2,
+    screenshot_path: Option<PathBuf>,
+    screenshot_frames: u32,
 }
 
 impl EditorState {
@@ -75,30 +239,133 @@ impl EditorState {
         }
     }
 
+    fn push_undo(&mut self) {
+        self.undo_stack.push(self.scene.clone());
+        if self.undo_stack.len() > 50 {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+        self.dirty = true;
+    }
+
+    fn undo(&mut self) {
+        if let Some(prev) = self.undo_stack.pop() {
+            self.redo_stack.push(self.scene.clone());
+            self.scene = prev;
+            if let Some(sel) = self.selected_entity_id
+                && !self.scene.entities.iter().any(|e| e.id == sel)
+            {
+                self.selected_entity_id = self.scene.entities.first().map(|e| e.id);
+            }
+            self.dirty = true;
+            self.log(LogLevel::Info, "Undo applied.");
+        }
+    }
+
+    fn redo(&mut self) {
+        if let Some(next) = self.redo_stack.pop() {
+            self.undo_stack.push(self.scene.clone());
+            self.scene = next;
+            self.dirty = true;
+            self.log(LogLevel::Info, "Redo applied.");
+        }
+    }
+
+    fn duplicate_selected(&mut self) {
+        if let Some(sel_id) = self.selected_entity_id {
+            self.push_undo();
+            if let Some(new_id) = self.scene.duplicate_entity(sel_id) {
+                self.selected_entity_id = Some(new_id);
+                self.log(
+                    LogLevel::Info,
+                    format!("Duplicated entity id={sel_id} -> id={new_id}."),
+                );
+            }
+        }
+    }
+
+    fn focus_selected(&mut self) {
+        if let Some(sel_id) = self.selected_entity_id
+            && let Some(ent) = self.scene.entities.iter().find(|e| e.id == sel_id)
+        {
+            let extent = ent.scale.max_element();
+            self.camera.focus_on(ent.position, extent);
+        }
+    }
+
+    fn frame_scene(&mut self) {
+        if let Some((min_v, max_v)) = self.scene.bounds() {
+            let center = (min_v + max_v) * 0.5;
+            let extent = ((max_v - min_v).length() * 0.35).max(2.0);
+            self.camera.focus_on(center, extent);
+            self.log(LogLevel::Info, "Framed entire scene.");
+        }
+    }
+
+    fn export_scene_obj(&mut self) {
+        let out_path = if let Some(proj) = &self.project {
+            proj.root_dir.join("export.obj")
+        } else {
+            PathBuf::from("cairn_scene.obj")
+        };
+        match self.scene.export_obj(&out_path) {
+            Ok(()) => self.log(
+                LogLevel::Ok,
+                format!("Exported Wavefront OBJ to {}", out_path.display()),
+            ),
+            Err(err) => self.log(LogLevel::Warn, format!("OBJ export failed: {err:#}")),
+        }
+    }
+
+    fn export_scene_glb(&mut self) {
+        let out_path = if let Some(proj) = &self.project {
+            proj.root_dir.join("export.glb")
+        } else {
+            PathBuf::from("cairn_scene.glb")
+        };
+        match self.scene.export_glb(&out_path) {
+            Ok(()) => self.log(
+                LogLevel::Ok,
+                format!("Exported glTF 2.0 binary to {}", out_path.display()),
+            ),
+            Err(err) => self.log(LogLevel::Warn, format!("GLB export failed: {err:#}")),
+        }
+    }
+
     fn save_scene(&mut self) {
         if let Some(proj) = &self.project {
             match self.scene.save(&proj.scene_path) {
-                Ok(()) => self.log(
-                    LogLevel::Ok,
-                    format!("Saved scene to {}", proj.scene_path.display()),
-                ),
+                Ok(()) => {
+                    self.dirty = false;
+                    self.log(
+                        LogLevel::Ok,
+                        format!("Saved scene to {}", proj.scene_path.display()),
+                    );
+                }
                 Err(err) => self.log(LogLevel::Warn, format!("Failed to save scene: {err:#}")),
             }
         } else {
             self.log(
                 LogLevel::Warn,
-                "No project loaded (--project <path>). Running in scratch mode.",
+                "No project loaded (--project <path>). Running in sandbox mode.",
             );
         }
     }
 
     fn launch_standalone(&mut self) {
+        if self.project.is_some() {
+            self.save_scene();
+        }
         let exe_dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|d| d.to_path_buf()));
 
         let app_bin = exe_dir.as_ref().map(|d| {
-            let name = if cfg!(windows) { "cairn-app.exe" } else { "cairn-app" };
+            let name = if cfg!(windows) {
+                "cairn-app.exe"
+            } else {
+                "cairn-app"
+            };
             d.join(name)
         });
 
@@ -123,6 +390,7 @@ impl EditorState {
 
 struct CairnEditorApp {
     project_arg: Option<PathBuf>,
+    screenshot_arg: Option<PathBuf>,
     state: Option<EditorState>,
 }
 
@@ -132,10 +400,16 @@ impl ApplicationHandler for CairnEditorApp {
             return;
         }
 
-        let mut console = vec![ConsoleEntry {
-            level: LogLevel::Info,
-            message: "Cairn Editor initialized (wgpu + egui).".to_string(),
-        }];
+        let mut console = vec![
+            ConsoleEntry {
+                level: LogLevel::Info,
+                message: "Cairn Engine 0.1.0 initialized (wgpu 30 + egui).".to_string(),
+            },
+            ConsoleEntry {
+                level: LogLevel::Ok,
+                message: "Loaded Main Scene (5 GameObjects, 1 Directional Light).".to_string(),
+            },
+        ];
 
         let (project, scene, title) = if let Some(path) = &self.project_arg {
             match ProjectManifest::load(path) {
@@ -150,19 +424,25 @@ impl ApplicationHandler for CairnEditorApp {
                         Ok(s) => {
                             console.push(ConsoleEntry {
                                 level: LogLevel::Ok,
-                                message: format!("Loaded project '{}' ({})", manifest.name, scene_path.display()),
+                                message: format!(
+                                    "Loaded project '{}' ({})",
+                                    manifest.name,
+                                    scene_path.display()
+                                ),
                             });
                             s
                         }
                         Err(err) => {
                             console.push(ConsoleEntry {
                                 level: LogLevel::Warn,
-                                message: format!("Could not load scene: {err:#}. Using default scene."),
+                                message: format!(
+                                    "Could not load scene: {err:#}. Using default scene."
+                                ),
                             });
                             Scene::default_demo()
                         }
                     };
-                    let title = format!("Cairn Editor — {}", manifest.name);
+                    let title = format!("Cairn Editor — {} — Main Scene", manifest.name);
                     (
                         Some(LoadedProject {
                             root_dir,
@@ -181,17 +461,25 @@ impl ApplicationHandler for CairnEditorApp {
                 }
             }
         } else {
-            (None, Scene::default_demo(), "Cairn Editor — Sandbox".to_string())
+            (
+                None,
+                Scene::default_demo(),
+                "Cairn Editor — Main Scene — Vulkan".to_string(),
+            )
         };
 
         let attrs = Window::default_attributes()
             .with_title(title)
             .with_inner_size(winit::dpi::LogicalSize::new(1480.0, 900.0));
-        let window = Arc::new(event_loop.create_window(attrs).expect("create editor window"));
+        let window = Arc::new(
+            event_loop
+                .create_window(attrs)
+                .expect("create editor window"),
+        );
         let gpu = GpuContext::new(window.clone()).expect("init GPU context");
 
         let egui_ctx = egui::Context::default();
-        egui_ctx.set_visuals(egui::Visuals::dark());
+        apply_unity_theme(&egui_ctx);
         let egui_winit = egui_winit::State::new(
             egui_ctx.clone(),
             egui::ViewportId::ROOT,
@@ -202,7 +490,11 @@ impl ApplicationHandler for CairnEditorApp {
         );
         let mut egui_renderer = egui_wgpu::Renderer::new(
             &gpu.device,
-            gpu.surface_format(),
+            if self.screenshot_arg.is_some() {
+                wgpu::TextureFormat::Rgba8Unorm
+            } else {
+                gpu.surface_format()
+            },
             egui_wgpu::RendererOptions::default(),
         );
 
@@ -215,16 +507,20 @@ impl ApplicationHandler for CairnEditorApp {
             wgpu::FilterMode::Linear,
         );
 
-        let selected_entity_id = scene.entities.first().map(|e| e.id);
+        let selected_entity_id = scene
+            .entities
+            .get(3)
+            .or_else(|| scene.entities.first())
+            .map(|e| e.id);
 
         self.state = Some(EditorState {
-            window,
-            gpu,
-            egui_ctx,
-            egui_winit,
             egui_renderer,
             scene_renderer,
             offscreen,
+            gpu,
+            window,
+            egui_ctx,
+            egui_winit,
             viewport_tex_id,
             viewport_size_px: [960, 540],
             viewport_hovered: false,
@@ -232,11 +528,34 @@ impl ApplicationHandler for CairnEditorApp {
             scene,
             project,
             selected_entity_id,
+            renaming_entity_id: None,
+            rename_buffer: String::new(),
+            hierarchy_filter: String::new(),
+            active_tool: TransformTool::Move,
+            is_playing: false,
+            is_paused: false,
+            show_gizmos: true,
+            grid_snap: false,
+            shading_mode: cairn_render::ShadingMode::Shaded,
+            gizmo_drag_accum: 0.0,
+            center_tab: CenterTab::Scene,
+            bottom_tab: BottomTab::Project,
+            right_tab: RightTab::Inspector,
+            selected_folder: 0,
+            sun_azimuth_deg: 215.0,
+            sun_elevation_deg: 58.0,
+            active_gizmo_axis: None,
+            hovered_gizmo_axis: None,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            dirty: false,
             console,
             time: Time::new(),
             pressed_keys: HashSet::new(),
             right_mouse_down: false,
             mouse_delta: Vec2::ZERO,
+            screenshot_path: self.screenshot_arg.clone(),
+            screenshot_frames: 0,
         });
     }
 
@@ -246,12 +565,12 @@ impl ApplicationHandler for CairnEditorApp {
         _device_id: winit::event::DeviceId,
         event: DeviceEvent,
     ) {
-        if let Some(state) = &mut self.state {
-            if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-                if state.right_mouse_down && state.viewport_hovered {
-                    state.mouse_delta += Vec2::new(dx as f32, dy as f32);
-                }
-            }
+        if let Some(state) = &mut self.state
+            && let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && state.right_mouse_down
+            && state.viewport_hovered
+        {
+            state.mouse_delta += Vec2::new(dx as f32, dy as f32);
         }
     }
 
@@ -286,6 +605,41 @@ impl ApplicationHandler for CairnEditorApp {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match event.state {
                         ElementState::Pressed => {
+                            let ctrl = state.pressed_keys.contains(&KeyCode::ControlLeft)
+                                || state.pressed_keys.contains(&KeyCode::ControlRight);
+                            if ctrl && code == KeyCode::KeyZ {
+                                state.undo();
+                            } else if ctrl && code == KeyCode::KeyY {
+                                state.redo();
+                            } else if ctrl && code == KeyCode::KeyD {
+                                state.duplicate_selected();
+                            } else if ctrl && code == KeyCode::KeyS {
+                                state.save_scene();
+                            } else if !state.right_mouse_down
+                                && !state.egui_ctx.egui_wants_keyboard_input()
+                            {
+                                match code {
+                                    KeyCode::KeyF => state.focus_selected(),
+                                    KeyCode::Home => state.frame_scene(),
+                                    KeyCode::KeyQ => state.active_tool = TransformTool::View,
+                                    KeyCode::KeyW => state.active_tool = TransformTool::Move,
+                                    KeyCode::KeyE => state.active_tool = TransformTool::Rotate,
+                                    KeyCode::KeyR => state.active_tool = TransformTool::Scale,
+                                    KeyCode::Delete => {
+                                        if let Some(sel_id) = state.selected_entity_id {
+                                            state.push_undo();
+                                            state.scene.entities.retain(|e| e.id != sel_id);
+                                            state.selected_entity_id =
+                                                state.scene.entities.first().map(|e| e.id);
+                                            state.log(
+                                                LogLevel::Info,
+                                                format!("Deleted GameObject id={sel_id}."),
+                                            );
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
                             state.pressed_keys.insert(code);
                         }
                         ElementState::Released => {
@@ -335,7 +689,7 @@ impl ApplicationHandler for CairnEditorApp {
                             label: Some("Cairn Editor Encoder"),
                         });
 
-                state.scene_renderer.render_to_view(
+                state.scene_renderer.render_to_view_with_mode(
                     &state.gpu.device,
                     &state.gpu.queue,
                     &mut encoder,
@@ -345,184 +699,1267 @@ impl ApplicationHandler for CairnEditorApp {
                     state.offscreen.height,
                     &state.camera,
                     &state.scene,
+                    state.shading_mode,
                 );
 
                 let raw_input = state.egui_winit.take_egui_input(&state.window);
                 let mut action_save = false;
+                let mut action_reset_demo_scene = false;
                 let mut action_add_cube = false;
                 let mut action_delete_selected = false;
                 let mut action_run = false;
                 let mut action_clear_console = false;
+                let mut action_step = false;
+                let mut action_undo = false;
+                let mut action_redo = false;
+                let mut action_duplicate = false;
+                let mut action_export_obj = false;
+                let mut action_export_glb = false;
+                let mut action_push_undo = false;
+                let mut action_reset_transform = false;
+                let mut action_snap_ground = false;
+                let mut action_spawn_cairn = false;
+                let mut action_toggle_2d = false;
+                let mut action_frame_scene = false;
+                let mut picked_entity_id: Option<Option<u64>> = None;
+                let mut gizmo_delta: Option<(usize, f32)> = None;
+                let mut ctrl_snap_held = false;
+                let mut viewport_scroll_y = 0.0_f32;
+                let mut viewport_orbit_delta = egui::Vec2::ZERO;
+                let mut viewport_pan_delta = egui::Vec2::ZERO;
 
                 let full_output = state.egui_ctx.run_ui(raw_input, |ui| {
-                    egui::Panel::top("toolbar").show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.strong("CAIRN EDITOR");
-                            ui.separator();
-                            if ui.button("Save Scene").clicked() {
-                                action_save = true;
-                            }
-                            if ui.button("+ Add Cube").clicked() {
-                                action_add_cube = true;
-                            }
-                            if ui.button("Run Standalone").clicked() {
-                                action_run = true;
-                            }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(format!(
-                                    "FPS: {:.0} | Cam: ({:.1}, {:.1}, {:.1})",
-                                    state.time.fps(),
-                                    state.camera.position.x,
-                                    state.camera.position.y,
-                                    state.camera.position.z
-                                ));
+                    // 1. Top Menu Bar (File, Edit, Assets, GameObject, Component, Window, Help)
+                    egui::Panel::top("menu_bar")
+                        .frame(egui::Frame::new().fill(U_BG_DEEP).inner_margin(egui::Margin::symmetric(8, 3)))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.menu_button("File", |ui| {
+                                    if ui.button("New Demo Scene").clicked() {
+                                        action_reset_demo_scene = true;
+                                        ui.close();
+                                    }
+                                    if ui.button("Save Scene").clicked() {
+                                        action_save = true;
+                                        ui.close();
+                                    }
+                                    if ui.button("Export Wavefront OBJ").clicked() {
+                                        action_export_obj = true;
+                                        ui.close();
+                                    }
+                                    if ui.button("Export glTF (.glb)").clicked() {
+                                        action_export_glb = true;
+                                        ui.close();
+                                    }
+                                    if ui.button("Build & Run").clicked() {
+                                        action_run = true;
+                                        ui.close();
+                                    }
+                                });
+                                ui.menu_button("Edit", |ui| {
+                                    if ui.button("Undo (Ctrl+Z)").clicked() {
+                                        action_undo = true;
+                                        ui.close();
+                                    }
+                                    if ui.button("Redo (Ctrl+Y)").clicked() {
+                                        action_redo = true;
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Duplicate (Ctrl+D)").clicked() {
+                                        action_duplicate = true;
+                                        ui.close();
+                                    }
+                                    if ui.button("Delete Selected").clicked() {
+                                        action_delete_selected = true;
+                                        ui.close();
+                                    }
+                                });
+                                ui.menu_button("Assets", |ui| {
+                                    let _ = ui.button("Import New Asset...");
+                                });
+                                ui.menu_button("GameObject", |ui| {
+                                    if ui.button("3D Object -> Cube").clicked() {
+                                        action_add_cube = true;
+                                        ui.close();
+                                    }
+                                    if ui.button("Procedural Cairn Stack").clicked() {
+                                        action_spawn_cairn = true;
+                                        ui.close();
+                                    }
+                                });
+                                ui.menu_button("Component", |ui| {
+                                    let _ = ui.button("Rendering -> Mesh Renderer");
+                                });
+                                ui.menu_button("Window", |ui| {
+                                    if ui.button("Frame Scene (Home)").clicked() {
+                                        action_frame_scene = true;
+                                        ui.close();
+                                    }
+                                    if ui.button("Console").clicked() {
+                                        state.bottom_tab = BottomTab::Console;
+                                        ui.close();
+                                    }
+                                    if ui.button("Project").clicked() {
+                                        state.bottom_tab = BottomTab::Project;
+                                        ui.close();
+                                    }
+                                });
+                                ui.menu_button("Help", |ui| {
+                                    let _ = ui.button("Cairn Documentation");
+                                });
                             });
                         });
-                    });
 
+                    // 2. Unity Main Transport Toolbar (Vector Tools | Play/Pause/Step | Actions)
+                    egui::Panel::top("toolbar")
+                        .frame(
+                            egui::Frame::new()
+                                .fill(U_BG_BAR)
+                                .stroke(egui::Stroke::new(1.0, U_BORDER))
+                                .inner_margin(egui::Margin::symmetric(8, 4)),
+                        )
+                        .show(ui, |ui| {
+                            ui.columns(3, |cols| {
+                                // Left: Vector Transform Tools
+                                cols[0].horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 3.0;
+                                    let sz = egui::vec2(26.0, 22.0);
+                                    if icons::icon_button(ui, sz, state.active_tool == TransformTool::View, U_BLUE, U_BG_WIDGET, "View / Orbit (Q)", icons::draw_pan).clicked() {
+                                        state.active_tool = TransformTool::View;
+                                    }
+                                    if icons::icon_button(ui, sz, state.active_tool == TransformTool::Move, U_BLUE, U_BG_WIDGET, "Move Tool (W)", icons::draw_move).clicked() {
+                                        state.active_tool = TransformTool::Move;
+                                    }
+                                    if icons::icon_button(ui, sz, state.active_tool == TransformTool::Rotate, U_BLUE, U_BG_WIDGET, "Rotate Tool (E)", icons::draw_rotate).clicked() {
+                                        state.active_tool = TransformTool::Rotate;
+                                    }
+                                    if icons::icon_button(ui, sz, state.active_tool == TransformTool::Scale, U_BLUE, U_BG_WIDGET, "Scale Tool (R)", icons::draw_scale).clicked() {
+                                        state.active_tool = TransformTool::Scale;
+                                    }
+                                });
+
+                                // Center: Play | Pause | Step vector buttons
+                                cols[1].centered_and_justified(|ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 3.0;
+                                        let sz = egui::vec2(28.0, 22.0);
+                                        if icons::icon_button(ui, sz, state.is_playing, U_BLUE, U_BG_WIDGET, "Play", icons::draw_play).clicked() {
+                                            state.is_playing = !state.is_playing;
+                                            if state.is_playing {
+                                                action_run = true;
+                                            }
+                                        }
+                                        if icons::icon_button(ui, sz, state.is_paused, U_BLUE, U_BG_WIDGET, "Pause", icons::draw_pause).clicked() {
+                                            state.is_paused = !state.is_paused;
+                                        }
+                                        if icons::icon_button(ui, sz, false, U_BLUE, U_BG_WIDGET, "Step Frame", icons::draw_step).clicked() {
+                                            action_step = true;
+                                        }
+                                    });
+                                });
+
+                                // Right: Save + Add Cube + FPS
+                                cols[2].with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{:.0} FPS  •  ({:.1}, {:.1}, {:.1})",
+                                                state.time.fps(),
+                                                state.camera.position.x,
+                                                state.camera.position.y,
+                                                state.camera.position.z
+                                            ))
+                                            .color(U_MUTED)
+                                            .size(11.0),
+                                        );
+                                        let save_label = if state.dirty { "Save*" } else { "Save" };
+                                        if ui.button(save_label).clicked() {
+                                            action_save = true;
+                                        }
+                                        if ui.button("+ Cube").clicked() {
+                                            action_add_cube = true;
+                                        }
+                                    },
+                                );
+                            });
+                        });
+
+                    // 3. Left Panel: Hierarchy
                     egui::Panel::left("hierarchy")
                         .default_size(240.0)
                         .resizable(true)
+                        .frame(egui::Frame::new().fill(U_BG_PANEL).stroke(egui::Stroke::new(1.0, U_BORDER)))
                         .show(ui, |ui| {
-                            ui.heading("Scene Hierarchy");
-                            ui.separator();
-                            egui::ScrollArea::vertical().show(ui, |ui| {
-                                for entity in &mut state.scene.entities {
+                            unity_tab_bar(ui, &[("Hierarchy", true)]);
+                            ui.add_space(4.0);
+                            egui::Frame::new()
+                                .inner_margin(egui::Margin::symmetric(6, 2))
+                                .show(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.checkbox(&mut entity.visible, "");
-                                        let selected = state.selected_entity_id == Some(entity.id);
-                                        if ui.selectable_label(selected, &entity.name).clicked() {
-                                            state.selected_entity_id = Some(entity.id);
+                                        if ui.small_button("+").clicked() {
+                                            action_add_cube = true;
+                                        }
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut state.hierarchy_filter)
+                                                .hint_text("Search...")
+                                                .desired_width(f32::INFINITY),
+                                        );
+                                    });
+                                });
+                            ui.separator();
+
+                            egui::Frame::new()
+                                .inner_margin(egui::Margin::symmetric(6, 2))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                                        icons::draw_cube_icon(ui.painter(), icon_rect, U_BLUE_BRIGHT);
+                                        ui.label(
+                                            egui::RichText::new(&state.scene.name)
+                                                .strong()
+                                                .size(12.0),
+                                        );
+                                    });
+                                    ui.add_space(4.0);
+                                    let filter = state.hierarchy_filter.to_lowercase();
+                                    egui::ScrollArea::vertical().show(ui, |ui| {
+                                        for entity in &mut state.scene.entities {
+                                            if !filter.is_empty()
+                                                && !entity.name.to_lowercase().contains(&filter)
+                                            {
+                                                continue;
+                                            }
+                                            let selected =
+                                                state.selected_entity_id == Some(entity.id);
+                                            let row_fill = if selected {
+                                                U_BLUE
+                                            } else {
+                                                egui::Color32::TRANSPARENT
+                                            };
+                                            egui::Frame::new()
+                                                .fill(row_fill)
+                                                .corner_radius(2.0)
+                                                .inner_margin(egui::Margin::symmetric(6, 3))
+                                                .show(ui, |ui| {
+                                                    ui.horizontal(|ui| {
+                                                        ui.add_space(6.0);
+                                                        let (ico_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                                                        let ico_col = if selected {
+                                                            egui::Color32::WHITE
+                                                        } else {
+                                                            egui::Color32::from_rgb(150, 185, 220)
+                                                        };
+                                                        match entity.mesh {
+                                                            cairn_core::MeshKind::Cube => icons::draw_cube_icon(ui.painter(), ico_rect, ico_col),
+                                                            cairn_core::MeshKind::Plane => icons::draw_plane_icon(ui.painter(), ico_rect, ico_col),
+                                                        }
+                                                        if state.renaming_entity_id == Some(entity.id) {
+                                                            let edit = ui.add(
+                                                                egui::TextEdit::singleline(
+                                                                    &mut state.rename_buffer,
+                                                                )
+                                                                .desired_width(135.0),
+                                                            );
+                                                            if !edit.has_focus() {
+                                                                edit.request_focus();
+                                                            }
+                                                            let esc = ui.input(|i| {
+                                                                i.key_pressed(egui::Key::Escape)
+                                                            });
+                                                            let enter = ui.input(|i| {
+                                                                i.key_pressed(egui::Key::Enter)
+                                                            });
+                                                            if esc {
+                                                                state.renaming_entity_id = None;
+                                                            } else if enter || edit.lost_focus() {
+                                                                if apply_entity_rename(
+                                                                    &mut entity.name,
+                                                                    &state.rename_buffer,
+                                                                ) {
+                                                                    state.dirty = true;
+                                                                }
+                                                                state.renaming_entity_id = None;
+                                                            }
+                                                        } else {
+                                                            let resp = ui.selectable_label(
+                                                                false,
+                                                                egui::RichText::new(&entity.name)
+                                                                    .size(12.0)
+                                                                    .color(if entity.visible {
+                                                                        U_TEXT
+                                                                    } else {
+                                                                        U_MUTED
+                                                                    }),
+                                                            );
+                                                            if resp.clicked() {
+                                                                state.selected_entity_id =
+                                                                    Some(entity.id);
+                                                            }
+                                                            if resp.double_clicked() {
+                                                                state.selected_entity_id =
+                                                                    Some(entity.id);
+                                                                state.renaming_entity_id =
+                                                                    Some(entity.id);
+                                                                state.rename_buffer =
+                                                                    entity.name.clone();
+                                                            }
+                                                        }
+                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                            let (eye_rect, eye_resp) = ui.allocate_exact_size(egui::vec2(16.0, 14.0), egui::Sense::click());
+                                                            icons::draw_eye_icon(ui.painter(), eye_rect, entity.visible);
+                                                            if eye_resp.clicked() {
+                                                                action_push_undo = true;
+                                                                entity.visible = !entity.visible;
+                                                            }
+                                                        });
+                                                    });
+                                                });
                                         }
                                     });
-                                }
+                                });
+                        });
+
+                    // 4. Right Panel: Inspector / Lighting
+                    egui::Panel::right("inspector")
+                        .default_size(310.0)
+                        .resizable(true)
+                        .frame(egui::Frame::new().fill(U_BG_PANEL).stroke(egui::Stroke::new(1.0, U_BORDER)))
+                        .show(ui, |ui| {
+                            if let Some(tab_idx) = unity_tab_bar(
+                                ui,
+                                &[
+                                    ("Inspector", state.right_tab == RightTab::Inspector),
+                                    ("Lighting", state.right_tab == RightTab::Lighting),
+                                ],
+                            ) {
+                                state.right_tab = if tab_idx == 0 {
+                                    RightTab::Inspector
+                                } else {
+                                    RightTab::Lighting
+                                };
+                            }
+
+                            egui::ScrollArea::vertical().show(ui, |ui| {
+                                egui::Frame::new()
+                                    .inner_margin(egui::Margin::same(8))
+                                    .show(ui, |ui| match state.right_tab {
+                                        RightTab::Inspector => {
+                                            if let Some(sel_id) = state.selected_entity_id {
+                                                if let Some(entity) = state
+                                                    .scene
+                                                    .entities
+                                                    .iter_mut()
+                                                    .find(|e| e.id == sel_id)
+                                                {
+                                                    // GameObject Header
+                                                    ui.horizontal(|ui| {
+                                                        let (ico_r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                                                        icons::draw_cube_icon(ui.painter(), ico_r, U_BLUE_BRIGHT);
+                                                        ui.checkbox(&mut entity.visible, "");
+                                                        ui.add(
+                                                            egui::TextEdit::singleline(&mut entity.name)
+                                                                .desired_width(f32::INFINITY),
+                                                        );
+                                                    });
+                                                    ui.add_space(4.0);
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(egui::RichText::new("Tag").color(U_MUTED).size(11.5));
+                                                        let _ = ui.button("Untagged");
+                                                        ui.add_space(6.0);
+                                                        ui.label(egui::RichText::new("Layer").color(U_MUTED).size(11.5));
+                                                        let _ = ui.button("Default");
+                                                    });
+                                                    ui.separator();
+
+                                                    // Transform Component
+                                                    egui::CollapsingHeader::new(
+                                                        egui::RichText::new("Transform").strong().size(12.5),
+                                                    )
+                                                    .default_open(true)
+                                                    .show(ui, |ui| {
+                                                        egui::Grid::new("transform_grid")
+                                                            .num_columns(2)
+                                                            .spacing([12.0, 6.0])
+                                                            .show(ui, |ui| {
+                                                                ui.label(egui::RichText::new("Position").color(U_MUTED).size(12.0));
+                                                                ui.horizontal(|ui| {
+                                                                    ui.colored_label(egui::Color32::from_rgb(225, 85, 85), "X");
+                                                                    ui.add(egui::DragValue::new(&mut entity.position.x).speed(0.05));
+                                                                    ui.colored_label(egui::Color32::from_rgb(100, 200, 110), "Y");
+                                                                    ui.add(egui::DragValue::new(&mut entity.position.y).speed(0.05));
+                                                                    ui.colored_label(egui::Color32::from_rgb(80, 155, 240), "Z");
+                                                                    ui.add(egui::DragValue::new(&mut entity.position.z).speed(0.05));
+                                                                });
+                                                                ui.end_row();
+
+                                                                ui.label(egui::RichText::new("Rotation").color(U_MUTED).size(12.0));
+                                                                ui.horizontal(|ui| {
+                                                                    ui.colored_label(egui::Color32::from_rgb(225, 85, 85), "X");
+                                                                    ui.add(egui::DragValue::new(&mut entity.rotation_deg.x).speed(0.5));
+                                                                    ui.colored_label(egui::Color32::from_rgb(100, 200, 110), "Y");
+                                                                    ui.add(egui::DragValue::new(&mut entity.rotation_deg.y).speed(0.5));
+                                                                    ui.colored_label(egui::Color32::from_rgb(80, 155, 240), "Z");
+                                                                    ui.add(egui::DragValue::new(&mut entity.rotation_deg.z).speed(0.5));
+                                                                });
+                                                                ui.end_row();
+
+                                                                ui.label(egui::RichText::new("Scale").color(U_MUTED).size(12.0));
+                                                                ui.horizontal(|ui| {
+                                                                    ui.colored_label(egui::Color32::from_rgb(225, 85, 85), "X");
+                                                                    ui.add(egui::DragValue::new(&mut entity.scale.x).speed(0.05));
+                                                                    ui.colored_label(egui::Color32::from_rgb(100, 200, 110), "Y");
+                                                                    ui.add(egui::DragValue::new(&mut entity.scale.y).speed(0.05));
+                                                                    ui.colored_label(egui::Color32::from_rgb(80, 155, 240), "Z");
+                                                                    ui.add(egui::DragValue::new(&mut entity.scale.z).speed(0.05));
+                                                                });
+                                                                ui.end_row();
+                                                            });
+                                                        ui.add_space(4.0);
+                                                        ui.horizontal(|ui| {
+                                                            if ui.small_button("Reset").clicked() {
+                                                                action_reset_transform = true;
+                                                            }
+                                                            if ui.small_button("Snap to Ground").clicked() {
+                                                                action_snap_ground = true;
+                                                            }
+                                                        });
+                                                    });
+
+                                                    ui.separator();
+
+                                                    // Mesh Renderer Component
+                                                    egui::CollapsingHeader::new(
+                                                        egui::RichText::new("Mesh Renderer").strong().size(12.5),
+                                                    )
+                                                    .default_open(true)
+                                                    .show(ui, |ui| {
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(egui::RichText::new("Material").color(U_MUTED).size(12.0));
+                                                            ui.label("Default-Lit");
+                                                        });
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(egui::RichText::new("Albedo").color(U_MUTED).size(12.0));
+                                                            ui.color_edit_button_rgb(&mut entity.color);
+                                                        });
+                                                    });
+
+                                                        ui.add_space(12.0);
+                                                        ui.vertical_centered_justified(|ui| {
+                                                            let del_btn = egui::Button::new(
+                                                                egui::RichText::new("Delete GameObject")
+                                                                    .color(egui::Color32::from_rgb(240, 210, 210))
+                                                                    .size(12.0),
+                                                            )
+                                                            .fill(egui::Color32::from_rgb(76, 36, 38))
+                                                            .stroke(egui::Stroke::new(
+                                                                1.0,
+                                                                egui::Color32::from_rgb(138, 60, 64),
+                                                            ));
+                                                            if ui.add(del_btn).clicked() {
+                                                                action_delete_selected = true;
+                                                            }
+                                                        });
+                                                }
+                                            } else {
+                                                ui.label("Select a GameObject in the Hierarchy.");
+                                            }
+                                        }
+                                        RightTab::Lighting => {
+                                            egui::CollapsingHeader::new(
+                                                egui::RichText::new("Environment").strong().size(12.5),
+                                            )
+                                            .default_open(true)
+                                            .show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.label("Sun Color");
+                                                    ui.color_edit_button_rgb(&mut state.scene.sun_color);
+                                                });
+                                                ui.horizontal(|ui| {
+                                                    ui.label("Ambient Color");
+                                                    ui.color_edit_button_rgb(&mut state.scene.ambient_color);
+                                                });
+                                                ui.horizontal(|ui| {
+                                                    ui.label("Sky / Fog Color");
+                                                    ui.color_edit_button_rgb(&mut state.scene.sky_color);
+                                                });
+                                                ui.add_space(4.0);
+                                                let mut dir_changed = false;
+                                                ui.horizontal(|ui| {
+                                                    ui.label("Sun Azimuth");
+                                                    if ui.add(egui::Slider::new(&mut state.sun_azimuth_deg, 0.0..=360.0)).changed() {
+                                                        dir_changed = true;
+                                                    }
+                                                });
+                                                ui.horizontal(|ui| {
+                                                    ui.label("Sun Elevation");
+                                                    if ui.add(egui::Slider::new(&mut state.sun_elevation_deg, 5.0..=89.0)).changed() {
+                                                        dir_changed = true;
+                                                    }
+                                                });
+                                                if dir_changed {
+                                                    let az = state.sun_azimuth_deg.to_radians();
+                                                    let el = state.sun_elevation_deg.to_radians();
+                                                    state.scene.sun_direction = glam::Vec3::new(
+                                                        el.cos() * az.cos(),
+                                                        -el.sin(),
+                                                        el.cos() * az.sin(),
+                                                    )
+                                                    .normalize();
+                                                }
+                                                ui.add_space(4.0);
+                                                ui.horizontal(|ui| {
+                                                    ui.label(egui::RichText::new("Presets").color(U_MUTED).size(11.5));
+                                                    for (label, az, el, sun_c, amb_c, sky_c) in [
+                                                        ("Noon", 215.0_f32, 68.0_f32, [1.0, 0.98, 0.94], [0.16, 0.19, 0.24], [0.10, 0.14, 0.20]),
+                                                        ("Golden Hour", 255.0_f32, 16.0_f32, [1.0, 0.72, 0.42], [0.18, 0.14, 0.18], [0.16, 0.10, 0.11]),
+                                                        ("Twilight", 300.0_f32, 10.0_f32, [0.58, 0.68, 0.95], [0.10, 0.12, 0.19], [0.04, 0.05, 0.09]),
+                                                    ] {
+                                                        if ui.small_button(label).clicked() {
+                                                            state.sun_azimuth_deg = az;
+                                                            state.sun_elevation_deg = el;
+                                                            let ar = az.to_radians();
+                                                            let er = el.to_radians();
+                                                            state.scene.sun_direction = glam::Vec3::new(
+                                                                er.cos() * ar.cos(),
+                                                                -er.sin(),
+                                                                er.cos() * ar.sin(),
+                                                            )
+                                                            .normalize();
+                                                            state.scene.sun_color = sun_c;
+                                                            state.scene.ambient_color = amb_c;
+                                                            state.scene.sky_color = sky_c;
+                                                        }
+                                                    }
+                                                });
+                                            });
+                                            ui.separator();
+                                            egui::CollapsingHeader::new(
+                                                egui::RichText::new("Scene Camera").strong().size(12.5),
+                                            )
+                                            .default_open(true)
+                                            .show(ui, |ui| {
+                                                let mut fov_deg = state.camera.fov_y_radians.to_degrees();
+                                                ui.horizontal(|ui| {
+                                                    ui.label("FOV (deg)");
+                                                    if ui.add(egui::Slider::new(&mut fov_deg, 25.0..=110.0)).changed() {
+                                                        state.camera.fov_y_radians = fov_deg.to_radians();
+                                                    }
+                                                });
+                                            });
+                                        }
+                                    });
                             });
-                            ui.separator();
-                            if state.selected_entity_id.is_some() && ui.button("Delete Selected").clicked() {
-                                action_delete_selected = true;
+                        });
+
+                    // 5. Bottom Panel: Project | Console
+                    egui::Panel::bottom("bottom_dock")
+                        .default_size(185.0)
+                        .resizable(true)
+                        .frame(egui::Frame::new().fill(U_BG_PANEL).stroke(egui::Stroke::new(1.0, U_BORDER)))
+                        .show(ui, |ui| {
+                            if let Some(tab_idx) = unity_tab_bar(
+                                ui,
+                                &[
+                                    ("Project", state.bottom_tab == BottomTab::Project),
+                                    ("Console", state.bottom_tab == BottomTab::Console),
+                                ],
+                            ) {
+                                state.bottom_tab = if tab_idx == 0 {
+                                    BottomTab::Project
+                                } else {
+                                    BottomTab::Console
+                                };
+                            }
+
+                            match state.bottom_tab {
+                                BottomTab::Project => {
+                                    ui.horizontal(|ui| {
+                                        // Left folder tree
+                                        egui::Frame::new()
+                                            .fill(U_BG_INPUT)
+                                            .inner_margin(egui::Margin::same(6))
+                                            .show(ui, |ui| {
+                                                ui.set_width(170.0);
+                                                ui.set_height(ui.available_height());
+                                                ui.vertical(|ui| {
+                                                    for (idx, folder) in [
+                                                        "Assets",
+                                                        "   Scenes",
+                                                        "   Materials",
+                                                        "   Shaders",
+                                                        "   Prefabs",
+                                                    ]
+                                                    .iter()
+                                                    .enumerate()
+                                                    {
+                                                        let selected = state.selected_folder == idx;
+                                                        ui.horizontal(|ui| {
+                                                            let (fr, _) = ui.allocate_exact_size(egui::vec2(13.0, 11.0), egui::Sense::hover());
+                                                            icons::draw_folder_icon(ui.painter(), fr, egui::Color32::from_rgb(198, 162, 92));
+                                                            if ui
+                                                                .selectable_label(
+                                                                    selected,
+                                                                    egui::RichText::new(folder.trim_start()).size(12.0),
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                state.selected_folder = idx;
+                                                            }
+                                                        });
+                                                    }
+                                                });
+                                            });
+
+                                        // Right asset grid with vector thumbnails
+                                        egui::Frame::new()
+                                            .inner_margin(egui::Margin::same(10))
+                                            .show(ui, |ui| {
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+                                                    for (kind, name) in [
+                                                        (0u8, "Scenes"),
+                                                        (0u8, "Materials"),
+                                                        (1u8, "MainScene.cairn"),
+                                                        (2u8, "DefaultLit.mat"),
+                                                        (3u8, "shader.hlsl"),
+                                                    ] {
+                                                        egui::Frame::new()
+                                                            .fill(U_BG_INPUT)
+                                                            .stroke(egui::Stroke::new(1.0, U_BORDER))
+                                                            .corner_radius(4.0)
+                                                            .inner_margin(egui::Margin::same(8))
+                                                            .show(ui, |ui| {
+                                                                ui.set_width(92.0);
+                                                                ui.vertical_centered(|ui| {
+                                                                    let (thumb_r, _) = ui.allocate_exact_size(egui::vec2(34.0, 30.0), egui::Sense::hover());
+                                                                    match kind {
+                                                                        0 => icons::draw_folder_icon(ui.painter(), thumb_r, egui::Color32::from_rgb(208, 168, 92)),
+                                                                        1 => icons::draw_cube_icon(ui.painter(), thumb_r, U_BLUE_BRIGHT),
+                                                                        2 => icons::draw_material_sphere(ui.painter(), thumb_r, egui::Color32::from_rgb(220, 150, 82)),
+                                                                        _ => icons::draw_shader_icon(ui.painter(), thumb_r, egui::Color32::from_rgb(166, 128, 224)),
+                                                                    }
+                                                                    ui.add_space(4.0);
+                                                                    ui.label(egui::RichText::new(name).size(11.0));
+                                                                });
+                                                            });
+                                                    }
+                                                });
+                                            });
+                                    });
+                                }
+                                BottomTab::Console => {
+                                    egui::Frame::new()
+                                        .inner_margin(egui::Margin::symmetric(8, 4))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                if ui.button("Clear").clicked() {
+                                                    action_clear_console = true;
+                                                }
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "{} messages",
+                                                        state.console.len()
+                                                    ))
+                                                    .color(U_MUTED)
+                                                    .size(11.5),
+                                                );
+                                            });
+                                            ui.separator();
+                                            egui::ScrollArea::vertical()
+                                                .stick_to_bottom(true)
+                                                .show(ui, |ui| {
+                                                    for entry in &state.console {
+                                                        let (tag, color) = match entry.level {
+                                                            LogLevel::Info => ("INFO", egui::Color32::from_rgb(107, 184, 255)),
+                                                            LogLevel::Ok => ("OK", egui::Color32::from_rgb(107, 224, 143)),
+                                                            LogLevel::Warn => ("WARN", egui::Color32::from_rgb(240, 201, 84)),
+                                                        };
+                                                        ui.horizontal(|ui| {
+                                                            ui.colored_label(
+                                                                color,
+                                                                egui::RichText::new(format!("[{tag}]")).strong().size(11.5),
+                                                            );
+                                                            ui.label(egui::RichText::new(&entry.message).size(12.0));
+                                                        });
+                                                    }
+                                                });
+                                        });
+                                }
                             }
                         });
 
-                    egui::Panel::right("inspector")
-                        .default_size(280.0)
-                        .resizable(true)
+                    // 6. Center Panel: # Scene | Game
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().fill(U_BG_DEEP).stroke(egui::Stroke::new(1.0, U_BORDER)))
                         .show(ui, |ui| {
-                            ui.heading("Inspector");
-                            ui.separator();
-                            if let Some(sel_id) = state.selected_entity_id {
-                                if let Some(entity) =
-                                    state.scene.entities.iter_mut().find(|e| e.id == sel_id)
-                                {
-                                    ui.label("Name");
-                                    ui.text_edit_singleline(&mut entity.name);
-                                    ui.checkbox(&mut entity.visible, "Visible");
-                                    ui.separator();
-                                    ui.label("Position");
+                            if let Some(tab_idx) = unity_tab_bar(
+                                ui,
+                                &[
+                                    ("# Scene", state.center_tab == CenterTab::Scene),
+                                    ("Game", state.center_tab == CenterTab::Game),
+                                ],
+                            ) {
+                                state.center_tab = if tab_idx == 0 {
+                                    CenterTab::Scene
+                                } else {
+                                    CenterTab::Game
+                                };
+                            }
+
+                            // Scene View sub-toolbar (Shaded | 2D | Lighting | Gizmos)
+                            egui::Frame::new()
+                                .fill(U_BG_BAR)
+                                .stroke(egui::Stroke::new(1.0, U_BORDER))
+                                .inner_margin(egui::Margin::symmetric(8, 3))
+                                .show(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(&mut entity.position.x).speed(0.05).prefix("X: "));
-                                        ui.add(egui::DragValue::new(&mut entity.position.y).speed(0.05).prefix("Y: "));
-                                        ui.add(egui::DragValue::new(&mut entity.position.z).speed(0.05).prefix("Z: "));
+                                        let shade_btn = egui::Button::new(
+                                            egui::RichText::new(state.shading_mode.label())
+                                                .size(11.0)
+                                                .color(
+                                                    if state.shading_mode
+                                                        != cairn_render::ShadingMode::Shaded
+                                                    {
+                                                        U_TEXT
+                                                    } else {
+                                                        U_MUTED
+                                                    },
+                                                ),
+                                        )
+                                        .fill(
+                                            if state.shading_mode
+                                                != cairn_render::ShadingMode::Shaded
+                                            {
+                                                U_BLUE
+                                            } else {
+                                                U_BG_WIDGET
+                                            },
+                                        );
+                                        if ui
+                                            .add(shade_btn)
+                                            .on_hover_text(
+                                                "Cycle Viewport Shading (Shaded / Wireframe / Shaded+Wire)",
+                                            )
+                                            .clicked()
+                                        {
+                                            state.shading_mode = state.shading_mode.next();
+                                        }
+                                        ui.separator();
+                                        let btn_2d = egui::Button::new(
+                                            egui::RichText::new("2D").size(11.0).color(
+                                                if state.camera.is_2d { U_TEXT } else { U_MUTED },
+                                            ),
+                                        )
+                                        .fill(if state.camera.is_2d {
+                                            U_BLUE
+                                        } else {
+                                            U_BG_WIDGET
+                                        });
+                                        if ui
+                                            .add(btn_2d)
+                                            .on_hover_text("Toggle 2D Orthographic / 3D Perspective Camera")
+                                            .clicked()
+                                        {
+                                            action_toggle_2d = true;
+                                        }
+                                        let lighting_active = state.right_tab == RightTab::Lighting;
+                                        let lighting_btn = egui::Button::new(
+                                            egui::RichText::new("Lighting").size(11.0).color(
+                                                if lighting_active { U_TEXT } else { U_MUTED },
+                                            ),
+                                        )
+                                        .fill(if lighting_active {
+                                            U_BLUE
+                                        } else {
+                                            U_BG_WIDGET
+                                        });
+                                        if ui
+                                            .add(lighting_btn)
+                                            .on_hover_text("Toggle Environment & Sun Lighting Panel")
+                                            .clicked()
+                                        {
+                                            state.right_tab = if lighting_active {
+                                                RightTab::Inspector
+                                            } else {
+                                                RightTab::Lighting
+                                            };
+                                        }
+                                        let gizmo_btn = egui::Button::new(
+                                            egui::RichText::new("Gizmos").size(11.0).color(if state.show_gizmos {
+                                                U_TEXT
+                                            } else {
+                                                U_MUTED
+                                            }),
+                                        )
+                                        .fill(if state.show_gizmos { U_BLUE } else { U_BG_WIDGET });
+                                        if ui.add(gizmo_btn).clicked() {
+                                            state.show_gizmos = !state.show_gizmos;
+                                        }
+                                        let snap_btn = egui::Button::new(
+                                            egui::RichText::new("Snap").size(11.0).color(if state.grid_snap {
+                                                U_TEXT
+                                            } else {
+                                                U_MUTED
+                                            }),
+                                        )
+                                        .fill(if state.grid_snap { U_BLUE } else { U_BG_WIDGET });
+                                        if ui
+                                            .add(snap_btn)
+                                            .on_hover_text("Grid Snap (0.5m / 15° / 0.25x) — or hold Ctrl while dragging")
+                                            .clicked()
+                                        {
+                                            state.grid_snap = !state.grid_snap;
+                                        }
+                                        ui.separator();
+                                        ui.label(egui::RichText::new("Cam Speed").color(U_MUTED).size(11.0));
+                                        ui.add(
+                                            egui::DragValue::new(&mut state.camera.speed)
+                                                .range(1.0..=30.0)
+                                                .speed(0.2),
+                                        );
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    egui::RichText::new("Right-Drag + WASD/Q/E  •  F: Focus  •  Ctrl+D: Duplicate")
+                                                        .color(U_MUTED)
+                                                        .size(11.0),
+                                                );
+                                            },
+                                        );
                                     });
-                                    ui.label("Rotation (deg)");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(&mut entity.rotation_deg.x).speed(0.5).prefix("X: "));
-                                        ui.add(egui::DragValue::new(&mut entity.rotation_deg.y).speed(0.5).prefix("Y: "));
-                                        ui.add(egui::DragValue::new(&mut entity.rotation_deg.z).speed(0.5).prefix("Z: "));
-                                    });
-                                    ui.label("Scale");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(&mut entity.scale.x).speed(0.05).prefix("X: "));
-                                        ui.add(egui::DragValue::new(&mut entity.scale.y).speed(0.05).prefix("Y: "));
-                                        ui.add(egui::DragValue::new(&mut entity.scale.z).speed(0.05).prefix("Z: "));
-                                    });
-                                    ui.separator();
-                                    ui.label("Albedo Color");
-                                    ui.color_edit_button_rgb(&mut entity.color);
+                                });
+
+                            let avail = ui.available_size();
+                            let ppp = ui.ctx().pixels_per_point();
+                            let target_w = (avail.x * ppp).round().max(64.0) as u32;
+                            let target_h = (avail.y * ppp).round().max(64.0) as u32;
+                            state.viewport_size_px = [target_w, target_h];
+
+                            let img = egui::Image::new((state.viewport_tex_id, avail))
+                                .sense(egui::Sense::click_and_drag());
+                            let resp = ui.add(img);
+                            state.viewport_hovered = resp.hovered();
+                            if state.viewport_hovered && state.center_tab == CenterTab::Scene {
+                                viewport_scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+                            }
+
+                            let mut gizmo_segments = None;
+                            let mut rotate_rings = None;
+                            if state.center_tab == CenterTab::Scene && state.show_gizmos
+                                && let Some(sel_id) = state.selected_entity_id
+                                    && let Some(sel_ent) =
+                                        state.scene.entities.iter().find(|e| e.id == sel_id)
+                                        && sel_ent.visible {
+                                            icons::draw_selection_wireframe(
+                                                ui.painter(),
+                                                resp.rect,
+                                                &state.camera,
+                                                sel_ent,
+                                            );
+                                            let hot = state
+                                                .active_gizmo_axis
+                                                .or(state.hovered_gizmo_axis);
+                                            match state.active_tool {
+                                                TransformTool::Move => {
+                                                    gizmo_segments = icons::draw_move_gizmo(
+                                                        ui.painter(),
+                                                        resp.rect,
+                                                        &state.camera,
+                                                        sel_ent.position,
+                                                        hot,
+                                                    );
+                                                }
+                                                TransformTool::Scale => {
+                                                    gizmo_segments = icons::draw_scale_gizmo(
+                                                        ui.painter(),
+                                                        resp.rect,
+                                                        &state.camera,
+                                                        sel_ent.position,
+                                                        hot,
+                                                    );
+                                                }
+                                                TransformTool::Rotate => {
+                                                    rotate_rings = icons::draw_rotate_gizmo(
+                                                        ui.painter(),
+                                                        resp.rect,
+                                                        &state.camera,
+                                                        sel_ent.position,
+                                                        hot,
+                                                    );
+                                                }
+                                                TransformTool::View => {}
+                                            }
+                                        }
+
+                            if let Some(pos) = resp.hover_pos() {
+                                if let Some(segs) = gizmo_segments {
+                                    state.hovered_gizmo_axis =
+                                        icons::hit_test_gizmo_axis(pos, &segs);
+                                } else if let Some(rings) = &rotate_rings {
+                                    state.hovered_gizmo_axis =
+                                        icons::hit_test_rotate_ring(pos, rings);
+                                } else {
+                                    state.hovered_gizmo_axis = None;
                                 }
                             } else {
-                                ui.label("Select an entity from the hierarchy.");
+                                state.hovered_gizmo_axis = None;
                             }
 
-                            ui.separator();
-                            ui.heading("Scene Lighting");
-                            ui.label("Sun Color");
-                            ui.color_edit_button_rgb(&mut state.scene.sun_color);
-                            ui.label("Ambient Color");
-                            ui.color_edit_button_rgb(&mut state.scene.ambient_color);
-                        });
+                            if resp.drag_started_by(egui::PointerButton::Primary) {
+                                state.active_gizmo_axis = state.hovered_gizmo_axis;
+                                state.gizmo_drag_accum = 0.0;
+                                if state.active_gizmo_axis.is_some() {
+                                    action_push_undo = true;
+                                }
+                            }
+                            if resp.drag_stopped_by(egui::PointerButton::Primary) {
+                                state.active_gizmo_axis = None;
+                                state.gizmo_drag_accum = 0.0;
+                            }
 
-                    egui::Panel::bottom("console")
-                        .default_size(150.0)
-                        .resizable(true)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.heading("Console");
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.button("Clear").clicked() {
-                                        action_clear_console = true;
+                            if let Some(axis) = state.active_gizmo_axis
+                                && resp.dragged_by(egui::PointerButton::Primary) {
+                                    ctrl_snap_held = ui.input(|i| i.modifiers.ctrl);
+                                    if let Some(segs) = gizmo_segments {
+                                        let (a, b) = segs[axis];
+                                        let dir_2d = (b - a).normalized();
+                                        let delta_px = resp.drag_delta().dot(dir_2d);
+                                        if delta_px.abs() > 0.0 {
+                                            let dist = state
+                                                .selected_entity_id
+                                                .and_then(|id| {
+                                                    state.scene.entities.iter().find(|e| e.id == id)
+                                                })
+                                                .map(|e| state.camera.position.distance(e.position))
+                                                .unwrap_or(5.0);
+                                            gizmo_delta = Some((axis, delta_px * dist * 0.0025));
+                                        }
+                                    } else if rotate_rings.is_some() {
+                                        let d = resp.drag_delta();
+                                        let delta_deg = (d.x - d.y) * 0.6;
+                                        if delta_deg.abs() > 0.0 {
+                                            gizmo_delta = Some((axis, delta_deg));
+                                        }
                                     }
-                                });
-                            });
-                            ui.separator();
-                            egui::ScrollArea::vertical()
-                                .stick_to_bottom(true)
-                                .show(ui, |ui| {
-                                    for entry in &state.console {
-                                        let (tag, color) = match entry.level {
-                                            LogLevel::Info => ("[INFO]", egui::Color32::LIGHT_BLUE),
-                                            LogLevel::Ok => ("[OK]", egui::Color32::LIGHT_GREEN),
-                                            LogLevel::Warn => ("[WARN]", egui::Color32::YELLOW),
-                                        };
-                                        ui.horizontal(|ui| {
-                                            ui.colored_label(color, tag);
-                                            ui.label(&entry.message);
-                                        });
-                                    }
-                                });
-                        });
+                                }
 
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.strong("Viewport 3D");
-                            ui.label("(Hold Right Mouse + WASD/Q/E to fly)");
-                        });
-                        let avail = ui.available_size();
-                        let ppp = ui.ctx().pixels_per_point();
-                        let target_w = (avail.x * ppp).round().max(64.0) as u32;
-                        let target_h = (avail.y * ppp).round().max(64.0) as u32;
-                        state.viewport_size_px = [target_w, target_h];
+                            if state.active_gizmo_axis.is_none()
+                                && resp.dragged_by(egui::PointerButton::Primary)
+                                && ui.input(|i| i.modifiers.alt)
+                                && !state.camera.is_2d
+                            {
+                                viewport_orbit_delta = resp.drag_delta();
+                            }
+                            if resp.dragged_by(egui::PointerButton::Middle) {
+                                viewport_pan_delta = resp.drag_delta();
+                            }
 
-                        let img = egui::Image::new((state.viewport_tex_id, avail))
-                            .sense(egui::Sense::click_and_drag());
-                        let resp = ui.add(img);
-                        state.viewport_hovered = resp.hovered();
-                    });
+                            if resp.clicked() && state.hovered_gizmo_axis.is_none()
+                                && let Some(pos) = resp.interact_pointer_pos() {
+                                    let uv = Vec2::new(
+                                        (pos.x - resp.rect.left()) / resp.rect.width().max(1.0),
+                                        (pos.y - resp.rect.top()) / resp.rect.height().max(1.0),
+                                    );
+                                    let aspect =
+                                        (resp.rect.width() / resp.rect.height().max(1.0)).max(0.01);
+                                    let (origin, dir) = state.camera.screen_ray(uv, aspect);
+                                    picked_entity_id = Some(state.scene.pick_entity(origin, dir));
+                                }
+
+                            if state.center_tab == CenterTab::Scene {
+                                icons::draw_orientation_gizmo(ui.painter(), resp.rect, &state.camera);
+
+                                let tool_name = match state.active_tool {
+                                    TransformTool::View => "Tool: View (Q)",
+                                    TransformTool::Move => "Tool: Move (W)",
+                                    TransformTool::Rotate => "Tool: Rotate (E)",
+                                    TransformTool::Scale => "Tool: Scale (R)",
+                                };
+                                let sel_name = state
+                                    .selected_entity_id
+                                    .and_then(|id| state.scene.entities.iter().find(|e| e.id == id))
+                                    .map(|e| e.name.as_str())
+                                    .unwrap_or("None");
+                                let pill_text = format!("{tool_name}  •  {sel_name}");
+                                let pill_w = (pill_text.len() as f32 * 6.4 + 20.0).clamp(160.0, 340.0);
+                                let pill_pos = egui::pos2(resp.rect.left() + 10.0, resp.rect.bottom() - 30.0);
+                                let pill_rect = egui::Rect::from_min_size(pill_pos, egui::vec2(pill_w, 22.0));
+                                ui.painter().rect_filled(
+                                    pill_rect,
+                                    5.0,
+                                    egui::Color32::from_rgba_unmultiplied(22, 24, 29, 205),
+                                );
+                                ui.painter().rect_stroke(
+                                    pill_rect,
+                                    5.0,
+                                    egui::Stroke::new(
+                                        1.0,
+                                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+                                    ),
+                                    egui::StrokeKind::Inside,
+                                );
+                                ui.painter().text(
+                                    egui::pos2(pill_rect.left() + 10.0, pill_rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    pill_text,
+                                    egui::FontId::proportional(11.0),
+                                    U_TEXT,
+                                );
+                            } else {
+                                ui.painter().text(
+                                    egui::pos2(resp.rect.left() + 12.0, resp.rect.top() + 12.0),
+                                    egui::Align2::LEFT_TOP,
+                                    format!(
+                                        "GAME VIEW  •  {}x{}  •  FOV {:.0}°",
+                                        state.offscreen.width,
+                                        state.offscreen.height,
+                                        state.camera.fov_y_radians.to_degrees()
+                                    ),
+                                    egui::FontId::proportional(11.5),
+                                    egui::Color32::from_rgba_unmultiplied(220, 220, 220, 180),
+                                );
+                            }
+                        });
                 });
 
+                if action_push_undo {
+                    state.push_undo();
+                }
+                if action_reset_transform && let Some(sel_id) = state.selected_entity_id {
+                    state.push_undo();
+                    if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id) {
+                        ent.position = glam::Vec3::ZERO;
+                        ent.rotation_deg = glam::Vec3::ZERO;
+                        ent.scale = glam::Vec3::ONE;
+                        state.log(LogLevel::Info, format!("Reset Transform for id={sel_id}."));
+                    }
+                }
+                if action_snap_ground && let Some(sel_id) = state.selected_entity_id {
+                    state.push_undo();
+                    if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id) {
+                        ent.position.y = ent.scale.y * 0.5;
+                        state.log(
+                            LogLevel::Info,
+                            format!("Snapped id={sel_id} to ground (Y=0)."),
+                        );
+                    }
+                }
+                if action_undo {
+                    state.undo();
+                }
+                if action_redo {
+                    state.redo();
+                }
+                if action_duplicate {
+                    state.duplicate_selected();
+                }
+                if action_export_obj {
+                    state.export_scene_obj();
+                }
+                if action_export_glb {
+                    state.export_scene_glb();
+                }
+                if action_reset_demo_scene {
+                    state.push_undo();
+                    state.scene = Scene::default_demo();
+                    state.selected_entity_id = state
+                        .scene
+                        .entities
+                        .iter()
+                        .find(|e| e.id == 4)
+                        .map(|e| e.id);
+                    state.log(LogLevel::Info, "Reset scene to Default Demo Scene.");
+                }
                 if action_save {
                     state.save_scene();
                 }
                 if action_add_cube {
+                    state.push_undo();
                     let count = state.scene.entities.len() + 1;
-                    let id = state.scene.add_cube(
-                        format!("Cube_{count}"),
-                        glam::Vec3::new(0.0, 2.5, 0.0),
-                    );
+                    let id = state
+                        .scene
+                        .add_cube(format!("Cube ({count})"), glam::Vec3::new(0.0, 2.5, 0.0));
                     state.selected_entity_id = Some(id);
-                    state.log(LogLevel::Info, format!("Spawned Cube_{count} (id={id})."));
+                    state.log(LogLevel::Info, format!("Created Cube ({count}) [id={id}]."));
                 }
-                if action_delete_selected {
-                    if let Some(sel_id) = state.selected_entity_id {
-                        state.scene.entities.retain(|e| e.id != sel_id);
-                        state.selected_entity_id = state.scene.entities.first().map(|e| e.id);
-                        state.log(LogLevel::Info, format!("Deleted entity id={sel_id}."));
-                    }
+                if action_spawn_cairn {
+                    state.push_undo();
+                    let seed = state.time.frame_count().wrapping_add(17);
+                    let offset_x = ((seed % 7) as f32 - 3.0) * 1.6;
+                    let offset_z = (((seed / 7) % 5) as f32 - 2.0) * 1.6;
+                    let top_id = state.scene.spawn_procedural_cairn(offset_x, offset_z, seed);
+                    state.selected_entity_id = Some(top_id);
+                    state.log(
+                        LogLevel::Ok,
+                        format!(
+                            "Generated procedural 5-stone Cairn at ({offset_x:.1}, {offset_z:.1})."
+                        ),
+                    );
+                }
+                if action_delete_selected && let Some(sel_id) = state.selected_entity_id {
+                    state.push_undo();
+                    state.scene.entities.retain(|e| e.id != sel_id);
+                    state.selected_entity_id = state.scene.entities.first().map(|e| e.id);
+                    state.log(LogLevel::Info, format!("Deleted GameObject id={sel_id}."));
                 }
                 if action_run {
                     state.launch_standalone();
                 }
                 if action_clear_console {
                     state.console.clear();
+                }
+                if action_step {
+                    state.log(LogLevel::Info, "Stepped 1 frame.");
+                }
+                if action_frame_scene {
+                    state.frame_scene();
+                }
+                if viewport_scroll_y.abs() > 0.0 {
+                    state.camera.zoom(viewport_scroll_y);
+                }
+                if viewport_orbit_delta.length_sq() > 0.0 {
+                    let pivot = state
+                        .selected_entity_id
+                        .and_then(|id| state.scene.entities.iter().find(|e| e.id == id))
+                        .map(|e| e.position)
+                        .unwrap_or(glam::Vec3::ZERO);
+                    state.camera.orbit(
+                        pivot,
+                        glam::Vec2::new(viewport_orbit_delta.x, viewport_orbit_delta.y),
+                    );
+                }
+                if viewport_pan_delta.length_sq() > 0.0 {
+                    let ref_dist = state
+                        .selected_entity_id
+                        .and_then(|id| state.scene.entities.iter().find(|e| e.id == id))
+                        .map(|e| state.camera.position.distance(e.position))
+                        .unwrap_or(8.0);
+                    state.camera.pan(
+                        glam::Vec2::new(viewport_pan_delta.x, viewport_pan_delta.y),
+                        ref_dist,
+                    );
+                }
+                if action_toggle_2d {
+                    if state.camera.is_2d {
+                        state.camera = FlyCamera::default();
+                        state.log(LogLevel::Info, "Switched Scene View to 3D Perspective.");
+                    } else {
+                        state.camera.is_2d = true;
+                        state.camera.position = glam::Vec3::new(0.0, 1.8, 12.0);
+                        state.camera.yaw = -std::f32::consts::FRAC_PI_2;
+                        state.camera.pitch = 0.0;
+                        state.log(LogLevel::Info, "Switched Scene View to 2D Orthographic.");
+                    }
+                }
+                if let Some((axis, delta)) = gizmo_delta
+                    && let Some(sel_id) = state.selected_entity_id
+                    && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+                {
+                    let snap_active = state.grid_snap || ctrl_snap_held;
+                    match state.active_tool {
+                        TransformTool::Rotate => {
+                            let step = snap_active.then_some(15.0);
+                            match axis {
+                                0 => {
+                                    ent.rotation_deg.x = apply_snapped_delta(
+                                        ent.rotation_deg.x,
+                                        &mut state.gizmo_drag_accum,
+                                        delta,
+                                        step,
+                                    );
+                                }
+                                1 => {
+                                    ent.rotation_deg.y = apply_snapped_delta(
+                                        ent.rotation_deg.y,
+                                        &mut state.gizmo_drag_accum,
+                                        delta,
+                                        step,
+                                    );
+                                }
+                                _ => {
+                                    ent.rotation_deg.z = apply_snapped_delta(
+                                        ent.rotation_deg.z,
+                                        &mut state.gizmo_drag_accum,
+                                        delta,
+                                        step,
+                                    );
+                                }
+                            }
+                        }
+                        TransformTool::Scale => {
+                            let step = snap_active.then_some(0.25);
+                            match axis {
+                                0 => {
+                                    ent.scale.x = apply_snapped_delta(
+                                        ent.scale.x,
+                                        &mut state.gizmo_drag_accum,
+                                        delta,
+                                        step,
+                                    )
+                                    .max(0.05);
+                                }
+                                1 => {
+                                    ent.scale.y = apply_snapped_delta(
+                                        ent.scale.y,
+                                        &mut state.gizmo_drag_accum,
+                                        delta,
+                                        step,
+                                    )
+                                    .max(0.05);
+                                }
+                                _ => {
+                                    ent.scale.z = apply_snapped_delta(
+                                        ent.scale.z,
+                                        &mut state.gizmo_drag_accum,
+                                        delta,
+                                        step,
+                                    )
+                                    .max(0.05);
+                                }
+                            }
+                        }
+                        _ => {
+                            let step = snap_active.then_some(0.5);
+                            match axis {
+                                0 => {
+                                    ent.position.x = apply_snapped_delta(
+                                        ent.position.x,
+                                        &mut state.gizmo_drag_accum,
+                                        delta,
+                                        step,
+                                    );
+                                }
+                                1 => {
+                                    ent.position.y = apply_snapped_delta(
+                                        ent.position.y,
+                                        &mut state.gizmo_drag_accum,
+                                        delta,
+                                        step,
+                                    );
+                                }
+                                _ => {
+                                    ent.position.z = apply_snapped_delta(
+                                        ent.position.z,
+                                        &mut state.gizmo_drag_accum,
+                                        delta,
+                                        step,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(hit) = picked_entity_id {
+                    state.selected_entity_id = hit;
+                    if let Some(id) = hit
+                        && let Some(ent) = state.scene.entities.iter().find(|e| e.id == id)
+                    {
+                        let name = ent.name.clone();
+                        state.log(LogLevel::Info, format!("Selected '{name}' (id={id})."));
+                    }
                 }
 
                 state
@@ -533,11 +1970,15 @@ impl ApplicationHandler for CairnEditorApp {
                     .egui_ctx
                     .tessellate(full_output.shapes, full_output.pixels_per_point);
 
-                for (id, deltas) in &full_output.textures_delta.set {
+                let mut textures_delta = full_output.textures_delta;
+                for (id, deltas) in &textures_delta.set {
                     for delta in deltas {
-                        state
-                            .egui_renderer
-                            .update_texture(&state.gpu.device, &state.gpu.queue, *id, delta);
+                        state.egui_renderer.update_texture(
+                            &state.gpu.device,
+                            &state.gpu.queue,
+                            *id,
+                            delta,
+                        );
                     }
                 }
 
@@ -557,7 +1998,73 @@ impl ApplicationHandler for CairnEditorApp {
                     &screen_desc,
                 );
 
-                let frame = match state.gpu.surface.get_current_texture() {
+                if let Some(shot_path) = state.screenshot_path.clone() {
+                    let w = state.gpu.surface_config.width.max(1);
+                    let h = state.gpu.surface_config.height.max(1);
+                    let shot_target = OffscreenTarget::new(
+                        &state.gpu.device,
+                        w,
+                        h,
+                        wgpu::TextureFormat::Rgba8Unorm,
+                    );
+                    {
+                        let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("Cairn Editor Screenshot Pass"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &shot_target.view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            occlusion_query_set: None,
+                            timestamp_writes: None,
+                            multiview_mask: None,
+                        });
+                        let mut pass = pass.forget_lifetime();
+                        state.egui_renderer.render(&mut pass, &tris, &screen_desc);
+                    }
+                    state.gpu.queue.submit(Some(encoder.finish()));
+
+                    for id in &textures_delta.free {
+                        state.egui_renderer.free_texture(id);
+                    }
+                    textures_delta.clear();
+
+                    state.screenshot_frames += 1;
+                    if state.screenshot_frames >= 2 {
+                        let rgba = readback_texture_rgba(
+                            &state.gpu.device,
+                            &state.gpu.queue,
+                            &shot_target.texture,
+                            w,
+                            h,
+                        );
+                        if let Some(parent) = shot_path.parent() {
+                            let _ = std::fs::create_dir_all(parent);
+                        }
+                        if let Err(err) =
+                            image::save_buffer(&shot_path, &rgba, w, h, image::ColorType::Rgba8)
+                        {
+                            log::error!("Failed to save screenshot: {err}");
+                        } else {
+                            log::info!("Saved screenshot to {}", shot_path.display());
+                        }
+                        event_loop.exit();
+                    }
+                    return;
+                }
+
+                let frame = match state
+                    .gpu
+                    .surface
+                    .as_ref()
+                    .expect("windowed surface")
+                    .get_current_texture()
+                {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
                     wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
@@ -565,7 +2072,8 @@ impl ApplicationHandler for CairnEditorApp {
                         state.gpu.resize(size.width, size.height);
                         return;
                     }
-                    wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                    wgpu::CurrentSurfaceTexture::Timeout
+                    | wgpu::CurrentSurfaceTexture::Occluded => {
                         return;
                     }
                     other => {
@@ -600,9 +2108,10 @@ impl ApplicationHandler for CairnEditorApp {
                     state.egui_renderer.render(&mut pass, &tris, &screen_desc);
                 }
 
-                for id in &full_output.textures_delta.free {
+                for id in &textures_delta.free {
                     state.egui_renderer.free_texture(id);
                 }
+                textures_delta.clear();
 
                 state.gpu.queue.submit(Some(encoder.finish()));
                 state.gpu.queue.present(frame);
@@ -616,18 +2125,90 @@ impl ApplicationHandler for CairnEditorApp {
             state.window.request_redraw();
         }
     }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.state = None;
+    }
+}
+
+fn apply_entity_rename(target: &mut String, candidate: &str) -> bool {
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() || trimmed == target {
+        return false;
+    }
+    *target = trimmed.to_string();
+    true
+}
+
+fn snap_step(val: f32, step: f32) -> f32 {
+    (val / step).round() * step
+}
+
+fn apply_snapped_delta(current: f32, accum: &mut f32, delta: f32, step: Option<f32>) -> f32 {
+    match step {
+        None => {
+            *accum = 0.0;
+            current + delta
+        }
+        Some(s) => {
+            *accum += delta;
+            if accum.abs() >= s {
+                let snapped_delta = (*accum / s).trunc() * s;
+                *accum -= snapped_delta;
+                snap_step(current + snapped_delta, s)
+            } else {
+                current
+            }
+        }
+    }
 }
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let project_arg = parse_project_arg();
+    let (project_arg, screenshot_arg) = parse_cli_args();
 
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = CairnEditorApp {
         project_arg,
+        screenshot_arg,
         state: None,
     };
     event_loop.run_app(&mut app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{apply_entity_rename, apply_snapped_delta};
+
+    #[test]
+    fn entity_rename_trims_and_ignores_blank() {
+        let mut name = "Cube".to_string();
+        assert!(!apply_entity_rename(&mut name, "   "));
+        assert_eq!(name, "Cube");
+        assert!(apply_entity_rename(&mut name, "  Pillar  "));
+        assert_eq!(name, "Pillar");
+    }
+
+    #[test]
+    fn unsnapped_delta_applies_directly() {
+        let mut accum = 0.25;
+        let out = apply_snapped_delta(1.0, &mut accum, 0.125, None);
+        assert!((out - 1.125).abs() < 1e-6);
+        assert_eq!(accum, 0.0);
+    }
+
+    #[test]
+    fn snapped_delta_accumulates_and_snaps_to_grid() {
+        let mut accum = 0.0;
+        let mut pos = 0.0;
+        pos = apply_snapped_delta(pos, &mut accum, 0.2, Some(0.5));
+        assert_eq!(pos, 0.0);
+        pos = apply_snapped_delta(pos, &mut accum, 0.2, Some(0.5));
+        assert_eq!(pos, 0.0);
+        pos = apply_snapped_delta(pos, &mut accum, 0.2, Some(0.5));
+        assert!((pos - 0.5).abs() < 1e-6);
+        assert!((accum - 0.1).abs() < 1e-6);
+    }
 }

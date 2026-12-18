@@ -1,0 +1,7 @@
+{
+  "latest_version": "0.1.0",
+  "release_notes": "Initial Cairn Engine release with Unity-style Editor, 3D Move/Rotate/Scale gizmos, lighting presets, Wavefront OBJ export, and Cairn Hub.",
+  "published_at": "2026-12-18",
+  "linux_x86_64_url": "https://github.com/v3nn7/Cairnengine/releases/latest",
+  "windows_x86_64_url": "https://github.com/v3nn7/Cairnengine/releases/latest"
+}

@@ -75,35 +75,107 @@ impl InstanceRaw {
 pub fn unit_cube_geometry() -> (Vec<Vertex>, Vec<u16>) {
     let vertices = vec![
         // Front (+Z)
-        Vertex { position: [-0.5, -0.5, 0.5], normal: [0.0, 0.0, 1.0] },
-        Vertex { position: [0.5, -0.5, 0.5], normal: [0.0, 0.0, 1.0] },
-        Vertex { position: [0.5, 0.5, 0.5], normal: [0.0, 0.0, 1.0] },
-        Vertex { position: [-0.5, 0.5, 0.5], normal: [0.0, 0.0, 1.0] },
+        Vertex {
+            position: [-0.5, -0.5, 0.5],
+            normal: [0.0, 0.0, 1.0],
+        },
+        Vertex {
+            position: [0.5, -0.5, 0.5],
+            normal: [0.0, 0.0, 1.0],
+        },
+        Vertex {
+            position: [0.5, 0.5, 0.5],
+            normal: [0.0, 0.0, 1.0],
+        },
+        Vertex {
+            position: [-0.5, 0.5, 0.5],
+            normal: [0.0, 0.0, 1.0],
+        },
         // Back (-Z)
-        Vertex { position: [0.5, -0.5, -0.5], normal: [0.0, 0.0, -1.0] },
-        Vertex { position: [-0.5, -0.5, -0.5], normal: [0.0, 0.0, -1.0] },
-        Vertex { position: [-0.5, 0.5, -0.5], normal: [0.0, 0.0, -1.0] },
-        Vertex { position: [0.5, 0.5, -0.5], normal: [0.0, 0.0, -1.0] },
+        Vertex {
+            position: [0.5, -0.5, -0.5],
+            normal: [0.0, 0.0, -1.0],
+        },
+        Vertex {
+            position: [-0.5, -0.5, -0.5],
+            normal: [0.0, 0.0, -1.0],
+        },
+        Vertex {
+            position: [-0.5, 0.5, -0.5],
+            normal: [0.0, 0.0, -1.0],
+        },
+        Vertex {
+            position: [0.5, 0.5, -0.5],
+            normal: [0.0, 0.0, -1.0],
+        },
         // Right (+X)
-        Vertex { position: [0.5, -0.5, 0.5], normal: [1.0, 0.0, 0.0] },
-        Vertex { position: [0.5, -0.5, -0.5], normal: [1.0, 0.0, 0.0] },
-        Vertex { position: [0.5, 0.5, -0.5], normal: [1.0, 0.0, 0.0] },
-        Vertex { position: [0.5, 0.5, 0.5], normal: [1.0, 0.0, 0.0] },
+        Vertex {
+            position: [0.5, -0.5, 0.5],
+            normal: [1.0, 0.0, 0.0],
+        },
+        Vertex {
+            position: [0.5, -0.5, -0.5],
+            normal: [1.0, 0.0, 0.0],
+        },
+        Vertex {
+            position: [0.5, 0.5, -0.5],
+            normal: [1.0, 0.0, 0.0],
+        },
+        Vertex {
+            position: [0.5, 0.5, 0.5],
+            normal: [1.0, 0.0, 0.0],
+        },
         // Left (-X)
-        Vertex { position: [-0.5, -0.5, -0.5], normal: [-1.0, 0.0, 0.0] },
-        Vertex { position: [-0.5, -0.5, 0.5], normal: [-1.0, 0.0, 0.0] },
-        Vertex { position: [-0.5, 0.5, 0.5], normal: [-1.0, 0.0, 0.0] },
-        Vertex { position: [-0.5, 0.5, -0.5], normal: [-1.0, 0.0, 0.0] },
+        Vertex {
+            position: [-0.5, -0.5, -0.5],
+            normal: [-1.0, 0.0, 0.0],
+        },
+        Vertex {
+            position: [-0.5, -0.5, 0.5],
+            normal: [-1.0, 0.0, 0.0],
+        },
+        Vertex {
+            position: [-0.5, 0.5, 0.5],
+            normal: [-1.0, 0.0, 0.0],
+        },
+        Vertex {
+            position: [-0.5, 0.5, -0.5],
+            normal: [-1.0, 0.0, 0.0],
+        },
         // Top (+Y)
-        Vertex { position: [-0.5, 0.5, 0.5], normal: [0.0, 1.0, 0.0] },
-        Vertex { position: [0.5, 0.5, 0.5], normal: [0.0, 1.0, 0.0] },
-        Vertex { position: [0.5, 0.5, -0.5], normal: [0.0, 1.0, 0.0] },
-        Vertex { position: [-0.5, 0.5, -0.5], normal: [0.0, 1.0, 0.0] },
+        Vertex {
+            position: [-0.5, 0.5, 0.5],
+            normal: [0.0, 1.0, 0.0],
+        },
+        Vertex {
+            position: [0.5, 0.5, 0.5],
+            normal: [0.0, 1.0, 0.0],
+        },
+        Vertex {
+            position: [0.5, 0.5, -0.5],
+            normal: [0.0, 1.0, 0.0],
+        },
+        Vertex {
+            position: [-0.5, 0.5, -0.5],
+            normal: [0.0, 1.0, 0.0],
+        },
         // Bottom (-Y)
-        Vertex { position: [-0.5, -0.5, -0.5], normal: [0.0, -1.0, 0.0] },
-        Vertex { position: [0.5, -0.5, -0.5], normal: [0.0, -1.0, 0.0] },
-        Vertex { position: [0.5, -0.5, 0.5], normal: [0.0, -1.0, 0.0] },
-        Vertex { position: [-0.5, -0.5, 0.5], normal: [0.0, -1.0, 0.0] },
+        Vertex {
+            position: [-0.5, -0.5, -0.5],
+            normal: [0.0, -1.0, 0.0],
+        },
+        Vertex {
+            position: [0.5, -0.5, -0.5],
+            normal: [0.0, -1.0, 0.0],
+        },
+        Vertex {
+            position: [0.5, -0.5, 0.5],
+            normal: [0.0, -1.0, 0.0],
+        },
+        Vertex {
+            position: [-0.5, -0.5, 0.5],
+            normal: [0.0, -1.0, 0.0],
+        },
     ];
 
     let mut indices = Vec::with_capacity(36);

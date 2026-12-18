@@ -1,0 +1,3272 @@
+# Cairn Engine — AFK Autonomous Log
+
+## Summary
+- **Iterations completed:** 56
+- **Key wins:**
+  - **Iteration 1:** Added 3D ray-picking (`FlyCamera::screen_ray` + `Scene::pick_entity` via OBB slab intersection) and projected 3D selection wireframe in `cairn-editor` Viewport.
+  - **Iteration 2:** Fixed Wayland/Vulkan teardown segfaults via `ApplicationHandler::exiting` in `cairn-editor`, `cairn-hub`, and `cairn-app` (clean exit code `0`).
+  - **Iteration 3:** Built interactive 3D Move Gizmo (X/Y/Z axis arrows + drag-along-axis translation) in `cairn-editor` Viewport.
+  - **Iteration 4:** Added Undo/Redo scene snapshot stack (`Ctrl+Z` / `Ctrl+Y` and `Edit -> Undo / Redo`) integrated with gizmo drags, cube spawning, and deletion.
+  - **Iteration 5:** Implemented Procedural Cairn Stone Stack Generator (`Scene::spawn_procedural_cairn` + `GameObject -> Procedural Cairn Stack`).
+  - **Iteration 6:** Added Focus Camera (`F` key) and Duplicate GameObject (`Ctrl+D` / `Edit -> Duplicate`).
+  - **Iteration 7:** Added Wavefront `.obj` scene exporter (`Scene::export_obj` + `File -> Export Wavefront OBJ`).
+  - **Iteration 8:** Created automated end-to-end verification script `scripts/verify_ui.sh` (tests + build + headless Editor & Hub screenshots).
+  - **Iteration 9:** Added live `Gizmos` toggle and `Cam Speed` control in the Scene View sub-toolbar.
+  - **Iteration 10:** Built interactive 3D Scale Gizmo (X/Y/Z cube-capped handles + drag-to-scale with Undo/Redo).
+  - **Iteration 11:** Built interactive 3D Rotate Gizmo (X/Y/Z orthogonal ring handles + drag-to-rotate with Undo/Redo).
+  - **Iteration 12:** Added `Q`/`W`/`E`/`R` transform tool shortcuts and `Delete` key support in `cairn-editor`.
+  - **Iteration 13:** Added Inspector `Reset` and `Snap to Ground` transform buttons with Undo/Redo support.
+  - **Iteration 14:** Added live `Camera FOV` slider (`25°..=110°`) in `Lighting` tab and clean `Game` tab preview mode (hides gizmos + shows resolution/FOV HUD).
+  - **Iteration 15:** Added `Ctrl+S` save shortcut and automatic scene save before launching `cairn-app` via `Play` / `Run Standalone`.
+  - **Iteration 16:** Added real-time `Sun Azimuth` (`0°..=360°`) and `Sun Elevation` (`5°..=89°`) sliders in `Lighting -> Environment`.
+  - **Iteration 17:** Added one-click `Noon`, `Golden Hour`, and `Twilight` lighting mood presets in `Lighting -> Environment`.
+  - **Iteration 18:** Cleaned all 26 Clippy lints (`-D warnings`) across all 5 crates and added Clippy gate to `scripts/verify_ui.sh` and `.github/workflows/ci.yml`.
+  - **Iteration 19:** Wired dynamic `Scene::sky_color` into `CameraUniform`, `shader.wgsl`, `shader.hlsl`, `SceneRenderer` clear color, and `Lighting` presets.
+  - **Iteration 20:** Formatted entire workspace (`cargo fmt --all`) and added `cargo fmt --all -- --check` gate to `scripts/verify_ui.sh` for 1:1 parity with CI.
+  - **Iteration 21:** Added backward-compatibility & edge-case serialization tests in `cairn-core` (`11/11` tests passing).
+  - **Iteration 22:** Added unsaved-changes dirty tracking (`Save*` indicator) in `cairn-editor` cleared on save.
+  - **Iteration 23:** Upgraded `cairn-render` with atmospheric fullscreen sky (`sky.wgsl`), GGX/Fresnel PBR + edge bevels + ACES tone mapping (`shader.wgsl`), and redesigned `cairn-hub` with Studio Workspace banner, Starter Templates, and project initials badges.
+  - **Iteration 24:** Implemented real-time 2048×2048 directional sun shadow mapping (`Depth32Float`, `vs_shadow` pass, 3×3 PCF soft shadow filtering) in `cairn-render`.
+  - **Iteration 25:** Brought `crates/cairn-render/src/shader.hlsl` to 1:1 parity with `shader.wgsl` (shadow map, 3×3 PCF, GGX/Fresnel, ACES) and added `CameraUniform` unit tests in `cairn-render`.
+  - **Iteration 26:** Added Editor Grid Snap (`Snap` toggle + `Ctrl`-drag) for Move (`0.5m`), Rotate (`15°`), and Scale (`0.25x`) gizmos with unit tests in `cairn-editor`.
+  - **Iteration 27:** Wired live `2D` Orthographic / `3D` Perspective camera mode toggle in `cairn-core` (`FlyCamera::is_2d`, `ortho_half_height`) and `cairn-editor` Scene View sub-toolbar.
+  - **Iteration 28:** Added mouse-wheel zoom (`FlyCamera::zoom`) in `cairn-core` and wired `smooth_scroll_delta.y` in `cairn-editor` Scene View for both 2D orthographic zoom and 3D dolly.
+  - **Iteration 29:** Added one-click `Launch` from `cairn-hub` Starter Templates (`ProjectTemplate::Cairn3DDemo` / `Empty3DWorld` in `cairn-core`), luminous ACES atmospheric sky + seamless ground-to-horizon fade in `cairn-render`, and green status indicator in `cairn-hub`.
+  - **Iteration 30:** Added `Alt + Left-Drag` orbit camera (`FlyCamera::orbit` in `cairn-core` + `cairn-editor` viewport) and Undo/Redo tracking on Hierarchy visibility eye toggles.
+  - **Iteration 31:** Added middle-mouse camera pan (`FlyCamera::pan` in `cairn-core` + `PointerButton::Middle` drag in `cairn-editor`) for both 2D and 3D Scene View modes.
+  - **Iteration 32:** Added Viewport Shading Mode cycling (`Shaded` / `Wireframe` / `Shaded+Wire`) via `ShadingMode`, `CameraUniform::debug_flags`, `shader.wgsl`, `shader.hlsl`, and `cairn-editor` Scene View sub-toolbar.
+  - **Iteration 33:** Implemented zero-dependency glTF 2.0 binary (`.glb`) scene exporter (`Scene::to_glb_bytes`, `Scene::export_glb`, and `File -> Export glTF (.glb)` in `cairn-editor`).
+  - **Iteration 34:** Added double-click inline entity renaming (`Enter`/`Escape` + unit test) in `cairn-editor` Hierarchy panel.
+  - **Iteration 35:** UI Polish Pass — wired `Lighting` toggle button in Scene View sub-toolbar, styled full-width crimson `Delete GameObject` button, dynamic bordered viewport HUD pill in `cairn-editor`, and blue left accent bar in `cairn-hub` Studio Workspace hero banner.
+  - **Iteration 36:** Added native headless mode (`GpuContext::new_headless`, `SceneRenderer::render_to_png`, `naga` WGSL validator) in `cairn-render` and new `crates/cairn-mcp` stdio JSON-RPC 2.0 server with 8 tools + `README.md` OpenCode config.
+  - **Iteration 37:** Extended `cairn-mcp` with `save_scene(path?)` and `entity_set_color(id, color, visible?)` tools + `README.md` sync and roundtrip unit test.
+  - **Iteration 38:** Added `--scene <path>` override and headless `--screenshot <path>` (`GpuContext::new_headless` + `render_headless_frame_to_png`) to `cairn-app` with CLI parser unit test.
+  - **Iteration 39:** Added `entity_delete(id)` and `export_glb(path)` MCP tools to `cairn-mcp` + `README.md` sync (12 tools total, 4 unit tests in `cairn-mcp`).
+  - **Iteration 40:** Added `set_environment(sun_azimuth_deg?, sun_elevation_deg?, sky_color?, sun_color?)` MCP tool to `cairn-mcp` + `README.md` sync (13 tools total, 5 unit tests in `cairn-mcp`).
+  - **Iteration 41:** Added `spawn_procedural_cairn(x, z, seed?)` MCP tool to `cairn-mcp` + `README.md` sync (14 tools total, 6 unit tests in `cairn-mcp`).
+  - **Iteration 42:** Added optional `shading_mode` (`shaded`, `wireframe`, `shaded_wire`) parameter to `cairn-mcp` `render_frame` + `README.md` sync (7 unit tests in `cairn-mcp`).
+  - **Iteration 43:** Added `raycast(uv_x, uv_y, aspect?)` entity picking tool to `cairn-mcp` + `README.md` sync (15 tools total, 8 unit tests in `cairn-mcp`).
+  - **Iteration 44:** Added `export_obj(path)` Wavefront OBJ exporter tool to `cairn-mcp` + `README.md` sync (16 tools total, 9 unit tests in `cairn-mcp`).
+  - **Iteration 45:** Added `File -> New Demo Scene` in `cairn-editor` and expanded `scripts/verify_ui.sh` to 7 stages including `cairn-app --screenshot`.
+  - **Iteration 46:** Added `batch_spawn(entities)` MCP tool to `cairn-mcp` + `README.md` sync (17 tools total, 10 unit tests in `cairn-mcp`).
+  - **Iteration 47:** Added `Scene::bounds()` AABB helper in `cairn-core` and `scene_bounds()` MCP tool in `cairn-mcp` + `README.md` sync (18 tools total, 41 unit tests across workspace).
+  - **Iteration 48:** Added `Window -> Frame Scene (Home)` and `Home` key shortcut in `cairn-editor` using `Scene::bounds()`.
+  - **Iteration 49:** Added `camera_frame_scene(fov_deg?)` auto-framing MCP tool to `cairn-mcp` + `README.md` sync (19 tools total, 42 unit tests across workspace).
+  - **Iteration 50:** Extended `ShadingMode` with `Unlit` and `Normals` debug visualization across `cairn-render` (`shader.wgsl`, `shader.hlsl`), `cairn-editor`, and `cairn-mcp`.
+  - **Iteration 51:** Added `entity_duplicate(id, offset?)` MCP tool to `cairn-mcp` + `README.md` sync (20 tools total, 43 unit tests across workspace).
+  - **Iteration 52:** Added `cairn-hub` CLI `--create <dir>` and `--template <demo|empty>` headless project scaffolding + CLI parser unit test (44 unit tests across workspace).
+  - **Iteration 53:** Added `create_project(path, name, template?)` MCP tool to `cairn-mcp` + `README.md` sync (21 tools total, 45 unit tests across workspace).
+  - **Iteration 54:** Added `cairn-hub --list` headless JSON project catalog output + CLI test.
+  - **Iteration 55:** Added `entity_rename(id, name)` MCP tool to `cairn-mcp` + `README.md` sync (22 tools total, 46 unit tests across workspace).
+  - **Iteration 56:** Added `entity_find(name_contains)` case-insensitive search tool to `cairn-mcp` + `README.md` sync (23 tools total, 47 unit tests across workspace).
+- **Workspace health:** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (11/11 tests), and `./scripts/verify_ui.sh` all passing with exit code `0`.
+
+---
+
+## Iteration 1 — 3D Ray-Picking & Selection Wireframe (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Live 3D Ray-Picked Entity Selection & Selection Highlight** — *Score: 4 × 5 × 5 = 100.* Rationale: Clicking directly in the 3D Viewport to select GameObjects and seeing an amber 3D wireframe around the active entity is the highest-leverage UX upgrade for the editor.
+- **[DEFERRED] Interactive 3D Transform Gizmo (Move/Rotate/Scale handles)** — *Score: 4 × 5 × 3 = 60.* Reason: Builds directly on top of ray-picking; deferred to a subsequent iteration.
+- **[DEFERRED] Clean Exit & Zero-Segfault Teardown Audit** — *Score: 3 × 5 × 5 = 75.* Reason: High impact for reliability; scheduled for Iteration 2.
+- **[DEFERRED] Live Hot-Reloading Scene Watcher** — *Score: 4 × 4 × 4 = 64.* Reason: Useful for editor-to-runtime iteration, deferred to backlog.
+- **[DEFERRED] Procedural Cairn Stone Stack Generator** — *Score: 5 × 3 × 5 = 75.* Reason: Fun wildcard prototype, deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace` -> `5 passed; 0 failed` (`cairn-core`), `cargo build --workspace` -> exit code `0`, screenshot `cairn_editor.png` visually verified with amber 3D selection wireframe on `Cairn Capstone`.
+- **New Sparks Added to Backlog:** Undo/Redo command stack (`Ctrl+Z` / `Ctrl+Y`) for scene edits.
+
+---
+
+## Iteration 2 — Clean Teardown & Zero-Segfault Exit (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Clean Process Exit & Zero-Segfault Teardown (`cairn-editor`, `cairn-hub`, `cairn-app`)** — *Score: 3 × 5 × 5 = 75.* Rationale: `--screenshot` runs were exiting with SIGSEGV (139) during `winit`/`wgpu`/Wayland teardown. Fixing `ApplicationHandler::exiting` and drop order guarantees exit code `0`.
+- **[DEFERRED] Interactive 3D Transform Gizmo** — *Score: 4 × 5 × 3 = 60.* Reason: Scheduled after clean teardown is verified.
+- **[DEFERRED] Undo/Redo Command Stack (`Ctrl+Z` / `Ctrl+Y`)** — *Score: 3 × 4 × 4 = 48.* Reason: Valuable once core viewport interactions are in place.
+- **[DEFERRED] Live Hot-Reloading Scene Watcher** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `5 passed; 0 failed`, exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Procedural Cairn Stone Stack Generator (`GameObject -> Procedural Cairn`).
+
+---
+
+## Iteration 5 — Procedural Cairn Stone Stack Generator (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Procedural Cairn Stone Stack Generator** — *Score: 5 × 4 × 5 = 100.* Rationale: Signature feature matching the Cairn Engine name; generates a balanced 5-stone tapered stack with Undo/Redo support.
+- **[DEFERRED] Focus Camera (`F` key) & Duplicate GameObject (`Ctrl+D`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 6.
+- **[DEFERRED] Automated Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Live Hot-Reloading Scene Watcher** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `6 passed; 0 failed` (`cairn-core`), exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Export scene to `.obj` mesh from `File` menu.
+
+---
+
+## Iteration 6 — Focus Camera (`F`) & Duplicate GameObject (`Ctrl+D`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Focus Camera (`F` key) & Duplicate GameObject (`Ctrl+D` + `Edit -> Duplicate`)** — *Score: 3 × 5 × 5 = 75.* Rationale: Core Unity/Blender editor muscle-memory shortcuts for framing and cloning entities.
+- **[DEFERRED] Export Scene to Wavefront `.obj` (`File -> Export OBJ...`)** — *Score: 5 × 4 × 4 = 80.* Reason: Deferred to Iteration 7.
+- **[DEFERRED] Automated Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `8 passed; 0 failed` (`cairn-core`), exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Viewport Camera Speed slider in Scene View toolbar.
+
+---
+
+## Iteration 7 — Wavefront `.obj` Scene Exporter (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Export Scene to Wavefront `.obj` (`Scene::export_obj` + `File -> Export Wavefront OBJ`)** — *Score: 5 × 4 × 5 = 100.* Rationale: Instant 3D interop with Blender/Godot/Unreal for any scene built in Cairn Editor.
+- **[DEFERRED] Automated Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 8.
+- **[DEFERRED] Viewport Camera Speed Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `9 passed; 0 failed` (`cairn-core`), exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Scene `.gltf` / `.glb` export option.
+
+---
+
+## Iteration 8 — Automated Verification Script (`scripts/verify_ui.sh`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Automated Visual & Functional Verification Script (`scripts/verify_ui.sh`)** — *Score: 3 × 5 × 5 = 75.* Rationale: One-command smoke test verifying `cargo test --workspace`, `cargo build --workspace`, and headless PNG rendering for both `cairn-editor` and `cairn-hub`.
+- **[DEFERRED] Viewport Camera Speed Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to Iteration 9.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `scripts/verify_ui.sh`
+- **Verification:** `chmod +x scripts/verify_ui.sh && ./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, both headless screenshots generated and non-empty.
+- **New Sparks Added to Backlog:** `cargo clippy --workspace` check in `scripts/verify_ui.sh`.
+
+---
+
+## Iteration 9 — Scene View `Gizmos` Toggle & `Cam Speed` Control (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Viewport Camera Speed Control & `Gizmos` Toggle** — *Score: 3 × 4 × 5 = 60.* Rationale: Gives immediate control over fly-camera speed (`1.0..=30.0`) and clean gizmo-free viewport previews in the Scene View sub-toolbar.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to Iteration 10.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Camera FOV slider in Lighting/Scene View settings.
+
+---
+
+## Iteration 10 — Interactive 3D Scale Gizmo (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Interactive 3D Scale Gizmo (X/Y/Z Cube Handles in Viewport)** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes the Scale tool in the top toolbar with direct 3D axis cube-cap handles, clamped `>= 0.05` scaling, and Undo/Redo integration.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Interactive 3D Rotate Gizmo (ring handles).
+
+---
+
+## Iteration 11 — Interactive 3D Rotate Gizmo (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Interactive 3D Rotate Gizmo (X/Y/Z Orthogonal Ring Handles)** — *Score: 4 × 5 × 4 = 80.* Rationale: Completes the Move / Rotate / Scale 3D gizmo suite in the Viewport with ring hit-testing and Undo/Redo integration.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Keyboard shortcuts `Q`/`W`/`E`/`R` (when not flying) to switch View/Move/Rotate/Scale tools.
+
+---
+
+## Iteration 12 — `Q`/`W`/`E`/`R` Tool Shortcuts & `Delete` Key (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Q`/`W`/`E`/`R` Tool Shortcuts & `Delete` Key** — *Score: 3 × 5 × 5 = 75.* Rationale: Completes Unity-style keyboard ergonomics when not flying (`!right_mouse_down` and `!egui_wants_keyboard_input()`).
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Inspector "Reset Transform" context button.
+
+---
+
+## Iteration 13 — Inspector `Reset` & `Snap to Ground` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Inspector `Reset` & `Snap to Ground` Transform Buttons** — *Score: 3 × 4 × 5 = 60.* Rationale: Fast one-click reset (`pos=0, rot=0, scale=1`) and ground-plane snapping (`y = scale.y * 0.5`) with full Undo/Redo integration.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Recent-scene auto-save backup on `Run Standalone`.
+
+---
+
+## Iteration 14 — Camera FOV Slider & `Game` Tab Mode (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Camera FOV Slider (`25°..=110°`) & `Game` Tab Preview Mode** — *Score: 4 × 4 × 5 = 80.* Rationale: Makes the `Lighting` and `Game` tabs genuinely functional—adjusting FOV live and toggling between gizmo-equipped `Scene` view and clean `Game` view with resolution/FOV overlay.
+- **[DEFERRED] Auto-Save Scene Before `Run Standalone`** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 15.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Sun direction pitch/yaw sliders in `Lighting -> Environment`.
+
+---
+
+## Iteration 15 — `Ctrl+S` Save Shortcut & Auto-Save Before Run (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Ctrl+S` Save Shortcut & Auto-Save Before `Play` / `Run Standalone`** — *Score: 3 × 5 × 5 = 75.* Rationale: Prevents stale-scene launches when clicking `Play` and adds expected `Ctrl+S` save ergonomics.
+- **[DEFERRED] Sun Direction Pitch/Yaw Sliders in `Lighting -> Environment`** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 16.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Unsaved-changes indicator (`*`) in toolbar/title.
+
+---
+
+## Iteration 16 — Sun Direction Azimuth & Elevation Sliders (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Sun Direction Azimuth & Elevation Sliders (`Lighting -> Environment`)** — *Score: 3 × 5 × 5 = 75.* Rationale: Lets users interactively sweep directional sunlight across the 3D scene in real time.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Preset lighting moods (Noon, Sunset, Overcast) in `Lighting -> Environment`.
+
+---
+
+## Iteration 17 — Lighting Mood Presets (`Noon`, `Golden Hour`, `Twilight`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Lighting Mood Presets (`Noon`, `Golden Hour`, `Twilight`)** — *Score: 4 × 4 × 5 = 80.* Rationale: One-click atmosphere switching in `Lighting -> Environment` updating sun direction, sun color, and ambient fill together.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Per-preset sky/fog tint override in `CameraUniform`.
+
+---
+
+## Iteration 18 — Workspace Clippy Gate (`-D warnings`) & CI Hardening (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cargo clippy --workspace --all-targets -- -D warnings` Gate + Cleanup** — *Score: 3 × 5 × 5 = 75.* Rationale: Enforces zero-warning Rust 2024 idioms across all 5 crates in both local `scripts/verify_ui.sh` and GitHub Actions CI.
+- **[DEFERRED] Per-Preset Sky/Fog Tint Override in `CameraUniform`** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to Iteration 19.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-app/src/main.rs`, `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`, `scripts/verify_ui.sh`, `.github/workflows/ci.yml`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0` (Clippy `-D warnings`, `9 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** `cargo fmt --all -- --check` gate in `scripts/verify_ui.sh`.
+
+---
+
+## Iteration 19 — Dynamic `Scene::sky_color` & Atmospheric Fog Tint (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Dynamic `Scene::sky_color` & Atmospheric Fog Tint** — *Score: 4 × 5 × 5 = 100.* Rationale: Ties the 3D clear color and horizon distance fog directly to `Scene::sky_color` (with `#[serde(default)]` backward compatibility) and updates `Noon` / `Golden Hour` / `Twilight` presets.
+- **[DEFERRED] `cargo fmt --all -- --check` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to Iteration 20.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0` (Clippy `-D warnings`, `9 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** `Scene::sky_color` gradient horizon in fragment shader.
+
+---
+
+## Iteration 20 — `cargo fmt` Alignment & Verification Parity (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cargo fmt --all` + Format Check Gate in `scripts/verify_ui.sh`** — *Score: 2 × 5 × 5 = 50.* Rationale: Aligns local `scripts/verify_ui.sh` 1:1 with `.github/workflows/ci.yml` (`fmt`, `clippy -D warnings`, `test`, `build`, headless UI).
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Gradient Sky / Horizon Blend in Fragment Shader** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `scripts/verify_ui.sh`, formatted Rust sources across `crates/*`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `9 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Release archive smoke test in CI.
+
+---
+
+## Iteration 21 — Scene Serialization & Edge-Case Matrix Tests (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Scene Serialization & Backward-Compatibility Matrix Tests** — *Score: 3 × 5 × 5 = 75.* Rationale: Hardens `Scene::load` / `save` / `pick_entity` / `to_obj_string` against legacy JSON files missing `sky_color` and empty scenes.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Gradient Sky / Horizon Blend in Fragment Shader** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Release Archive Smoke Test in CI** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `11 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Unit test for `FlyCamera::update` WASD movement & pitch clamping.
+
+---
+
+## Iteration 22 — Unsaved-Changes Indicator (`Save*`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Unsaved-Changes Indicator (`Save*`) in Toolbar** — *Score: 3 × 4 × 5 = 60.* Rationale: Gives clear visual feedback when the scene has unsaved modifications and clears automatically upon `Save`.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Gradient Sky / Horizon Blend in Fragment Shader** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Release Archive Smoke Test in CI** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `FlyCamera::update` WASD Movement Unit Tests** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `11 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Prompt/toast confirmation on `Ctrl+S` in sandbox mode.
+
+---
+
+## Iteration 23 — Atmospheric Sky, PBR/ACES Viewport & Hub Studio Redesign (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Atmospheric Sky (`sky.wgsl`), GGX/Fresnel PBR + ACES (`shader.wgsl`) & Hub Studio Redesign** — *Score: 5 × 5 × 4 = 100.* Rationale: Directly addresses visual quality feedback by replacing flat-shaded boxes and sparse Hub cards with an atmospheric sky gradient + sun disc/halo, PBR specular + edge highlights + contact AO + ACES tone mapping, and a Studio Workspace hero banner + starter templates + project initials badges in `cairn-hub`.
+- **[DEFERRED] 2048×2048 Directional Sun Shadow Mapping (3×3 PCF)** — *Score: 5 × 5 × 4 = 100.* Reason: Deferred to Iteration 24 so sky/PBR and Hub layout could land and be visually verified first.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Editor Grid Snap (`Ctrl+Drag`)** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Full Deferred G-Buffer Pipeline Rewrite** — *Score: 4 × 2 × 1 = 8.* Reason: Overkill for current forward PBR pipeline; forward rendering + shadow map is cleaner and faster.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `13 passed; 0 failed`, build, headless Editor & Hub screenshots visually verified with `read_file`).
+- **New Sparks Added to Backlog:** Live 2048×2048 directional sun shadow map with 3×3 PCF soft shadows.
+
+---
+
+## Iteration 24 — Real-Time 2048×2048 Directional Sun Shadow Mapping (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Real-Time 2048×2048 Directional Sun Shadow Mapping (3×3 PCF)** — *Score: 5 × 5 × 4 = 100.* Rationale: Adds real cast shadows from all 3D entities onto the ground and onto each other, reacting live to `Sun Azimuth` / `Sun Elevation` sliders in the Editor.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: `Use` already prefills the Create view; deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Editor Grid Snap (`Ctrl+Drag` / Snap Increment toggle)** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Full Deferred G-Buffer Pipeline Rewrite** — *Score: 4 × 2 × 1 = 8.* Reason: Unnecessary complexity compared to forward PBR + shadow map.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/renderer.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `13 passed; 0 failed`, build, headless Editor & Hub screenshots), plus visual inspection of `cairn_editor.png` confirming cast shadows on the ground and cairn stones.
+- **New Sparks Added to Backlog:** Unit test for `CameraUniform::light_view_proj` orthographic bounds and HLSL shadow parity in `shader.hlsl`.
+
+---
+
+## Iteration 25 — HLSL Shadow Parity & `cairn-render` Uniform Unit Tests (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] HLSL Shadow Parity (`shader.hlsl`) + `CameraUniform` Unit Tests** — *Score: 4 × 4 × 5 = 80.* Rationale: Keeps the HLSL reference shader 1:1 with `shader.wgsl` (including `vs_shadow`, `sample_shadow_pcf`, GGX/Fresnel, edge bevels, contact AO, and ACES) and adds unit test coverage for `CameraUniform::light_view_proj` and `inv_view_proj` in `cairn-render`.
+- **[DEFERRED] Editor Grid Snap (`Snap` toggle + 0.5m increments on Move Gizmo)** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Runtime Script Hot-Reloading via Embedded Lua/Wasm** — *Score: 5 × 2 × 1 = 10.* Reason: Too heavy for a single iteration.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/shader.hlsl`, `crates/cairn-render/src/camera_uniform.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `13 passed; 0 failed` in `cairn-core`, `2 passed; 0 failed` in `cairn-render`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Editor grid snap toggle for Move/Scale gizmos.
+
+---
+
+## Iteration 26 — Editor Grid Snap (`0.5m` / `15°` / `0.25x`) & Gizmo Snapping Tests (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Editor Grid Snap (`Snap` toggle + `Ctrl` temporary snap)** — *Score: 4 × 5 × 5 = 100.* Rationale: Improves 3D level assembly ergonomics by snapping Move (`0.5m`), Rotate (`15°`), and Scale (`0.25x`) gizmo drags cleanly without getting stuck on small mouse deltas.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Node-Based Shader Graph Editor** — *Score: 5 × 2 × 1 = 10.* Reason: Too large for one iteration.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `17 passed; 0 failed` across `cairn-core` [13], `cairn-editor` [2], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Entity `2D` orthographic camera mode toggle in Scene View sub-toolbar.
+
+---
+
+## Iteration 27 — Live 2D Orthographic / 3D Perspective Camera Toggle (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Live `2D` Orthographic / `3D` Perspective Camera Toggle** — *Score: 4 × 5 × 5 = 100.* Rationale: Activates the previously inactive `2D` button in `cairn-editor` and adds orthographic projection + parallel `screen_ray` picking in `FlyCamera`.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Built-in 2D Tilemap Painting Brush** — *Score: 4 × 2 × 2 = 16.* Reason: Premature before 2D camera mode was implemented.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `18 passed; 0 failed` across `cairn-core` [14], `cairn-editor` [2], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Mouse-wheel zoom in 2D orthographic & 3D perspective Scene View.
+
+---
+
+## Iteration 28 — Scene View Mouse-Wheel Zoom (`2D` Orthographic & `3D` Dolly) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Mouse-Wheel Zoom in Scene View (`FlyCamera::zoom`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables smooth scroll-wheel zooming in both 2D orthographic (`ortho_half_height` clamped to `0.5..=40.0`) and 3D perspective (forward dolly) modes.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Orbit-Around-Cursor Pivot Mode** — *Score: 3 × 3 × 3 = 27.* Reason: Dolly zoom + `F` focus is simpler and more predictable.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `19 passed; 0 failed` across `cairn-core` [15], `cairn-editor` [2], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Interactive `cairn-hub` one-click project creation from starter templates.
+
+---
+
+## Iteration 29 — One-Click Hub Template Launch & Luminous Horizon Atmosphere (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] One-Click Hub Template `Launch` + Luminous Horizon Atmosphere (`sky.wgsl` / `shader.wgsl`)** — *Score: 5 × 5 × 5 = 125.* Rationale: Combines 1-click project scaffolding from `cairn-hub` Starter Templates (`ProjectTemplate::Cairn3DDemo` / `Empty3DWorld`) with a dramatic visual upgrade to the 3D Viewport (luminous ACES sky gradient, horizon mist band, and seamless ground-to-horizon edge fade so the ground no longer terminates as a floating square).
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Entity Visibility Eye-Icon Toggle in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Integrated Asset Store WebView** — *Score: 4 × 2 × 1 = 8.* Reason: Heavy external dependency out of scope for lightweight pure-Rust Hub.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/project.rs`, `crates/cairn-core/src/lib.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `21 passed; 0 failed` across `cairn-core` [16], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Entity visibility eye-icon click-to-toggle in Hierarchy.
+
+---
+
+## Iteration 30 — `Alt + Left-Drag` Orbit Camera & Undoable Visibility Toggle (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Alt + Left-Drag` Orbit-Around-Selected Camera (`FlyCamera::orbit`) + Undoable Eye Toggle** — *Score: 5 × 5 × 4 = 100.* Rationale: Adds Unity-style `Alt + Left-Drag` orbiting around the active entity (or world origin) while preserving camera-to-pivot distance, and wires Undo/Redo snapshots to Hierarchy visibility eye toggles.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle (`Shaded` button)** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Middle-Mouse Pan in 2D & 3D Scene View** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Skeletal Animation Keyframe Timeline** — *Score: 5 × 1 × 1 = 5.* Reason: Premature before skeletal mesh & animation clip format exists.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `22 passed; 0 failed` across `cairn-core` [17], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Middle-mouse camera pan in 2D & 3D Scene View.
+
+---
+
+## Iteration 31 — Middle-Mouse Camera Pan (`2D` & `3D` Scene View) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Middle-Mouse Camera Pan (`FlyCamera::pan`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes the standard Unity/Blender viewport navigation trio (`Right-Drag` fly, `Scroll` zoom, `Alt + Left-Drag` orbit, `Middle-Drag` pan) across both 2D orthographic and 3D perspective modes.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle (`Shaded` button)** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Entity Rename Inline in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Custom Multi-Viewport Split Screen (Quad View)** — *Score: 4 × 2 × 1 = 8.* Reason: Overkill for current single-viewport workflow.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `23 passed; 0 failed` across `cairn-core` [18], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Viewport Wireframe / Shaded-Wireframe mode toggle.
+
+---
+
+## Iteration 32 — Viewport Shading Mode Toggle (`Shaded` / `Wireframe` / `Shaded+Wire`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Viewport Shading Mode Toggle (`Shaded` / `Wireframe` / `Shaded+Wire`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Activates the Scene View shading button with a 100%-portable GPU edge-wireframe shader mode (`CameraUniform::debug_flags`, `shader.wgsl`, `shader.hlsl`) without requiring optional `POLYGON_MODE_LINE` device features.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Entity Rename Inline in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Full Ray-Traced Reflections** — *Score: 5 × 1 × 1 = 5.* Reason: Hardware RT extensions not universally available.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/lib.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `24 passed; 0 failed` across `cairn-core` [18], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Scene `.gltf` / `.glb` binary exporter.
+
+---
+
+## Iteration 33 — glTF 2.0 Binary (`.glb`) Scene Exporter (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Zero-Dependency glTF 2.0 Binary (`.glb`) Exporter (`Scene::to_glb_bytes` / `File -> Export glTF (.glb)`)** — *Score: 5 × 5 × 4 = 100.* Rationale: Enables direct export of Cairn scenes with PBR `baseColorFactor` materials, normals, indices, and TRS node transforms to Blender, Godot, Unity, and web viewers.
+- **[DEFERRED] Entity Rename Inline in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Custom Binary `.cairn_bin` Mesh Format** — *Score: 3 × 2 × 1 = 6.* Reason: Standard glTF 2.0 `.glb` is universally supported.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `25 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Double-click inline entity rename in Hierarchy.
+
+---
+
+## Iteration 34 — Double-Click Inline Entity Rename in Hierarchy (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Double-Click Inline Entity Rename in Hierarchy (`Enter` / `Escape`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Fast in-place renaming directly in the Hierarchy panel with trim/non-empty validation and dirty tracking.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Drag-and-Drop Reparenting Tree in Hierarchy** — *Score: 4 × 2 × 1 = 8.* Reason: Requires parent-child transform hierarchy in `Entity` first.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `26 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** UI visual polish pass (`cairn-editor` & `cairn-hub` spacing, typography, subtle borders, and viewport HUD).
+
+---
+
+## Iteration 35 — UI Visual Polish Pass (`cairn-editor` & `cairn-hub`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] UI Visual Polish Pass (`Lighting` toggle, Danger `Delete GameObject`, Dynamic HUD Pill, Hub Hero Accent)** — *Score: 5 × 5 × 5 = 125.* Rationale: Directly addresses the user's `"dopieszcz wyglad UI"` request by wiring the remaining `Lighting` sub-toolbar toggle, styling the Inspector's `Delete GameObject` action, sizing/framing the viewport HUD pill dynamically, and unifying the `cairn-hub` Studio Hero Banner accent bar.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Light Mode Theme Switcher** — *Score: 2 × 2 × 2 = 8.* Reason: Dark Unity-style studio theme is the core aesthetic.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `26 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots visually verified via `read_file`).
+- **New Sparks Added to Backlog:** `cairn-app` CLI `--scene` override flag for testing individual scenes directly.
+
+---
+
+## Iteration 36 — Native Headless Mode & `cairn-mcp` Stdio Server (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Native Headless `cairn-render` + `cairn-mcp` Stdio JSON-RPC 2.0 Server** — *Score: 5 × 5 × 5 = 125.* Rationale: Directly fulfills the user request to let AI coding agents inspect scenes, spawn/transform entities, aim the camera, step frames, validate WGSL shaders with `naga`, and render `Rgba8UnormSrgb` frames to PNG over MCP (`stdio`).
+- **[DEFERRED] `cairn-mcp` `save_scene(path)` & `entity_set_material(id, color)` Tools** — *Score: 4 × 4 × 5 = 80.* Reason: Deferred to Iteration 37.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] HTTP/SSE Transport in `cairn-mcp`** — *Score: 3 × 2 × 2 = 12.* Reason: `stdio` line-delimited JSON-RPC 2.0 is the standard local MCP transport for coding agents.
+
+### What Was Built & Verified
+- **Files:** `Cargo.toml`, `crates/cairn-render/Cargo.toml`, `crates/cairn-render/src/context.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-render/src/shader_check.rs`, `crates/cairn-render/src/lib.rs`, `crates/cairn-app/src/main.rs`, `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-mcp/Cargo.toml`, `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`30 passed; 0 failed`), plus live `stdio` JSON-RPC end-to-end test rendering `cairn_mcp_render.png` visually verified via `read_file`.
+- **New Sparks Added to Backlog:** `save_scene` and `entity_set_material` MCP tools in `cairn-mcp`.
+
+---
+
+## Iteration 37 — `cairn-mcp` `save_scene` & `entity_set_color` Tools (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `save_scene(path?)` & `entity_set_color(id, color, visible?)` Tools** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes the AI agent read-modify-render-save loop in `cairn-mcp` (10 MCP tools total) with full roundtrip test coverage.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] WebSocket MCP Bridge** — *Score: 3 × 2 × 1 = 6.* Reason: `stdio` is the standard local MCP transport.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`31 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [3], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-app` CLI `--scene` override flag.
+
+---
+
+## Iteration 38 — `cairn-app` `--scene` Override & Headless `--screenshot` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-app` `--scene <path>` Override & Headless `--screenshot <path>`** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets developers launch any `.cairn_scene.json` directly in `cairn-app` and enables windowless headless PNG rendering via `GpuContext::new_headless`.
+- **[DEFERRED] `cairn-mcp` `entity_delete(id)` & `export_glb(path)` Tools** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Embedded Python Scripting Bridge** — *Score: 3 × 1 × 1 = 3.* Reason: Heavy FFI dependency outside pure-Rust workspace goals.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-app/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`32 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [3], `cairn-render` [5]), plus `cairn-app --screenshot /tmp/cairn_app_headless.png` exiting `0`.
+- **New Sparks Added to Backlog:** `entity_delete` and `export_glb` MCP tools in `cairn-mcp`.
+
+---
+
+## Iteration 39 — `cairn-mcp` `entity_delete` & `export_glb` Tools (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_delete(id)` & `export_glb(path)` Tools** — *Score: 4 × 5 × 5 = 100.* Rationale: Gives AI coding agents entity removal and binary glTF 2.0 export directly over MCP (`12` tools total).
+- **[DEFERRED] `cairn-mcp` `set_environment(sun_azimuth_deg, sun_elevation_deg, sky_color)` Tool** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Live WebRTC Streaming from `cairn-mcp`** — *Score: 3 × 1 × 1 = 3.* Reason: PNG `render_frame` is simpler and matches MCP agent workflows.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`33 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [4], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `set_environment` MCP tool for lighting/sky control in `cairn-mcp`.
+
+---
+
+## Iteration 40 — `cairn-mcp` `set_environment` Atmosphere & Sun Control (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `set_environment(sun_azimuth_deg?, sun_elevation_deg?, sky_color?, sun_color?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to dynamically adjust sun direction and sky/sun colors before `render_frame` (`13` tools total).
+- **[DEFERRED] `cairn-mcp` `spawn_procedural_cairn(x, z, seed)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Procedural Cloud Raymarching Shader** — *Score: 4 × 2 × 1 = 8.* Reason: Heavy fragment cost for minimal editorial benefit.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`34 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [5], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `spawn_procedural_cairn` MCP tool in `cairn-mcp`.
+
+---
+
+## Iteration 41 — `cairn-mcp` `spawn_procedural_cairn` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `spawn_procedural_cairn(x, z, seed?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Exposes `Scene::spawn_procedural_cairn` over MCP (`14` tools total) so AI agents can generate deterministic 5-stone cairn stacks in one call.
+- **[DEFERRED] `cairn-mcp` `render_frame` `shading_mode` optional parameter** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Procedural Terrain Heightmap Mesh Generator** — *Score: 4 × 2 × 1 = 8.* Reason: Requires new terrain mesh vertex pipeline.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`35 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [6], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** Optional `shading_mode` parameter on `cairn-mcp` `render_frame`.
+
+---
+
+## Iteration 42 — `cairn-mcp` `render_frame` `shading_mode` Parameter (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Optional `shading_mode` (`shaded` | `wireframe` | `shaded_wire`) on `cairn-mcp` `render_frame`** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to render wireframe or shaded-wireframe topology views headlessly in addition to default PBR shaded renders.
+- **[DEFERRED] `cairn-mcp` `raycast(uv_x, uv_y)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Headless Video MP4 Frame-Sequence Encoder** — *Score: 3 × 1 × 1 = 3.* Reason: Heavy codec dependency; individual PNGs via `render_frame` suffice.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`36 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [7], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `raycast(uv_x, uv_y)` picking tool in `cairn-mcp`.
+
+---
+
+## Iteration 43 — `cairn-mcp` `raycast` Viewport Entity Picking Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `raycast(uv_x, uv_y, aspect?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Exposes `FlyCamera::screen_ray` + `Scene::pick_entity` over MCP (`15` tools total) so AI agents can verify which entity is under any normalized viewport UV coordinate.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] GPU Compute Ray-Tracer for `raycast`** — *Score: 3 × 1 × 1 = 3.* Reason: `Scene::pick_entity` OBB ray intersection is exact and instant without GPU roundtrip.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`37 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [8], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-mcp` `export_obj(path)` tool alongside `export_glb`.
+
+---
+
+## Iteration 44 — `cairn-mcp` `export_obj` Wavefront Exporter Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `export_obj(path)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Provides Wavefront `.obj` export parity alongside `export_glb` in `cairn-mcp` (`16` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] USD / `.usda` Scene Exporter** — *Score: 3 × 1 × 1 = 3.* Reason: `.glb` and `.obj` already cover standard 3D workflows.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`38 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [9], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 45 — `File -> New Demo Scene` & 7-Stage `verify_ui.sh` Gate (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-editor` `File -> New Demo Scene` + `scripts/verify_ui.sh` `cairn-app` Headless Gate** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets users reset the Editor scene cleanly with Undo support and verifies all 3 visual binaries (`cairn-editor`, `cairn-hub`, `cairn-app`) headlessly in `scripts/verify_ui.sh`.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-mcp` `batch_spawn` Array Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Integrated Terminal Emulator Panel in `cairn-editor`** — *Score: 3 × 1 × 1 = 3.* Reason: Heavy PTY dependency outside engine scope.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `scripts/verify_ui.sh`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `38 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 46 — `cairn-mcp` `batch_spawn` Multi-Entity Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `batch_spawn(entities)` Array Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to spawn multiple entities with optional per-entity scale and RGB color in a single JSON-RPC call (`17` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Multi-Process Distributed Render Farm** — *Score: 3 × 1 × 1 = 3.* Reason: Overkill for local headless MCP rendering.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`39 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [10], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 47 — `Scene::bounds()` AABB & `cairn-mcp` `scene_bounds()` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Scene::bounds()` in `cairn-core` + `scene_bounds()` in `cairn-mcp`** — *Score: 4 × 5 × 5 = 100.* Rationale: Computes world-space AABB (`min`, `max`, `center`, `extent`) of visible entities so AI agents can automatically frame any scene with `camera_set` (`18` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Full BVH Spatial Acceleration Tree** — *Score: 4 × 2 × 1 = 8.* Reason: Overkill for current entity counts; linear AABB fold is faster and simpler.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`41 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [11], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 48 — `Window -> Frame Scene (Home)` Auto-Framing in `cairn-editor` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Window -> Frame Scene (Home)` & `Home` Shortcut in `cairn-editor`** — *Score: 4 × 5 × 5 = 100.* Rationale: Uses `Scene::bounds()` to frame the entire visible scene cleanly from any camera angle.
+- **[DEFERRED] `cairn-mcp` `camera_frame_scene(fov_deg?)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Multi-Monitor Detached Floating Windows** — *Score: 3 × 1 × 1 = 3.* Reason: `egui` multi-viewport adds OS window-management complexity across Wayland/X11.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `41 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `camera_frame_scene` auto-framing tool.
+
+---
+
+## Iteration 49 — `cairn-mcp` `camera_frame_scene` Auto-Framing Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `camera_frame_scene(fov_deg?)` Auto-Framing Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Combines `Scene::bounds()` and `FlyCamera::focus_on()` so AI agents can frame any 3D scene in one call before `render_frame` (`19` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Neural Auto-Camera Composition Plugin** — *Score: 3 × 1 × 1 = 3.* Reason: Deterministic AABB framing is fast, exact, and zero-dependency.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`42 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [12], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 50 — `Unlit` & `Normals` Debug Shading Modes (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Unlit` & `Normals` Viewport Shading Modes (`ShadingMode::Unlit` / `Normals`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Extends `ShadingMode` across `cairn-render` (`shader.wgsl`, `shader.hlsl`), `cairn-editor`, and `cairn-mcp` `render_frame` for instant albedo and world-space normal inspection.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-mcp` `entity_duplicate(id, offset?)` Tool** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Custom Vulkan RenderDoc Hook** — *Score: 3 × 1 × 1 = 3.* Reason: External native SDK dependency; in-shader `Normals` and `Wireframe` modes are 100% portable.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `42 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `entity_duplicate` tool.
+
+---
+
+## Iteration 51 — `cairn-mcp` `entity_duplicate` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_duplicate(id, offset?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Exposes `Scene::duplicate_entity` over MCP with optional `[x, y, z]` offset (`20` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-hub` CLI `--create <name>` headless scaffolding flag** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Procedural Audio Synthesizer Crate** — *Score: 3 × 1 × 1 = 3.* Reason: Audio subsystem is outside current 3D/2D rendering & MCP focus.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`43 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [13], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-hub` CLI `--create <name>` headless scaffolding flag.
+
+---
+
+## Iteration 52 — `cairn-hub` CLI `--create` & `--template` Headless Scaffolding (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-hub` CLI `--create <dir>` & `--template <demo|empty>` Headless Scaffolding** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables scripts and AI agents to scaffold and register new Cairn projects from the CLI without launching a GUI window.
+- **[DEFERRED] `cairn-mcp` `create_project(path, name, template?)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Electron/Web Hub Rewrite** — *Score: 2 × 1 × 1 = 2.* Reason: Pure-Rust `egui`/`wgpu` Hub is lighter, faster, and shares native engine crates.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `44 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [13], `cairn-render` [5], workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `create_project` tool.
+
+---
+
+## Iteration 53 — `cairn-mcp` `create_project` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `create_project(path, name, template?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets AI coding agents scaffold a new Cairn project (`demo` or `empty`) and immediately load its entry scene into the MCP session (`21` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-hub` CLI `--list` JSON output** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Cloud-Hosted Remote Project Sync** — *Score: 3 × 1 × 1 = 3.* Reason: Local filesystem + Git/R2 release bundles are simpler and sufficient.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`45 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [14], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-hub` CLI `--list` JSON output.
+
+---
+
+## Iteration 54 — `cairn-hub --list` Headless JSON Catalog Output (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-hub --list` Headless JSON Output** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables scripts and AI agents to query registered recent projects as clean JSON on `stdout` without opening a GUI window.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-mcp` `entity_rename(id, name)` Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] SQLite Hub Catalog Migration** — *Score: 3 × 1 × 1 = 3.* Reason: `hub_projects.json` is human-readable, zero-dependency, and already tested.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo run --quiet -p cairn-hub -- --list` -> exit code `0` (`45 passed; 0 failed`, valid JSON printed to `stdout`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `entity_rename(id, name)` tool.
+
+---
+
+## Iteration 55 — `cairn-mcp` `entity_rename` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_rename(id, name)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets AI coding agents rename entities by `id` with trim/non-empty validation (`22` tools total).
+- **[DEFERRED] `cairn-mcp` `entity_find(name_contains)` Search Tool** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] GraphQL API Wrapper around `cairn-mcp`** — *Score: 2 × 1 × 1 = 2.* Reason: JSON-RPC 2.0 over `stdio` is the standard MCP protocol.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`46 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [15], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-mcp` `entity_find` search tool.
+
+---
+
+## Iteration 56 — `cairn-mcp` `entity_find` Search Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_find(name_contains)` Search Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to query entities by case-insensitive substring match without scanning the full `scene_tree()` (`23` tools total).
+- **[DEFERRED] `cairn-mcp` `scene_reset()` Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Natural-Language Regex Query Engine** — *Score: 2 × 1 × 1 = 2.* Reason: Simple case-insensitive substring matching is predictable and fast.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`47 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [16], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-mcp` `scene_reset` tool.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo run -p cairn-editor -- --screenshot ...` -> `5 passed; 0 failed`, exit code `0`, `cairn_editor.png` visually verified with X/Y/Z 3D Move Gizmo on `Cairn Capstone`.
+- **New Sparks Added to Backlog:** Focus Camera (`F` key) & Duplicate GameObject (`Ctrl+D`).
+
+---
+
+## Iteration 4 — Undo / Redo Stack (`Ctrl+Z` / `Ctrl+Y`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Undo/Redo Command Stack (`Ctrl+Z` / `Ctrl+Y` & `Edit -> Undo / Redo`)** — *Score: 3 × 5 × 5 = 75.* Rationale: Essential safety net for interactive gizmo dragging, entity spawning, and deletion.
+- **[DEFERRED] Procedural Cairn Stone Stack Generator** — *Score: 5 × 3 × 5 = 75.* Reason: Deferred to Iteration 5 (will integrate with Undo/Redo).
+- **[DEFERRED] Automated Headless Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Focus Camera (`F` key) & Duplicate GameObject (`Ctrl+D`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Live Hot-Reloading Scene Watcher** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `5 passed; 0 failed`, exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Procedural Cairn Stone Stack Generator (`GameObject -> Procedural Cairn`).
+
+---
+
+## Iteration 5 — Procedural Cairn Stone Stack Generator (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Procedural Cairn Stone Stack Generator** — *Score: 5 × 4 × 5 = 100.* Rationale: Signature feature matching the Cairn Engine name; generates a balanced 5-stone tapered stack with Undo/Redo support.
+- **[DEFERRED] Focus Camera (`F` key) & Duplicate GameObject (`Ctrl+D`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 6.
+- **[DEFERRED] Automated Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Live Hot-Reloading Scene Watcher** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `6 passed; 0 failed` (`cairn-core`), exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Export scene to `.obj` mesh from `File` menu.
+
+---
+
+## Iteration 6 — Focus Camera (`F`) & Duplicate GameObject (`Ctrl+D`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Focus Camera (`F` key) & Duplicate GameObject (`Ctrl+D` + `Edit -> Duplicate`)** — *Score: 3 × 5 × 5 = 75.* Rationale: Core Unity/Blender editor muscle-memory shortcuts for framing and cloning entities.
+- **[DEFERRED] Export Scene to Wavefront `.obj` (`File -> Export OBJ...`)** — *Score: 5 × 4 × 4 = 80.* Reason: Deferred to Iteration 7.
+- **[DEFERRED] Automated Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `8 passed; 0 failed` (`cairn-core`), exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Viewport Camera Speed slider in Scene View toolbar.
+
+---
+
+## Iteration 7 — Wavefront `.obj` Scene Exporter (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Export Scene to Wavefront `.obj` (`Scene::export_obj` + `File -> Export Wavefront OBJ`)** — *Score: 5 × 4 × 5 = 100.* Rationale: Instant 3D interop with Blender/Godot/Unreal for any scene built in Cairn Editor.
+- **[DEFERRED] Automated Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 8.
+- **[DEFERRED] Viewport Camera Speed Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `9 passed; 0 failed` (`cairn-core`), exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Scene `.gltf` / `.glb` export option.
+
+---
+
+## Iteration 8 — Automated Verification Script (`scripts/verify_ui.sh`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Automated Visual & Functional Verification Script (`scripts/verify_ui.sh`)** — *Score: 3 × 5 × 5 = 75.* Rationale: One-command smoke test verifying `cargo test --workspace`, `cargo build --workspace`, and headless PNG rendering for both `cairn-editor` and `cairn-hub`.
+- **[DEFERRED] Viewport Camera Speed Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to Iteration 9.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `scripts/verify_ui.sh`
+- **Verification:** `chmod +x scripts/verify_ui.sh && ./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, both headless screenshots generated and non-empty.
+- **New Sparks Added to Backlog:** `cargo clippy --workspace` check in `scripts/verify_ui.sh`.
+
+---
+
+## Iteration 9 — Scene View `Gizmos` Toggle & `Cam Speed` Control (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Viewport Camera Speed Control & `Gizmos` Toggle** — *Score: 3 × 4 × 5 = 60.* Rationale: Gives immediate control over fly-camera speed (`1.0..=30.0`) and clean gizmo-free viewport previews in the Scene View sub-toolbar.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to Iteration 10.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Camera FOV slider in Lighting/Scene View settings.
+
+---
+
+## Iteration 10 — Interactive 3D Scale Gizmo (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Interactive 3D Scale Gizmo (X/Y/Z Cube Handles in Viewport)** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes the Scale tool in the top toolbar with direct 3D axis cube-cap handles, clamped `>= 0.05` scaling, and Undo/Redo integration.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Interactive 3D Rotate Gizmo (ring handles).
+
+---
+
+## Iteration 11 — Interactive 3D Rotate Gizmo (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Interactive 3D Rotate Gizmo (X/Y/Z Orthogonal Ring Handles)** — *Score: 4 × 5 × 4 = 80.* Rationale: Completes the Move / Rotate / Scale 3D gizmo suite in the Viewport with ring hit-testing and Undo/Redo integration.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Keyboard shortcuts `Q`/`W`/`E`/`R` (when not flying) to switch View/Move/Rotate/Scale tools.
+
+---
+
+## Iteration 12 — `Q`/`W`/`E`/`R` Tool Shortcuts & `Delete` Key (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Q`/`W`/`E`/`R` Tool Shortcuts & `Delete` Key** — *Score: 3 × 5 × 5 = 75.* Rationale: Completes Unity-style keyboard ergonomics when not flying (`!right_mouse_down` and `!egui_wants_keyboard_input()`).
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Inspector "Reset Transform" context button.
+
+---
+
+## Iteration 13 — Inspector `Reset` & `Snap to Ground` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Inspector `Reset` & `Snap to Ground` Transform Buttons** — *Score: 3 × 4 × 5 = 60.* Rationale: Fast one-click reset (`pos=0, rot=0, scale=1`) and ground-plane snapping (`y = scale.y * 0.5`) with full Undo/Redo integration.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Recent-scene auto-save backup on `Run Standalone`.
+
+---
+
+## Iteration 14 — Camera FOV Slider & `Game` Tab Mode (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Camera FOV Slider (`25°..=110°`) & `Game` Tab Preview Mode** — *Score: 4 × 4 × 5 = 80.* Rationale: Makes the `Lighting` and `Game` tabs genuinely functional—adjusting FOV live and toggling between gizmo-equipped `Scene` view and clean `Game` view with resolution/FOV overlay.
+- **[DEFERRED] Auto-Save Scene Before `Run Standalone`** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 15.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Sun direction pitch/yaw sliders in `Lighting -> Environment`.
+
+---
+
+## Iteration 15 — `Ctrl+S` Save Shortcut & Auto-Save Before Run (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Ctrl+S` Save Shortcut & Auto-Save Before `Play` / `Run Standalone`** — *Score: 3 × 5 × 5 = 75.* Rationale: Prevents stale-scene launches when clicking `Play` and adds expected `Ctrl+S` save ergonomics.
+- **[DEFERRED] Sun Direction Pitch/Yaw Sliders in `Lighting -> Environment`** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 16.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Unsaved-changes indicator (`*`) in toolbar/title.
+
+---
+
+## Iteration 16 — Sun Direction Azimuth & Elevation Sliders (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Sun Direction Azimuth & Elevation Sliders (`Lighting -> Environment`)** — *Score: 3 × 5 × 5 = 75.* Rationale: Lets users interactively sweep directional sunlight across the 3D scene in real time.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Preset lighting moods (Noon, Sunset, Overcast) in `Lighting -> Environment`.
+
+---
+
+## Iteration 17 — Lighting Mood Presets (`Noon`, `Golden Hour`, `Twilight`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Lighting Mood Presets (`Noon`, `Golden Hour`, `Twilight`)** — *Score: 4 × 4 × 5 = 80.* Rationale: One-click atmosphere switching in `Lighting -> Environment` updating sun direction, sun color, and ambient fill together.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Per-preset sky/fog tint override in `CameraUniform`.
+
+---
+
+## Iteration 18 — Workspace Clippy Gate (`-D warnings`) & CI Hardening (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cargo clippy --workspace --all-targets -- -D warnings` Gate + Cleanup** — *Score: 3 × 5 × 5 = 75.* Rationale: Enforces zero-warning Rust 2024 idioms across all 5 crates in both local `scripts/verify_ui.sh` and GitHub Actions CI.
+- **[DEFERRED] Per-Preset Sky/Fog Tint Override in `CameraUniform`** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to Iteration 19.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-app/src/main.rs`, `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`, `scripts/verify_ui.sh`, `.github/workflows/ci.yml`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0` (Clippy `-D warnings`, `9 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** `cargo fmt --all -- --check` gate in `scripts/verify_ui.sh`.
+
+---
+
+## Iteration 19 — Dynamic `Scene::sky_color` & Atmospheric Fog Tint (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Dynamic `Scene::sky_color` & Atmospheric Fog Tint** — *Score: 4 × 5 × 5 = 100.* Rationale: Ties the 3D clear color and horizon distance fog directly to `Scene::sky_color` (with `#[serde(default)]` backward compatibility) and updates `Noon` / `Golden Hour` / `Twilight` presets.
+- **[DEFERRED] `cargo fmt --all -- --check` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to Iteration 20.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0` (Clippy `-D warnings`, `9 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** `Scene::sky_color` gradient horizon in fragment shader.
+
+---
+
+## Iteration 20 — `cargo fmt` Alignment & Verification Parity (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cargo fmt --all` + Format Check Gate in `scripts/verify_ui.sh`** — *Score: 2 × 5 × 5 = 50.* Rationale: Aligns local `scripts/verify_ui.sh` 1:1 with `.github/workflows/ci.yml` (`fmt`, `clippy -D warnings`, `test`, `build`, headless UI).
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Gradient Sky / Horizon Blend in Fragment Shader** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `scripts/verify_ui.sh`, formatted Rust sources across `crates/*`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `9 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Release archive smoke test in CI.
+
+---
+
+## Iteration 21 — Scene Serialization & Edge-Case Matrix Tests (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Scene Serialization & Backward-Compatibility Matrix Tests** — *Score: 3 × 5 × 5 = 75.* Rationale: Hardens `Scene::load` / `save` / `pick_entity` / `to_obj_string` against legacy JSON files missing `sky_color` and empty scenes.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Gradient Sky / Horizon Blend in Fragment Shader** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Release Archive Smoke Test in CI** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `11 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Unit test for `FlyCamera::update` WASD movement & pitch clamping.
+
+---
+
+## Iteration 22 — Unsaved-Changes Indicator (`Save*`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Unsaved-Changes Indicator (`Save*`) in Toolbar** — *Score: 3 × 4 × 5 = 60.* Rationale: Gives clear visual feedback when the scene has unsaved modifications and clears automatically upon `Save`.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Gradient Sky / Horizon Blend in Fragment Shader** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Release Archive Smoke Test in CI** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `FlyCamera::update` WASD Movement Unit Tests** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `11 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Prompt/toast confirmation on `Ctrl+S` in sandbox mode.
+
+---
+
+## Iteration 23 — Atmospheric Sky, PBR/ACES Viewport & Hub Studio Redesign (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Atmospheric Sky (`sky.wgsl`), GGX/Fresnel PBR + ACES (`shader.wgsl`) & Hub Studio Redesign** — *Score: 5 × 5 × 4 = 100.* Rationale: Directly addresses visual quality feedback by replacing flat-shaded boxes and sparse Hub cards with an atmospheric sky gradient + sun disc/halo, PBR specular + edge highlights + contact AO + ACES tone mapping, and a Studio Workspace hero banner + starter templates + project initials badges in `cairn-hub`.
+- **[DEFERRED] 2048×2048 Directional Sun Shadow Mapping (3×3 PCF)** — *Score: 5 × 5 × 4 = 100.* Reason: Deferred to Iteration 24 so sky/PBR and Hub layout could land and be visually verified first.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Editor Grid Snap (`Ctrl+Drag`)** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Full Deferred G-Buffer Pipeline Rewrite** — *Score: 4 × 2 × 1 = 8.* Reason: Overkill for current forward PBR pipeline; forward rendering + shadow map is cleaner and faster.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `13 passed; 0 failed`, build, headless Editor & Hub screenshots visually verified with `read_file`).
+- **New Sparks Added to Backlog:** Live 2048×2048 directional sun shadow map with 3×3 PCF soft shadows.
+
+---
+
+## Iteration 24 — Real-Time 2048×2048 Directional Sun Shadow Mapping (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Real-Time 2048×2048 Directional Sun Shadow Mapping (3×3 PCF)** — *Score: 5 × 5 × 4 = 100.* Rationale: Adds real cast shadows from all 3D entities onto the ground and onto each other, reacting live to `Sun Azimuth` / `Sun Elevation` sliders in the Editor.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: `Use` already prefills the Create view; deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Editor Grid Snap (`Ctrl+Drag` / Snap Increment toggle)** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Full Deferred G-Buffer Pipeline Rewrite** — *Score: 4 × 2 × 1 = 8.* Reason: Unnecessary complexity compared to forward PBR + shadow map.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/renderer.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `13 passed; 0 failed`, build, headless Editor & Hub screenshots), plus visual inspection of `cairn_editor.png` confirming cast shadows on the ground and cairn stones.
+- **New Sparks Added to Backlog:** Unit test for `CameraUniform::light_view_proj` orthographic bounds and HLSL shadow parity in `shader.hlsl`.
+
+---
+
+## Iteration 25 — HLSL Shadow Parity & `cairn-render` Uniform Unit Tests (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] HLSL Shadow Parity (`shader.hlsl`) + `CameraUniform` Unit Tests** — *Score: 4 × 4 × 5 = 80.* Rationale: Keeps the HLSL reference shader 1:1 with `shader.wgsl` (including `vs_shadow`, `sample_shadow_pcf`, GGX/Fresnel, edge bevels, contact AO, and ACES) and adds unit test coverage for `CameraUniform::light_view_proj` and `inv_view_proj` in `cairn-render`.
+- **[DEFERRED] Editor Grid Snap (`Snap` toggle + 0.5m increments on Move Gizmo)** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Runtime Script Hot-Reloading via Embedded Lua/Wasm** — *Score: 5 × 2 × 1 = 10.* Reason: Too heavy for a single iteration.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/shader.hlsl`, `crates/cairn-render/src/camera_uniform.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `13 passed; 0 failed` in `cairn-core`, `2 passed; 0 failed` in `cairn-render`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Editor grid snap toggle for Move/Scale gizmos.
+
+---
+
+## Iteration 26 — Editor Grid Snap (`0.5m` / `15°` / `0.25x`) & Gizmo Snapping Tests (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Editor Grid Snap (`Snap` toggle + `Ctrl` temporary snap)** — *Score: 4 × 5 × 5 = 100.* Rationale: Improves 3D level assembly ergonomics by snapping Move (`0.5m`), Rotate (`15°`), and Scale (`0.25x`) gizmo drags cleanly without getting stuck on small mouse deltas.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Node-Based Shader Graph Editor** — *Score: 5 × 2 × 1 = 10.* Reason: Too large for one iteration.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `17 passed; 0 failed` across `cairn-core` [13], `cairn-editor` [2], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Entity `2D` orthographic camera mode toggle in Scene View sub-toolbar.
+
+---
+
+## Iteration 27 — Live 2D Orthographic / 3D Perspective Camera Toggle (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Live `2D` Orthographic / `3D` Perspective Camera Toggle** — *Score: 4 × 5 × 5 = 100.* Rationale: Activates the previously inactive `2D` button in `cairn-editor` and adds orthographic projection + parallel `screen_ray` picking in `FlyCamera`.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Built-in 2D Tilemap Painting Brush** — *Score: 4 × 2 × 2 = 16.* Reason: Premature before 2D camera mode was implemented.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `18 passed; 0 failed` across `cairn-core` [14], `cairn-editor` [2], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Mouse-wheel zoom in 2D orthographic & 3D perspective Scene View.
+
+---
+
+## Iteration 28 — Scene View Mouse-Wheel Zoom (`2D` Orthographic & `3D` Dolly) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Mouse-Wheel Zoom in Scene View (`FlyCamera::zoom`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables smooth scroll-wheel zooming in both 2D orthographic (`ortho_half_height` clamped to `0.5..=40.0`) and 3D perspective (forward dolly) modes.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Orbit-Around-Cursor Pivot Mode** — *Score: 3 × 3 × 3 = 27.* Reason: Dolly zoom + `F` focus is simpler and more predictable.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `19 passed; 0 failed` across `cairn-core` [15], `cairn-editor` [2], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Interactive `cairn-hub` one-click project creation from starter templates.
+
+---
+
+## Iteration 29 — One-Click Hub Template Launch & Luminous Horizon Atmosphere (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] One-Click Hub Template `Launch` + Luminous Horizon Atmosphere (`sky.wgsl` / `shader.wgsl`)** — *Score: 5 × 5 × 5 = 125.* Rationale: Combines 1-click project scaffolding from `cairn-hub` Starter Templates (`ProjectTemplate::Cairn3DDemo` / `Empty3DWorld`) with a dramatic visual upgrade to the 3D Viewport (luminous ACES sky gradient, horizon mist band, and seamless ground-to-horizon edge fade so the ground no longer terminates as a floating square).
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Entity Visibility Eye-Icon Toggle in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Integrated Asset Store WebView** — *Score: 4 × 2 × 1 = 8.* Reason: Heavy external dependency out of scope for lightweight pure-Rust Hub.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/project.rs`, `crates/cairn-core/src/lib.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `21 passed; 0 failed` across `cairn-core` [16], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Entity visibility eye-icon click-to-toggle in Hierarchy.
+
+---
+
+## Iteration 30 — `Alt + Left-Drag` Orbit Camera & Undoable Visibility Toggle (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Alt + Left-Drag` Orbit-Around-Selected Camera (`FlyCamera::orbit`) + Undoable Eye Toggle** — *Score: 5 × 5 × 4 = 100.* Rationale: Adds Unity-style `Alt + Left-Drag` orbiting around the active entity (or world origin) while preserving camera-to-pivot distance, and wires Undo/Redo snapshots to Hierarchy visibility eye toggles.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle (`Shaded` button)** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Middle-Mouse Pan in 2D & 3D Scene View** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Skeletal Animation Keyframe Timeline** — *Score: 5 × 1 × 1 = 5.* Reason: Premature before skeletal mesh & animation clip format exists.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `22 passed; 0 failed` across `cairn-core` [17], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Middle-mouse camera pan in 2D & 3D Scene View.
+
+---
+
+## Iteration 31 — Middle-Mouse Camera Pan (`2D` & `3D` Scene View) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Middle-Mouse Camera Pan (`FlyCamera::pan`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes the standard Unity/Blender viewport navigation trio (`Right-Drag` fly, `Scroll` zoom, `Alt + Left-Drag` orbit, `Middle-Drag` pan) across both 2D orthographic and 3D perspective modes.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle (`Shaded` button)** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Entity Rename Inline in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Custom Multi-Viewport Split Screen (Quad View)** — *Score: 4 × 2 × 1 = 8.* Reason: Overkill for current single-viewport workflow.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `23 passed; 0 failed` across `cairn-core` [18], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Viewport Wireframe / Shaded-Wireframe mode toggle.
+
+---
+
+## Iteration 32 — Viewport Shading Mode Toggle (`Shaded` / `Wireframe` / `Shaded+Wire`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Viewport Shading Mode Toggle (`Shaded` / `Wireframe` / `Shaded+Wire`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Activates the Scene View shading button with a 100%-portable GPU edge-wireframe shader mode (`CameraUniform::debug_flags`, `shader.wgsl`, `shader.hlsl`) without requiring optional `POLYGON_MODE_LINE` device features.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Entity Rename Inline in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Full Ray-Traced Reflections** — *Score: 5 × 1 × 1 = 5.* Reason: Hardware RT extensions not universally available.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/lib.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `24 passed; 0 failed` across `cairn-core` [18], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Scene `.gltf` / `.glb` binary exporter.
+
+---
+
+## Iteration 33 — glTF 2.0 Binary (`.glb`) Scene Exporter (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Zero-Dependency glTF 2.0 Binary (`.glb`) Exporter (`Scene::to_glb_bytes` / `File -> Export glTF (.glb)`)** — *Score: 5 × 5 × 4 = 100.* Rationale: Enables direct export of Cairn scenes with PBR `baseColorFactor` materials, normals, indices, and TRS node transforms to Blender, Godot, Unity, and web viewers.
+- **[DEFERRED] Entity Rename Inline in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Custom Binary `.cairn_bin` Mesh Format** — *Score: 3 × 2 × 1 = 6.* Reason: Standard glTF 2.0 `.glb` is universally supported.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `25 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Double-click inline entity rename in Hierarchy.
+
+---
+
+## Iteration 34 — Double-Click Inline Entity Rename in Hierarchy (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Double-Click Inline Entity Rename in Hierarchy (`Enter` / `Escape`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Fast in-place renaming directly in the Hierarchy panel with trim/non-empty validation and dirty tracking.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Drag-and-Drop Reparenting Tree in Hierarchy** — *Score: 4 × 2 × 1 = 8.* Reason: Requires parent-child transform hierarchy in `Entity` first.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `26 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** UI visual polish pass (`cairn-editor` & `cairn-hub` spacing, typography, subtle borders, and viewport HUD).
+
+---
+
+## Iteration 35 — UI Visual Polish Pass (`cairn-editor` & `cairn-hub`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] UI Visual Polish Pass (`Lighting` toggle, Danger `Delete GameObject`, Dynamic HUD Pill, Hub Hero Accent)** — *Score: 5 × 5 × 5 = 125.* Rationale: Directly addresses the user's `"dopieszcz wyglad UI"` request by wiring the remaining `Lighting` sub-toolbar toggle, styling the Inspector's `Delete GameObject` action, sizing/framing the viewport HUD pill dynamically, and unifying the `cairn-hub` Studio Hero Banner accent bar.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Light Mode Theme Switcher** — *Score: 2 × 2 × 2 = 8.* Reason: Dark Unity-style studio theme is the core aesthetic.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `26 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots visually verified via `read_file`).
+- **New Sparks Added to Backlog:** `cairn-app` CLI `--scene` override flag for testing individual scenes directly.
+
+---
+
+## Iteration 36 — Native Headless Mode & `cairn-mcp` Stdio Server (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Native Headless `cairn-render` + `cairn-mcp` Stdio JSON-RPC 2.0 Server** — *Score: 5 × 5 × 5 = 125.* Rationale: Directly fulfills the user request to let AI coding agents inspect scenes, spawn/transform entities, aim the camera, step frames, validate WGSL shaders with `naga`, and render `Rgba8UnormSrgb` frames to PNG over MCP (`stdio`).
+- **[DEFERRED] `cairn-mcp` `save_scene(path)` & `entity_set_material(id, color)` Tools** — *Score: 4 × 4 × 5 = 80.* Reason: Deferred to Iteration 37.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] HTTP/SSE Transport in `cairn-mcp`** — *Score: 3 × 2 × 2 = 12.* Reason: `stdio` line-delimited JSON-RPC 2.0 is the standard local MCP transport for coding agents.
+
+### What Was Built & Verified
+- **Files:** `Cargo.toml`, `crates/cairn-render/Cargo.toml`, `crates/cairn-render/src/context.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-render/src/shader_check.rs`, `crates/cairn-render/src/lib.rs`, `crates/cairn-app/src/main.rs`, `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-mcp/Cargo.toml`, `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`30 passed; 0 failed`), plus live `stdio` JSON-RPC end-to-end test rendering `cairn_mcp_render.png` visually verified via `read_file`.
+- **New Sparks Added to Backlog:** `save_scene` and `entity_set_material` MCP tools in `cairn-mcp`.
+
+---
+
+## Iteration 37 — `cairn-mcp` `save_scene` & `entity_set_color` Tools (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `save_scene(path?)` & `entity_set_color(id, color, visible?)` Tools** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes the AI agent read-modify-render-save loop in `cairn-mcp` (10 MCP tools total) with full roundtrip test coverage.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] WebSocket MCP Bridge** — *Score: 3 × 2 × 1 = 6.* Reason: `stdio` is the standard local MCP transport.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`31 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [3], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-app` CLI `--scene` override flag.
+
+---
+
+## Iteration 38 — `cairn-app` `--scene` Override & Headless `--screenshot` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-app` `--scene <path>` Override & Headless `--screenshot <path>`** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets developers launch any `.cairn_scene.json` directly in `cairn-app` and enables windowless headless PNG rendering via `GpuContext::new_headless`.
+- **[DEFERRED] `cairn-mcp` `entity_delete(id)` & `export_glb(path)` Tools** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Embedded Python Scripting Bridge** — *Score: 3 × 1 × 1 = 3.* Reason: Heavy FFI dependency outside pure-Rust workspace goals.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-app/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`32 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [3], `cairn-render` [5]), plus `cairn-app --screenshot /tmp/cairn_app_headless.png` exiting `0`.
+- **New Sparks Added to Backlog:** `entity_delete` and `export_glb` MCP tools in `cairn-mcp`.
+
+---
+
+## Iteration 39 — `cairn-mcp` `entity_delete` & `export_glb` Tools (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_delete(id)` & `export_glb(path)` Tools** — *Score: 4 × 5 × 5 = 100.* Rationale: Gives AI coding agents entity removal and binary glTF 2.0 export directly over MCP (`12` tools total).
+- **[DEFERRED] `cairn-mcp` `set_environment(sun_azimuth_deg, sun_elevation_deg, sky_color)` Tool** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Live WebRTC Streaming from `cairn-mcp`** — *Score: 3 × 1 × 1 = 3.* Reason: PNG `render_frame` is simpler and matches MCP agent workflows.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`33 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [4], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `set_environment` MCP tool for lighting/sky control in `cairn-mcp`.
+
+---
+
+## Iteration 40 — `cairn-mcp` `set_environment` Atmosphere & Sun Control (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `set_environment(sun_azimuth_deg?, sun_elevation_deg?, sky_color?, sun_color?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to dynamically adjust sun direction and sky/sun colors before `render_frame` (`13` tools total).
+- **[DEFERRED] `cairn-mcp` `spawn_procedural_cairn(x, z, seed)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Procedural Cloud Raymarching Shader** — *Score: 4 × 2 × 1 = 8.* Reason: Heavy fragment cost for minimal editorial benefit.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`34 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [5], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `spawn_procedural_cairn` MCP tool in `cairn-mcp`.
+
+---
+
+## Iteration 41 — `cairn-mcp` `spawn_procedural_cairn` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `spawn_procedural_cairn(x, z, seed?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Exposes `Scene::spawn_procedural_cairn` over MCP (`14` tools total) so AI agents can generate deterministic 5-stone cairn stacks in one call.
+- **[DEFERRED] `cairn-mcp` `render_frame` `shading_mode` optional parameter** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Procedural Terrain Heightmap Mesh Generator** — *Score: 4 × 2 × 1 = 8.* Reason: Requires new terrain mesh vertex pipeline.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`35 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [6], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** Optional `shading_mode` parameter on `cairn-mcp` `render_frame`.
+
+---
+
+## Iteration 42 — `cairn-mcp` `render_frame` `shading_mode` Parameter (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Optional `shading_mode` (`shaded` | `wireframe` | `shaded_wire`) on `cairn-mcp` `render_frame`** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to render wireframe or shaded-wireframe topology views headlessly in addition to default PBR shaded renders.
+- **[DEFERRED] `cairn-mcp` `raycast(uv_x, uv_y)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Headless Video MP4 Frame-Sequence Encoder** — *Score: 3 × 1 × 1 = 3.* Reason: Heavy codec dependency; individual PNGs via `render_frame` suffice.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`36 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [7], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `raycast(uv_x, uv_y)` picking tool in `cairn-mcp`.
+
+---
+
+## Iteration 43 — `cairn-mcp` `raycast` Viewport Entity Picking Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `raycast(uv_x, uv_y, aspect?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Exposes `FlyCamera::screen_ray` + `Scene::pick_entity` over MCP (`15` tools total) so AI agents can verify which entity is under any normalized viewport UV coordinate.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] GPU Compute Ray-Tracer for `raycast`** — *Score: 3 × 1 × 1 = 3.* Reason: `Scene::pick_entity` OBB ray intersection is exact and instant without GPU roundtrip.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`37 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [8], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-mcp` `export_obj(path)` tool alongside `export_glb`.
+
+---
+
+## Iteration 44 — `cairn-mcp` `export_obj` Wavefront Exporter Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `export_obj(path)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Provides Wavefront `.obj` export parity alongside `export_glb` in `cairn-mcp` (`16` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] USD / `.usda` Scene Exporter** — *Score: 3 × 1 × 1 = 3.* Reason: `.glb` and `.obj` already cover standard 3D workflows.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`38 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [9], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 45 — `File -> New Demo Scene` & 7-Stage `verify_ui.sh` Gate (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-editor` `File -> New Demo Scene` + `scripts/verify_ui.sh` `cairn-app` Headless Gate** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets users reset the Editor scene cleanly with Undo support and verifies all 3 visual binaries (`cairn-editor`, `cairn-hub`, `cairn-app`) headlessly in `scripts/verify_ui.sh`.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-mcp` `batch_spawn` Array Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Integrated Terminal Emulator Panel in `cairn-editor`** — *Score: 3 × 1 × 1 = 3.* Reason: Heavy PTY dependency outside engine scope.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `scripts/verify_ui.sh`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `38 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 46 — `cairn-mcp` `batch_spawn` Multi-Entity Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `batch_spawn(entities)` Array Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to spawn multiple entities with optional per-entity scale and RGB color in a single JSON-RPC call (`17` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Multi-Process Distributed Render Farm** — *Score: 3 × 1 × 1 = 3.* Reason: Overkill for local headless MCP rendering.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`39 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [10], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 47 — `Scene::bounds()` AABB & `cairn-mcp` `scene_bounds()` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Scene::bounds()` in `cairn-core` + `scene_bounds()` in `cairn-mcp`** — *Score: 4 × 5 × 5 = 100.* Rationale: Computes world-space AABB (`min`, `max`, `center`, `extent`) of visible entities so AI agents can automatically frame any scene with `camera_set` (`18` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Full BVH Spatial Acceleration Tree** — *Score: 4 × 2 × 1 = 8.* Reason: Overkill for current entity counts; linear AABB fold is faster and simpler.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`41 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [11], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 48 — `Window -> Frame Scene (Home)` Auto-Framing in `cairn-editor` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Window -> Frame Scene (Home)` & `Home` Shortcut in `cairn-editor`** — *Score: 4 × 5 × 5 = 100.* Rationale: Uses `Scene::bounds()` to frame the entire visible scene cleanly from any camera angle.
+- **[DEFERRED] `cairn-mcp` `camera_frame_scene(fov_deg?)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Multi-Monitor Detached Floating Windows** — *Score: 3 × 1 × 1 = 3.* Reason: `egui` multi-viewport adds OS window-management complexity across Wayland/X11.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `41 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `camera_frame_scene` auto-framing tool.
+
+---
+
+## Iteration 49 — `cairn-mcp` `camera_frame_scene` Auto-Framing Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `camera_frame_scene(fov_deg?)` Auto-Framing Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Combines `Scene::bounds()` and `FlyCamera::focus_on()` so AI agents can frame any 3D scene in one call before `render_frame` (`19` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Neural Auto-Camera Composition Plugin** — *Score: 3 × 1 × 1 = 3.* Reason: Deterministic AABB framing is fast, exact, and zero-dependency.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`42 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [12], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 50 — `Unlit` & `Normals` Debug Shading Modes (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Unlit` & `Normals` Viewport Shading Modes (`ShadingMode::Unlit` / `Normals`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Extends `ShadingMode` across `cairn-render` (`shader.wgsl`, `shader.hlsl`), `cairn-editor`, and `cairn-mcp` `render_frame` for instant albedo and world-space normal inspection.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-mcp` `entity_duplicate(id, offset?)` Tool** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Custom Vulkan RenderDoc Hook** — *Score: 3 × 1 × 1 = 3.* Reason: External native SDK dependency; in-shader `Normals` and `Wireframe` modes are 100% portable.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `42 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `entity_duplicate` tool.
+
+---
+
+## Iteration 51 — `cairn-mcp` `entity_duplicate` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_duplicate(id, offset?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Exposes `Scene::duplicate_entity` over MCP with optional `[x, y, z]` offset (`20` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-hub` CLI `--create <name>` headless scaffolding flag** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Procedural Audio Synthesizer Crate** — *Score: 3 × 1 × 1 = 3.* Reason: Audio subsystem is outside current 3D/2D rendering & MCP focus.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`43 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [13], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-hub` CLI `--create <name>` headless scaffolding flag.
+
+---
+
+## Iteration 52 — `cairn-hub` CLI `--create` & `--template` Headless Scaffolding (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-hub` CLI `--create <dir>` & `--template <demo|empty>` Headless Scaffolding** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables scripts and AI agents to scaffold and register new Cairn projects from the CLI without launching a GUI window.
+- **[DEFERRED] `cairn-mcp` `create_project(path, name, template?)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Electron/Web Hub Rewrite** — *Score: 2 × 1 × 1 = 2.* Reason: Pure-Rust `egui`/`wgpu` Hub is lighter, faster, and shares native engine crates.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `44 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [13], `cairn-render` [5], workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `create_project` tool.
+
+---
+
+## Iteration 53 — `cairn-mcp` `create_project` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `create_project(path, name, template?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets AI coding agents scaffold a new Cairn project (`demo` or `empty`) and immediately load its entry scene into the MCP session (`21` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-hub` CLI `--list` JSON output** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Cloud-Hosted Remote Project Sync** — *Score: 3 × 1 × 1 = 3.* Reason: Local filesystem + Git/R2 release bundles are simpler and sufficient.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`45 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [14], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-hub` CLI `--list` JSON output.
+
+---
+
+## Iteration 54 — `cairn-hub --list` Headless JSON Catalog Output (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-hub --list` Headless JSON Output** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables scripts and AI agents to query registered recent projects as clean JSON on `stdout` without opening a GUI window.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-mcp` `entity_rename(id, name)` Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] SQLite Hub Catalog Migration** — *Score: 3 × 1 × 1 = 3.* Reason: `hub_projects.json` is human-readable, zero-dependency, and already tested.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo run --quiet -p cairn-hub -- --list` -> exit code `0` (`45 passed; 0 failed`, valid JSON printed to `stdout`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `entity_rename(id, name)` tool.
+
+---
+
+## Iteration 55 — `cairn-mcp` `entity_rename` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_rename(id, name)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets AI coding agents rename entities by `id` with trim/non-empty validation (`22` tools total).
+- **[DEFERRED] `cairn-mcp` `entity_find(name_contains)` Search Tool** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] GraphQL API Wrapper around `cairn-mcp`** — *Score: 2 × 1 × 1 = 2.* Reason: JSON-RPC 2.0 over `stdio` is the standard MCP protocol.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`46 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [15], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-mcp` `entity_find` search tool.
+
+---
+
+## Iteration 56 — `cairn-mcp` `entity_find` Search Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_find(name_contains)` Search Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to query entities by case-insensitive substring match without scanning the full `scene_tree()` (`23` tools total).
+- **[DEFERRED] `cairn-mcp` `scene_reset()` Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Natural-Language Regex Query Engine** — *Score: 2 × 1 × 1 = 2.* Reason: Simple case-insensitive substring matching is predictable and fast.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`47 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [16], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-mcp` `scene_reset` tool.
+- **[DEFERRED] Procedural Cairn Stone Stack Generator** — *Score: 5 × 3 × 5 = 75.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-app/src/main.rs`
+- **Verification:** `cargo run -p cairn-editor -- --screenshot ... && cargo run -p cairn-hub -- --screenshot ...` -> exited cleanly with code `0` (no SIGSEGV).
+- **New Sparks Added to Backlog:** Automated headless visual regression script (`scripts/verify_ui.sh`).
+
+---
+
+## Iteration 3 — Interactive 3D Move Gizmo (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Interactive 3D Move Gizmo (X/Y/Z Axis Handles in Viewport)** — *Score: 4 × 5 × 4 = 80.* Rationale: Projects 3D X/Y/Z arrows on the selected entity and lets the user drag them directly in the 3D Viewport to translate GameObjects.
+- **[DEFERRED] Undo/Redo Command Stack (`Ctrl+Z` / `Ctrl+Y`)** — *Score: 3 × 4 × 4 = 48.* Reason: Scheduled for Iteration 4 to pair with gizmo & inspector edits.
+- **[DEFERRED] Procedural Cairn Stone Stack Generator** — *Score: 5 × 3 × 5 = 75.* Reason: Deferred to backlog.
+- **[DEFERRED] Automated Headless Visual Regression Script** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Live Hot-Reloading Scene Watcher** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `5 passed; 0 failed`, exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Procedural Cairn Stone Stack Generator (`GameObject -> Procedural Cairn`).
+
+---
+
+## Iteration 5 — Procedural Cairn Stone Stack Generator (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Procedural Cairn Stone Stack Generator** — *Score: 5 × 4 × 5 = 100.* Rationale: Signature feature matching the Cairn Engine name; generates a balanced 5-stone tapered stack with Undo/Redo support.
+- **[DEFERRED] Focus Camera (`F` key) & Duplicate GameObject (`Ctrl+D`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 6.
+- **[DEFERRED] Automated Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Live Hot-Reloading Scene Watcher** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `6 passed; 0 failed` (`cairn-core`), exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Export scene to `.obj` mesh from `File` menu.
+
+---
+
+## Iteration 6 — Focus Camera (`F`) & Duplicate GameObject (`Ctrl+D`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Focus Camera (`F` key) & Duplicate GameObject (`Ctrl+D` + `Edit -> Duplicate`)** — *Score: 3 × 5 × 5 = 75.* Rationale: Core Unity/Blender editor muscle-memory shortcuts for framing and cloning entities.
+- **[DEFERRED] Export Scene to Wavefront `.obj` (`File -> Export OBJ...`)** — *Score: 5 × 4 × 4 = 80.* Reason: Deferred to Iteration 7.
+- **[DEFERRED] Automated Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `8 passed; 0 failed` (`cairn-core`), exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Viewport Camera Speed slider in Scene View toolbar.
+
+---
+
+## Iteration 7 — Wavefront `.obj` Scene Exporter (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Export Scene to Wavefront `.obj` (`Scene::export_obj` + `File -> Export Wavefront OBJ`)** — *Score: 5 × 4 × 5 = 100.* Rationale: Instant 3D interop with Blender/Godot/Unreal for any scene built in Cairn Editor.
+- **[DEFERRED] Automated Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 8.
+- **[DEFERRED] Viewport Camera Speed Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `9 passed; 0 failed` (`cairn-core`), exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Scene `.gltf` / `.glb` export option.
+
+---
+
+## Iteration 8 — Automated Verification Script (`scripts/verify_ui.sh`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Automated Visual & Functional Verification Script (`scripts/verify_ui.sh`)** — *Score: 3 × 5 × 5 = 75.* Rationale: One-command smoke test verifying `cargo test --workspace`, `cargo build --workspace`, and headless PNG rendering for both `cairn-editor` and `cairn-hub`.
+- **[DEFERRED] Viewport Camera Speed Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to Iteration 9.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `scripts/verify_ui.sh`
+- **Verification:** `chmod +x scripts/verify_ui.sh && ./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, both headless screenshots generated and non-empty.
+- **New Sparks Added to Backlog:** `cargo clippy --workspace` check in `scripts/verify_ui.sh`.
+
+---
+
+## Iteration 9 — Scene View `Gizmos` Toggle & `Cam Speed` Control (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Viewport Camera Speed Control & `Gizmos` Toggle** — *Score: 3 × 4 × 5 = 60.* Rationale: Gives immediate control over fly-camera speed (`1.0..=30.0`) and clean gizmo-free viewport previews in the Scene View sub-toolbar.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to Iteration 10.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Camera FOV slider in Lighting/Scene View settings.
+
+---
+
+## Iteration 10 — Interactive 3D Scale Gizmo (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Interactive 3D Scale Gizmo (X/Y/Z Cube Handles in Viewport)** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes the Scale tool in the top toolbar with direct 3D axis cube-cap handles, clamped `>= 0.05` scaling, and Undo/Redo integration.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Interactive 3D Rotate Gizmo (ring handles).
+
+---
+
+## Iteration 11 — Interactive 3D Rotate Gizmo (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Interactive 3D Rotate Gizmo (X/Y/Z Orthogonal Ring Handles)** — *Score: 4 × 5 × 4 = 80.* Rationale: Completes the Move / Rotate / Scale 3D gizmo suite in the Viewport with ring hit-testing and Undo/Redo integration.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Keyboard shortcuts `Q`/`W`/`E`/`R` (when not flying) to switch View/Move/Rotate/Scale tools.
+
+---
+
+## Iteration 12 — `Q`/`W`/`E`/`R` Tool Shortcuts & `Delete` Key (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Q`/`W`/`E`/`R` Tool Shortcuts & `Delete` Key** — *Score: 3 × 5 × 5 = 75.* Rationale: Completes Unity-style keyboard ergonomics when not flying (`!right_mouse_down` and `!egui_wants_keyboard_input()`).
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Inspector "Reset Transform" context button.
+
+---
+
+## Iteration 13 — Inspector `Reset` & `Snap to Ground` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Inspector `Reset` & `Snap to Ground` Transform Buttons** — *Score: 3 × 4 × 5 = 60.* Rationale: Fast one-click reset (`pos=0, rot=0, scale=1`) and ground-plane snapping (`y = scale.y * 0.5`) with full Undo/Redo integration.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Recent-scene auto-save backup on `Run Standalone`.
+
+---
+
+## Iteration 14 — Camera FOV Slider & `Game` Tab Mode (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Camera FOV Slider (`25°..=110°`) & `Game` Tab Preview Mode** — *Score: 4 × 4 × 5 = 80.* Rationale: Makes the `Lighting` and `Game` tabs genuinely functional—adjusting FOV live and toggling between gizmo-equipped `Scene` view and clean `Game` view with resolution/FOV overlay.
+- **[DEFERRED] Auto-Save Scene Before `Run Standalone`** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 15.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Sun direction pitch/yaw sliders in `Lighting -> Environment`.
+
+---
+
+## Iteration 15 — `Ctrl+S` Save Shortcut & Auto-Save Before Run (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Ctrl+S` Save Shortcut & Auto-Save Before `Play` / `Run Standalone`** — *Score: 3 × 5 × 5 = 75.* Rationale: Prevents stale-scene launches when clicking `Play` and adds expected `Ctrl+S` save ergonomics.
+- **[DEFERRED] Sun Direction Pitch/Yaw Sliders in `Lighting -> Environment`** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 16.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Unsaved-changes indicator (`*`) in toolbar/title.
+
+---
+
+## Iteration 16 — Sun Direction Azimuth & Elevation Sliders (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Sun Direction Azimuth & Elevation Sliders (`Lighting -> Environment`)** — *Score: 3 × 5 × 5 = 75.* Rationale: Lets users interactively sweep directional sunlight across the 3D scene in real time.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Preset lighting moods (Noon, Sunset, Overcast) in `Lighting -> Environment`.
+
+---
+
+## Iteration 17 — Lighting Mood Presets (`Noon`, `Golden Hour`, `Twilight`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Lighting Mood Presets (`Noon`, `Golden Hour`, `Twilight`)** — *Score: 4 × 4 × 5 = 80.* Rationale: One-click atmosphere switching in `Lighting -> Environment` updating sun direction, sun color, and ambient fill together.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Per-preset sky/fog tint override in `CameraUniform`.
+
+---
+
+## Iteration 18 — Workspace Clippy Gate (`-D warnings`) & CI Hardening (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cargo clippy --workspace --all-targets -- -D warnings` Gate + Cleanup** — *Score: 3 × 5 × 5 = 75.* Rationale: Enforces zero-warning Rust 2024 idioms across all 5 crates in both local `scripts/verify_ui.sh` and GitHub Actions CI.
+- **[DEFERRED] Per-Preset Sky/Fog Tint Override in `CameraUniform`** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to Iteration 19.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-app/src/main.rs`, `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`, `scripts/verify_ui.sh`, `.github/workflows/ci.yml`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0` (Clippy `-D warnings`, `9 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** `cargo fmt --all -- --check` gate in `scripts/verify_ui.sh`.
+
+---
+
+## Iteration 19 — Dynamic `Scene::sky_color` & Atmospheric Fog Tint (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Dynamic `Scene::sky_color` & Atmospheric Fog Tint** — *Score: 4 × 5 × 5 = 100.* Rationale: Ties the 3D clear color and horizon distance fog directly to `Scene::sky_color` (with `#[serde(default)]` backward compatibility) and updates `Noon` / `Golden Hour` / `Twilight` presets.
+- **[DEFERRED] `cargo fmt --all -- --check` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to Iteration 20.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0` (Clippy `-D warnings`, `9 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** `Scene::sky_color` gradient horizon in fragment shader.
+
+---
+
+## Iteration 20 — `cargo fmt` Alignment & Verification Parity (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cargo fmt --all` + Format Check Gate in `scripts/verify_ui.sh`** — *Score: 2 × 5 × 5 = 50.* Rationale: Aligns local `scripts/verify_ui.sh` 1:1 with `.github/workflows/ci.yml` (`fmt`, `clippy -D warnings`, `test`, `build`, headless UI).
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Gradient Sky / Horizon Blend in Fragment Shader** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `scripts/verify_ui.sh`, formatted Rust sources across `crates/*`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `9 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Release archive smoke test in CI.
+
+---
+
+## Iteration 21 — Scene Serialization & Edge-Case Matrix Tests (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Scene Serialization & Backward-Compatibility Matrix Tests** — *Score: 3 × 5 × 5 = 75.* Rationale: Hardens `Scene::load` / `save` / `pick_entity` / `to_obj_string` against legacy JSON files missing `sky_color` and empty scenes.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Gradient Sky / Horizon Blend in Fragment Shader** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Release Archive Smoke Test in CI** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `11 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Unit test for `FlyCamera::update` WASD movement & pitch clamping.
+
+---
+
+## Iteration 22 — Unsaved-Changes Indicator (`Save*`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Unsaved-Changes Indicator (`Save*`) in Toolbar** — *Score: 3 × 4 × 5 = 60.* Rationale: Gives clear visual feedback when the scene has unsaved modifications and clears automatically upon `Save`.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Gradient Sky / Horizon Blend in Fragment Shader** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Release Archive Smoke Test in CI** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `FlyCamera::update` WASD Movement Unit Tests** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `11 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Prompt/toast confirmation on `Ctrl+S` in sandbox mode.
+
+---
+
+## Iteration 23 — Atmospheric Sky, PBR/ACES Viewport & Hub Studio Redesign (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Atmospheric Sky (`sky.wgsl`), GGX/Fresnel PBR + ACES (`shader.wgsl`) & Hub Studio Redesign** — *Score: 5 × 5 × 4 = 100.* Rationale: Directly addresses visual quality feedback by replacing flat-shaded boxes and sparse Hub cards with an atmospheric sky gradient + sun disc/halo, PBR specular + edge highlights + contact AO + ACES tone mapping, and a Studio Workspace hero banner + starter templates + project initials badges in `cairn-hub`.
+- **[DEFERRED] 2048×2048 Directional Sun Shadow Mapping (3×3 PCF)** — *Score: 5 × 5 × 4 = 100.* Reason: Deferred to Iteration 24 so sky/PBR and Hub layout could land and be visually verified first.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Editor Grid Snap (`Ctrl+Drag`)** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Full Deferred G-Buffer Pipeline Rewrite** — *Score: 4 × 2 × 1 = 8.* Reason: Overkill for current forward PBR pipeline; forward rendering + shadow map is cleaner and faster.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `13 passed; 0 failed`, build, headless Editor & Hub screenshots visually verified with `read_file`).
+- **New Sparks Added to Backlog:** Live 2048×2048 directional sun shadow map with 3×3 PCF soft shadows.
+
+---
+
+## Iteration 24 — Real-Time 2048×2048 Directional Sun Shadow Mapping (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Real-Time 2048×2048 Directional Sun Shadow Mapping (3×3 PCF)** — *Score: 5 × 5 × 4 = 100.* Rationale: Adds real cast shadows from all 3D entities onto the ground and onto each other, reacting live to `Sun Azimuth` / `Sun Elevation` sliders in the Editor.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: `Use` already prefills the Create view; deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Editor Grid Snap (`Ctrl+Drag` / Snap Increment toggle)** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Full Deferred G-Buffer Pipeline Rewrite** — *Score: 4 × 2 × 1 = 8.* Reason: Unnecessary complexity compared to forward PBR + shadow map.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/renderer.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `13 passed; 0 failed`, build, headless Editor & Hub screenshots), plus visual inspection of `cairn_editor.png` confirming cast shadows on the ground and cairn stones.
+- **New Sparks Added to Backlog:** Unit test for `CameraUniform::light_view_proj` orthographic bounds and HLSL shadow parity in `shader.hlsl`.
+
+---
+
+## Iteration 25 — HLSL Shadow Parity & `cairn-render` Uniform Unit Tests (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] HLSL Shadow Parity (`shader.hlsl`) + `CameraUniform` Unit Tests** — *Score: 4 × 4 × 5 = 80.* Rationale: Keeps the HLSL reference shader 1:1 with `shader.wgsl` (including `vs_shadow`, `sample_shadow_pcf`, GGX/Fresnel, edge bevels, contact AO, and ACES) and adds unit test coverage for `CameraUniform::light_view_proj` and `inv_view_proj` in `cairn-render`.
+- **[DEFERRED] Editor Grid Snap (`Snap` toggle + 0.5m increments on Move Gizmo)** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Runtime Script Hot-Reloading via Embedded Lua/Wasm** — *Score: 5 × 2 × 1 = 10.* Reason: Too heavy for a single iteration.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/shader.hlsl`, `crates/cairn-render/src/camera_uniform.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `13 passed; 0 failed` in `cairn-core`, `2 passed; 0 failed` in `cairn-render`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Editor grid snap toggle for Move/Scale gizmos.
+
+---
+
+## Iteration 26 — Editor Grid Snap (`0.5m` / `15°` / `0.25x`) & Gizmo Snapping Tests (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Editor Grid Snap (`Snap` toggle + `Ctrl` temporary snap)** — *Score: 4 × 5 × 5 = 100.* Rationale: Improves 3D level assembly ergonomics by snapping Move (`0.5m`), Rotate (`15°`), and Scale (`0.25x`) gizmo drags cleanly without getting stuck on small mouse deltas.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Node-Based Shader Graph Editor** — *Score: 5 × 2 × 1 = 10.* Reason: Too large for one iteration.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `17 passed; 0 failed` across `cairn-core` [13], `cairn-editor` [2], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Entity `2D` orthographic camera mode toggle in Scene View sub-toolbar.
+
+---
+
+## Iteration 27 — Live 2D Orthographic / 3D Perspective Camera Toggle (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Live `2D` Orthographic / `3D` Perspective Camera Toggle** — *Score: 4 × 5 × 5 = 100.* Rationale: Activates the previously inactive `2D` button in `cairn-editor` and adds orthographic projection + parallel `screen_ray` picking in `FlyCamera`.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Built-in 2D Tilemap Painting Brush** — *Score: 4 × 2 × 2 = 16.* Reason: Premature before 2D camera mode was implemented.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `18 passed; 0 failed` across `cairn-core` [14], `cairn-editor` [2], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Mouse-wheel zoom in 2D orthographic & 3D perspective Scene View.
+
+---
+
+## Iteration 28 — Scene View Mouse-Wheel Zoom (`2D` Orthographic & `3D` Dolly) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Mouse-Wheel Zoom in Scene View (`FlyCamera::zoom`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables smooth scroll-wheel zooming in both 2D orthographic (`ortho_half_height` clamped to `0.5..=40.0`) and 3D perspective (forward dolly) modes.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Orbit-Around-Cursor Pivot Mode** — *Score: 3 × 3 × 3 = 27.* Reason: Dolly zoom + `F` focus is simpler and more predictable.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `19 passed; 0 failed` across `cairn-core` [15], `cairn-editor` [2], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Interactive `cairn-hub` one-click project creation from starter templates.
+
+---
+
+## Iteration 29 — One-Click Hub Template Launch & Luminous Horizon Atmosphere (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] One-Click Hub Template `Launch` + Luminous Horizon Atmosphere (`sky.wgsl` / `shader.wgsl`)** — *Score: 5 × 5 × 5 = 125.* Rationale: Combines 1-click project scaffolding from `cairn-hub` Starter Templates (`ProjectTemplate::Cairn3DDemo` / `Empty3DWorld`) with a dramatic visual upgrade to the 3D Viewport (luminous ACES sky gradient, horizon mist band, and seamless ground-to-horizon edge fade so the ground no longer terminates as a floating square).
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Entity Visibility Eye-Icon Toggle in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Integrated Asset Store WebView** — *Score: 4 × 2 × 1 = 8.* Reason: Heavy external dependency out of scope for lightweight pure-Rust Hub.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/project.rs`, `crates/cairn-core/src/lib.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `21 passed; 0 failed` across `cairn-core` [16], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Entity visibility eye-icon click-to-toggle in Hierarchy.
+
+---
+
+## Iteration 30 — `Alt + Left-Drag` Orbit Camera & Undoable Visibility Toggle (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Alt + Left-Drag` Orbit-Around-Selected Camera (`FlyCamera::orbit`) + Undoable Eye Toggle** — *Score: 5 × 5 × 4 = 100.* Rationale: Adds Unity-style `Alt + Left-Drag` orbiting around the active entity (or world origin) while preserving camera-to-pivot distance, and wires Undo/Redo snapshots to Hierarchy visibility eye toggles.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle (`Shaded` button)** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Middle-Mouse Pan in 2D & 3D Scene View** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Skeletal Animation Keyframe Timeline** — *Score: 5 × 1 × 1 = 5.* Reason: Premature before skeletal mesh & animation clip format exists.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `22 passed; 0 failed` across `cairn-core` [17], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Middle-mouse camera pan in 2D & 3D Scene View.
+
+---
+
+## Iteration 31 — Middle-Mouse Camera Pan (`2D` & `3D` Scene View) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Middle-Mouse Camera Pan (`FlyCamera::pan`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes the standard Unity/Blender viewport navigation trio (`Right-Drag` fly, `Scroll` zoom, `Alt + Left-Drag` orbit, `Middle-Drag` pan) across both 2D orthographic and 3D perspective modes.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle (`Shaded` button)** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Entity Rename Inline in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Custom Multi-Viewport Split Screen (Quad View)** — *Score: 4 × 2 × 1 = 8.* Reason: Overkill for current single-viewport workflow.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `23 passed; 0 failed` across `cairn-core` [18], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Viewport Wireframe / Shaded-Wireframe mode toggle.
+
+---
+
+## Iteration 32 — Viewport Shading Mode Toggle (`Shaded` / `Wireframe` / `Shaded+Wire`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Viewport Shading Mode Toggle (`Shaded` / `Wireframe` / `Shaded+Wire`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Activates the Scene View shading button with a 100%-portable GPU edge-wireframe shader mode (`CameraUniform::debug_flags`, `shader.wgsl`, `shader.hlsl`) without requiring optional `POLYGON_MODE_LINE` device features.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Entity Rename Inline in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Full Ray-Traced Reflections** — *Score: 5 × 1 × 1 = 5.* Reason: Hardware RT extensions not universally available.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/lib.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `24 passed; 0 failed` across `cairn-core` [18], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Scene `.gltf` / `.glb` binary exporter.
+
+---
+
+## Iteration 33 — glTF 2.0 Binary (`.glb`) Scene Exporter (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Zero-Dependency glTF 2.0 Binary (`.glb`) Exporter (`Scene::to_glb_bytes` / `File -> Export glTF (.glb)`)** — *Score: 5 × 5 × 4 = 100.* Rationale: Enables direct export of Cairn scenes with PBR `baseColorFactor` materials, normals, indices, and TRS node transforms to Blender, Godot, Unity, and web viewers.
+- **[DEFERRED] Entity Rename Inline in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Custom Binary `.cairn_bin` Mesh Format** — *Score: 3 × 2 × 1 = 6.* Reason: Standard glTF 2.0 `.glb` is universally supported.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `25 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Double-click inline entity rename in Hierarchy.
+
+---
+
+## Iteration 34 — Double-Click Inline Entity Rename in Hierarchy (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Double-Click Inline Entity Rename in Hierarchy (`Enter` / `Escape`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Fast in-place renaming directly in the Hierarchy panel with trim/non-empty validation and dirty tracking.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Drag-and-Drop Reparenting Tree in Hierarchy** — *Score: 4 × 2 × 1 = 8.* Reason: Requires parent-child transform hierarchy in `Entity` first.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `26 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** UI visual polish pass (`cairn-editor` & `cairn-hub` spacing, typography, subtle borders, and viewport HUD).
+
+---
+
+## Iteration 35 — UI Visual Polish Pass (`cairn-editor` & `cairn-hub`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] UI Visual Polish Pass (`Lighting` toggle, Danger `Delete GameObject`, Dynamic HUD Pill, Hub Hero Accent)** — *Score: 5 × 5 × 5 = 125.* Rationale: Directly addresses the user's `"dopieszcz wyglad UI"` request by wiring the remaining `Lighting` sub-toolbar toggle, styling the Inspector's `Delete GameObject` action, sizing/framing the viewport HUD pill dynamically, and unifying the `cairn-hub` Studio Hero Banner accent bar.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Light Mode Theme Switcher** — *Score: 2 × 2 × 2 = 8.* Reason: Dark Unity-style studio theme is the core aesthetic.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `26 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots visually verified via `read_file`).
+- **New Sparks Added to Backlog:** `cairn-app` CLI `--scene` override flag for testing individual scenes directly.
+
+---
+
+## Iteration 36 — Native Headless Mode & `cairn-mcp` Stdio Server (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Native Headless `cairn-render` + `cairn-mcp` Stdio JSON-RPC 2.0 Server** — *Score: 5 × 5 × 5 = 125.* Rationale: Directly fulfills the user request to let AI coding agents inspect scenes, spawn/transform entities, aim the camera, step frames, validate WGSL shaders with `naga`, and render `Rgba8UnormSrgb` frames to PNG over MCP (`stdio`).
+- **[DEFERRED] `cairn-mcp` `save_scene(path)` & `entity_set_material(id, color)` Tools** — *Score: 4 × 4 × 5 = 80.* Reason: Deferred to Iteration 37.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] HTTP/SSE Transport in `cairn-mcp`** — *Score: 3 × 2 × 2 = 12.* Reason: `stdio` line-delimited JSON-RPC 2.0 is the standard local MCP transport for coding agents.
+
+### What Was Built & Verified
+- **Files:** `Cargo.toml`, `crates/cairn-render/Cargo.toml`, `crates/cairn-render/src/context.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-render/src/shader_check.rs`, `crates/cairn-render/src/lib.rs`, `crates/cairn-app/src/main.rs`, `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-mcp/Cargo.toml`, `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`30 passed; 0 failed`), plus live `stdio` JSON-RPC end-to-end test rendering `cairn_mcp_render.png` visually verified via `read_file`.
+- **New Sparks Added to Backlog:** `save_scene` and `entity_set_material` MCP tools in `cairn-mcp`.
+
+---
+
+## Iteration 37 — `cairn-mcp` `save_scene` & `entity_set_color` Tools (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `save_scene(path?)` & `entity_set_color(id, color, visible?)` Tools** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes the AI agent read-modify-render-save loop in `cairn-mcp` (10 MCP tools total) with full roundtrip test coverage.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] WebSocket MCP Bridge** — *Score: 3 × 2 × 1 = 6.* Reason: `stdio` is the standard local MCP transport.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`31 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [3], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-app` CLI `--scene` override flag.
+
+---
+
+## Iteration 38 — `cairn-app` `--scene` Override & Headless `--screenshot` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-app` `--scene <path>` Override & Headless `--screenshot <path>`** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets developers launch any `.cairn_scene.json` directly in `cairn-app` and enables windowless headless PNG rendering via `GpuContext::new_headless`.
+- **[DEFERRED] `cairn-mcp` `entity_delete(id)` & `export_glb(path)` Tools** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Embedded Python Scripting Bridge** — *Score: 3 × 1 × 1 = 3.* Reason: Heavy FFI dependency outside pure-Rust workspace goals.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-app/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`32 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [3], `cairn-render` [5]), plus `cairn-app --screenshot /tmp/cairn_app_headless.png` exiting `0`.
+- **New Sparks Added to Backlog:** `entity_delete` and `export_glb` MCP tools in `cairn-mcp`.
+
+---
+
+## Iteration 39 — `cairn-mcp` `entity_delete` & `export_glb` Tools (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_delete(id)` & `export_glb(path)` Tools** — *Score: 4 × 5 × 5 = 100.* Rationale: Gives AI coding agents entity removal and binary glTF 2.0 export directly over MCP (`12` tools total).
+- **[DEFERRED] `cairn-mcp` `set_environment(sun_azimuth_deg, sun_elevation_deg, sky_color)` Tool** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Live WebRTC Streaming from `cairn-mcp`** — *Score: 3 × 1 × 1 = 3.* Reason: PNG `render_frame` is simpler and matches MCP agent workflows.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`33 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [4], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `set_environment` MCP tool for lighting/sky control in `cairn-mcp`.
+
+---
+
+## Iteration 40 — `cairn-mcp` `set_environment` Atmosphere & Sun Control (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `set_environment(sun_azimuth_deg?, sun_elevation_deg?, sky_color?, sun_color?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to dynamically adjust sun direction and sky/sun colors before `render_frame` (`13` tools total).
+- **[DEFERRED] `cairn-mcp` `spawn_procedural_cairn(x, z, seed)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Procedural Cloud Raymarching Shader** — *Score: 4 × 2 × 1 = 8.* Reason: Heavy fragment cost for minimal editorial benefit.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`34 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [5], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `spawn_procedural_cairn` MCP tool in `cairn-mcp`.
+
+---
+
+## Iteration 41 — `cairn-mcp` `spawn_procedural_cairn` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `spawn_procedural_cairn(x, z, seed?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Exposes `Scene::spawn_procedural_cairn` over MCP (`14` tools total) so AI agents can generate deterministic 5-stone cairn stacks in one call.
+- **[DEFERRED] `cairn-mcp` `render_frame` `shading_mode` optional parameter** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Procedural Terrain Heightmap Mesh Generator** — *Score: 4 × 2 × 1 = 8.* Reason: Requires new terrain mesh vertex pipeline.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`35 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [6], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** Optional `shading_mode` parameter on `cairn-mcp` `render_frame`.
+
+---
+
+## Iteration 42 — `cairn-mcp` `render_frame` `shading_mode` Parameter (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Optional `shading_mode` (`shaded` | `wireframe` | `shaded_wire`) on `cairn-mcp` `render_frame`** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to render wireframe or shaded-wireframe topology views headlessly in addition to default PBR shaded renders.
+- **[DEFERRED] `cairn-mcp` `raycast(uv_x, uv_y)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Headless Video MP4 Frame-Sequence Encoder** — *Score: 3 × 1 × 1 = 3.* Reason: Heavy codec dependency; individual PNGs via `render_frame` suffice.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`36 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [7], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `raycast(uv_x, uv_y)` picking tool in `cairn-mcp`.
+
+---
+
+## Iteration 43 — `cairn-mcp` `raycast` Viewport Entity Picking Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `raycast(uv_x, uv_y, aspect?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Exposes `FlyCamera::screen_ray` + `Scene::pick_entity` over MCP (`15` tools total) so AI agents can verify which entity is under any normalized viewport UV coordinate.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] GPU Compute Ray-Tracer for `raycast`** — *Score: 3 × 1 × 1 = 3.* Reason: `Scene::pick_entity` OBB ray intersection is exact and instant without GPU roundtrip.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`37 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [8], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-mcp` `export_obj(path)` tool alongside `export_glb`.
+
+---
+
+## Iteration 44 — `cairn-mcp` `export_obj` Wavefront Exporter Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `export_obj(path)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Provides Wavefront `.obj` export parity alongside `export_glb` in `cairn-mcp` (`16` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] USD / `.usda` Scene Exporter** — *Score: 3 × 1 × 1 = 3.* Reason: `.glb` and `.obj` already cover standard 3D workflows.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`38 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [9], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 45 — `File -> New Demo Scene` & 7-Stage `verify_ui.sh` Gate (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-editor` `File -> New Demo Scene` + `scripts/verify_ui.sh` `cairn-app` Headless Gate** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets users reset the Editor scene cleanly with Undo support and verifies all 3 visual binaries (`cairn-editor`, `cairn-hub`, `cairn-app`) headlessly in `scripts/verify_ui.sh`.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-mcp` `batch_spawn` Array Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Integrated Terminal Emulator Panel in `cairn-editor`** — *Score: 3 × 1 × 1 = 3.* Reason: Heavy PTY dependency outside engine scope.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `scripts/verify_ui.sh`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `38 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 46 — `cairn-mcp` `batch_spawn` Multi-Entity Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `batch_spawn(entities)` Array Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to spawn multiple entities with optional per-entity scale and RGB color in a single JSON-RPC call (`17` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Multi-Process Distributed Render Farm** — *Score: 3 × 1 × 1 = 3.* Reason: Overkill for local headless MCP rendering.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`39 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [10], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 47 — `Scene::bounds()` AABB & `cairn-mcp` `scene_bounds()` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Scene::bounds()` in `cairn-core` + `scene_bounds()` in `cairn-mcp`** — *Score: 4 × 5 × 5 = 100.* Rationale: Computes world-space AABB (`min`, `max`, `center`, `extent`) of visible entities so AI agents can automatically frame any scene with `camera_set` (`18` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Full BVH Spatial Acceleration Tree** — *Score: 4 × 2 × 1 = 8.* Reason: Overkill for current entity counts; linear AABB fold is faster and simpler.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`41 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [11], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 48 — `Window -> Frame Scene (Home)` Auto-Framing in `cairn-editor` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Window -> Frame Scene (Home)` & `Home` Shortcut in `cairn-editor`** — *Score: 4 × 5 × 5 = 100.* Rationale: Uses `Scene::bounds()` to frame the entire visible scene cleanly from any camera angle.
+- **[DEFERRED] `cairn-mcp` `camera_frame_scene(fov_deg?)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Multi-Monitor Detached Floating Windows** — *Score: 3 × 1 × 1 = 3.* Reason: `egui` multi-viewport adds OS window-management complexity across Wayland/X11.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `41 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `camera_frame_scene` auto-framing tool.
+
+---
+
+## Iteration 49 — `cairn-mcp` `camera_frame_scene` Auto-Framing Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `camera_frame_scene(fov_deg?)` Auto-Framing Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Combines `Scene::bounds()` and `FlyCamera::focus_on()` so AI agents can frame any 3D scene in one call before `render_frame` (`19` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Neural Auto-Camera Composition Plugin** — *Score: 3 × 1 × 1 = 3.* Reason: Deterministic AABB framing is fast, exact, and zero-dependency.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`42 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [12], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 50 — `Unlit` & `Normals` Debug Shading Modes (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Unlit` & `Normals` Viewport Shading Modes (`ShadingMode::Unlit` / `Normals`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Extends `ShadingMode` across `cairn-render` (`shader.wgsl`, `shader.hlsl`), `cairn-editor`, and `cairn-mcp` `render_frame` for instant albedo and world-space normal inspection.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-mcp` `entity_duplicate(id, offset?)` Tool** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Custom Vulkan RenderDoc Hook** — *Score: 3 × 1 × 1 = 3.* Reason: External native SDK dependency; in-shader `Normals` and `Wireframe` modes are 100% portable.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `42 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `entity_duplicate` tool.
+
+---
+
+## Iteration 51 — `cairn-mcp` `entity_duplicate` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_duplicate(id, offset?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Exposes `Scene::duplicate_entity` over MCP with optional `[x, y, z]` offset (`20` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-hub` CLI `--create <name>` headless scaffolding flag** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Procedural Audio Synthesizer Crate** — *Score: 3 × 1 × 1 = 3.* Reason: Audio subsystem is outside current 3D/2D rendering & MCP focus.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`43 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [13], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-hub` CLI `--create <name>` headless scaffolding flag.
+
+---
+
+## Iteration 52 — `cairn-hub` CLI `--create` & `--template` Headless Scaffolding (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-hub` CLI `--create <dir>` & `--template <demo|empty>` Headless Scaffolding** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables scripts and AI agents to scaffold and register new Cairn projects from the CLI without launching a GUI window.
+- **[DEFERRED] `cairn-mcp` `create_project(path, name, template?)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Electron/Web Hub Rewrite** — *Score: 2 × 1 × 1 = 2.* Reason: Pure-Rust `egui`/`wgpu` Hub is lighter, faster, and shares native engine crates.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `44 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [13], `cairn-render` [5], workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `create_project` tool.
+
+---
+
+## Iteration 53 — `cairn-mcp` `create_project` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `create_project(path, name, template?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets AI coding agents scaffold a new Cairn project (`demo` or `empty`) and immediately load its entry scene into the MCP session (`21` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-hub` CLI `--list` JSON output** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Cloud-Hosted Remote Project Sync** — *Score: 3 × 1 × 1 = 3.* Reason: Local filesystem + Git/R2 release bundles are simpler and sufficient.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`45 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [14], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-hub` CLI `--list` JSON output.
+
+---
+
+## Iteration 54 — `cairn-hub --list` Headless JSON Catalog Output (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-hub --list` Headless JSON Output** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables scripts and AI agents to query registered recent projects as clean JSON on `stdout` without opening a GUI window.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-mcp` `entity_rename(id, name)` Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] SQLite Hub Catalog Migration** — *Score: 3 × 1 × 1 = 3.* Reason: `hub_projects.json` is human-readable, zero-dependency, and already tested.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo run --quiet -p cairn-hub -- --list` -> exit code `0` (`45 passed; 0 failed`, valid JSON printed to `stdout`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `entity_rename(id, name)` tool.
+
+---
+
+## Iteration 55 — `cairn-mcp` `entity_rename` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_rename(id, name)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets AI coding agents rename entities by `id` with trim/non-empty validation (`22` tools total).
+- **[DEFERRED] `cairn-mcp` `entity_find(name_contains)` Search Tool** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] GraphQL API Wrapper around `cairn-mcp`** — *Score: 2 × 1 × 1 = 2.* Reason: JSON-RPC 2.0 over `stdio` is the standard MCP protocol.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`46 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [15], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-mcp` `entity_find` search tool.
+
+---
+
+## Iteration 56 — `cairn-mcp` `entity_find` Search Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_find(name_contains)` Search Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to query entities by case-insensitive substring match without scanning the full `scene_tree()` (`23` tools total).
+- **[DEFERRED] `cairn-mcp` `scene_reset()` Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Natural-Language Regex Query Engine** — *Score: 2 × 1 × 1 = 2.* Reason: Simple case-insensitive substring matching is predictable and fast.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`47 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [16], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-mcp` `scene_reset` tool.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo run -p cairn-editor -- --screenshot ...` -> `5 passed; 0 failed`, exit code `0`, `cairn_editor.png` visually verified with X/Y/Z 3D Move Gizmo on `Cairn Capstone`.
+- **New Sparks Added to Backlog:** Focus Camera (`F` key) & Duplicate GameObject (`Ctrl+D`).
+
+---
+
+## Iteration 4 — Undo / Redo Stack (`Ctrl+Z` / `Ctrl+Y`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Undo/Redo Command Stack (`Ctrl+Z` / `Ctrl+Y` & `Edit -> Undo / Redo`)** — *Score: 3 × 5 × 5 = 75.* Rationale: Essential safety net for interactive gizmo dragging, entity spawning, and deletion.
+- **[DEFERRED] Procedural Cairn Stone Stack Generator** — *Score: 5 × 3 × 5 = 75.* Reason: Deferred to Iteration 5 (will integrate with Undo/Redo).
+- **[DEFERRED] Automated Headless Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Focus Camera (`F` key) & Duplicate GameObject (`Ctrl+D`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Live Hot-Reloading Scene Watcher** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `5 passed; 0 failed`, exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Procedural Cairn Stone Stack Generator (`GameObject -> Procedural Cairn`).
+
+---
+
+## Iteration 5 — Procedural Cairn Stone Stack Generator (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Procedural Cairn Stone Stack Generator** — *Score: 5 × 4 × 5 = 100.* Rationale: Signature feature matching the Cairn Engine name; generates a balanced 5-stone tapered stack with Undo/Redo support.
+- **[DEFERRED] Focus Camera (`F` key) & Duplicate GameObject (`Ctrl+D`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 6.
+- **[DEFERRED] Automated Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Live Hot-Reloading Scene Watcher** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `6 passed; 0 failed` (`cairn-core`), exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Export scene to `.obj` mesh from `File` menu.
+
+---
+
+## Iteration 6 — Focus Camera (`F`) & Duplicate GameObject (`Ctrl+D`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Focus Camera (`F` key) & Duplicate GameObject (`Ctrl+D` + `Edit -> Duplicate`)** — *Score: 3 × 5 × 5 = 75.* Rationale: Core Unity/Blender editor muscle-memory shortcuts for framing and cloning entities.
+- **[DEFERRED] Export Scene to Wavefront `.obj` (`File -> Export OBJ...`)** — *Score: 5 × 4 × 4 = 80.* Reason: Deferred to Iteration 7.
+- **[DEFERRED] Automated Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `8 passed; 0 failed` (`cairn-core`), exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Viewport Camera Speed slider in Scene View toolbar.
+
+---
+
+## Iteration 7 — Wavefront `.obj` Scene Exporter (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Export Scene to Wavefront `.obj` (`Scene::export_obj` + `File -> Export Wavefront OBJ`)** — *Score: 5 × 4 × 5 = 100.* Rationale: Instant 3D interop with Blender/Godot/Unreal for any scene built in Cairn Editor.
+- **[DEFERRED] Automated Visual Regression Script (`scripts/verify_ui.sh`)** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 8.
+- **[DEFERRED] Viewport Camera Speed Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo test --workspace && cargo build --workspace` -> `9 passed; 0 failed` (`cairn-core`), exit code `0` with zero warnings.
+- **New Sparks Added to Backlog:** Scene `.gltf` / `.glb` export option.
+
+---
+
+## Iteration 8 — Automated Verification Script (`scripts/verify_ui.sh`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Automated Visual & Functional Verification Script (`scripts/verify_ui.sh`)** — *Score: 3 × 5 × 5 = 75.* Rationale: One-command smoke test verifying `cargo test --workspace`, `cargo build --workspace`, and headless PNG rendering for both `cairn-editor` and `cairn-hub`.
+- **[DEFERRED] Viewport Camera Speed Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to Iteration 9.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `scripts/verify_ui.sh`
+- **Verification:** `chmod +x scripts/verify_ui.sh && ./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, both headless screenshots generated and non-empty.
+- **New Sparks Added to Backlog:** `cargo clippy --workspace` check in `scripts/verify_ui.sh`.
+
+---
+
+## Iteration 9 — Scene View `Gizmos` Toggle & `Cam Speed` Control (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Viewport Camera Speed Control & `Gizmos` Toggle** — *Score: 3 × 4 × 5 = 60.* Rationale: Gives immediate control over fly-camera speed (`1.0..=30.0`) and clean gizmo-free viewport previews in the Scene View sub-toolbar.
+- **[DEFERRED] Interactive 3D Rotate & Scale Gizmos** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to Iteration 10.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Camera FOV slider in Lighting/Scene View settings.
+
+---
+
+## Iteration 10 — Interactive 3D Scale Gizmo (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Interactive 3D Scale Gizmo (X/Y/Z Cube Handles in Viewport)** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes the Scale tool in the top toolbar with direct 3D axis cube-cap handles, clamped `>= 0.05` scaling, and Undo/Redo integration.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Interactive 3D Rotate Gizmo (ring handles).
+
+---
+
+## Iteration 11 — Interactive 3D Rotate Gizmo (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Interactive 3D Rotate Gizmo (X/Y/Z Orthogonal Ring Handles)** — *Score: 4 × 5 × 4 = 80.* Rationale: Completes the Move / Rotate / Scale 3D gizmo suite in the Viewport with ring hit-testing and Undo/Redo integration.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Keyboard shortcuts `Q`/`W`/`E`/`R` (when not flying) to switch View/Move/Rotate/Scale tools.
+
+---
+
+## Iteration 12 — `Q`/`W`/`E`/`R` Tool Shortcuts & `Delete` Key (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Q`/`W`/`E`/`R` Tool Shortcuts & `Delete` Key** — *Score: 3 × 5 × 5 = 75.* Rationale: Completes Unity-style keyboard ergonomics when not flying (`!right_mouse_down` and `!egui_wants_keyboard_input()`).
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Inspector "Reset Transform" context button.
+
+---
+
+## Iteration 13 — Inspector `Reset` & `Snap to Ground` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Inspector `Reset` & `Snap to Ground` Transform Buttons** — *Score: 3 × 4 × 5 = 60.* Rationale: Fast one-click reset (`pos=0, rot=0, scale=1`) and ground-plane snapping (`y = scale.y * 0.5`) with full Undo/Redo integration.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Camera FOV Slider** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Recent-scene auto-save backup on `Run Standalone`.
+
+---
+
+## Iteration 14 — Camera FOV Slider & `Game` Tab Mode (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Camera FOV Slider (`25°..=110°`) & `Game` Tab Preview Mode** — *Score: 4 × 4 × 5 = 80.* Rationale: Makes the `Lighting` and `Game` tabs genuinely functional—adjusting FOV live and toggling between gizmo-equipped `Scene` view and clean `Game` view with resolution/FOV overlay.
+- **[DEFERRED] Auto-Save Scene Before `Run Standalone`** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 15.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Sun direction pitch/yaw sliders in `Lighting -> Environment`.
+
+---
+
+## Iteration 15 — `Ctrl+S` Save Shortcut & Auto-Save Before Run (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Ctrl+S` Save Shortcut & Auto-Save Before `Play` / `Run Standalone`** — *Score: 3 × 5 × 5 = 75.* Rationale: Prevents stale-scene launches when clicking `Play` and adds expected `Ctrl+S` save ergonomics.
+- **[DEFERRED] Sun Direction Pitch/Yaw Sliders in `Lighting -> Environment`** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to Iteration 16.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Unsaved-changes indicator (`*`) in toolbar/title.
+
+---
+
+## Iteration 16 — Sun Direction Azimuth & Elevation Sliders (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Sun Direction Azimuth & Elevation Sliders (`Lighting -> Environment`)** — *Score: 3 × 5 × 5 = 75.* Rationale: Lets users interactively sweep directional sunlight across the 3D scene in real time.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Preset lighting moods (Noon, Sunset, Overcast) in `Lighting -> Environment`.
+
+---
+
+## Iteration 17 — Lighting Mood Presets (`Noon`, `Golden Hour`, `Twilight`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Lighting Mood Presets (`Noon`, `Golden Hour`, `Twilight`)** — *Score: 4 × 4 × 5 = 80.* Rationale: One-click atmosphere switching in `Lighting -> Environment` updating sun direction, sun color, and ambient fill together.
+- **[DEFERRED] `cargo clippy --workspace` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0`, `9 passed; 0 failed`, headless screenshots generated cleanly.
+- **New Sparks Added to Backlog:** Per-preset sky/fog tint override in `CameraUniform`.
+
+---
+
+## Iteration 18 — Workspace Clippy Gate (`-D warnings`) & CI Hardening (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cargo clippy --workspace --all-targets -- -D warnings` Gate + Cleanup** — *Score: 3 × 5 × 5 = 75.* Rationale: Enforces zero-warning Rust 2024 idioms across all 5 crates in both local `scripts/verify_ui.sh` and GitHub Actions CI.
+- **[DEFERRED] Per-Preset Sky/Fog Tint Override in `CameraUniform`** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to Iteration 19.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-app/src/main.rs`, `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`, `scripts/verify_ui.sh`, `.github/workflows/ci.yml`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0` (Clippy `-D warnings`, `9 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** `cargo fmt --all -- --check` gate in `scripts/verify_ui.sh`.
+
+---
+
+## Iteration 19 — Dynamic `Scene::sky_color` & Atmospheric Fog Tint (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Dynamic `Scene::sky_color` & Atmospheric Fog Tint** — *Score: 4 × 5 × 5 = 100.* Rationale: Ties the 3D clear color and horizon distance fog directly to `Scene::sky_color` (with `#[serde(default)]` backward compatibility) and updates `Noon` / `Golden Hour` / `Twilight` presets.
+- **[DEFERRED] `cargo fmt --all -- --check` Gate in `scripts/verify_ui.sh`** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to Iteration 20.
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `./scripts/verify_ui.sh` -> exit code `0` (Clippy `-D warnings`, `9 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** `Scene::sky_color` gradient horizon in fragment shader.
+
+---
+
+## Iteration 20 — `cargo fmt` Alignment & Verification Parity (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cargo fmt --all` + Format Check Gate in `scripts/verify_ui.sh`** — *Score: 2 × 5 × 5 = 50.* Rationale: Aligns local `scripts/verify_ui.sh` 1:1 with `.github/workflows/ci.yml` (`fmt`, `clippy -D warnings`, `test`, `build`, headless UI).
+- **[DEFERRED] Scene Serialization Roundtrip Matrix Test** — *Score: 3 × 3 × 5 = 45.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Gradient Sky / Horizon Blend in Fragment Shader** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `scripts/verify_ui.sh`, formatted Rust sources across `crates/*`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `9 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Release archive smoke test in CI.
+
+---
+
+## Iteration 21 — Scene Serialization & Edge-Case Matrix Tests (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Scene Serialization & Backward-Compatibility Matrix Tests** — *Score: 3 × 5 × 5 = 75.* Rationale: Hardens `Scene::load` / `save` / `pick_entity` / `to_obj_string` against legacy JSON files missing `sky_color` and empty scenes.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Unsaved-Changes Indicator (`*`)** — *Score: 2 × 4 × 5 = 40.* Reason: Deferred to backlog.
+- **[DEFERRED] Gradient Sky / Horizon Blend in Fragment Shader** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Release Archive Smoke Test in CI** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `11 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Unit test for `FlyCamera::update` WASD movement & pitch clamping.
+
+---
+
+## Iteration 22 — Unsaved-Changes Indicator (`Save*`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Unsaved-Changes Indicator (`Save*`) in Toolbar** — *Score: 3 × 4 × 5 = 60.* Rationale: Gives clear visual feedback when the scene has unsaved modifications and clears automatically upon `Save`.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Gradient Sky / Horizon Blend in Fragment Shader** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Release Archive Smoke Test in CI** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `FlyCamera::update` WASD Movement Unit Tests** — *Score: 2 × 3 × 5 = 30.* Reason: Deferred to backlog.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `11 passed; 0 failed`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Prompt/toast confirmation on `Ctrl+S` in sandbox mode.
+
+---
+
+## Iteration 23 — Atmospheric Sky, PBR/ACES Viewport & Hub Studio Redesign (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Atmospheric Sky (`sky.wgsl`), GGX/Fresnel PBR + ACES (`shader.wgsl`) & Hub Studio Redesign** — *Score: 5 × 5 × 4 = 100.* Rationale: Directly addresses visual quality feedback by replacing flat-shaded boxes and sparse Hub cards with an atmospheric sky gradient + sun disc/halo, PBR specular + edge highlights + contact AO + ACES tone mapping, and a Studio Workspace hero banner + starter templates + project initials badges in `cairn-hub`.
+- **[DEFERRED] 2048×2048 Directional Sun Shadow Mapping (3×3 PCF)** — *Score: 5 × 5 × 4 = 100.* Reason: Deferred to Iteration 24 so sky/PBR and Hub layout could land and be visually verified first.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export Option** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Editor Grid Snap (`Ctrl+Drag`)** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Full Deferred G-Buffer Pipeline Rewrite** — *Score: 4 × 2 × 1 = 8.* Reason: Overkill for current forward PBR pipeline; forward rendering + shadow map is cleaner and faster.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `13 passed; 0 failed`, build, headless Editor & Hub screenshots visually verified with `read_file`).
+- **New Sparks Added to Backlog:** Live 2048×2048 directional sun shadow map with 3×3 PCF soft shadows.
+
+---
+
+## Iteration 24 — Real-Time 2048×2048 Directional Sun Shadow Mapping (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Real-Time 2048×2048 Directional Sun Shadow Mapping (3×3 PCF)** — *Score: 5 × 5 × 4 = 100.* Rationale: Adds real cast shadows from all 3D entities onto the ground and onto each other, reacting live to `Sun Azimuth` / `Sun Elevation` sliders in the Editor.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: `Use` already prefills the Create view; deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Editor Grid Snap (`Ctrl+Drag` / Snap Increment toggle)** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Full Deferred G-Buffer Pipeline Rewrite** — *Score: 4 × 2 × 1 = 8.* Reason: Unnecessary complexity compared to forward PBR + shadow map.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/renderer.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `13 passed; 0 failed`, build, headless Editor & Hub screenshots), plus visual inspection of `cairn_editor.png` confirming cast shadows on the ground and cairn stones.
+- **New Sparks Added to Backlog:** Unit test for `CameraUniform::light_view_proj` orthographic bounds and HLSL shadow parity in `shader.hlsl`.
+
+---
+
+## Iteration 25 — HLSL Shadow Parity & `cairn-render` Uniform Unit Tests (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] HLSL Shadow Parity (`shader.hlsl`) + `CameraUniform` Unit Tests** — *Score: 4 × 4 × 5 = 80.* Rationale: Keeps the HLSL reference shader 1:1 with `shader.wgsl` (including `vs_shadow`, `sample_shadow_pcf`, GGX/Fresnel, edge bevels, contact AO, and ACES) and adds unit test coverage for `CameraUniform::light_view_proj` and `inv_view_proj` in `cairn-render`.
+- **[DEFERRED] Editor Grid Snap (`Snap` toggle + 0.5m increments on Move Gizmo)** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Runtime Script Hot-Reloading via Embedded Lua/Wasm** — *Score: 5 × 2 × 1 = 10.* Reason: Too heavy for a single iteration.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/shader.hlsl`, `crates/cairn-render/src/camera_uniform.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `13 passed; 0 failed` in `cairn-core`, `2 passed; 0 failed` in `cairn-render`, build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Editor grid snap toggle for Move/Scale gizmos.
+
+---
+
+## Iteration 26 — Editor Grid Snap (`0.5m` / `15°` / `0.25x`) & Gizmo Snapping Tests (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Editor Grid Snap (`Snap` toggle + `Ctrl` temporary snap)** — *Score: 4 × 5 × 5 = 100.* Rationale: Improves 3D level assembly ergonomics by snapping Move (`0.5m`), Rotate (`15°`), and Scale (`0.25x`) gizmo drags cleanly without getting stuck on small mouse deltas.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Node-Based Shader Graph Editor** — *Score: 5 × 2 × 1 = 10.* Reason: Too large for one iteration.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `17 passed; 0 failed` across `cairn-core` [13], `cairn-editor` [2], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Entity `2D` orthographic camera mode toggle in Scene View sub-toolbar.
+
+---
+
+## Iteration 27 — Live 2D Orthographic / 3D Perspective Camera Toggle (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Live `2D` Orthographic / `3D` Perspective Camera Toggle** — *Score: 4 × 5 × 5 = 100.* Rationale: Activates the previously inactive `2D` button in `cairn-editor` and adds orthographic projection + parallel `screen_ray` picking in `FlyCamera`.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Built-in 2D Tilemap Painting Brush** — *Score: 4 × 2 × 2 = 16.* Reason: Premature before 2D camera mode was implemented.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `18 passed; 0 failed` across `cairn-core` [14], `cairn-editor` [2], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Mouse-wheel zoom in 2D orthographic & 3D perspective Scene View.
+
+---
+
+## Iteration 28 — Scene View Mouse-Wheel Zoom (`2D` Orthographic & `3D` Dolly) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Mouse-Wheel Zoom in Scene View (`FlyCamera::zoom`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables smooth scroll-wheel zooming in both 2D orthographic (`ortho_half_height` clamped to `0.5..=40.0`) and 3D perspective (forward dolly) modes.
+- **[DEFERRED] Interactive `cairn-hub` Quick-Create from Starter Templates** — *Score: 3 × 4 × 5 = 60.* Reason: Deferred to backlog.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Orbit-Around-Cursor Pivot Mode** — *Score: 3 × 3 × 3 = 27.* Reason: Dolly zoom + `F` focus is simpler and more predictable.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `19 passed; 0 failed` across `cairn-core` [15], `cairn-editor` [2], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Interactive `cairn-hub` one-click project creation from starter templates.
+
+---
+
+## Iteration 29 — One-Click Hub Template Launch & Luminous Horizon Atmosphere (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] One-Click Hub Template `Launch` + Luminous Horizon Atmosphere (`sky.wgsl` / `shader.wgsl`)** — *Score: 5 × 5 × 5 = 125.* Rationale: Combines 1-click project scaffolding from `cairn-hub` Starter Templates (`ProjectTemplate::Cairn3DDemo` / `Empty3DWorld`) with a dramatic visual upgrade to the 3D Viewport (luminous ACES sky gradient, horizon mist band, and seamless ground-to-horizon edge fade so the ground no longer terminates as a floating square).
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Entity Visibility Eye-Icon Toggle in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Integrated Asset Store WebView** — *Score: 4 × 2 × 1 = 8.* Reason: Heavy external dependency out of scope for lightweight pure-Rust Hub.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/project.rs`, `crates/cairn-core/src/lib.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `21 passed; 0 failed` across `cairn-core` [16], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Entity visibility eye-icon click-to-toggle in Hierarchy.
+
+---
+
+## Iteration 30 — `Alt + Left-Drag` Orbit Camera & Undoable Visibility Toggle (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Alt + Left-Drag` Orbit-Around-Selected Camera (`FlyCamera::orbit`) + Undoable Eye Toggle** — *Score: 5 × 5 × 4 = 100.* Rationale: Adds Unity-style `Alt + Left-Drag` orbiting around the active entity (or world origin) while preserving camera-to-pivot distance, and wires Undo/Redo snapshots to Hierarchy visibility eye toggles.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle (`Shaded` button)** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Middle-Mouse Pan in 2D & 3D Scene View** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Skeletal Animation Keyframe Timeline** — *Score: 5 × 1 × 1 = 5.* Reason: Premature before skeletal mesh & animation clip format exists.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `22 passed; 0 failed` across `cairn-core` [17], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Middle-mouse camera pan in 2D & 3D Scene View.
+
+---
+
+## Iteration 31 — Middle-Mouse Camera Pan (`2D` & `3D` Scene View) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Middle-Mouse Camera Pan (`FlyCamera::pan`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes the standard Unity/Blender viewport navigation trio (`Right-Drag` fly, `Scroll` zoom, `Alt + Left-Drag` orbit, `Middle-Drag` pan) across both 2D orthographic and 3D perspective modes.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Viewport Wireframe / Shaded-Wireframe Mode Toggle (`Shaded` button)** — *Score: 4 × 3 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Entity Rename Inline in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Custom Multi-Viewport Split Screen (Quad View)** — *Score: 4 × 2 × 1 = 8.* Reason: Overkill for current single-viewport workflow.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/camera.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `23 passed; 0 failed` across `cairn-core` [18], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [2], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Viewport Wireframe / Shaded-Wireframe mode toggle.
+
+---
+
+## Iteration 32 — Viewport Shading Mode Toggle (`Shaded` / `Wireframe` / `Shaded+Wire`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Viewport Shading Mode Toggle (`Shaded` / `Wireframe` / `Shaded+Wire`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Activates the Scene View shading button with a 100%-portable GPU edge-wireframe shader mode (`CameraUniform::debug_flags`, `shader.wgsl`, `shader.hlsl`) without requiring optional `POLYGON_MODE_LINE` device features.
+- **[DEFERRED] Scene `.gltf` / `.glb` Export (`File -> Export glTF`)** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Entity Rename Inline in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Full Ray-Traced Reflections** — *Score: 5 × 1 × 1 = 5.* Reason: Hardware RT extensions not universally available.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/lib.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `24 passed; 0 failed` across `cairn-core` [18], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Scene `.gltf` / `.glb` binary exporter.
+
+---
+
+## Iteration 33 — glTF 2.0 Binary (`.glb`) Scene Exporter (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Zero-Dependency glTF 2.0 Binary (`.glb`) Exporter (`Scene::to_glb_bytes` / `File -> Export glTF (.glb)`)** — *Score: 5 × 5 × 4 = 100.* Rationale: Enables direct export of Cairn scenes with PBR `baseColorFactor` materials, normals, indices, and TRS node transforms to Blender, Godot, Unity, and web viewers.
+- **[DEFERRED] Entity Rename Inline in Hierarchy** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Custom Binary `.cairn_bin` Mesh Format** — *Score: 3 × 2 × 1 = 6.* Reason: Standard glTF 2.0 `.glb` is universally supported.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `25 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [2], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** Double-click inline entity rename in Hierarchy.
+
+---
+
+## Iteration 34 — Double-Click Inline Entity Rename in Hierarchy (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Double-Click Inline Entity Rename in Hierarchy (`Enter` / `Escape`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Fast in-place renaming directly in the Hierarchy panel with trim/non-empty validation and dirty tracking.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Drag-and-Drop Reparenting Tree in Hierarchy** — *Score: 4 × 2 × 1 = 8.* Reason: Requires parent-child transform hierarchy in `Entity` first.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `26 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots).
+- **New Sparks Added to Backlog:** UI visual polish pass (`cairn-editor` & `cairn-hub` spacing, typography, subtle borders, and viewport HUD).
+
+---
+
+## Iteration 35 — UI Visual Polish Pass (`cairn-editor` & `cairn-hub`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] UI Visual Polish Pass (`Lighting` toggle, Danger `Delete GameObject`, Dynamic HUD Pill, Hub Hero Accent)** — *Score: 5 × 5 × 5 = 125.* Rationale: Directly addresses the user's `"dopieszcz wyglad UI"` request by wiring the remaining `Lighting` sub-toolbar toggle, styling the Inspector's `Delete GameObject` action, sizing/framing the viewport HUD pill dynamically, and unifying the `cairn-hub` Studio Hero Banner accent bar.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Light Mode Theme Switcher** — *Score: 2 × 2 × 2 = 8.* Reason: Dark Unity-style studio theme is the core aesthetic.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (`fmt`, Clippy `-D warnings`, `26 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-render` [3], build, headless Editor & Hub screenshots visually verified via `read_file`).
+- **New Sparks Added to Backlog:** `cairn-app` CLI `--scene` override flag for testing individual scenes directly.
+
+---
+
+## Iteration 36 — Native Headless Mode & `cairn-mcp` Stdio Server (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Native Headless `cairn-render` + `cairn-mcp` Stdio JSON-RPC 2.0 Server** — *Score: 5 × 5 × 5 = 125.* Rationale: Directly fulfills the user request to let AI coding agents inspect scenes, spawn/transform entities, aim the camera, step frames, validate WGSL shaders with `naga`, and render `Rgba8UnormSrgb` frames to PNG over MCP (`stdio`).
+- **[DEFERRED] `cairn-mcp` `save_scene(path)` & `entity_set_material(id, color)` Tools** — *Score: 4 × 4 × 5 = 80.* Reason: Deferred to Iteration 37.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] HTTP/SSE Transport in `cairn-mcp`** — *Score: 3 × 2 × 2 = 12.* Reason: `stdio` line-delimited JSON-RPC 2.0 is the standard local MCP transport for coding agents.
+
+### What Was Built & Verified
+- **Files:** `Cargo.toml`, `crates/cairn-render/Cargo.toml`, `crates/cairn-render/src/context.rs`, `crates/cairn-render/src/renderer.rs`, `crates/cairn-render/src/shader_check.rs`, `crates/cairn-render/src/lib.rs`, `crates/cairn-app/src/main.rs`, `crates/cairn-editor/src/main.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-mcp/Cargo.toml`, `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`30 passed; 0 failed`), plus live `stdio` JSON-RPC end-to-end test rendering `cairn_mcp_render.png` visually verified via `read_file`.
+- **New Sparks Added to Backlog:** `save_scene` and `entity_set_material` MCP tools in `cairn-mcp`.
+
+---
+
+## Iteration 37 — `cairn-mcp` `save_scene` & `entity_set_color` Tools (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `save_scene(path?)` & `entity_set_color(id, color, visible?)` Tools** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes the AI agent read-modify-render-save loop in `cairn-mcp` (10 MCP tools total) with full roundtrip test coverage.
+- **[DEFERRED] `cairn-app` CLI `--scene` override flag** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] WebSocket MCP Bridge** — *Score: 3 × 2 × 1 = 6.* Reason: `stdio` is the standard local MCP transport.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`31 passed; 0 failed` across `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [3], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-app` CLI `--scene` override flag.
+
+---
+
+## Iteration 38 — `cairn-app` `--scene` Override & Headless `--screenshot` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-app` `--scene <path>` Override & Headless `--screenshot <path>`** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets developers launch any `.cairn_scene.json` directly in `cairn-app` and enables windowless headless PNG rendering via `GpuContext::new_headless`.
+- **[DEFERRED] `cairn-mcp` `entity_delete(id)` & `export_glb(path)` Tools** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Embedded Python Scripting Bridge** — *Score: 3 × 1 × 1 = 3.* Reason: Heavy FFI dependency outside pure-Rust workspace goals.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-app/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`32 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [3], `cairn-render` [5]), plus `cairn-app --screenshot /tmp/cairn_app_headless.png` exiting `0`.
+- **New Sparks Added to Backlog:** `entity_delete` and `export_glb` MCP tools in `cairn-mcp`.
+
+---
+
+## Iteration 39 — `cairn-mcp` `entity_delete` & `export_glb` Tools (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_delete(id)` & `export_glb(path)` Tools** — *Score: 4 × 5 × 5 = 100.* Rationale: Gives AI coding agents entity removal and binary glTF 2.0 export directly over MCP (`12` tools total).
+- **[DEFERRED] `cairn-mcp` `set_environment(sun_azimuth_deg, sun_elevation_deg, sky_color)` Tool** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Live WebRTC Streaming from `cairn-mcp`** — *Score: 3 × 1 × 1 = 3.* Reason: PNG `render_frame` is simpler and matches MCP agent workflows.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`33 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [4], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `set_environment` MCP tool for lighting/sky control in `cairn-mcp`.
+
+---
+
+## Iteration 40 — `cairn-mcp` `set_environment` Atmosphere & Sun Control (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `set_environment(sun_azimuth_deg?, sun_elevation_deg?, sky_color?, sun_color?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to dynamically adjust sun direction and sky/sun colors before `render_frame` (`13` tools total).
+- **[DEFERRED] `cairn-mcp` `spawn_procedural_cairn(x, z, seed)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Procedural Cloud Raymarching Shader** — *Score: 4 × 2 × 1 = 8.* Reason: Heavy fragment cost for minimal editorial benefit.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`34 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [5], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `spawn_procedural_cairn` MCP tool in `cairn-mcp`.
+
+---
+
+## Iteration 41 — `cairn-mcp` `spawn_procedural_cairn` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `spawn_procedural_cairn(x, z, seed?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Exposes `Scene::spawn_procedural_cairn` over MCP (`14` tools total) so AI agents can generate deterministic 5-stone cairn stacks in one call.
+- **[DEFERRED] `cairn-mcp` `render_frame` `shading_mode` optional parameter** — *Score: 4 × 4 × 4 = 64.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Procedural Terrain Heightmap Mesh Generator** — *Score: 4 × 2 × 1 = 8.* Reason: Requires new terrain mesh vertex pipeline.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`35 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [6], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** Optional `shading_mode` parameter on `cairn-mcp` `render_frame`.
+
+---
+
+## Iteration 42 — `cairn-mcp` `render_frame` `shading_mode` Parameter (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Optional `shading_mode` (`shaded` | `wireframe` | `shaded_wire`) on `cairn-mcp` `render_frame`** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to render wireframe or shaded-wireframe topology views headlessly in addition to default PBR shaded renders.
+- **[DEFERRED] `cairn-mcp` `raycast(uv_x, uv_y)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Headless Video MP4 Frame-Sequence Encoder** — *Score: 3 × 1 × 1 = 3.* Reason: Heavy codec dependency; individual PNGs via `render_frame` suffice.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`36 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [7], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `raycast(uv_x, uv_y)` picking tool in `cairn-mcp`.
+
+---
+
+## Iteration 43 — `cairn-mcp` `raycast` Viewport Entity Picking Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `raycast(uv_x, uv_y, aspect?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Exposes `FlyCamera::screen_ray` + `Scene::pick_entity` over MCP (`15` tools total) so AI agents can verify which entity is under any normalized viewport UV coordinate.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] GPU Compute Ray-Tracer for `raycast`** — *Score: 3 × 1 × 1 = 3.* Reason: `Scene::pick_entity` OBB ray intersection is exact and instant without GPU roundtrip.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`37 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [8], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-mcp` `export_obj(path)` tool alongside `export_glb`.
+
+---
+
+## Iteration 44 — `cairn-mcp` `export_obj` Wavefront Exporter Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `export_obj(path)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Provides Wavefront `.obj` export parity alongside `export_glb` in `cairn-mcp` (`16` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] USD / `.usda` Scene Exporter** — *Score: 3 × 1 × 1 = 3.* Reason: `.glb` and `.obj` already cover standard 3D workflows.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`38 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [9], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 45 — `File -> New Demo Scene` & 7-Stage `verify_ui.sh` Gate (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-editor` `File -> New Demo Scene` + `scripts/verify_ui.sh` `cairn-app` Headless Gate** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets users reset the Editor scene cleanly with Undo support and verifies all 3 visual binaries (`cairn-editor`, `cairn-hub`, `cairn-app`) headlessly in `scripts/verify_ui.sh`.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-mcp` `batch_spawn` Array Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Integrated Terminal Emulator Panel in `cairn-editor`** — *Score: 3 × 1 × 1 = 3.* Reason: Heavy PTY dependency outside engine scope.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `scripts/verify_ui.sh`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `38 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 46 — `cairn-mcp` `batch_spawn` Multi-Entity Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `batch_spawn(entities)` Array Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to spawn multiple entities with optional per-entity scale and RGB color in a single JSON-RPC call (`17` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Multi-Process Distributed Render Farm** — *Score: 3 × 1 × 1 = 3.* Reason: Overkill for local headless MCP rendering.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`39 passed; 0 failed` across `cairn-app` [1], `cairn-core` [19], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [10], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 47 — `Scene::bounds()` AABB & `cairn-mcp` `scene_bounds()` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Scene::bounds()` in `cairn-core` + `scene_bounds()` in `cairn-mcp`** — *Score: 4 × 5 × 5 = 100.* Rationale: Computes world-space AABB (`min`, `max`, `center`, `extent`) of visible entities so AI agents can automatically frame any scene with `camera_set` (`18` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Full BVH Spatial Acceleration Tree** — *Score: 4 × 2 × 1 = 8.* Reason: Overkill for current entity counts; linear AABB fold is faster and simpler.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`41 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [11], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 48 — `Window -> Frame Scene (Home)` Auto-Framing in `cairn-editor` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Window -> Frame Scene (Home)` & `Home` Shortcut in `cairn-editor`** — *Score: 4 × 5 × 5 = 100.* Rationale: Uses `Scene::bounds()` to frame the entire visible scene cleanly from any camera angle.
+- **[DEFERRED] `cairn-mcp` `camera_frame_scene(fov_deg?)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Multi-Monitor Detached Floating Windows** — *Score: 3 × 1 × 1 = 3.* Reason: `egui` multi-viewport adds OS window-management complexity across Wayland/X11.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `41 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `camera_frame_scene` auto-framing tool.
+
+---
+
+## Iteration 49 — `cairn-mcp` `camera_frame_scene` Auto-Framing Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `camera_frame_scene(fov_deg?)` Auto-Framing Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Combines `Scene::bounds()` and `FlyCamera::focus_on()` so AI agents can frame any 3D scene in one call before `render_frame` (`19` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Unlit / Normal-Debug Shading Modes** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Neural Auto-Camera Composition Plugin** — *Score: 3 × 1 × 1 = 3.* Reason: Deterministic AABB framing is fast, exact, and zero-dependency.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`42 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [12], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-editor` `File -> Open Scene...` recent scenes menu.
+
+---
+
+## Iteration 50 — `Unlit` & `Normals` Debug Shading Modes (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Unlit` & `Normals` Viewport Shading Modes (`ShadingMode::Unlit` / `Normals`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Extends `ShadingMode` across `cairn-render` (`shader.wgsl`, `shader.hlsl`), `cairn-editor`, and `cairn-mcp` `render_frame` for instant albedo and world-space normal inspection.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-mcp` `entity_duplicate(id, offset?)` Tool** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[REJECTED] Custom Vulkan RenderDoc Hook** — *Score: 3 × 1 × 1 = 3.* Reason: External native SDK dependency; in-shader `Normals` and `Wireframe` modes are 100% portable.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/camera_uniform.rs`, `crates/cairn-render/src/shader.wgsl`, `crates/cairn-render/src/shader.hlsl`, `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `42 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `entity_duplicate` tool.
+
+---
+
+## Iteration 51 — `cairn-mcp` `entity_duplicate` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_duplicate(id, offset?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Exposes `Scene::duplicate_entity` over MCP with optional `[x, y, z]` offset (`20` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-hub` CLI `--create <name>` headless scaffolding flag** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Procedural Audio Synthesizer Crate** — *Score: 3 × 1 × 1 = 3.* Reason: Audio subsystem is outside current 3D/2D rendering & MCP focus.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`43 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [1], `cairn-mcp` [13], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-hub` CLI `--create <name>` headless scaffolding flag.
+
+---
+
+## Iteration 52 — `cairn-hub` CLI `--create` & `--template` Headless Scaffolding (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-hub` CLI `--create <dir>` & `--template <demo|empty>` Headless Scaffolding** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables scripts and AI agents to scaffold and register new Cairn projects from the CLI without launching a GUI window.
+- **[DEFERRED] `cairn-mcp` `create_project(path, name, template?)` Tool** — *Score: 4 × 4 × 3 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Electron/Web Hub Rewrite** — *Score: 2 × 1 × 1 = 2.* Reason: Pure-Rust `egui`/`wgpu` Hub is lighter, faster, and shares native engine crates.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `44 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [13], `cairn-render` [5], workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `create_project` tool.
+
+---
+
+## Iteration 53 — `cairn-mcp` `create_project` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `create_project(path, name, template?)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets AI coding agents scaffold a new Cairn project (`demo` or `empty`) and immediately load its entry scene into the MCP session (`21` tools total).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-hub` CLI `--list` JSON output** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Cloud-Hosted Remote Project Sync** — *Score: 3 × 1 × 1 = 3.* Reason: Local filesystem + Git/R2 release bundles are simpler and sufficient.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`45 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [14], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-hub` CLI `--list` JSON output.
+
+---
+
+## Iteration 54 — `cairn-hub --list` Headless JSON Catalog Output (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-hub --list` Headless JSON Output** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables scripts and AI agents to query registered recent projects as clean JSON on `stdout` without opening a GUI window.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-mcp` `entity_rename(id, name)` Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] SQLite Hub Catalog Migration** — *Score: 3 × 1 × 1 = 3.* Reason: `hub_projects.json` is human-readable, zero-dependency, and already tested.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo run --quiet -p cairn-hub -- --list` -> exit code `0` (`45 passed; 0 failed`, valid JSON printed to `stdout`).
+- **New Sparks Added to Backlog:** `cairn-mcp` `entity_rename(id, name)` tool.
+
+---
+
+## Iteration 55 — `cairn-mcp` `entity_rename` Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_rename(id, name)` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets AI coding agents rename entities by `id` with trim/non-empty validation (`22` tools total).
+- **[DEFERRED] `cairn-mcp` `entity_find(name_contains)` Search Tool** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] GraphQL API Wrapper around `cairn-mcp`** — *Score: 2 × 1 × 1 = 2.* Reason: JSON-RPC 2.0 over `stdio` is the standard MCP protocol.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`46 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [15], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-mcp` `entity_find` search tool.
+
+---
+
+## Iteration 56 — `cairn-mcp` `entity_find` Search Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `entity_find(name_contains)` Search Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Enables AI coding agents to query entities by case-insensitive substring match without scanning the full `scene_tree()` (`23` tools total).
+- **[DEFERRED] `cairn-mcp` `scene_reset()` Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Natural-Language Regex Query Engine** — *Score: 2 × 1 × 1 = 2.* Reason: Simple case-insensitive substring matching is predictable and fast.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`47 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [16], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** `cairn-mcp` `scene_reset` tool.

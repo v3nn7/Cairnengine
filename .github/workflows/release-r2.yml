@@ -1,0 +1,105 @@
+name: Release & Upload to Cloudflare R2
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag / folder name in R2 (e.g. v0.1.0 or nightly)"
+        required: false
+        default: "nightly"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-upload-r2:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x86_64
+            archive_ext: tar.gz
+          - os: windows-latest
+            target: windows-x86_64
+            archive_ext: zip
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev
+
+      - name: Build Cairn Engine (release)
+        run: cargo build --workspace --release
+
+      - name: Package Linux binaries & .so libraries
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p dist/cairn-${{ matrix.target }}
+          cp target/release/cairn-editor target/release/cairn-hub target/release/cairn-app dist/cairn-${{ matrix.target }}/
+          cp target/release/*.so dist/cairn-${{ matrix.target }}/
+          tar -czf dist/cairn-${{ matrix.target }}.tar.gz -C dist cairn-${{ matrix.target }}
+
+      - name: Package Windows binaries & .dll libraries
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist/cairn-${{ matrix.target }}" | Out-Null
+          Copy-Item target/release/cairn-editor.exe, target/release/cairn-hub.exe, target/release/cairn-app.exe "dist/cairn-${{ matrix.target }}/"
+          Copy-Item target/release/*.dll "dist/cairn-${{ matrix.target }}/"
+          Compress-Archive -Path "dist/cairn-${{ matrix.target }}/*" -DestinationPath "dist/cairn-${{ matrix.target }}.zip" -Force
+
+      - name: Upload archive to Cloudflare R2
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          aws s3 cp \
+            "dist/cairn-${{ matrix.target }}.${{ matrix.archive_ext }}" \
+            "s3://${R2_BUCKET_NAME}/releases/${RELEASE_TAG}/cairn-${{ matrix.target }}.${{ matrix.archive_ext }}" \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --region auto
+
+  publish-update-manifest:
+    needs: build-and-upload-r2
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate and upload latest.json to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          BASE_URL="${R2_PUBLIC_BASE_URL:-https://${R2_BUCKET_NAME}.${R2_ACCOUNT_ID}.r2.dev}"
+          cat > latest.json <<EOF
+          {
+            "latest_version": "${RELEASE_TAG#v}",
+            "release_notes": "Cairn Engine ${RELEASE_TAG} release.",
+            "published_at": "$(date -u +%Y-%m-%d)",
+            "linux_x86_64_url": "${BASE_URL}/releases/${RELEASE_TAG}/cairn-linux-x86_64.tar.gz",
+            "windows_x86_64_url": "${BASE_URL}/releases/${RELEASE_TAG}/cairn-windows-x86_64.zip"
+          }
+          EOF
+          aws s3 cp latest.json "s3://${R2_BUCKET_NAME}/releases/latest.json" \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --region auto
