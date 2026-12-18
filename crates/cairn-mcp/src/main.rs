@@ -86,6 +86,19 @@ impl McpEngineState {
         }))
     }
 
+    fn scene_reset(&mut self) -> Value {
+        self.scene = Scene::default_demo();
+        self.camera = FlyCamera::default();
+        self.loaded_scene_path = None;
+        self.sim_time = 0.0;
+        self.frame_count = 0;
+        json!({
+            "status": "reset",
+            "scene_name": self.scene.name,
+            "entity_count": self.scene.entities.len(),
+        })
+    }
+
     fn create_project(
         &mut self,
         path: &Path,
@@ -546,6 +559,14 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "scene_reset",
+            "description": "Reset the active scene, camera, and simulation counters to the default demo scene.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
             "name": "entity_spawn",
             "description": "Spawn a new Cube entity in the active scene at the given world position.",
             "inputSchema": {
@@ -987,6 +1008,7 @@ fn dispatch_tool(state: &mut McpEngineState, name: &str, args: &Value) -> Result
             Ok(state.camera_frame_scene(fov))
         }
         "scene_tree" => Ok(state.scene_tree()),
+        "scene_reset" => Ok(state.scene_reset()),
         "entity_spawn" => {
             let ent_name = args
                 .get("name")
@@ -1221,7 +1243,21 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 23);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 24);
+    }
+
+    #[test]
+    fn mcp_scene_reset_restores_default_demo() {
+        let mut state = McpEngineState::default();
+        dispatch_tool(
+            &mut state,
+            "entity_spawn",
+            &json!({ "name": "Temp", "position": [0.0, 1.0, 0.0] }),
+        )
+        .unwrap();
+        let res = dispatch_tool(&mut state, "scene_reset", &json!({})).unwrap();
+        assert_eq!(res["status"], "reset");
+        assert_eq!(res["entity_count"], 5);
     }
 
     #[test]

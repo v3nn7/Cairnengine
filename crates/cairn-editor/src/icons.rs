@@ -419,6 +419,13 @@ pub fn draw_move_gizmo(
         };
         let width = if is_hot { 3.5 } else { 2.5 };
 
+        clipped.line_segment(
+            [origin_2d, tip_2d],
+            Stroke::new(
+                width + 2.0,
+                Color32::from_rgba_unmultiplied(12, 14, 18, 175),
+            ),
+        );
         clipped.line_segment([origin_2d, tip_2d], Stroke::new(width, col));
 
         let delta = tip_2d - origin_2d;
@@ -476,6 +483,13 @@ pub fn draw_scale_gizmo(
         };
         let width = if is_hot { 3.5 } else { 2.5 };
 
+        clipped.line_segment(
+            [origin_2d, tip_2d],
+            Stroke::new(
+                width + 2.0,
+                Color32::from_rgba_unmultiplied(12, 14, 18, 175),
+            ),
+        );
         clipped.line_segment([origin_2d, tip_2d], Stroke::new(width, col));
         let cap = Rect::from_center_size(tip_2d, vec2(9.0, 9.0));
         clipped.rect_filled(cap, 1.0, col);

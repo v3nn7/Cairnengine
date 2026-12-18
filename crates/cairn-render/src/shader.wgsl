@@ -109,8 +109,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Hemisphere sky/ground irradiance
     let hemi = 0.5 * n.y + 0.5;
-    let horizon_col = camera.sky_color.rgb * 2.6 + vec3<f32>(0.16, 0.21, 0.29);
-    let sky_fill = mix(vec3<f32>(0.07, 0.075, 0.09), horizon_col + vec3<f32>(0.12, 0.16, 0.22), hemi);
+    let horizon_col = camera.sky_color.rgb * 2.2 + vec3<f32>(0.16, 0.21, 0.30);
+    let sky_fill = mix(vec3<f32>(0.06, 0.075, 0.10), horizon_col + vec3<f32>(0.12, 0.16, 0.24), hemi);
 
     var base_color = in.color;
     let is_ground = abs(n.y) > 0.95 && abs(in.world_pos.y) < 0.15;
@@ -126,9 +126,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let major_line = min(major_grid.x, major_grid.y);
         let major_alpha = 1.0 - min(major_line, 1.0);
 
-        let radial = clamp(1.0 - length(in.world_pos.xz) / 14.0, 0.0, 1.0);
-        base_color = mix(base_color, vec3<f32>(0.36, 0.40, 0.46), grid_alpha * 0.35 * radial);
-        base_color = mix(base_color, vec3<f32>(0.68, 0.50, 0.32), major_alpha * 0.55 * radial);
+        let radial = clamp(1.0 - length(in.world_pos.xz) / 20.0, 0.0, 1.0);
+        base_color = mix(base_color, vec3<f32>(0.38, 0.43, 0.52), grid_alpha * 0.34 * radial);
+        base_color = mix(base_color, vec3<f32>(0.72, 0.54, 0.34), major_alpha * 0.52 * radial);
 
         // Soft contact ambient occlusion under central cairn & monolith
         let ao_center = exp(-dot(in.world_pos.xz, in.world_pos.xz) * 0.32) * 0.45;
@@ -136,11 +136,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let ao_mono = exp(-dot(mono_d, mono_d) * 0.85) * 0.38;
         base_color *= (1.0 - clamp(ao_center + ao_mono, 0.0, 0.6));
     } else {
-        // Subtle procedural edge highlight so 3D blocks read crisply
+        // Subtle procedural stone/architectural grain & crisp edge bevel highlight
+        let grain_seed = floor(in.world_pos * 18.0);
+        let grain = fract(sin(dot(grain_seed, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
+        base_color *= (0.96 + grain * 0.07);
+
         let ap = abs(in.local_pos);
         let edge_dist = max(max(min(ap.x, ap.y), min(ap.y, ap.z)), min(ap.x, ap.z));
         let edge_glow = smoothstep(0.45, 0.498, edge_dist);
-        base_color = mix(base_color, base_color * 1.18 + vec3<f32>(0.04), edge_glow * 0.55);
+        base_color = mix(base_color, base_color * 1.20 + vec3<f32>(0.045), edge_glow * 0.60);
     }
 
     let shadow = sample_shadow_pcf(in.light_clip_pos, ndotl);
@@ -151,10 +155,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Atmospheric distance fog + seamless ground-to-horizon edge fade
     let dist = length(camera.camera_pos.xyz - in.world_pos);
-    let dist_fog = clamp((dist - 14.0) / 52.0, 0.0, 1.0);
+    let dist_fog = clamp((dist - 12.0) / 46.0, 0.0, 1.0);
     var ground_edge_fade = 0.0;
     if (is_ground) {
-        ground_edge_fade = smoothstep(7.2, 11.8, length(in.world_pos.xz));
+        ground_edge_fade = smoothstep(8.5, 22.0, length(in.world_pos.xz));
     }
     let fog = max(dist_fog * dist_fog, ground_edge_fade);
     var final_rgb = mix(lit, horizon_col, fog);

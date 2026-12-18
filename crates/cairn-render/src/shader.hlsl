@@ -115,8 +115,8 @@ float4 fs_main(VertexOutput input) : SV_Target0
 
     // Hemisphere sky/ground irradiance
     float hemi = 0.5 * n.y + 0.5;
-    float3 horizon_col = sky_color.rgb * 1.45 + float3(0.05, 0.06, 0.08);
-    float3 sky_fill = lerp(float3(0.06, 0.065, 0.08), horizon_col + float3(0.12, 0.15, 0.22), hemi);
+    float3 horizon_col = sky_color.rgb * 2.2 + float3(0.16, 0.21, 0.30);
+    float3 sky_fill = lerp(float3(0.06, 0.075, 0.10), horizon_col + float3(0.12, 0.16, 0.24), hemi);
 
     float3 base_color = input.color;
     bool is_ground = abs(n.y) > 0.95 && abs(input.world_pos.y) < 0.15;
@@ -133,9 +133,9 @@ float4 fs_main(VertexOutput input) : SV_Target0
         float major_line = min(major_grid.x, major_grid.y);
         float major_alpha = 1.0 - min(major_line, 1.0);
 
-        float radial = clamp(1.0 - length(input.world_pos.xz) / 14.0, 0.0, 1.0);
-        base_color = lerp(base_color, float3(0.36, 0.40, 0.46), grid_alpha * 0.35 * radial);
-        base_color = lerp(base_color, float3(0.68, 0.50, 0.32), major_alpha * 0.55 * radial);
+        float radial = clamp(1.0 - length(input.world_pos.xz) / 20.0, 0.0, 1.0);
+        base_color = lerp(base_color, float3(0.38, 0.43, 0.52), grid_alpha * 0.34 * radial);
+        base_color = lerp(base_color, float3(0.72, 0.54, 0.34), major_alpha * 0.52 * radial);
 
         // Soft contact ambient occlusion under central cairn & monolith
         float ao_center = exp(-dot(input.world_pos.xz, input.world_pos.xz) * 0.32) * 0.45;
@@ -145,10 +145,15 @@ float4 fs_main(VertexOutput input) : SV_Target0
     }
     else
     {
+        // Subtle procedural stone/architectural grain & crisp edge bevel highlight
+        float3 grain_seed = floor(input.world_pos * 18.0);
+        float grain = frac(sin(dot(grain_seed, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+        base_color *= (0.96 + grain * 0.07);
+
         float3 ap = abs(input.local_pos);
         float edge_dist = max(max(min(ap.x, ap.y), min(ap.y, ap.z)), min(ap.x, ap.z));
         float edge_glow = smoothstep(0.45, 0.498, edge_dist);
-        base_color = lerp(base_color, base_color * 1.18 + float3(0.04, 0.04, 0.04), edge_glow * 0.55);
+        base_color = lerp(base_color, base_color * 1.20 + float3(0.045, 0.045, 0.045), edge_glow * 0.60);
     }
 
     float shadow = sample_shadow_pcf(input.light_clip_pos, ndotl);
@@ -158,8 +163,10 @@ float4 fs_main(VertexOutput input) : SV_Target0
         + horizon_col * fresnel * 0.14;
 
     float dist = length(camera_pos.xyz - input.world_pos);
-    float fog = clamp((dist - 12.0) / 55.0, 0.0, 1.0);
-    float3 final_rgb = lerp(lit, horizon_col, fog * fog);
+    float dist_fog = clamp((dist - 12.0) / 46.0, 0.0, 1.0);
+    float ground_edge_fade = is_ground ? smoothstep(8.5, 22.0, length(input.world_pos.xz)) : 0.0;
+    float fog = max(dist_fog * dist_fog, ground_edge_fade);
+    float3 final_rgb = lerp(lit, horizon_col, fog);
 
     float mode = debug_flags.x;
     if (mode > 3.5)

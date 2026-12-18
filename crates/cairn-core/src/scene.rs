@@ -72,7 +72,7 @@ impl Scene {
                     name: "Ground Plane".to_string(),
                     position: Vec3::new(0.0, -0.05, 0.0),
                     rotation_deg: Vec3::ZERO,
-                    scale: Vec3::new(16.0, 0.1, 16.0),
+                    scale: Vec3::new(48.0, 0.1, 48.0),
                     color: [0.22, 0.24, 0.27],
                     mesh: MeshKind::Plane,
                     visible: true,
@@ -524,13 +524,9 @@ impl Scene {
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let json = serde_json::to_string_pretty(self)?;
-        fs::write(path, json)
-            .with_context(|| format!("Failed to write scene: {}", path.display()))?;
-        Ok(())
+        crate::atomic_write(path, json.as_bytes())
+            .with_context(|| format!("Failed to save scene: {}", path.display()))
     }
 
     /// Returns the ID of the closest visible entity intersected by the given world-space ray.

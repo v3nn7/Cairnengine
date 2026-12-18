@@ -68,6 +68,7 @@ Core crates (`cairn-core` and `cairn-render`) compile as native dynamic librarie
 - `create_project(path, name, template?)` — scaffold a new Cairn project (`demo` or `empty`) and load it
 - `save_scene(path?)` — save the current scene to disk
 - `scene_tree()` — inspect entities, transforms, and camera state as JSON
+- `scene_reset()` — reset scene, camera, and simulation counters to the default demo
 - `entity_spawn(name, position)` — spawn a new entity in the scene
 - `batch_spawn(entities)` — spawn multiple entities with optional scale/color in one call
 - `entity_set_transform(id, position, rotation, scale)` — update entity transform

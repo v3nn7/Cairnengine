@@ -80,12 +80,8 @@ impl HubCatalog {
 
     fn save(&self) -> Result<()> {
         let path = catalog_file_path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let json = serde_json::to_string_pretty(self)?;
-        fs::write(path, json)?;
-        Ok(())
+        cairn_core::atomic_write(&path, json.as_bytes())
     }
 
     fn add_or_update(&mut self, entry: RecentProject) {
@@ -152,6 +148,7 @@ fn project_initials(name: &str) -> String {
 
 struct HubCliArgs {
     create_dir: Option<PathBuf>,
+    remove_path: Option<PathBuf>,
     template: ProjectTemplate,
     list_json: bool,
     screenshot: Option<PathBuf>,
@@ -170,6 +167,7 @@ where
 {
     let mut out = HubCliArgs {
         create_dir: None,
+        remove_path: None,
         template: ProjectTemplate::Cairn3DDemo,
         list_json: false,
         screenshot: None,
@@ -178,6 +176,10 @@ where
     while let Some(arg) = iter.next() {
         if arg == "--list" {
             out.list_json = true;
+        } else if arg == "--remove" {
+            out.remove_path = iter.next().map(PathBuf::from);
+        } else if let Some(rest) = arg.strip_prefix("--remove=") {
+            out.remove_path = Some(PathBuf::from(rest));
         } else if arg == "--screenshot" {
             out.screenshot = iter.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--screenshot=") {
@@ -197,18 +199,18 @@ where
     out
 }
 
-const U_BG_DEEP: egui::Color32 = egui::Color32::from_rgb(30, 30, 30);
-const U_BG_SIDE: egui::Color32 = egui::Color32::from_rgb(36, 36, 36);
-const U_BG_PANEL: egui::Color32 = egui::Color32::from_rgb(48, 48, 48);
-const U_BG_CARD: egui::Color32 = egui::Color32::from_rgb(56, 56, 56);
-const U_BG_INPUT: egui::Color32 = egui::Color32::from_rgb(38, 38, 38);
-const U_BG_WIDGET: egui::Color32 = egui::Color32::from_rgb(70, 70, 70);
-const U_BG_HOVER: egui::Color32 = egui::Color32::from_rgb(86, 86, 86);
-const U_BORDER: egui::Color32 = egui::Color32::from_rgb(26, 26, 26);
-const U_BLUE: egui::Color32 = egui::Color32::from_rgb(44, 93, 135);
-const U_BLUE_BRIGHT: egui::Color32 = egui::Color32::from_rgb(66, 133, 204);
-const U_TEXT: egui::Color32 = egui::Color32::from_rgb(225, 225, 225);
-const U_MUTED: egui::Color32 = egui::Color32::from_rgb(154, 154, 154);
+const U_BG_DEEP: egui::Color32 = egui::Color32::from_rgb(20, 22, 27);
+const U_BG_SIDE: egui::Color32 = egui::Color32::from_rgb(24, 27, 34);
+const U_BG_PANEL: egui::Color32 = egui::Color32::from_rgb(31, 35, 43);
+const U_BG_CARD: egui::Color32 = egui::Color32::from_rgb(38, 43, 53);
+const U_BG_INPUT: egui::Color32 = egui::Color32::from_rgb(23, 26, 32);
+const U_BG_WIDGET: egui::Color32 = egui::Color32::from_rgb(46, 52, 64);
+const U_BG_HOVER: egui::Color32 = egui::Color32::from_rgb(58, 66, 82);
+const U_BORDER: egui::Color32 = egui::Color32::from_rgb(46, 52, 64);
+const U_BLUE: egui::Color32 = egui::Color32::from_rgb(47, 116, 192);
+const U_BLUE_BRIGHT: egui::Color32 = egui::Color32::from_rgb(90, 162, 240);
+const U_TEXT: egui::Color32 = egui::Color32::from_rgb(228, 232, 240);
+const U_MUTED: egui::Color32 = egui::Color32::from_rgb(139, 148, 166);
 
 fn apply_cairn_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
@@ -447,13 +449,17 @@ impl ApplicationHandler for CairnHubApp {
                                 let btn = egui::Button::new(
                                     egui::RichText::new(label)
                                         .size(13.5)
+                                        .strong()
                                         .color(if active { egui::Color32::WHITE } else { U_MUTED }),
                                 )
                                 .fill(if active { U_BLUE } else { egui::Color32::TRANSPARENT })
-                                .min_size(egui::vec2(ui.available_width(), 32.0));
+                                .stroke(egui::Stroke::NONE)
+                                .corner_radius(6.0)
+                                .min_size(egui::vec2(ui.available_width(), 34.0));
                                 if ui.add(btn).clicked() {
                                     state.nav = nav_item;
                                 }
+                                ui.add_space(3.0);
                             }
 
                             ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
@@ -539,24 +545,27 @@ impl ApplicationHandler for CairnHubApp {
 
                                 // Studio Hero Banner
                                 egui::Frame::new()
-                                    .fill(U_BG_CARD)
-                                    .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                    .corner_radius(6.0)
-                                    .inner_margin(egui::Margin::same(16))
+                                    .fill(egui::Color32::from_rgb(28, 38, 56))
+                                    .stroke(egui::Stroke::new(
+                                        1.0,
+                                        egui::Color32::from_rgb(56, 86, 128),
+                                    ))
+                                    .corner_radius(10.0)
+                                    .inner_margin(egui::Margin::same(18))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             let (accent_r, _) = ui.allocate_exact_size(
-                                                egui::vec2(4.0, 38.0),
+                                                egui::vec2(4.0, 48.0),
                                                 egui::Sense::hover(),
                                             );
-                                            ui.painter().rect_filled(accent_r, 2.0, U_BLUE);
-                                            ui.add_space(6.0);
+                                            ui.painter().rect_filled(accent_r, 2.0, U_BLUE_BRIGHT);
+                                            ui.add_space(8.0);
                                             let (hero_logo_r, _) = ui.allocate_exact_size(
-                                                egui::vec2(36.0, 36.0),
+                                                egui::vec2(38.0, 38.0),
                                                 egui::Sense::hover(),
                                             );
                                             draw_cairn_logo(ui.painter(), hero_logo_r);
-                                            ui.add_space(10.0);
+                                            ui.add_space(12.0);
                                             ui.vertical(|ui| {
                                                 ui.label(
                                                     egui::RichText::new(format!(
@@ -564,7 +573,8 @@ impl ApplicationHandler for CairnHubApp {
                                                         env!("CARGO_PKG_VERSION")
                                                     ))
                                                     .strong()
-                                                    .size(15.0),
+                                                    .size(15.5)
+                                                    .color(egui::Color32::WHITE),
                                                 );
                                                 ui.label(
                                                     egui::RichText::new(
@@ -573,6 +583,27 @@ impl ApplicationHandler for CairnHubApp {
                                                     .color(U_MUTED)
                                                     .size(12.0),
                                                 );
+                                                ui.add_space(5.0);
+                                                ui.horizontal(|ui| {
+                                                    for badge in ["Rust 2024", "wgpu 30", "MCP Ready"] {
+                                                        egui::Frame::new()
+                                                            .fill(egui::Color32::from_rgb(38, 52, 74))
+                                                            .stroke(egui::Stroke::new(
+                                                                1.0,
+                                                                egui::Color32::from_rgb(66, 98, 142),
+                                                            ))
+                                                            .corner_radius(4.0)
+                                                            .inner_margin(egui::Margin::symmetric(6, 2))
+                                                            .show(ui, |ui| {
+                                                                ui.label(
+                                                                    egui::RichText::new(badge)
+                                                                        .color(U_BLUE_BRIGHT)
+                                                                        .size(10.5)
+                                                                        .strong(),
+                                                                );
+                                                            });
+                                                    }
+                                                });
                                             });
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -626,7 +657,12 @@ impl ApplicationHandler for CairnHubApp {
                                     .into_iter()
                                     .enumerate()
                                     {
-                                        cols[col_idx].group(|ui| {
+                                        egui::Frame::new()
+                                            .fill(U_BG_CARD)
+                                            .stroke(egui::Stroke::new(1.0, U_BORDER))
+                                            .corner_radius(8.0)
+                                            .inner_margin(egui::Margin::same(14))
+                                            .show(&mut cols[col_idx], |ui| {
                                             ui.horizontal(|ui| {
                                                 let (badge_rect, _) = ui.allocate_exact_size(
                                                     egui::vec2(8.0, 32.0),
@@ -1277,6 +1313,19 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    if let Some(remove_path) = cli.remove_path {
+        let mut catalog = HubCatalog::load();
+        let before = catalog.projects.len();
+        catalog.projects.retain(|p| p.path != remove_path);
+        let removed = before - catalog.projects.len();
+        let _ = catalog.save();
+        log::info!(
+            "Removed {removed} catalog entry(ies) matching {}",
+            remove_path.display()
+        );
+        return Ok(());
+    }
+
     if let Some(create_dir) = cli.create_dir {
         let name = create_dir
             .file_name()
@@ -1322,11 +1371,13 @@ mod tests {
         let args = parse_hub_cli_args_from([
             "--create".to_string(),
             "/tmp/MyGame".to_string(),
+            "--remove=/tmp/OldGame".to_string(),
             "--template=empty".to_string(),
             "--list".to_string(),
             "--screenshot=/tmp/hub.png".to_string(),
         ]);
         assert_eq!(args.create_dir, Some(PathBuf::from("/tmp/MyGame")));
+        assert_eq!(args.remove_path, Some(PathBuf::from("/tmp/OldGame")));
         assert_eq!(args.template, ProjectTemplate::Empty3DWorld);
         assert!(args.list_json);
         assert_eq!(args.screenshot, Some(PathBuf::from("/tmp/hub.png")));

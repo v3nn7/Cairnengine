@@ -38,24 +38,24 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     let ray_dir = normalize(world_far - world_near);
 
     let up = clamp(ray_dir.y, -1.0, 1.0);
-    let horizon_col = camera.sky_color.rgb * 2.6 + vec3<f32>(0.16, 0.21, 0.29);
-    let zenith_col = camera.sky_color.rgb * 0.9 + vec3<f32>(0.05, 0.08, 0.15);
-    let ground_col = vec3<f32>(0.07, 0.08, 0.10);
+    let horizon_col = camera.sky_color.rgb * 2.2 + vec3<f32>(0.16, 0.21, 0.30);
+    let zenith_col = camera.sky_color.rgb * 0.6 + vec3<f32>(0.035, 0.065, 0.15);
+    let ground_col = vec3<f32>(0.06, 0.075, 0.10);
 
-    var sky = mix(horizon_col, zenith_col, pow(max(up, 0.0), 0.50));
+    var sky = mix(horizon_col, zenith_col, pow(max(up, 0.0), 0.45));
     if (up < 0.0) {
         sky = mix(horizon_col, ground_col, pow(-up, 0.42));
     }
 
-    // Subtle luminous horizon band
-    let horizon_band = exp(-abs(up) * 9.0) * 0.14;
-    sky += vec3<f32>(0.35, 0.48, 0.65) * horizon_band;
+    // Subtle warm-silver horizon glow band
+    let horizon_band = exp(-abs(up) * 10.0) * 0.16;
+    sky += vec3<f32>(0.36, 0.46, 0.62) * horizon_band;
 
     // Soft sun disc + atmospheric Mie glow
     let sun_l = normalize(-camera.sun_dir.xyz);
     let sun_dot = max(dot(ray_dir, sun_l), 0.0);
-    let sun_halo = pow(sun_dot, 12.0) * 0.32;
-    let sun_disc = smoothstep(0.997, 0.9994, sun_dot) * 2.0;
+    let sun_halo = pow(sun_dot, 10.0) * 0.35;
+    let sun_disc = smoothstep(0.997, 0.9994, sun_dot) * 2.1;
     sky += camera.sun_color.rgb * (sun_halo + sun_disc);
 
     let mapped = (sky * (2.51 * sky + 0.03)) / (sky * (2.43 * sky + 0.59) + 0.14);

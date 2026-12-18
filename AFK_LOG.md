@@ -1,7 +1,7 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 56
+- **Iterations completed:** 62
 - **Key wins:**
   - **Iteration 1:** Added 3D ray-picking (`FlyCamera::screen_ray` + `Scene::pick_entity` via OBB slab intersection) and projected 3D selection wireframe in `cairn-editor` Viewport.
   - **Iteration 2:** Fixed Wayland/Vulkan teardown segfaults via `ApplicationHandler::exiting` in `cairn-editor`, `cairn-hub`, and `cairn-app` (clean exit code `0`).
@@ -59,6 +59,12 @@
   - **Iteration 54:** Added `cairn-hub --list` headless JSON project catalog output + CLI test.
   - **Iteration 55:** Added `entity_rename(id, name)` MCP tool to `cairn-mcp` + `README.md` sync (22 tools total, 46 unit tests across workspace).
   - **Iteration 56:** Added `entity_find(name_contains)` case-insensitive search tool to `cairn-mcp` + `README.md` sync (23 tools total, 47 unit tests across workspace).
+  - **Iteration 57:** Obsidian Slate Studio UI overhaul across `cairn-editor`, `cairn-hub`, and `cairn-render` (borderless Hub nav, blue hero banner with tech badges, rounded Inspector cards, gizmo contrast halo, `-- FPS`, procedural stone grain, and seamless `48×48` ground-to-horizon fade).
+  - **Iteration 58:** Added `scene_reset()` MCP tool to `cairn-mcp` + `README.md` sync (24 tools total, 48 unit tests across workspace).
+  - **Iteration 59:** Synced `crates/cairn-render/src/shader.hlsl` to 1:1 parity with `shader.wgsl` (horizon irradiance, radial grid fade `20.0`, procedural stone grain, and seamless `48×48` ground edge fade).
+  - **Iteration 60:** Added `cairn-hub --remove <path>` CLI catalog management flag + updated CLI parser unit test.
+  - **Iteration 61:** Wired `Window -> Scene Stats` and `Help -> Controls & Shortcuts` actions in `cairn-editor` outputting diagnostics and shortcut cheat-sheet to Console.
+  - **Iteration 62:** Hardened `Scene::save` in `cairn-core` with atomic temp-file + `fs::rename` replacement, and installed project-local `.agents/skills/afk/SKILL.md`.
 - **Workspace health:** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (11/11 tests), and `./scripts/verify_ui.sh` all passing with exit code `0`.
 
 ---
@@ -870,6 +876,111 @@
 - **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`47 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [16], `cairn-render` [5]).
 - **New Sparks Added to Backlog:** `cairn-mcp` `scene_reset` tool.
 
+---
+
+## Iteration 57 — Obsidian Slate Studio UI Overhaul (`cairn-editor` & `cairn-hub`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Obsidian Slate Studio UI Overhaul + Seamless Horizon** — *Score: 5 × 5 × 5 = 125.* Rationale: Directly fulfills the user's `"ulepsz wyglad tego / chodzi o UI"` request by replacing flat neutral greys with a cohesive Obsidian Slate palette, borderless modern sidebar nav, blue-tinted Hub hero banner with `Rust 2024` / `wgpu 30` / `MCP Ready` badges, rounded Inspector component cards, gizmo contrast halo, `-- FPS`, and seamless `48×48` ground-to-horizon fade.
+- **[DEFERRED] `cairn-mcp` `scene_reset` Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Light Mode Theme** — *Score: 2 × 1 × 1 = 2.* Reason: Dark studio aesthetic is the core direction.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `crates/cairn-editor/src/icons.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-core/src/scene.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `47 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`), plus visual inspection of `cairn_editor.png` and `cairn_hub.png` via `read_file`.
+- **New Sparks Added to Backlog:** `cairn-mcp` `scene_reset` tool.
+
+---
+
+## Iteration 58 — `cairn-mcp` `scene_reset()` Session Reset Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `scene_reset()` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets AI coding agents cleanly reset the active scene, camera, and simulation counters to `Scene::default_demo()` in one call (`24` tools total).
+- **[DEFERRED] `cairn-render` `shader.hlsl` grain/horizon sync** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Plugin Hot-Reload Watcher for `cairn-mcp`** — *Score: 3 × 1 × 1 = 3.* Reason: Unnecessary complexity for stdio MCP server.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [17], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** Sync `crates/cairn-render/src/shader.hlsl` with procedural grain and seamless `48×48` horizon fade.
+
+---
+
+## Iteration 59 — `shader.hlsl` 1:1 Parity Sync (Grain & Seamless Horizon) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Sync `shader.hlsl` to 1:1 Parity with `shader.wgsl`** — *Score: 4 × 5 × 5 = 100.* Rationale: Keeps the HLSL reference shader identical to `shader.wgsl` with procedural stone grain, updated horizon irradiance, radial grid fade (`20.0`), and seamless `48×48` ground edge fade (`8.5..22.0`).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-hub` CLI `--remove <path>` flag** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Runtime GLSL Transpiler Crate** — *Score: 3 × 1 × 1 = 3.* Reason: `naga` + WGSL/HLSL parity is cleaner and zero-bloat.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/shader.hlsl`
+- **Verification:** `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** `cairn-hub` CLI `--remove <path>` catalog management flag.
+
+---
+
+## Iteration 60 — `cairn-hub --remove` CLI Catalog Management Flag (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-hub --remove <path>` CLI Flag** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes headless Hub CLI lifecycle (`--list`, `--create --template`, `--remove`, `--screenshot`) for scripts and AI agents.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Daemon Background Sync Service for `cairn-hub`** — *Score: 3 × 1 × 1 = 3.* Reason: Direct CLI/JSON operations are simpler and zero-overhead.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** `cairn-editor` `Save As` custom scene export path.
+
+---
+
+## Iteration 62 — Atomic `Scene::save` & Project-Local AFK Skill (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Atomic `Scene::save` (Temp-File Write + `fs::rename`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Prevents corrupting existing `.cairn_scene.json` files on crash or disk error during saves across `cairn-editor` and `cairn-mcp`.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Automatic Cloud Backup on Every Save** — *Score: 2 × 1 × 1 = 2.* Reason: Needs user credentials/network side effects; local atomic writes are safer.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `.agents/skills/afk/SKILL.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** Atomic save for `ProjectManifest::save` and `HubCatalog::save`.
+
+---
+
+## Iteration 61 — `Window -> Scene Stats` & `Help -> Controls & Shortcuts` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Window -> Scene Stats` & `Help -> Controls & Shortcuts` in `cairn-editor`** — *Score: 4 × 5 × 5 = 100.* Rationale: Improves discoverability of camera/gizmo shortcuts and logs live scene bounds, visible entity count, camera mode, and shading mode to the Console.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Integrated Web Browser Documentation Tab** — *Score: 2 × 1 × 1 = 2.* Reason: Heavy dependency outside lightweight `egui` editor goals.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** `cairn-editor` `Save As` custom scene export path.
+
+---
+
+## Iteration 62 — Atomic `Scene::save` & Project-Local AFK Skill (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Atomic `Scene::save` (Temp-File Write + `fs::rename`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Prevents corrupting existing `.cairn_scene.json` files on crash or disk error during saves across `cairn-editor` and `cairn-mcp`.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Automatic Cloud Backup on Every Save** — *Score: 2 × 1 × 1 = 2.* Reason: Needs user credentials/network side effects; local atomic writes are safer.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `.agents/skills/afk/SKILL.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** Atomic save for `ProjectManifest::save` and `HubCatalog::save`.
+
 ### What Was Built & Verified
 - **Files:** `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
 - **Verification:** `cargo test --workspace && cargo run -p cairn-editor -- --screenshot ...` -> `5 passed; 0 failed`, exit code `0`, `cairn_editor.png` visually verified with X/Y/Z 3D Move Gizmo on `Cairn Capstone`.
@@ -1669,6 +1780,111 @@
 - **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
 - **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`47 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [16], `cairn-render` [5]).
 - **New Sparks Added to Backlog:** `cairn-mcp` `scene_reset` tool.
+
+---
+
+## Iteration 57 — Obsidian Slate Studio UI Overhaul (`cairn-editor` & `cairn-hub`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Obsidian Slate Studio UI Overhaul + Seamless Horizon** — *Score: 5 × 5 × 5 = 125.* Rationale: Directly fulfills the user's `"ulepsz wyglad tego / chodzi o UI"` request by replacing flat neutral greys with a cohesive Obsidian Slate palette, borderless modern sidebar nav, blue-tinted Hub hero banner with `Rust 2024` / `wgpu 30` / `MCP Ready` badges, rounded Inspector component cards, gizmo contrast halo, `-- FPS`, and seamless `48×48` ground-to-horizon fade.
+- **[DEFERRED] `cairn-mcp` `scene_reset` Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Light Mode Theme** — *Score: 2 × 1 × 1 = 2.* Reason: Dark studio aesthetic is the core direction.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `crates/cairn-editor/src/icons.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-core/src/scene.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `47 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`), plus visual inspection of `cairn_editor.png` and `cairn_hub.png` via `read_file`.
+- **New Sparks Added to Backlog:** `cairn-mcp` `scene_reset` tool.
+
+---
+
+## Iteration 58 — `cairn-mcp` `scene_reset()` Session Reset Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `scene_reset()` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets AI coding agents cleanly reset the active scene, camera, and simulation counters to `Scene::default_demo()` in one call (`24` tools total).
+- **[DEFERRED] `cairn-render` `shader.hlsl` grain/horizon sync** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Plugin Hot-Reload Watcher for `cairn-mcp`** — *Score: 3 × 1 × 1 = 3.* Reason: Unnecessary complexity for stdio MCP server.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [17], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** Sync `crates/cairn-render/src/shader.hlsl` with procedural grain and seamless `48×48` horizon fade.
+
+---
+
+## Iteration 59 — `shader.hlsl` 1:1 Parity Sync (Grain & Seamless Horizon) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Sync `shader.hlsl` to 1:1 Parity with `shader.wgsl`** — *Score: 4 × 5 × 5 = 100.* Rationale: Keeps the HLSL reference shader identical to `shader.wgsl` with procedural stone grain, updated horizon irradiance, radial grid fade (`20.0`), and seamless `48×48` ground edge fade (`8.5..22.0`).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-hub` CLI `--remove <path>` flag** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Runtime GLSL Transpiler Crate** — *Score: 3 × 1 × 1 = 3.* Reason: `naga` + WGSL/HLSL parity is cleaner and zero-bloat.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/shader.hlsl`
+- **Verification:** `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** `cairn-hub` CLI `--remove <path>` catalog management flag.
+
+---
+
+## Iteration 60 — `cairn-hub --remove` CLI Catalog Management Flag (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-hub --remove <path>` CLI Flag** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes headless Hub CLI lifecycle (`--list`, `--create --template`, `--remove`, `--screenshot`) for scripts and AI agents.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Daemon Background Sync Service for `cairn-hub`** — *Score: 3 × 1 × 1 = 3.* Reason: Direct CLI/JSON operations are simpler and zero-overhead.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** `cairn-editor` `Save As` custom scene export path.
+
+---
+
+## Iteration 62 — Atomic `Scene::save` & Project-Local AFK Skill (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Atomic `Scene::save` (Temp-File Write + `fs::rename`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Prevents corrupting existing `.cairn_scene.json` files on crash or disk error during saves across `cairn-editor` and `cairn-mcp`.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Automatic Cloud Backup on Every Save** — *Score: 2 × 1 × 1 = 2.* Reason: Needs user credentials/network side effects; local atomic writes are safer.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `.agents/skills/afk/SKILL.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** Atomic save for `ProjectManifest::save` and `HubCatalog::save`.
+
+---
+
+## Iteration 61 — `Window -> Scene Stats` & `Help -> Controls & Shortcuts` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Window -> Scene Stats` & `Help -> Controls & Shortcuts` in `cairn-editor`** — *Score: 4 × 5 × 5 = 100.* Rationale: Improves discoverability of camera/gizmo shortcuts and logs live scene bounds, visible entity count, camera mode, and shading mode to the Console.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Integrated Web Browser Documentation Tab** — *Score: 2 × 1 × 1 = 2.* Reason: Heavy dependency outside lightweight `egui` editor goals.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** `cairn-editor` `Save As` custom scene export path.
+
+---
+
+## Iteration 62 — Atomic `Scene::save` & Project-Local AFK Skill (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Atomic `Scene::save` (Temp-File Write + `fs::rename`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Prevents corrupting existing `.cairn_scene.json` files on crash or disk error during saves across `cairn-editor` and `cairn-mcp`.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Automatic Cloud Backup on Every Save** — *Score: 2 × 1 × 1 = 2.* Reason: Needs user credentials/network side effects; local atomic writes are safer.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `.agents/skills/afk/SKILL.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** Atomic save for `ProjectManifest::save` and `HubCatalog::save`.
 - **[DEFERRED] Procedural Cairn Stone Stack Generator** — *Score: 5 × 3 × 5 = 75.* Reason: Deferred to backlog.
 
 ### What Was Built & Verified
@@ -2471,6 +2687,111 @@
 - **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`47 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [16], `cairn-render` [5]).
 - **New Sparks Added to Backlog:** `cairn-mcp` `scene_reset` tool.
 
+---
+
+## Iteration 57 — Obsidian Slate Studio UI Overhaul (`cairn-editor` & `cairn-hub`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Obsidian Slate Studio UI Overhaul + Seamless Horizon** — *Score: 5 × 5 × 5 = 125.* Rationale: Directly fulfills the user's `"ulepsz wyglad tego / chodzi o UI"` request by replacing flat neutral greys with a cohesive Obsidian Slate palette, borderless modern sidebar nav, blue-tinted Hub hero banner with `Rust 2024` / `wgpu 30` / `MCP Ready` badges, rounded Inspector component cards, gizmo contrast halo, `-- FPS`, and seamless `48×48` ground-to-horizon fade.
+- **[DEFERRED] `cairn-mcp` `scene_reset` Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Light Mode Theme** — *Score: 2 × 1 × 1 = 2.* Reason: Dark studio aesthetic is the core direction.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `crates/cairn-editor/src/icons.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-core/src/scene.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `47 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`), plus visual inspection of `cairn_editor.png` and `cairn_hub.png` via `read_file`.
+- **New Sparks Added to Backlog:** `cairn-mcp` `scene_reset` tool.
+
+---
+
+## Iteration 58 — `cairn-mcp` `scene_reset()` Session Reset Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `scene_reset()` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets AI coding agents cleanly reset the active scene, camera, and simulation counters to `Scene::default_demo()` in one call (`24` tools total).
+- **[DEFERRED] `cairn-render` `shader.hlsl` grain/horizon sync** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Plugin Hot-Reload Watcher for `cairn-mcp`** — *Score: 3 × 1 × 1 = 3.* Reason: Unnecessary complexity for stdio MCP server.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [17], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** Sync `crates/cairn-render/src/shader.hlsl` with procedural grain and seamless `48×48` horizon fade.
+
+---
+
+## Iteration 59 — `shader.hlsl` 1:1 Parity Sync (Grain & Seamless Horizon) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Sync `shader.hlsl` to 1:1 Parity with `shader.wgsl`** — *Score: 4 × 5 × 5 = 100.* Rationale: Keeps the HLSL reference shader identical to `shader.wgsl` with procedural stone grain, updated horizon irradiance, radial grid fade (`20.0`), and seamless `48×48` ground edge fade (`8.5..22.0`).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-hub` CLI `--remove <path>` flag** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Runtime GLSL Transpiler Crate** — *Score: 3 × 1 × 1 = 3.* Reason: `naga` + WGSL/HLSL parity is cleaner and zero-bloat.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/shader.hlsl`
+- **Verification:** `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** `cairn-hub` CLI `--remove <path>` catalog management flag.
+
+---
+
+## Iteration 60 — `cairn-hub --remove` CLI Catalog Management Flag (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-hub --remove <path>` CLI Flag** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes headless Hub CLI lifecycle (`--list`, `--create --template`, `--remove`, `--screenshot`) for scripts and AI agents.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Daemon Background Sync Service for `cairn-hub`** — *Score: 3 × 1 × 1 = 3.* Reason: Direct CLI/JSON operations are simpler and zero-overhead.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** `cairn-editor` `Save As` custom scene export path.
+
+---
+
+## Iteration 62 — Atomic `Scene::save` & Project-Local AFK Skill (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Atomic `Scene::save` (Temp-File Write + `fs::rename`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Prevents corrupting existing `.cairn_scene.json` files on crash or disk error during saves across `cairn-editor` and `cairn-mcp`.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Automatic Cloud Backup on Every Save** — *Score: 2 × 1 × 1 = 2.* Reason: Needs user credentials/network side effects; local atomic writes are safer.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `.agents/skills/afk/SKILL.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** Atomic save for `ProjectManifest::save` and `HubCatalog::save`.
+
+---
+
+## Iteration 61 — `Window -> Scene Stats` & `Help -> Controls & Shortcuts` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Window -> Scene Stats` & `Help -> Controls & Shortcuts` in `cairn-editor`** — *Score: 4 × 5 × 5 = 100.* Rationale: Improves discoverability of camera/gizmo shortcuts and logs live scene bounds, visible entity count, camera mode, and shading mode to the Console.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Integrated Web Browser Documentation Tab** — *Score: 2 × 1 × 1 = 2.* Reason: Heavy dependency outside lightweight `egui` editor goals.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** `cairn-editor` `Save As` custom scene export path.
+
+---
+
+## Iteration 62 — Atomic `Scene::save` & Project-Local AFK Skill (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Atomic `Scene::save` (Temp-File Write + `fs::rename`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Prevents corrupting existing `.cairn_scene.json` files on crash or disk error during saves across `cairn-editor` and `cairn-mcp`.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Automatic Cloud Backup on Every Save** — *Score: 2 × 1 × 1 = 2.* Reason: Needs user credentials/network side effects; local atomic writes are safer.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `.agents/skills/afk/SKILL.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** Atomic save for `ProjectManifest::save` and `HubCatalog::save`.
+
 ### What Was Built & Verified
 - **Files:** `crates/cairn-editor/src/icons.rs`, `crates/cairn-editor/src/main.rs`
 - **Verification:** `cargo test --workspace && cargo run -p cairn-editor -- --screenshot ...` -> `5 passed; 0 failed`, exit code `0`, `cairn_editor.png` visually verified with X/Y/Z 3D Move Gizmo on `Cairn Capstone`.
@@ -3270,3 +3591,108 @@
 - **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
 - **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`47 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [16], `cairn-render` [5]).
 - **New Sparks Added to Backlog:** `cairn-mcp` `scene_reset` tool.
+
+---
+
+## Iteration 57 — Obsidian Slate Studio UI Overhaul (`cairn-editor` & `cairn-hub`) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Obsidian Slate Studio UI Overhaul + Seamless Horizon** — *Score: 5 × 5 × 5 = 125.* Rationale: Directly fulfills the user's `"ulepsz wyglad tego / chodzi o UI"` request by replacing flat neutral greys with a cohesive Obsidian Slate palette, borderless modern sidebar nav, blue-tinted Hub hero banner with `Rust 2024` / `wgpu 30` / `MCP Ready` badges, rounded Inspector component cards, gizmo contrast halo, `-- FPS`, and seamless `48×48` ground-to-horizon fade.
+- **[DEFERRED] `cairn-mcp` `scene_reset` Tool** — *Score: 3 × 4 × 3 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Light Mode Theme** — *Score: 2 × 1 × 1 = 2.* Reason: Dark studio aesthetic is the core direction.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`, `crates/cairn-editor/src/icons.rs`, `crates/cairn-hub/src/main.rs`, `crates/cairn-core/src/scene.rs`, `crates/cairn-render/src/sky.wgsl`, `crates/cairn-render/src/shader.wgsl`
+- **Verification:** `cargo fmt --all && ./scripts/verify_ui.sh` -> exit code `0` (7 stages: `fmt`, Clippy `-D warnings`, `47 passed; 0 failed`, workspace build, headless screenshots for `cairn-editor`, `cairn-hub`, and `cairn-app`), plus visual inspection of `cairn_editor.png` and `cairn_hub.png` via `read_file`.
+- **New Sparks Added to Backlog:** `cairn-mcp` `scene_reset` tool.
+
+---
+
+## Iteration 58 — `cairn-mcp` `scene_reset()` Session Reset Tool (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-mcp` `scene_reset()` Tool** — *Score: 4 × 5 × 5 = 100.* Rationale: Lets AI coding agents cleanly reset the active scene, camera, and simulation counters to `Scene::default_demo()` in one call (`24` tools total).
+- **[DEFERRED] `cairn-render` `shader.hlsl` grain/horizon sync** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Plugin Hot-Reload Watcher for `cairn-mcp`** — *Score: 3 × 1 × 1 = 3.* Reason: Unnecessary complexity for stdio MCP server.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-mcp/src/main.rs`, `README.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across `cairn-app` [1], `cairn-core` [20], `cairn-editor` [3], `cairn-hub` [2], `cairn-mcp` [17], `cairn-render` [5]).
+- **New Sparks Added to Backlog:** Sync `crates/cairn-render/src/shader.hlsl` with procedural grain and seamless `48×48` horizon fade.
+
+---
+
+## Iteration 59 — `shader.hlsl` 1:1 Parity Sync (Grain & Seamless Horizon) (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Sync `shader.hlsl` to 1:1 Parity with `shader.wgsl`** — *Score: 4 × 5 × 5 = 100.* Rationale: Keeps the HLSL reference shader identical to `shader.wgsl` with procedural stone grain, updated horizon irradiance, radial grid fade (`20.0`), and seamless `48×48` ground edge fade (`8.5..22.0`).
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-hub` CLI `--remove <path>` flag** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Runtime GLSL Transpiler Crate** — *Score: 3 × 1 × 1 = 3.* Reason: `naga` + WGSL/HLSL parity is cleaner and zero-bloat.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/shader.hlsl`
+- **Verification:** `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** `cairn-hub` CLI `--remove <path>` catalog management flag.
+
+---
+
+## Iteration 60 — `cairn-hub --remove` CLI Catalog Management Flag (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `cairn-hub --remove <path>` CLI Flag** — *Score: 4 × 5 × 5 = 100.* Rationale: Completes headless Hub CLI lifecycle (`--list`, `--create --template`, `--remove`, `--screenshot`) for scripts and AI agents.
+- **[DEFERRED] `cairn-editor` `File -> Open Scene...` Recent List** — *Score: 3 × 4 × 4 = 48.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[REJECTED] Daemon Background Sync Service for `cairn-hub`** — *Score: 3 × 1 × 1 = 3.* Reason: Direct CLI/JSON operations are simpler and zero-overhead.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-hub/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** `cairn-editor` `Save As` custom scene export path.
+
+---
+
+## Iteration 62 — Atomic `Scene::save` & Project-Local AFK Skill (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Atomic `Scene::save` (Temp-File Write + `fs::rename`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Prevents corrupting existing `.cairn_scene.json` files on crash or disk error during saves across `cairn-editor` and `cairn-mcp`.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Automatic Cloud Backup on Every Save** — *Score: 2 × 1 × 1 = 2.* Reason: Needs user credentials/network side effects; local atomic writes are safer.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `.agents/skills/afk/SKILL.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** Atomic save for `ProjectManifest::save` and `HubCatalog::save`.
+
+---
+
+## Iteration 61 — `Window -> Scene Stats` & `Help -> Controls & Shortcuts` (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] `Window -> Scene Stats` & `Help -> Controls & Shortcuts` in `cairn-editor`** — *Score: 4 × 5 × 5 = 100.* Rationale: Improves discoverability of camera/gizmo shortcuts and logs live scene bounds, visible entity count, camera mode, and shading mode to the Console.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Integrated Web Browser Documentation Tab** — *Score: 2 × 1 × 1 = 2.* Reason: Heavy dependency outside lightweight `egui` editor goals.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-editor/src/main.rs`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** `cairn-editor` `Save As` custom scene export path.
+
+---
+
+## Iteration 62 — Atomic `Scene::save` & Project-Local AFK Skill (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Atomic `Scene::save` (Temp-File Write + `fs::rename`)** — *Score: 4 × 5 × 5 = 100.* Rationale: Prevents corrupting existing `.cairn_scene.json` files on crash or disk error during saves across `cairn-editor` and `cairn-mcp`.
+- **[DEFERRED] `cairn-editor` `Save As` custom scene path** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] Project Settings Modal (`cairn-editor`)** — *Score: 3 × 3 × 4 = 36.* Reason: Deferred to backlog.
+- **[DEFERRED] `cairn-render` SSAO Post-Process Pass** — *Score: 4 × 2 × 2 = 16.* Reason: Deferred to backlog.
+- **[REJECTED] Automatic Cloud Backup on Every Save** — *Score: 2 × 1 × 1 = 2.* Reason: Needs user credentials/network side effects; local atomic writes are safer.
+
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/scene.rs`, `.agents/skills/afk/SKILL.md`
+- **Verification:** `cargo fmt --all && cargo check --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` -> exit code `0` (`48 passed; 0 failed` across all 6 crates).
+- **New Sparks Added to Backlog:** Atomic save for `ProjectManifest::save` and `HubCatalog::save`.

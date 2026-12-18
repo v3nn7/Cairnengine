@@ -71,18 +71,18 @@ fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>) {
 }
 
 // Unity Dark Theme palette
-const U_BG_DEEP: egui::Color32 = egui::Color32::from_rgb(30, 30, 30); // #1E1E1E
-const U_BG_BAR: egui::Color32 = egui::Color32::from_rgb(40, 40, 40); // #282828
-const U_BG_PANEL: egui::Color32 = egui::Color32::from_rgb(56, 56, 56); // #383838
-const U_BG_INPUT: egui::Color32 = egui::Color32::from_rgb(42, 42, 42); // #2A2A2A
-const U_BG_WIDGET: egui::Color32 = egui::Color32::from_rgb(72, 72, 72); // #484848
-const U_BG_HOVER: egui::Color32 = egui::Color32::from_rgb(88, 88, 88); // #585858
-const U_BORDER: egui::Color32 = egui::Color32::from_rgb(28, 28, 28); // #1C1C1C
-const U_SUB_BORDER: egui::Color32 = egui::Color32::from_rgb(76, 76, 76); // #4C4C4C
-const U_BLUE: egui::Color32 = egui::Color32::from_rgb(44, 93, 135); // #2C5D87
-const U_BLUE_BRIGHT: egui::Color32 = egui::Color32::from_rgb(66, 133, 204); // #4285CC
-const U_TEXT: egui::Color32 = egui::Color32::from_rgb(220, 220, 220); // #DCDCDC
-const U_MUTED: egui::Color32 = egui::Color32::from_rgb(154, 154, 154); // #9A9A9A
+const U_BG_DEEP: egui::Color32 = egui::Color32::from_rgb(20, 22, 27); // #14161B
+const U_BG_BAR: egui::Color32 = egui::Color32::from_rgb(26, 29, 36); // #1A1D24
+const U_BG_PANEL: egui::Color32 = egui::Color32::from_rgb(32, 36, 44); // #20242C
+const U_BG_INPUT: egui::Color32 = egui::Color32::from_rgb(23, 26, 32); // #171A20
+const U_BG_WIDGET: egui::Color32 = egui::Color32::from_rgb(46, 52, 64); // #2E3440
+const U_BG_HOVER: egui::Color32 = egui::Color32::from_rgb(58, 66, 82); // #3A4252
+const U_BORDER: egui::Color32 = egui::Color32::from_rgb(44, 50, 62); // #2C323E
+const U_SUB_BORDER: egui::Color32 = egui::Color32::from_rgb(58, 65, 80); // #3A4150
+const U_BLUE: egui::Color32 = egui::Color32::from_rgb(47, 116, 192); // #2F74C0
+const U_BLUE_BRIGHT: egui::Color32 = egui::Color32::from_rgb(90, 162, 240); // #5AA2F0
+const U_TEXT: egui::Color32 = egui::Color32::from_rgb(228, 232, 240); // #E4E8F0
+const U_MUTED: egui::Color32 = egui::Color32::from_rgb(139, 148, 166); // #8B94A6
 
 fn apply_unity_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
@@ -721,6 +721,8 @@ impl ApplicationHandler for CairnEditorApp {
                 let mut action_spawn_cairn = false;
                 let mut action_toggle_2d = false;
                 let mut action_frame_scene = false;
+                let mut action_scene_stats = false;
+                let mut action_help_controls = false;
                 let mut picked_entity_id: Option<Option<u64>> = None;
                 let mut gizmo_delta: Option<(usize, f32)> = None;
                 let mut ctrl_snap_held = false;
@@ -804,8 +806,18 @@ impl ApplicationHandler for CairnEditorApp {
                                         state.bottom_tab = BottomTab::Project;
                                         ui.close();
                                     }
+                                    if ui.button("Scene Stats").clicked() {
+                                        action_scene_stats = true;
+                                        state.bottom_tab = BottomTab::Console;
+                                        ui.close();
+                                    }
                                 });
                                 ui.menu_button("Help", |ui| {
+                                    if ui.button("Controls & Shortcuts").clicked() {
+                                        action_help_controls = true;
+                                        state.bottom_tab = BottomTab::Console;
+                                        ui.close();
+                                    }
                                     let _ = ui.button("Cairn Documentation");
                                 });
                             });
@@ -863,10 +875,15 @@ impl ApplicationHandler for CairnEditorApp {
                                 cols[2].with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
+                                        let fps_val = state.time.fps();
+                                        let fps_text = if fps_val < 1.0 {
+                                            "-- FPS".to_string()
+                                        } else {
+                                            format!("{fps_val:.0} FPS")
+                                        };
                                         ui.label(
                                             egui::RichText::new(format!(
-                                                "{:.0} FPS  •  ({:.1}, {:.1}, {:.1})",
-                                                state.time.fps(),
+                                                "{fps_text}  •  ({:.1}, {:.1}, {:.1})",
                                                 state.camera.position.x,
                                                 state.camera.position.y,
                                                 state.camera.position.z
@@ -1074,6 +1091,12 @@ impl ApplicationHandler for CairnEditorApp {
                                                     ui.separator();
 
                                                     // Transform Component
+                                                    egui::Frame::new()
+                                                        .fill(egui::Color32::from_rgb(38, 43, 53))
+                                                        .stroke(egui::Stroke::new(1.0, U_BORDER))
+                                                        .corner_radius(6.0)
+                                                        .inner_margin(egui::Margin::same(10))
+                                                        .show(ui, |ui| {
                                                     egui::CollapsingHeader::new(
                                                         egui::RichText::new("Transform").strong().size(12.5),
                                                     )
@@ -1085,51 +1108,70 @@ impl ApplicationHandler for CairnEditorApp {
                                                             .show(ui, |ui| {
                                                                 ui.label(egui::RichText::new("Position").color(U_MUTED).size(12.0));
                                                                 ui.horizontal(|ui| {
-                                                                    ui.colored_label(egui::Color32::from_rgb(225, 85, 85), "X");
+                                                                    ui.colored_label(egui::Color32::from_rgb(235, 95, 95), "X");
                                                                     ui.add(egui::DragValue::new(&mut entity.position.x).speed(0.05));
-                                                                    ui.colored_label(egui::Color32::from_rgb(100, 200, 110), "Y");
+                                                                    ui.colored_label(egui::Color32::from_rgb(100, 205, 120), "Y");
                                                                     ui.add(egui::DragValue::new(&mut entity.position.y).speed(0.05));
-                                                                    ui.colored_label(egui::Color32::from_rgb(80, 155, 240), "Z");
+                                                                    ui.colored_label(egui::Color32::from_rgb(90, 162, 240), "Z");
                                                                     ui.add(egui::DragValue::new(&mut entity.position.z).speed(0.05));
                                                                 });
                                                                 ui.end_row();
 
                                                                 ui.label(egui::RichText::new("Rotation").color(U_MUTED).size(12.0));
                                                                 ui.horizontal(|ui| {
-                                                                    ui.colored_label(egui::Color32::from_rgb(225, 85, 85), "X");
+                                                                    ui.colored_label(egui::Color32::from_rgb(235, 95, 95), "X");
                                                                     ui.add(egui::DragValue::new(&mut entity.rotation_deg.x).speed(0.5));
-                                                                    ui.colored_label(egui::Color32::from_rgb(100, 200, 110), "Y");
+                                                                    ui.colored_label(egui::Color32::from_rgb(100, 205, 120), "Y");
                                                                     ui.add(egui::DragValue::new(&mut entity.rotation_deg.y).speed(0.5));
-                                                                    ui.colored_label(egui::Color32::from_rgb(80, 155, 240), "Z");
+                                                                    ui.colored_label(egui::Color32::from_rgb(90, 162, 240), "Z");
                                                                     ui.add(egui::DragValue::new(&mut entity.rotation_deg.z).speed(0.5));
                                                                 });
                                                                 ui.end_row();
 
                                                                 ui.label(egui::RichText::new("Scale").color(U_MUTED).size(12.0));
                                                                 ui.horizontal(|ui| {
-                                                                    ui.colored_label(egui::Color32::from_rgb(225, 85, 85), "X");
+                                                                    ui.colored_label(egui::Color32::from_rgb(235, 95, 95), "X");
                                                                     ui.add(egui::DragValue::new(&mut entity.scale.x).speed(0.05));
-                                                                    ui.colored_label(egui::Color32::from_rgb(100, 200, 110), "Y");
+                                                                    ui.colored_label(egui::Color32::from_rgb(100, 205, 120), "Y");
                                                                     ui.add(egui::DragValue::new(&mut entity.scale.y).speed(0.05));
-                                                                    ui.colored_label(egui::Color32::from_rgb(80, 155, 240), "Z");
+                                                                    ui.colored_label(egui::Color32::from_rgb(90, 162, 240), "Z");
                                                                     ui.add(egui::DragValue::new(&mut entity.scale.z).speed(0.05));
                                                                 });
                                                                 ui.end_row();
                                                             });
-                                                        ui.add_space(4.0);
-                                                        ui.horizontal(|ui| {
-                                                            if ui.small_button("Reset").clicked() {
+                                                        ui.add_space(6.0);
+                                                        ui.columns(2, |cols| {
+                                                            if cols[0]
+                                                                .add_sized(
+                                                                    [cols[0].available_width(), 22.0],
+                                                                    egui::Button::new("Reset"),
+                                                                )
+                                                                .clicked()
+                                                            {
                                                                 action_reset_transform = true;
                                                             }
-                                                            if ui.small_button("Snap to Ground").clicked() {
+                                                            if cols[1]
+                                                                .add_sized(
+                                                                    [cols[1].available_width(), 22.0],
+                                                                    egui::Button::new("Snap to Ground"),
+                                                                )
+                                                                .clicked()
+                                                            {
                                                                 action_snap_ground = true;
                                                             }
                                                         });
                                                     });
+                                                    });
 
-                                                    ui.separator();
+                                                    ui.add_space(8.0);
 
                                                     // Mesh Renderer Component
+                                                    egui::Frame::new()
+                                                        .fill(egui::Color32::from_rgb(38, 43, 53))
+                                                        .stroke(egui::Stroke::new(1.0, U_BORDER))
+                                                        .corner_radius(6.0)
+                                                        .inner_margin(egui::Margin::same(10))
+                                                        .show(ui, |ui| {
                                                     egui::CollapsingHeader::new(
                                                         egui::RichText::new("Mesh Renderer").strong().size(12.5),
                                                     )
@@ -1143,6 +1185,7 @@ impl ApplicationHandler for CairnEditorApp {
                                                             ui.label(egui::RichText::new("Albedo").color(U_MUTED).size(12.0));
                                                             ui.color_edit_button_rgb(&mut entity.color);
                                                         });
+                                                    });
                                                     });
 
                                                         ui.add_space(12.0);
@@ -1816,6 +1859,33 @@ impl ApplicationHandler for CairnEditorApp {
                 }
                 if action_frame_scene {
                     state.frame_scene();
+                }
+                if action_scene_stats {
+                    let total = state.scene.entities.len();
+                    let visible = state.scene.entities.iter().filter(|e| e.visible).count();
+                    let extent = state
+                        .scene
+                        .bounds()
+                        .map(|(min_v, max_v)| (max_v - min_v).max_element())
+                        .unwrap_or(0.0);
+                    let cam_mode = if state.camera.is_2d {
+                        "2D Ortho"
+                    } else {
+                        "3D Perspective"
+                    };
+                    let shading = state.shading_mode.label();
+                    state.log(
+                        LogLevel::Info,
+                        format!(
+                            "Stats: {visible}/{total} visible | extent={extent:.1}m | {cam_mode} | {shading}"
+                        ),
+                    );
+                }
+                if action_help_controls {
+                    state.log(
+                        LogLevel::Info,
+                        "Controls: Right-Drag+WASD/Q/E fly | Alt+Left-Drag orbit | Middle-Drag pan | Scroll zoom | F focus | Home frame | Q/W/E/R tools | Ctrl+Z/Y/D/S | Del delete",
+                    );
                 }
                 if viewport_scroll_y.abs() > 0.0 {
                     state.camera.zoom(viewport_scroll_y);
