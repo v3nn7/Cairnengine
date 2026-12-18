@@ -9,6 +9,7 @@ pub mod ecs;
 pub mod job;
 pub mod lock_free;
 pub mod pak;
+pub mod physics;
 pub mod profiler;
 pub mod project;
 pub mod scene;
@@ -22,6 +23,7 @@ pub use ecs::{Archetype, ArchetypeStore, EcsEntity};
 pub use job::JobSystem;
 pub use lock_free::LockFreeQueue;
 pub use pak::PakArchive;
+pub use physics::PhysicsWorld;
 pub use profiler::{Profiler, ScopeSample};
 pub use project::{PROJECT_MANIFEST_FILENAME, ProjectManifest, ProjectTemplate};
 pub use scene::{

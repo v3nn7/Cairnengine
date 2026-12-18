@@ -41,7 +41,8 @@ Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ 
 
 ## 4. Runtime, Fizyka, AI, Audio i Skryptowanie
 - [~] Component data models: `RigidbodyComponent`, `BoxColliderComponent`, `LightComponent`, `CameraComponent`, `ScriptComponent`, `AudioSourceComponent`
-- [ ] `PhysicsWorld` (3D/2D), `ActiveRagdoll`, `VehicleDynamics`
+- [x] `PhysicsWorld` (3D gravity, drag, `RigidbodyComponent` + `BoxColliderComponent` ground collisions, `physics.rs`)
+- [ ] `ActiveRagdoll`, `VehicleDynamics`
 - [ ] `AnimationSystem`, `AnimatorStateMachine`, `ProceduralIk`, `TimelineSystem`
 - [ ] `Navigation`, `RvoCrowd`
 - [ ] `AudioWorld`, `SpatialAcoustics`
