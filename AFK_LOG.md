@@ -1,8 +1,9 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 73
+- **Iterations completed:** 74
 - **Key wins:**
+  - **Iteration 74 (on `dev/cairn-roadmap`):** Implemented native Rust `cdylib` hot-reload scripting C ABI (`ScriptVTable`, `ScriptModuleDescriptor`, `scripting.rs`) and keyframe `Timeline` interpolation (`Vec3Track`, `InterpolationMode`, `timeline.rs`). `cairn-core` **39/39 passed** (total **73/73**).
   - **Iteration 73:** Implemented Pillar 3 (`Prefab`, `ScenePatch`, `ScenePatchOp` in `prefab.rs`) and Pillar 4 runtime utilities (`InputActions`, `Localization`, `SaveData` in `runtime.rs`) in `cairn-core`. Updated `docs/ROADMAP.md`.
   - **Iteration 72:** Implemented Pillar 2 (`RenderGraph`, `TransientImagePool`, `ImageDiff`) in `cairn-render` and Pillar 4 (`PhysicsWorld`) in `cairn-core`, and wired live `PhysicsWorld` stepping (`Play` / `Step Frame`) + `Profiler` scope timings directly into `cairn-editor`. Total suite: **68/68 passed**.
   - **Iteration 71:** Created `docs/ROADMAP.md` tracking all 5 architectural pillars and implemented 7 real, zero-stub Pillar 1 core modules in `cairn-core` (`alloc.rs`, `lock_free.rs`, `uuid.rs`, `profiler.rs`, `pak.rs`, `ecs.rs`, `job.rs`) + `entity_set_material` PBR tool in `cairn-mcp` (25 tools). Full workspace green: **65/65 tests passed** across all 6 crates.
@@ -3832,3 +3833,11 @@
 ### What Was Built & Verified
 - **Files:** `crates/cairn-core/src/{prefab,runtime}.rs`, `crates/cairn-core/src/lib.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
 - **Verification:** `cargo fmt --all && cargo test -p cairn-core --offline` -> **37/37 passed** (total suite **71/71** across all 6 crates).
+
+## Iteration 74 — Rust Scripting C ABI & Keyframe Timeline (2026-12-18, `dev/cairn-roadmap`)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Implement native Rust `cdylib` hot-reload C-ABI (`scripting.rs`) and `Timeline` keyframe track evaluator (`timeline.rs`) — *Score: 5×5×5=125 / Rationale:* Core runtime & animation foundations from Pillars 3 & 4 of `docs/ROADMAP.md`.
+- **[DEFERRED]** Editor `TimelinePanel` UI wired to `Timeline` — *Reason:* Natural follow-up slice.
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/{scripting,timeline}.rs`, `crates/cairn-core/src/lib.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
+- **Verification:** `cargo fmt --all && cargo test -p cairn-core --offline` -> **39/39 passed** (including `script_vtable_validates_abi_and_returns_transform_delta` and `timeline_interpolates_and_applies_to_scene`).

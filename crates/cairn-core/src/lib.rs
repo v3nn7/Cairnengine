@@ -15,7 +15,9 @@ pub mod profiler;
 pub mod project;
 pub mod runtime;
 pub mod scene;
+pub mod scripting;
 pub mod time;
+pub mod timeline;
 pub mod updater;
 pub mod uuid;
 
@@ -34,7 +36,12 @@ pub use scene::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent, LightKind,
     MeshKind, RigidbodyComponent, Scene, ScriptComponent,
 };
+pub use scripting::{
+    CAIRN_SCRIPT_ABI_VERSION, ScriptModuleDescriptor, ScriptTickContext, ScriptTransformDelta,
+    ScriptVTable,
+};
 pub use time::Time;
+pub use timeline::{InterpolationMode, Timeline, Vec3Keyframe, Vec3Track};
 pub use updater::{DEFAULT_UPDATE_MANIFEST_URL, UpdateManifest, UpdateStatus, check_for_updates};
 pub use uuid::Uuid;
 

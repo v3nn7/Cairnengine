@@ -39,7 +39,8 @@ Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ 
 - [ ] Importers: glTF 2.0, FBX, EXR, images
 - [x] `Prefab` (subtree capture/instantiate with ID remapping, `prefab.rs`)
 - [x] `ScenePatch` (serializable incremental mutation ops, `prefab.rs`)
-- [ ] `MaterialGraph`, `Landscape`, `WorldStreaming`, `MultiScene`, `Timeline`, `Particles`
+- [x] `Timeline` (`Vec3Track`, `InterpolationMode`, keyframe playback, `timeline.rs`)
+- [ ] `MaterialGraph`, `Landscape`, `WorldStreaming`, `MultiScene`, `Particles`
 
 ## 4. Runtime, Fizyka, AI, Audio i Skryptowanie
 - [~] Component data models: `RigidbodyComponent`, `BoxColliderComponent`, `LightComponent`, `CameraComponent`, `ScriptComponent`, `AudioSourceComponent`
@@ -48,7 +49,8 @@ Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ 
 - [ ] `AnimationSystem`, `AnimatorStateMachine`, `ProceduralIk`, `TimelineSystem`
 - [ ] `Navigation`, `RvoCrowd`
 - [ ] `AudioWorld`, `SpatialAcoustics`
-- [ ] Native Rust `cdylib` hot-reload scripting + C ABI
+- [x] Native Rust `cdylib` hot-reload scripting C ABI (`ScriptVTable`, `ScriptModuleDescriptor`, `scripting.rs`)
+- [ ] Dynamic library loader / file watcher for hot-reload execution
 - [ ] `VisualScript` + graph editor
 - [x] `InputActions`, `Localization`, `SaveData` (`runtime.rs`)
 - [ ] `GameUi`, `GameMenu`, `UiDocument`, `UiScreens`, `ClientPrediction`
