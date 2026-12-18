@@ -1,7 +1,11 @@
 #[allow(dead_code)]
 mod discord_presence;
 #[allow(dead_code)]
+mod editor_installer;
+#[allow(dead_code)]
 mod game_exporter;
+#[allow(dead_code)]
+mod hub_update;
 #[allow(dead_code)]
 mod registry;
 #[allow(dead_code)]

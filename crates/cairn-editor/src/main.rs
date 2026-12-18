@@ -1,4 +1,5 @@
 mod icons;
+mod panels;
 
 use anyhow::Result;
 use cairn_core::{CameraInput, FlyCamera, ProjectManifest, Scene, Time};
