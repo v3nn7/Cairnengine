@@ -2224,6 +2224,7 @@ fn build_editor_ui(state: &mut EditorState) {
                 let mut remove_cam = false;
                 let mut remove_script = false;
                 let mut remove_audio = false;
+                let mut remove_extra: Option<usize> = None;
                 let mut align_cam = false;
                 let mut preview_cam = false;
 
@@ -2397,6 +2398,16 @@ fn build_editor_ui(state: &mut EditorState) {
                         }
                     }
 
+                    for (idx, comp_name) in ent.extra_components.iter().enumerate() {
+                        separator(ctx);
+                        if collapsing_header_ex(ctx, &format!("{comp_name}##extra_{idx}"), false) {
+                            text_disabled(ctx, &format!("Component: {comp_name}"));
+                            if small_button(ctx, &format!("x Remove##rm_extra_{idx}")) {
+                                remove_extra = Some(idx);
+                            }
+                        }
+                    }
+
                     if align_cam {
                         ent.position = state.camera.position;
                         ent.rotation_deg.y = state.camera.yaw.to_degrees();
@@ -2433,7 +2444,7 @@ fn build_editor_ui(state: &mut EditorState) {
                         }
                     }
                 }
-                if remove_mesh || remove_rb || remove_col || remove_light || remove_cam || remove_script || remove_audio {
+                if remove_mesh || remove_rb || remove_col || remove_light || remove_cam || remove_script || remove_audio || remove_extra.is_some() {
                     state.undo_stack.push(state.scene.clone());
                     if state.undo_stack.len() > 50 {
                         state.undo_stack.remove(0);
@@ -2460,6 +2471,11 @@ fn build_editor_ui(state: &mut EditorState) {
                         }
                         if remove_audio {
                             ent.audio_source = None;
+                        }
+                        if let Some(idx) = remove_extra
+                            && idx < ent.extra_components.len()
+                        {
+                            ent.extra_components.remove(idx);
                         }
                     }
                     state.dirty = true;
@@ -2556,10 +2572,10 @@ fn build_editor_ui(state: &mut EditorState) {
     }
     ctx.end();
 
-    // Top-level Unity-style Add Component floating popup (never nested inside Inspector!)
+    // Top-level Unity-style Add Component floating popup (all 37 components, 8 tabs!)
     if state.add_comp_popup_open {
-        let pop_w = 320.0_f32;
-        let pop_h = 225.0_f32;
+        let pop_w = 460.0_f32;
+        let pop_h = 340.0_f32;
         let pop_x = state
             .add_comp_popup_pos
             .x
@@ -2599,33 +2615,118 @@ fn build_editor_ui(state: &mut EditorState) {
                 separator(ctx);
                 let q = state.component_search.trim().to_lowercase();
                 if begin_tab_bar(ctx, "##add_comp_tabs") {
-                    let tabs: [(&str, &[(&str, &str)]); 5] = [
+                    let tabs: [(&str, &[(&str, &str)]); 8] = [
                         (
                             "All",
                             &[
                                 ("Mesh Renderer", "mesh"),
                                 ("Light", "light"),
                                 ("Camera", "camera"),
+                                ("Decal", "Decal"),
+                                ("Particle Emitter", "Particle Emitter"),
+                                ("Reflection Probe", "Reflection Probe"),
+                                ("Light Probe Group", "Light Probe Group"),
+                                ("Post Process Volume", "Post Process Volume"),
+                                ("LOD Group", "LOD Group"),
+                                ("Foliage Scatter", "Foliage Scatter"),
                                 ("Rigidbody", "rigidbody"),
                                 ("Box Collider", "collider"),
+                                ("Trigger Volume", "Trigger Volume"),
+                                ("Breakable", "Breakable"),
+                                ("Spring Bone", "Spring Bone"),
+                                ("Health", "Health"),
+                                ("Character Stats", "Character Stats"),
+                                ("Weapon", "Weapon"),
+                                ("Projectile", "Projectile"),
+                                ("Interaction", "Interaction"),
+                                ("Spawner", "Spawner"),
+                                ("Checkpoint", "Checkpoint"),
+                                ("Pickup", "Pickup"),
+                                ("Door", "Door"),
+                                ("Waypoint Patrol", "Waypoint Patrol"),
+                                ("Nav Agent", "Nav Agent"),
+                                ("Nav Obstacle", "Nav Obstacle"),
+                                ("Look At Constraint", "Look At Constraint"),
                                 ("Audio Source", "audio"),
+                                ("Audio Reverb Zone", "Audio Reverb Zone"),
+                                ("Canvas", "Canvas"),
+                                ("Rect Transform", "Rect Transform"),
+                                ("Floating Text", "Floating Text"),
+                                ("Animator", "Animator"),
+                                ("Tag & Layer", "Tag & Layer"),
                                 ("Script", "script"),
+                                ("Network Identity", "Network Identity"),
                             ],
                         ),
                         (
-                            "Rendering",
+                            "Render",
                             &[
                                 ("Mesh Renderer", "mesh"),
                                 ("Light", "light"),
                                 ("Camera", "camera"),
+                                ("Decal", "Decal"),
+                                ("Particle Emitter", "Particle Emitter"),
+                                ("Reflection Probe", "Reflection Probe"),
+                                ("Light Probe Group", "Light Probe Group"),
+                                ("Post Process Volume", "Post Process Volume"),
+                                ("LOD Group", "LOD Group"),
+                                ("Foliage Scatter", "Foliage Scatter"),
                             ],
                         ),
                         (
                             "Physics",
-                            &[("Rigidbody", "rigidbody"), ("Box Collider", "collider")],
+                            &[
+                                ("Rigidbody", "rigidbody"),
+                                ("Box Collider", "collider"),
+                                ("Trigger Volume", "Trigger Volume"),
+                                ("Breakable", "Breakable"),
+                                ("Spring Bone", "Spring Bone"),
+                            ],
                         ),
-                        ("Audio", &[("Audio Source", "audio")]),
-                        ("Script", &[("Script", "script")]),
+                        (
+                            "Game",
+                            &[
+                                ("Health", "Health"),
+                                ("Character Stats", "Character Stats"),
+                                ("Weapon", "Weapon"),
+                                ("Projectile", "Projectile"),
+                                ("Interaction", "Interaction"),
+                                ("Spawner", "Spawner"),
+                                ("Checkpoint", "Checkpoint"),
+                                ("Pickup", "Pickup"),
+                                ("Door", "Door"),
+                                ("Waypoint Patrol", "Waypoint Patrol"),
+                            ],
+                        ),
+                        (
+                            "AI",
+                            &[
+                                ("Nav Agent", "Nav Agent"),
+                                ("Nav Obstacle", "Nav Obstacle"),
+                                ("Look At Constraint", "Look At Constraint"),
+                            ],
+                        ),
+                        (
+                            "Audio",
+                            &[
+                                ("Audio Source", "audio"),
+                                ("Audio Reverb Zone", "Audio Reverb Zone"),
+                            ],
+                        ),
+                        (
+                            "UI",
+                            &[
+                                ("Canvas", "Canvas"),
+                                ("Rect Transform", "Rect Transform"),
+                                ("Floating Text", "Floating Text"),
+                                ("Animator", "Animator"),
+                                ("Tag & Layer", "Tag & Layer"),
+                            ],
+                        ),
+                        (
+                            "Net",
+                            &[("Script", "script"), ("Network Identity", "Network Identity")],
+                        ),
                     ];
                     for (tab_name, items) in tabs {
                         if begin_tab_item(ctx, tab_name) {
@@ -3199,7 +3300,12 @@ fn build_editor_ui(state: &mut EditorState) {
                         ent.audio_source
                             .get_or_insert_with(AudioSourceComponent::default);
                     }
-                    _ => {}
+                    other => {
+                        let s = other.to_string();
+                        if !ent.extra_components.contains(&s) {
+                            ent.extra_components.push(s);
+                        }
+                    }
                 }
                 ent.name.clone()
             });
