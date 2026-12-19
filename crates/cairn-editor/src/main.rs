@@ -59,6 +59,93 @@ struct ConsoleEntry {
     message: String,
 }
 
+#[derive(Debug, Clone)]
+struct CollabPeerCamera {
+    name: String,
+    position: Vec3,
+    yaw_rad: f32,
+    pitch_rad: f32,
+    color: [u8; 3],
+}
+
+fn draw_camera_billboard_icon(
+    dl: &mut rimgui::DrawList,
+    c: Vec2,
+    col: u32,
+    selected: bool,
+) {
+    if selected {
+        dl.add_circle_filled(c, 15.0, im_col32(255, 166, 52, 70));
+    }
+    let shadow = im_col32(18, 18, 18, 220);
+    // Body
+    dl.add_rect_filled_ex(
+        Vec2::new(c.x - 10.0, c.y - 6.0),
+        Vec2::new(c.x + 4.0, c.y + 6.0),
+        shadow,
+        3.0,
+        rimgui::DrawFlags::NONE,
+    );
+    dl.add_rect_filled_ex(
+        Vec2::new(c.x - 9.0, c.y - 5.0),
+        Vec2::new(c.x + 3.0, c.y + 5.0),
+        col,
+        2.5,
+        rimgui::DrawFlags::NONE,
+    );
+    // Lens cone (right side)
+    dl.add_line(Vec2::new(c.x + 3.0, c.y - 2.5), Vec2::new(c.x + 10.0, c.y - 6.0), col, 2.2);
+    dl.add_line(Vec2::new(c.x + 3.0, c.y + 2.5), Vec2::new(c.x + 10.0, c.y + 6.0), col, 2.2);
+    dl.add_line(Vec2::new(c.x + 10.0, c.y - 6.0), Vec2::new(c.x + 10.0, c.y + 6.0), col, 2.2);
+    // Small top dot
+    dl.add_circle_filled(Vec2::new(c.x - 4.0, c.y - 1.5), 2.0, im_col32(28, 32, 38, 220));
+}
+
+fn draw_light_billboard_icon(
+    dl: &mut rimgui::DrawList,
+    c: Vec2,
+    col: u32,
+    selected: bool,
+) {
+    if selected {
+        dl.add_circle_filled(c, 15.0, im_col32(255, 166, 52, 70));
+    }
+    dl.add_circle_filled(c, 6.2, im_col32(22, 22, 22, 190));
+    dl.add_circle_filled(c, 5.0, col);
+    for i in 0..8 {
+        let a = (i as f32) * std::f32::consts::FRAC_PI_4;
+        let p0 = Vec2::new(c.x + a.cos() * 7.2, c.y + a.sin() * 7.2);
+        let p1 = Vec2::new(c.x + a.cos() * 11.2, c.y + a.sin() * 11.2);
+        dl.add_line(p0, p1, col, 1.8);
+    }
+}
+
+fn draw_audio_billboard_icon(
+    dl: &mut rimgui::DrawList,
+    c: Vec2,
+    col: u32,
+    selected: bool,
+) {
+    if selected {
+        dl.add_circle_filled(c, 15.0, im_col32(255, 166, 52, 70));
+    }
+    dl.add_rect_filled_ex(
+        Vec2::new(c.x - 8.0, c.y - 4.0),
+        Vec2::new(c.x - 2.0, c.y + 4.0),
+        col,
+        1.5,
+        rimgui::DrawFlags::NONE,
+    );
+    dl.add_line(Vec2::new(c.x - 2.0, c.y - 4.0), Vec2::new(c.x + 3.0, c.y - 8.0), col, 2.0);
+    dl.add_line(Vec2::new(c.x - 2.0, c.y + 4.0), Vec2::new(c.x + 3.0, c.y + 8.0), col, 2.0);
+    dl.add_line(Vec2::new(c.x + 3.0, c.y - 8.0), Vec2::new(c.x + 3.0, c.y + 8.0), col, 2.0);
+    // Sound wave arcs
+    dl.add_line(Vec2::new(c.x + 6.5, c.y - 3.5), Vec2::new(c.x + 7.5, c.y), col, 1.5);
+    dl.add_line(Vec2::new(c.x + 7.5, c.y), Vec2::new(c.x + 6.5, c.y + 3.5), col, 1.5);
+    dl.add_line(Vec2::new(c.x + 9.5, c.y - 6.0), Vec2::new(c.x + 11.2, c.y), col, 1.4);
+    dl.add_line(Vec2::new(c.x + 11.2, c.y), Vec2::new(c.x + 9.5, c.y + 6.0), col, 1.4);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TransformTool {
     View,
@@ -343,6 +430,8 @@ struct EditorState {
     hierarchy_filter: String,
     asset_filter: String,
     dragging_asset: Option<(u8, String)>,
+    #[allow(dead_code)]
+    collab_peers: Vec<CollabPeerCamera>,
     active_tool: TransformTool,
     active_gizmo_axis: Option<usize>,
     gizmo_last_mouse: Vec2,
@@ -620,6 +709,7 @@ impl ApplicationHandler for CairnEditorApp {
             hierarchy_filter: String::new(),
             asset_filter: String::new(),
             dragging_asset: None,
+            collab_peers: Vec::new(),
             active_tool: TransformTool::Move,
             active_gizmo_axis: None,
             gizmo_last_mouse: Vec2::ZERO,
@@ -1390,53 +1480,224 @@ fn build_editor_ui(state: &mut EditorState) {
                 state.active_gizmo_axis = None;
             }
 
-            // Selected entity Unity-orange front-facing OBB outline (no X-ray back edges)
+            // 1. 2D billboard icons in 3D Scene View for non-mesh entities (Camera, Light, Audio)
+            let mut hovered_icon_id: Option<u64> = None;
+            for ent in &state.scene.entities {
+                if !state.scene.is_effectively_visible(ent.id) {
+                    continue;
+                }
+                let is_cam = ent.camera_component.is_some();
+                let is_light = ent.light.is_some();
+                let is_audio = ent.audio_source.is_some();
+                if !is_cam && !is_light && !is_audio {
+                    continue;
+                }
+                let wp = state.scene.world_position(ent.id);
+                if let Some(sp) = project(wp) {
+                    let is_sel = state.selected_entity_id == Some(ent.id);
+                    let dx = mouse.x - sp.x;
+                    let dy = mouse.y - sp.y;
+                    if dx * dx + dy * dy <= 16.0 * 16.0 {
+                        hovered_icon_id = Some(ent.id);
+                    }
+                    let dl = ctx.current_draw_list_mut();
+                    if is_cam {
+                        let col = if is_sel {
+                            im_col32(255, 190, 92, 255)
+                        } else {
+                            im_col32(236, 240, 246, 245)
+                        };
+                        draw_camera_billboard_icon(dl, sp, col, is_sel);
+                    } else if is_light {
+                        let lc = ent.light.as_ref().map(|l| l.color).unwrap_or([1.0, 0.88, 0.45]);
+                        let col = im_col32(
+                            (lc[0].clamp(0.0, 1.0) * 255.0) as u8,
+                            (lc[1].clamp(0.0, 1.0) * 255.0) as u8,
+                            (lc[2].clamp(0.0, 1.0) * 255.0) as u8,
+                            255,
+                        );
+                        draw_light_billboard_icon(dl, sp, col, is_sel);
+                    } else if is_audio {
+                        let col = if is_sel {
+                            im_col32(255, 190, 92, 255)
+                        } else {
+                            im_col32(92, 212, 232, 245)
+                        };
+                        draw_audio_billboard_icon(dl, sp, col, is_sel);
+                    }
+                }
+            }
+            if state.viewport_hovered
+                && state.dragging_asset.is_none()
+                && ctx.io.mouse_clicked[ImMouseButton::Left as usize]
+                && let Some(icon_id) = hovered_icon_id
+            {
+                state.selected_entity_id = Some(icon_id);
+                gizmo_consumed_click = true;
+            }
+
+            // 2. Remote Collab collaborators rendered as colored 2D camera icons + view direction
+            for peer in &state.collab_peers {
+                if let Some(sp) = project(peer.position) {
+                    let col = im_col32(peer.color[0], peer.color[1], peer.color[2], 255);
+                    let fwd = Vec3::new(
+                        peer.pitch_rad.cos() * peer.yaw_rad.sin(),
+                        peer.pitch_rad.sin(),
+                        peer.pitch_rad.cos() * peer.yaw_rad.cos(),
+                    )
+                    .normalize_or_zero();
+                    let dl = ctx.current_draw_list_mut();
+                    if let Some(tip) = project(peer.position + fwd * 1.4) {
+                        dl.add_line(sp, tip, col, 1.6);
+                    }
+                    draw_camera_billboard_icon(dl, sp, col, false);
+                    let atlas = ctx.fonts.clone();
+                    ctx.current_draw_list_mut().add_text_with_atlas(
+                        &atlas,
+                        Vec2::new(sp.x - peer.name.len() as f32 * 3.2, sp.y - 22.0),
+                        col,
+                        &peer.name,
+                    );
+                }
+            }
+
+            // 3. Selected entity outline (OBB ONLY for real meshes; frustum/rings for Camera/Light)
             if let Some(sel_id) = state.selected_entity_id {
-                let model = state.scene.world_matrix(sel_id);
-                let corners_l = [
-                    Vec3::new(-0.5, -0.5, -0.5),
-                    Vec3::new(0.5, -0.5, -0.5),
-                    Vec3::new(0.5, 0.5, -0.5),
-                    Vec3::new(-0.5, 0.5, -0.5),
-                    Vec3::new(-0.5, -0.5, 0.5),
-                    Vec3::new(0.5, -0.5, 0.5),
-                    Vec3::new(0.5, 0.5, 0.5),
-                    Vec3::new(-0.5, 0.5, 0.5),
-                ];
-                let world_corners: [Vec3; 8] = std::array::from_fn(|i| {
-                    let wp = model * glam::Vec4::new(corners_l[i].x, corners_l[i].y, corners_l[i].z, 1.0);
-                    Vec3::new(wp.x, wp.y, wp.z)
-                });
-                let proj_corners: [Option<Vec2>; 8] =
-                    std::array::from_fn(|i| project(world_corners[i]));
-                // 6 faces (CCW outward) + their 4 vertex indices
-                let faces: [(usize, usize, usize, usize); 6] = [
-                    (0, 3, 2, 1), // -Z
-                    (4, 5, 6, 7), // +Z
-                    (0, 4, 7, 3), // -X
-                    (1, 2, 6, 5), // +X
-                    (0, 1, 5, 4), // -Y
-                    (3, 7, 6, 2), // +Y
-                ];
-                let mut visible_edges: Vec<(usize, usize)> = Vec::new();
-                for (a, b, c, d) in faces {
-                    let center = (world_corners[a] + world_corners[b] + world_corners[c] + world_corners[d]) * 0.25;
-                    let n = (world_corners[b] - world_corners[a])
-                        .cross(world_corners[c] - world_corners[a]);
-                    if n.dot(state.camera.position - center) > 0.0 {
-                        for (u, v) in [(a, b), (b, c), (c, d), (d, a)] {
-                            let edge = if u < v { (u, v) } else { (v, u) };
-                            if !visible_edges.contains(&edge) {
-                                visible_edges.push(edge);
+                let (has_mesh, cam_fov, light_range, ent_rot) = state
+                    .scene
+                    .entities
+                    .iter()
+                    .find(|e| e.id == sel_id)
+                    .map(|e| {
+                        (
+                            e.has_mesh_renderer,
+                            e.camera_component.as_ref().map(|c| c.fov_deg),
+                            e.light.as_ref().map(|l| l.range),
+                            e.rotation_deg,
+                        )
+                    })
+                    .unwrap_or((false, None, None, Vec3::ZERO));
+
+                if has_mesh {
+                    let model = state.scene.world_matrix(sel_id);
+                    let corners_l = [
+                        Vec3::new(-0.5, -0.5, -0.5),
+                        Vec3::new(0.5, -0.5, -0.5),
+                        Vec3::new(0.5, 0.5, -0.5),
+                        Vec3::new(-0.5, 0.5, -0.5),
+                        Vec3::new(-0.5, -0.5, 0.5),
+                        Vec3::new(0.5, -0.5, 0.5),
+                        Vec3::new(0.5, 0.5, 0.5),
+                        Vec3::new(-0.5, 0.5, 0.5),
+                    ];
+                    let world_corners: [Vec3; 8] = std::array::from_fn(|i| {
+                        let wp =
+                            model * glam::Vec4::new(corners_l[i].x, corners_l[i].y, corners_l[i].z, 1.0);
+                        Vec3::new(wp.x, wp.y, wp.z)
+                    });
+                    let proj_corners: [Option<Vec2>; 8] =
+                        std::array::from_fn(|i| project(world_corners[i]));
+                    let faces: [(usize, usize, usize, usize); 6] = [
+                        (0, 3, 2, 1), // -Z
+                        (4, 5, 6, 7), // +Z
+                        (0, 4, 7, 3), // -X
+                        (1, 2, 6, 5), // +X
+                        (0, 1, 5, 4), // -Y
+                        (3, 7, 6, 2), // +Y
+                    ];
+                    let mut visible_edges: Vec<(usize, usize)> = Vec::new();
+                    for (a, b, c, d) in faces {
+                        let center = (world_corners[a]
+                            + world_corners[b]
+                            + world_corners[c]
+                            + world_corners[d])
+                            * 0.25;
+                        let n = (world_corners[b] - world_corners[a])
+                            .cross(world_corners[c] - world_corners[a]);
+                        if n.dot(state.camera.position - center) > 0.0 {
+                            for (u, v) in [(a, b), (b, c), (c, d), (d, a)] {
+                                let edge = if u < v { (u, v) } else { (v, u) };
+                                if !visible_edges.contains(&edge) {
+                                    visible_edges.push(edge);
+                                }
                             }
                         }
                     }
-                }
-                let outline_col = im_col32(255, 166, 52, 235);
-                let dl = ctx.current_draw_list_mut();
-                for (a, b) in visible_edges {
-                    if let (Some(pa), Some(pb)) = (proj_corners[a], proj_corners[b]) {
-                        dl.add_line(pa, pb, outline_col, 1.8);
+                    let outline_col = im_col32(255, 166, 52, 235);
+                    let dl = ctx.current_draw_list_mut();
+                    for (a, b) in visible_edges {
+                        if let (Some(pa), Some(pb)) = (proj_corners[a], proj_corners[b]) {
+                            dl.add_line(pa, pb, outline_col, 1.8);
+                        }
+                    }
+                } else if let Some(fov_deg) = cam_fov {
+                    // Draw 3D Camera frustum wireframe (never a square box)
+                    let origin = state.scene.world_position(sel_id);
+                    let yaw = ent_rot.y.to_radians();
+                    let pitch = ent_rot.x.to_radians();
+                    let fwd = Vec3::new(
+                        pitch.cos() * yaw.cos(),
+                        pitch.sin(),
+                        pitch.cos() * yaw.sin(),
+                    )
+                    .normalize_or_zero();
+                    let right = fwd.cross(Vec3::Y).normalize_or_zero();
+                    let up = right.cross(fwd).normalize_or_zero();
+                    let f_len = 2.6_f32;
+                    let half_h = (fov_deg.clamp(15.0, 120.0).to_radians() * 0.5).tan() * f_len;
+                    let half_w = half_h * (vw / vh).clamp(0.5, 2.5);
+                    let fc = origin + fwd * f_len;
+                    let f_corners = [
+                        fc - right * half_w + up * half_h,
+                        fc + right * half_w + up * half_h,
+                        fc + right * half_w - up * half_h,
+                        fc - right * half_w - up * half_h,
+                    ];
+                    let dl = ctx.current_draw_list_mut();
+                    let col = im_col32(236, 240, 248, 220);
+                    if let Some(p0) = project(origin) {
+                        for c in f_corners {
+                            if let Some(pc) = project(c) {
+                                dl.add_line(p0, pc, col, 1.4);
+                            }
+                        }
+                    }
+                    for i in 0..4 {
+                        if let (Some(pa), Some(pb)) =
+                            (project(f_corners[i]), project(f_corners[(i + 1) % 4]))
+                        {
+                            dl.add_line(pa, pb, col, 1.4);
+                        }
+                    }
+                } else if let Some(range) = light_range {
+                    // Draw 3 orthogonal light range wireframe rings (never a square box)
+                    let origin = state.scene.world_position(sel_id);
+                    let r = range.clamp(0.5, 18.0);
+                    let segs = 28usize;
+                    let dl = ctx.current_draw_list_mut();
+                    let col = im_col32(246, 214, 108, 170);
+                    for ring in 0..3 {
+                        for s in 0..segs {
+                            let a0 = (s as f32 / segs as f32) * std::f32::consts::TAU;
+                            let a1 = ((s + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+                            let (o0, o1) = match ring {
+                                0 => (
+                                    Vec3::new(a0.cos() * r, 0.0, a0.sin() * r),
+                                    Vec3::new(a1.cos() * r, 0.0, a1.sin() * r),
+                                ),
+                                1 => (
+                                    Vec3::new(a0.cos() * r, a0.sin() * r, 0.0),
+                                    Vec3::new(a1.cos() * r, a1.sin() * r, 0.0),
+                                ),
+                                _ => (
+                                    Vec3::new(0.0, a0.cos() * r, a0.sin() * r),
+                                    Vec3::new(0.0, a1.cos() * r, a1.sin() * r),
+                                ),
+                            };
+                            if let (Some(p0), Some(p1)) = (project(origin + o0), project(origin + o1)) {
+                                dl.add_line(p0, p1, col, 1.2);
+                            }
+                        }
                     }
                 }
 
