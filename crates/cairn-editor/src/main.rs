@@ -199,6 +199,7 @@ fn build_hierarchy_rows(
     rows
 }
 
+#[allow(dead_code)]
 fn resolve_player_collision(
     mut pos: Vec3,
     prev_y: f32,
@@ -349,7 +350,9 @@ struct EditorState {
     is_paused: bool,
     play_scene_backup: Option<Scene>,
     play_camera_backup: Option<FlyCamera>,
+    #[allow(dead_code)]
     play_velocity_y: f32,
+    #[allow(dead_code)]
     play_grounded: bool,
     #[allow(dead_code)]
     grid_snap: bool,
@@ -797,65 +800,24 @@ fn render_frame(state: &mut EditorState) {
     }
     state.frame_times.push(frame_ms);
 
-    let play_controls = state.is_playing && !state.is_paused;
-    if play_controls {
-        if state.viewport_hovered {
-            state.camera.yaw += state.mouse_delta.x * 0.003;
-            state.camera.pitch =
-                (state.camera.pitch - state.mouse_delta.y * 0.003).clamp(-1.45, 1.45);
-        }
-        let mut fwd = state.camera.forward();
-        fwd.y = 0.0;
-        let fwd = fwd.normalize_or_zero();
-        let right = fwd.cross(Vec3::Y).normalize_or_zero();
-        let mut move_dir = Vec3::ZERO;
-        if state.pressed_keys.contains(&KeyCode::KeyW)
-            || state.pressed_keys.contains(&KeyCode::ArrowUp)
+    if state.is_playing {
+        // Play Mode strictly follows the Main Camera entity transform (no built-in WASD/mouse flying).
+        let main_cam = state
+            .scene
+            .entities
+            .iter()
+            .filter(|e| e.visible && e.camera_component.is_some())
+            .max_by_key(|e| e.camera_component.as_ref().is_some_and(|c| c.is_main));
+        if let Some(ent) = main_cam
+            && let Some(cam_comp) = &ent.camera_component
         {
-            move_dir += fwd;
+            state.camera.position = state.scene.world_position(ent.id);
+            state.camera.yaw = ent.rotation_deg.y.to_radians();
+            state.camera.pitch = ent.rotation_deg.x.to_radians();
+            state.camera.fov_y_radians = cam_comp.fov_deg.clamp(15.0, 120.0).to_radians();
+            state.camera.is_2d = false;
         }
-        if state.pressed_keys.contains(&KeyCode::KeyS)
-            || state.pressed_keys.contains(&KeyCode::ArrowDown)
-        {
-            move_dir -= fwd;
-        }
-        if state.pressed_keys.contains(&KeyCode::KeyD)
-            || state.pressed_keys.contains(&KeyCode::ArrowRight)
-        {
-            move_dir += right;
-        }
-        if state.pressed_keys.contains(&KeyCode::KeyA)
-            || state.pressed_keys.contains(&KeyCode::ArrowLeft)
-        {
-            move_dir -= right;
-        }
-        if move_dir.length_squared() > 0.0 {
-            let speed = if state.pressed_keys.contains(&KeyCode::ShiftLeft) {
-                8.5
-            } else {
-                4.5
-            };
-            state.camera.position += move_dir.normalize() * speed * dt;
-        }
-        const EYE_HEIGHT: f32 = 1.7;
-        const GRAVITY: f32 = 18.0;
-        const JUMP_VELOCITY: f32 = 6.5;
-        let prev_y = state.camera.position.y;
-        if state.play_grounded && state.pressed_keys.contains(&KeyCode::Space) {
-            state.play_velocity_y = JUMP_VELOCITY;
-            state.play_grounded = false;
-        }
-        state.play_velocity_y -= GRAVITY * dt;
-        state.camera.position.y += state.play_velocity_y * dt;
-        state.camera.position = resolve_player_collision(
-            state.camera.position,
-            prev_y,
-            EYE_HEIGHT,
-            &mut state.play_velocity_y,
-            &mut state.play_grounded,
-            &state.scene,
-        );
-    } else if !state.is_playing && state.right_mouse_down && state.viewport_hovered {
+    } else if state.right_mouse_down && state.viewport_hovered {
         let cam_input = CameraInput {
             forward: state.pressed_keys.contains(&KeyCode::KeyW),
             backward: state.pressed_keys.contains(&KeyCode::KeyS),
@@ -1270,7 +1232,7 @@ fn build_editor_ui(state: &mut EditorState) {
             text_colored(
                 ctx,
                 C_GREEN_OK,
-                "  ● PLAYING  (WASD walk • Space jump • Shift sprint • Esc stop)",
+                "  ● PLAYING  (Main Camera view • Esc stop)",
             );
         } else {
             text_disabled(ctx, "  Right-Drag+WASD fly • Click to pick • F focus");
