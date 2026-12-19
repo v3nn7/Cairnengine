@@ -970,6 +970,7 @@ impl ApplicationHandler for CairnEditorApp {
                 )> = None;
                 let mut action_add_light: Option<Option<u64>> = None;
                 let mut action_add_camera: Option<Option<u64>> = None;
+                let mut action_add_component: Option<&'static str> = None;
                 let mut action_delete_entity: Option<u64> = None;
                 let mut action_duplicate_entity: Option<u64> = None;
                 let mut action_focus_entity: Option<u64> = None;
@@ -1094,13 +1095,21 @@ impl ApplicationHandler for CairnEditorApp {
                                         }
                                     });
                                     ui.menu_button("Component", |ui| {
-                                        let _ = ui.button("Rendering -> Mesh Renderer");
-                                        let _ = ui.button("Physics -> Rigidbody");
-                                        let _ = ui.button("Physics -> Box Collider");
-                                        let _ = ui.button("Rendering -> Light");
-                                        let _ = ui.button("Rendering -> Camera");
-                                        let _ = ui.button("Scripts -> Script");
-                                        let _ = ui.button("Audio -> Audio Source");
+                                        let has_sel = state.selected_entity_id.is_some();
+                                        for (label, key) in [
+                                            ("Rendering -> Mesh Renderer", "mesh"),
+                                            ("Physics -> Rigidbody", "rigidbody"),
+                                            ("Physics -> Box Collider", "collider"),
+                                            ("Rendering -> Light", "light"),
+                                            ("Rendering -> Camera", "camera"),
+                                            ("Scripts -> Script", "script"),
+                                            ("Audio -> Audio Source", "audio"),
+                                        ] {
+                                            if ui.add_enabled(has_sel, egui::Button::new(label)).clicked() {
+                                                action_add_component = Some(key);
+                                                ui.close();
+                                            }
+                                        }
                                     });
                                     ui.menu_button("Tools", |ui| {
                                         if ui.button("Scene Stats").clicked() {
@@ -3413,6 +3422,56 @@ impl ApplicationHandler for CairnEditorApp {
                         .find(|e| e.id == 4)
                         .map(|e| e.id);
                     state.log(LogLevel::Info, "Reset scene to Default Demo Scene.");
+                }
+                if let Some(comp_key) = action_add_component
+                    && let Some(sel_id) = state.selected_entity_id
+                {
+                    state.push_undo();
+                    let attached_name = state
+                        .scene
+                        .entities
+                        .iter_mut()
+                        .find(|e| e.id == sel_id)
+                        .map(|ent| {
+                            match comp_key {
+                                "mesh" => ent.has_mesh_renderer = true,
+                                "rigidbody" => {
+                                    ent.rigidbody.get_or_insert_with(
+                                        cairn_core::RigidbodyComponent::default,
+                                    );
+                                }
+                                "collider" => {
+                                    ent.box_collider.get_or_insert_with(
+                                        cairn_core::BoxColliderComponent::default,
+                                    );
+                                }
+                                "light" => {
+                                    ent.light
+                                        .get_or_insert_with(cairn_core::LightComponent::default);
+                                }
+                                "camera" => {
+                                    ent.camera_component
+                                        .get_or_insert_with(cairn_core::CameraComponent::default);
+                                }
+                                "script" => {
+                                    ent.script
+                                        .get_or_insert_with(cairn_core::ScriptComponent::default);
+                                }
+                                "audio" => {
+                                    ent.audio_source.get_or_insert_with(
+                                        cairn_core::AudioSourceComponent::default,
+                                    );
+                                }
+                                _ => {}
+                            }
+                            ent.name.clone()
+                        });
+                    if let Some(ent_name) = attached_name {
+                        state.log(
+                            LogLevel::Ok,
+                            format!("Added component '{comp_key}' to '{ent_name}'."),
+                        );
+                    }
                 }
                 if action_save {
                     state.save_scene();
