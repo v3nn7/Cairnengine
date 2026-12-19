@@ -2810,15 +2810,15 @@ checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
 
 [[package]]
 name = "rimgui"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1718c7d96cbea94bc2a2746077eab3fb1b51808dc4a86175dbbfadeb5cc82816"
+checksum = "807068961f295255a8e69c32c8c290503f9ad1180f35c59e17be7bec4dfda080"
 
 [[package]]
 name = "rimgui-ttf"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "282aebdb9fb6880609c4e4cee0e3a230b43a41d33ca974aa876570d4192d89ff"
+checksum = "d5312e9a31d8043a228c7f7947e15384df10426527bd9e5560f0e80d3abbda54"
 dependencies = [
  "ab_glyph",
  "rimgui",
@@ -2826,9 +2826,9 @@ dependencies = [
 
 [[package]]
 name = "rimgui-wgpu"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1131ec2ed581a2dcb163c5451951996c2fafae394c9bbb9cd31edcac42a8e95"
+checksum = "61ed1652c03f352d87a76c39c72c47cf17735811f4b4b12a180d82a7565750b8"
 dependencies = [
  "rimgui",
  "wgpu",
@@ -2836,9 +2836,9 @@ dependencies = [
 
 [[package]]
 name = "rimgui-winit"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9cf6b27efad6c66694d0bb21017a9ee16e56d843c43eeb98aa8897fbfe5c73d"
+checksum = "e8b0e39e7e05fe48c8220db366b3bbe97868cc4b3ef2796cbd49350d6208c9b4"
 dependencies = [
  "rimgui",
  "winit",
