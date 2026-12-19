@@ -431,6 +431,7 @@ struct EditorState {
     asset_filter: String,
     component_search: String,
     add_comp_popup_pos: Vec2,
+    add_comp_popup_open: bool,
     dragging_asset: Option<(u8, String)>,
     #[allow(dead_code)]
     collab_peers: Vec<CollabPeerCamera>,
@@ -712,6 +713,7 @@ impl ApplicationHandler for CairnEditorApp {
             asset_filter: String::new(),
             component_search: String::new(),
             add_comp_popup_pos: Vec2::ZERO,
+            add_comp_popup_open: false,
             dragging_asset: None,
             collab_peers: Vec::new(),
             active_tool: TransformTool::Move,
@@ -2301,95 +2303,112 @@ fn build_editor_ui(state: &mut EditorState) {
                     ctx.set_cursor_pos(Vec2::new(cp.x + pad_x, cp.y + 4.0));
                     let mut just_opened_add_comp = false;
                     if button(ctx, "   Add Component   ") {
-                        state.component_search.clear();
-                        state.add_comp_popup_pos = Vec2::new(
-                            ctx.io.mouse_pos.x + 12.0,
-                            ctx.io.mouse_pos.y - 8.0,
-                        );
-                        ctx.open_popup("##add_component_popup");
-                        just_opened_add_comp = true;
+                        state.add_comp_popup_open = !state.add_comp_popup_open;
+                        if state.add_comp_popup_open {
+                            state.component_search.clear();
+                            state.add_comp_popup_pos = Vec2::new(
+                                ctx.io.mouse_pos.x + 12.0,
+                                ctx.io.mouse_pos.y - 8.0,
+                            );
+                            just_opened_add_comp = true;
+                        }
                     }
-                    let pop_w = 320.0_f32;
-                    let pop_h = 225.0_f32;
-                    let pop_x = state
-                        .add_comp_popup_pos
-                        .x
-                        .clamp(8.0, (display.x - pop_w - 8.0).max(8.0));
-                    let pop_y = state
-                        .add_comp_popup_pos
-                        .y
-                        .clamp(8.0, (display.y - pop_h - 8.0).max(8.0));
-                    ctx.set_next_window_pos(Vec2::new(pop_x, pop_y), Cond::ALWAYS);
-                    ctx.set_next_window_size(Vec2::new(pop_w, pop_h), Cond::ALWAYS);
-                    if ctx.begin_popup("##add_component_popup") {
-                        let pop_rect = Rect::from_coords(pop_x, pop_y, pop_x + pop_w, pop_y + pop_h);
-                        if !just_opened_add_comp
+                    if state.add_comp_popup_open {
+                        let pop_w = 320.0_f32;
+                        let pop_h = 225.0_f32;
+                        let pop_x = state
+                            .add_comp_popup_pos
+                            .x
+                            .clamp(8.0, (display.x - pop_w - 8.0).max(8.0));
+                        let pop_y = state
+                            .add_comp_popup_pos
+                            .y
+                            .clamp(8.0, (display.y - pop_h - 8.0).max(8.0));
+                        let pop_rect =
+                            Rect::from_coords(pop_x, pop_y, pop_x + pop_w, pop_y + pop_h);
+                        if (!just_opened_add_comp
                             && (ctx.io.mouse_clicked[ImMouseButton::Left as usize]
                                 || ctx.io.mouse_clicked[ImMouseButton::Right as usize])
-                            && !pop_rect.contains(ctx.io.mouse_pos)
+                            && !pop_rect.contains(ctx.io.mouse_pos))
+                            || state.pressed_keys.contains(&KeyCode::Escape)
                         {
-                            ctx.close_current_popup();
-                        }
-                        input_text_hint(
-                            ctx,
-                            "##comp_search",
-                            "Search components...",
-                            &mut state.component_search,
-                            48,
-                        );
-                        separator(ctx);
-                        let q = state.component_search.trim().to_lowercase();
-                        if begin_tab_bar(ctx, "##add_comp_tabs") {
-                            let tabs: [(&str, &[(&str, &str)]); 5] = [
-                                (
-                                    "All",
-                                    &[
-                                        ("Mesh Renderer", "mesh"),
-                                        ("Light", "light"),
-                                        ("Camera", "camera"),
-                                        ("Rigidbody", "rigidbody"),
-                                        ("Box Collider", "collider"),
-                                        ("Audio Source", "audio"),
-                                        ("Script", "script"),
-                                    ],
-                                ),
-                                (
-                                    "Rendering",
-                                    &[
-                                        ("Mesh Renderer", "mesh"),
-                                        ("Light", "light"),
-                                        ("Camera", "camera"),
-                                    ],
-                                ),
-                                (
-                                    "Physics",
-                                    &[("Rigidbody", "rigidbody"), ("Box Collider", "collider")],
-                                ),
-                                ("Audio", &[("Audio Source", "audio")]),
-                                ("Script", &[("Script", "script")]),
-                            ];
-                            for (tab_name, items) in tabs {
-                                if begin_tab_item(ctx, tab_name) {
-                                    let mut shown = 0usize;
-                                    for (lbl, key) in items {
-                                        if !q.is_empty() && !lbl.to_lowercase().contains(&q) {
-                                            continue;
-                                        }
-                                        shown += 1;
-                                        if menu_item(ctx, lbl, false) {
-                                            action_add_component = Some(key);
-                                            ctx.close_current_popup();
+                            state.add_comp_popup_open = false;
+                        } else {
+                            let pop_flags = WindowFlags::NO_TITLE_BAR
+                                | WindowFlags::NO_RESIZE
+                                | WindowFlags::NO_MOVE
+                                | WindowFlags::NO_COLLAPSE
+                                | WindowFlags::NO_SAVED_SETTINGS;
+                            ctx.set_next_window_pos(Vec2::new(pop_x, pop_y), Cond::ALWAYS);
+                            ctx.set_next_window_size(Vec2::new(pop_w, pop_h), Cond::ALWAYS);
+                            if ctx.begin_ex("##add_component_win", None, pop_flags) {
+                                input_text_hint(
+                                    ctx,
+                                    "##comp_search",
+                                    "Search components...",
+                                    &mut state.component_search,
+                                    48,
+                                );
+                                separator(ctx);
+                                let q = state.component_search.trim().to_lowercase();
+                                if begin_tab_bar(ctx, "##add_comp_tabs") {
+                                    let tabs: [(&str, &[(&str, &str)]); 5] = [
+                                        (
+                                            "All",
+                                            &[
+                                                ("Mesh Renderer", "mesh"),
+                                                ("Light", "light"),
+                                                ("Camera", "camera"),
+                                                ("Rigidbody", "rigidbody"),
+                                                ("Box Collider", "collider"),
+                                                ("Audio Source", "audio"),
+                                                ("Script", "script"),
+                                            ],
+                                        ),
+                                        (
+                                            "Rendering",
+                                            &[
+                                                ("Mesh Renderer", "mesh"),
+                                                ("Light", "light"),
+                                                ("Camera", "camera"),
+                                            ],
+                                        ),
+                                        (
+                                            "Physics",
+                                            &[
+                                                ("Rigidbody", "rigidbody"),
+                                                ("Box Collider", "collider"),
+                                            ],
+                                        ),
+                                        ("Audio", &[("Audio Source", "audio")]),
+                                        ("Script", &[("Script", "script")]),
+                                    ];
+                                    for (tab_name, items) in tabs {
+                                        if begin_tab_item(ctx, tab_name) {
+                                            let mut shown = 0usize;
+                                            for (lbl, key) in items {
+                                                if !q.is_empty()
+                                                    && !lbl.to_lowercase().contains(&q)
+                                                {
+                                                    continue;
+                                                }
+                                                shown += 1;
+                                                if menu_item(ctx, lbl, false) {
+                                                    action_add_component = Some(key);
+                                                    state.add_comp_popup_open = false;
+                                                }
+                                            }
+                                            if shown == 0 {
+                                                text_disabled(ctx, "No matching components.");
+                                            }
+                                            end_tab_item(ctx);
                                         }
                                     }
-                                    if shown == 0 {
-                                        text_disabled(ctx, "No matching components.");
-                                    }
-                                    end_tab_item(ctx);
+                                    end_tab_bar(ctx);
                                 }
                             }
-                            end_tab_bar(ctx);
+                            ctx.end();
                         }
-                        ctx.end_popup();
                     }
                 }
             } else {
