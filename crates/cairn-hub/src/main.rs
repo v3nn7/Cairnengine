@@ -24,6 +24,16 @@ mod project_tags;
 mod telemetry;
 #[allow(dead_code)]
 mod template_gallery;
+#[allow(dead_code)]
+mod asset_store_index;
+#[allow(dead_code)]
+mod changelog_parser;
+#[allow(dead_code)]
+mod doctor;
+#[allow(dead_code)]
+mod shortcut_registry;
+#[allow(dead_code)]
+mod workspace_launcher;
 
 use anyhow::Result;
 use cairn_core::{

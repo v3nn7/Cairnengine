@@ -57,6 +57,16 @@ pub mod uv_unwrap;
 pub mod virtual_texture;
 pub mod volumetric_fog;
 pub mod water_surface;
+pub mod bloom_pass;
+pub mod gltf_mesh_builder;
+pub mod obj_loader;
+pub mod outline_pass;
+pub mod particle_sim;
+pub mod pbr_texture_set;
+pub mod shadow_atlas;
+pub mod sky_pass;
+pub mod ssao_pass;
+pub mod tonemap_pass;
 
 pub use camera_uniform::{CameraUniform, ShadingMode};
 pub use context::{GpuContext, HeadlessGpu};
