@@ -341,6 +341,7 @@ struct EditorState {
     collapsed_entities: HashSet<u64>,
     hierarchy_filter: String,
     asset_filter: String,
+    dragging_asset: Option<(u8, String)>,
     active_tool: TransformTool,
     is_playing: bool,
     is_paused: bool,
@@ -613,6 +614,7 @@ impl ApplicationHandler for CairnEditorApp {
             collapsed_entities: HashSet::new(),
             hierarchy_filter: String::new(),
             asset_filter: String::new(),
+            dragging_asset: None,
             active_tool: TransformTool::Move,
             is_playing: false,
             is_paused: false,
@@ -1066,6 +1068,7 @@ fn build_editor_ui(state: &mut EditorState) {
     let mut action_add_component: Option<&'static str> = None;
     let mut action_clear_console = false;
     let mut action_push_undo = false;
+    let mut vp_screen_rect: Option<Rect> = None;
 
     // 1. Top Menu Bar + Toolbar
     let bar_h = 56.0_f32;
@@ -1264,10 +1267,23 @@ fn build_editor_ui(state: &mut EditorState) {
         let vp_pos = ctx.get_cursor_screen_pos();
         image(ctx, TEX_ID_VIEWPORT, Vec2::new(vw, vh));
         let vp_rect = Rect::from_coords(vp_pos.x, vp_pos.y, vp_pos.x + vw, vp_pos.y + vh);
+        vp_screen_rect = Some(vp_rect);
         let mouse = ctx.io.mouse_pos;
         state.viewport_hovered = vp_rect.contains(mouse);
 
+        if state.dragging_asset.is_some() && state.viewport_hovered {
+            ctx.current_draw_list_mut().add_rect_ex(
+                vp_pos,
+                Vec2::new(vp_pos.x + vw, vp_pos.y + vh),
+                im_col32(75, 138, 200, 255),
+                2.0,
+                rimgui::DrawFlags::NONE,
+                3.0,
+            );
+        }
+
         if state.viewport_hovered
+            && state.dragging_asset.is_none()
             && !state.is_playing
             && ctx.io.mouse_clicked[ImMouseButton::Left as usize]
         {
@@ -1280,9 +1296,25 @@ fn build_editor_ui(state: &mut EditorState) {
     ctx.pop_style_var(1);
 
     // 5. Right Panel (Full Height like Godot): Inspector / Lighting
+    let inspector_rect = Rect::from_coords(
+        left_w + center_w,
+        bar_h,
+        display.x,
+        bar_h + content_h,
+    );
     ctx.set_next_window_pos(Vec2::new(left_w + center_w, bar_h), Cond::ALWAYS);
     ctx.set_next_window_size(Vec2::new(right_w, content_h), Cond::ALWAYS);
     if ctx.begin_ex("Inspector", None, panel_flags) && begin_tab_bar(ctx, "##right_tabs") {
+        if state.dragging_asset.is_some() && inspector_rect.contains(ctx.io.mouse_pos) {
+            ctx.current_draw_list_mut().add_rect_ex(
+                Vec2::new(inspector_rect.min.x + 1.0, inspector_rect.min.y + 1.0),
+                Vec2::new(inspector_rect.max.x - 1.0, inspector_rect.max.y - 1.0),
+                im_col32(75, 138, 200, 255),
+                2.0,
+                rimgui::DrawFlags::NONE,
+                3.0,
+            );
+        }
         if begin_tab_item(ctx, "Inspector") {
             if let Some(sel_id) = state.selected_entity_id {
                 let mut remove_mesh = false;
@@ -1604,13 +1636,25 @@ fn build_editor_ui(state: &mut EditorState) {
                 );
                 let hovered = Rect::from_coords(pos.x, pos.y, card_max.x, card_max.y)
                     .contains(ctx.io.mouse_pos);
+                let is_dragged = state
+                    .dragging_asset
+                    .as_ref()
+                    .is_some_and(|(dk, dn)| *dk == kind && dn == &name);
 
-                let bg = if hovered {
+                if hovered && ctx.io.mouse_clicked[ImMouseButton::Left as usize] {
+                    state.dragging_asset = Some((kind, name.clone()));
+                }
+
+                let bg = if is_dragged {
+                    im_col32(54, 86, 118, 255)
+                } else if hovered {
                     im_col32(68, 72, 80, 255)
                 } else {
                     im_col32(44, 44, 44, 255)
                 };
-                let border = if hovered {
+                let border = if is_dragged {
+                    im_col32(96, 172, 240, 255)
+                } else if hovered {
                     im_col32(75, 138, 200, 255)
                 } else {
                     im_col32(62, 62, 62, 255)
@@ -1725,19 +1769,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     im_col32(226, 226, 226, 255),
                     &short,
                 );
-                let _ = start_x;
-
-                if clicked
-                    && kind == 4
-                    && let Some(sel_id) = state.selected_entity_id
-                    && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id)
-                {
-                    ent.script = Some(ScriptComponent {
-                        name: asset_stem_name(&name),
-                        enabled: true,
-                    });
-                    action_push_undo = true;
-                }
+                let _ = (start_x, clicked);
                 drawn += 1;
             }
             end_tab_item(ctx);
@@ -1802,6 +1834,152 @@ fn build_editor_ui(state: &mut EditorState) {
         end_tab_bar(ctx);
     }
     ctx.end();
+
+    // Floating asset drag-and-drop preview & drop handler
+    if let Some((dkind, dname)) = state.dragging_asset.clone() {
+        let mouse = ctx.io.mouse_pos;
+        let over_vp = vp_screen_rect.is_some_and(|r| r.contains(mouse));
+        let over_insp = inspector_rect.contains(mouse);
+        let hint = if over_vp {
+            match dkind {
+                4 => "Drop to attach script",
+                2 => "Drop to apply material",
+                _ => "Drop to spawn in Scene",
+            }
+        } else if over_insp {
+            match dkind {
+                4 => "Drop to attach to Selected",
+                2 => "Drop to apply to Selected",
+                _ => "Drop on Viewport to spawn",
+            }
+        } else {
+            "Drag to Viewport or Inspector"
+        };
+
+        let preview_flags = WindowFlags::NO_TITLE_BAR
+            | WindowFlags::NO_RESIZE
+            | WindowFlags::NO_MOVE
+            | WindowFlags::NO_COLLAPSE
+            | WindowFlags::NO_SCROLLBAR
+            | WindowFlags::ALWAYS_AUTO_RESIZE
+            | WindowFlags::NO_FOCUS_ON_APPEARING
+            | WindowFlags::NO_INPUTS
+            | WindowFlags::TOOLTIP;
+        ctx.set_next_window_pos(Vec2::new(mouse.x + 14.0, mouse.y + 14.0), Cond::ALWAYS);
+        if ctx.begin_ex("##asset_drag_preview", None, preview_flags) {
+            text_colored(ctx, im_col32(96, 172, 240, 255), &dname);
+            text_disabled(ctx, hint);
+        }
+        ctx.end();
+
+        if !ctx.io.mouse_down[ImMouseButton::Left as usize] {
+            state.dragging_asset = None;
+            if let Some(vp) = vp_screen_rect
+                && vp.contains(mouse)
+            {
+                let vw = (vp.max.x - vp.min.x).max(1.0);
+                let vh = (vp.max.y - vp.min.y).max(1.0);
+                let uv = GVec2::new((mouse.x - vp.min.x) / vw, (mouse.y - vp.min.y) / vh);
+                let (origin, dir) = state.camera.screen_ray(uv, vw / vh);
+                let hit_ent = state.scene.pick_entity(origin, dir);
+                let ground_pos = if dir.y < -0.001 {
+                    let t = (-origin.y / dir.y).clamp(1.0, 40.0);
+                    let p = origin + dir * t;
+                    Vec3::new(p.x, 0.5, p.z)
+                } else {
+                    origin + dir * 6.0
+                };
+                match dkind {
+                    4 => {
+                        let target_id = hit_ent.or(state.selected_entity_id);
+                        if let Some(tid) = target_id
+                            && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == tid)
+                        {
+                            let stem = asset_stem_name(&dname);
+                            let ename = ent.name.clone();
+                            ent.script = Some(ScriptComponent {
+                                name: stem.clone(),
+                                enabled: true,
+                            });
+                            state.selected_entity_id = Some(tid);
+                            action_push_undo = true;
+                            state.log(
+                                LogLevel::Ok,
+                                format!("Attached script '{stem}' to '{ename}'."),
+                            );
+                        }
+                    }
+                    2 => {
+                        let target_id = hit_ent.or(state.selected_entity_id);
+                        if let Some(tid) = target_id
+                            && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == tid)
+                        {
+                            let ename = ent.name.clone();
+                            ent.has_mesh_renderer = true;
+                            ent.roughness = 0.25;
+                            ent.metallic = 0.85;
+                            ent.color = [0.85, 0.72, 0.52];
+                            state.selected_entity_id = Some(tid);
+                            action_push_undo = true;
+                            state.log(
+                                LogLevel::Ok,
+                                format!("Applied material '{dname}' to '{ename}'."),
+                            );
+                        }
+                    }
+                    _ => {
+                        let stem = asset_stem_name(&dname);
+                        let id = state.scene.add_cube(stem.clone(), ground_pos);
+                        state.selected_entity_id = Some(id);
+                        action_push_undo = true;
+                        state.log(
+                            LogLevel::Ok,
+                            format!(
+                                "Spawned '{stem}' at ({:.1}, {:.1}, {:.1}).",
+                                ground_pos.x, ground_pos.y, ground_pos.z
+                            ),
+                        );
+                    }
+                }
+            } else if over_insp
+                && let Some(sel_id) = state.selected_entity_id
+                && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+            {
+                let ename = ent.name.clone();
+                match dkind {
+                    4 => {
+                        let stem = asset_stem_name(&dname);
+                        ent.script = Some(ScriptComponent {
+                            name: stem.clone(),
+                            enabled: true,
+                        });
+                        action_push_undo = true;
+                        state.log(
+                            LogLevel::Ok,
+                            format!("Attached script '{stem}' to '{ename}'."),
+                        );
+                    }
+                    2 => {
+                        ent.has_mesh_renderer = true;
+                        ent.roughness = 0.25;
+                        ent.metallic = 0.85;
+                        ent.color = [0.85, 0.72, 0.52];
+                        action_push_undo = true;
+                        state.log(
+                            LogLevel::Ok,
+                            format!("Applied material '{dname}' to '{ename}'."),
+                        );
+                    }
+                    _ => {
+                        state.log(
+                            LogLevel::Info,
+                            format!("Drop '{dname}' onto the 3D Viewport to spawn."),
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     // Apply deferred actions
     if action_push_undo {
