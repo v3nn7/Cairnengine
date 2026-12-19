@@ -1148,23 +1148,8 @@ fn build_editor_ui(state: &mut EditorState) {
             end_menu_bar(ctx);
         }
 
-        let save_label = if state.dirty { "Save*" } else { "Save" };
-        if small_button(ctx, save_label) {
-            action_save = true;
-        }
-        ctx.same_line();
-        if small_button(ctx, "Undo") {
-            action_undo = true;
-        }
-        ctx.same_line();
-        if small_button(ctx, "Redo") {
-            action_redo = true;
-        }
-        ctx.same_line();
-        if small_button(ctx, "+ Cube") {
-            action_add_cube = true;
-        }
-        ctx.same_line();
+        // Clean Unity 6 centered transport bar (Play | Pause | Step)
+        ctx.same_line_ex((display.x * 0.5) - 66.0, 0.0);
         if small_button(ctx, if state.is_playing { "Stop" } else { "Play" }) {
             action_toggle_play = true;
         }
@@ -1176,31 +1161,6 @@ fn build_editor_ui(state: &mut EditorState) {
         if small_button(ctx, "Step") {
             action_step = true;
         }
-        ctx.same_line();
-        for (tool, lbl) in [
-            (TransformTool::View, "View"),
-            (TransformTool::Move, "Move"),
-            (TransformTool::Rotate, "Rot"),
-            (TransformTool::Scale, "Scale"),
-        ] {
-            if small_button(ctx, lbl) {
-                state.active_tool = tool;
-            }
-            ctx.same_line();
-        }
-        if small_button(ctx, if state.grid_snap { "Snap: ON" } else { "Snap" }) {
-            state.grid_snap = !state.grid_snap;
-        }
-        ctx.same_line();
-        text_colored(
-            ctx,
-            C_MUTED,
-            &format!(
-                "  |  wgpu 30 • rimgui 0.1.1  |  FPS: {:.0}  |  {} objs",
-                state.time.fps(),
-                state.scene.entities.len()
-            ),
-        );
     }
     ctx.end();
     ctx.pop_style_var(1);
