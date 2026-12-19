@@ -1,8 +1,9 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 96
+- **Iterations completed:** 97
 - **Key wins:**
+  - **Iteration 97 (on `dev/cairn-roadmap`):** Exposed **all 15 live editor panels + `Quick Open (Ctrl+P)`** in the top **`Window`** menu bar (`CenterTab`: Scene, Game, Graph, Code, UI; `RightTab`: Inspector, Material, Lighting, Settings; `BottomTab`: Assets, MCP, Profiler, Timeline, Landscape, Tilemap, Collab) in `crates/cairn-editor/src/main.rs`. Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**.
   - **Iteration 96 (on `dev/cairn-roadmap`):** Wired all 7 previously stubbed items in the top **`Component`** menu bar (`Mesh Renderer`, `Rigidbody`, `Box Collider`, `Light`, `Camera`, `Script`, `Audio Source`) in `crates/cairn-editor/src/main.rs` to actually attach components to the selected GameObject (with Undo/Redo and Console logging). Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings total**.
   - **Iteration 95 (on `dev/cairn-roadmap`):** Inherited `authors.workspace = true` and `repository.workspace = true` across all 6 crate `Cargo.toml` manifests (`cairn-core`, `cairn-render`, `cairn-editor`, `cairn-hub`, `cairn-mcp`, `cairn-app`). `cargo check --workspace --offline` now produces **0 warnings total** (zero Cargo manifest warnings, zero rustc warnings, zero Clippy warnings).
   - **Iteration 94 (on `dev/cairn-roadmap`):** Added unit tests in `crates/cairn-editor/src/icons.rs` covering `hit_test_gizmo_icon` (on-center hit, near hit, out-of-radius miss, behind-camera rejection) and `hit_test_gizmo_axis` (closest segment picking & miss). Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**, `cargo test -p cairn-editor --offline` -> **93/93 passed**.

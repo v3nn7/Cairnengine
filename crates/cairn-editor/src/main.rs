@@ -1118,6 +1118,49 @@ impl ApplicationHandler for CairnEditorApp {
                                         }
                                     });
                                     ui.menu_button("Window", |ui| {
+                                        if ui.button("Quick Open (Ctrl+P)").clicked() {
+                                            state.quick_open.open = true;
+                                            ui.close();
+                                        }
+                                        ui.separator();
+                                        if ui.button("Scene View").clicked() {
+                                            state.center_tab = CenterTab::Scene;
+                                            ui.close();
+                                        }
+                                        if ui.button("Game View").clicked() {
+                                            state.center_tab = CenterTab::Game;
+                                            ui.close();
+                                        }
+                                        if ui.button("Graph Editor (Visual Scripting)").clicked() {
+                                            state.center_tab = CenterTab::Graph;
+                                            ui.close();
+                                        }
+                                        if ui.button("Code Editor (Rust Scripts)").clicked() {
+                                            state.center_tab = CenterTab::Code;
+                                            ui.close();
+                                        }
+                                        if ui.button("UI Editor").clicked() {
+                                            state.center_tab = CenterTab::Ui;
+                                            ui.close();
+                                        }
+                                        ui.separator();
+                                        if ui.button("Inspector").clicked() {
+                                            state.right_tab = RightTab::Inspector;
+                                            ui.close();
+                                        }
+                                        if ui.button("Material Editor").clicked() {
+                                            state.right_tab = RightTab::Material;
+                                            ui.close();
+                                        }
+                                        if ui.button("Lighting Panel").clicked() {
+                                            state.right_tab = RightTab::Lighting;
+                                            ui.close();
+                                        }
+                                        if ui.button("Editor Settings").clicked() {
+                                            state.right_tab = RightTab::Settings;
+                                            ui.close();
+                                        }
+                                        ui.separator();
                                         if ui.button("Asset Browser").clicked() {
                                             state.bottom_tab = BottomTab::Project;
                                             ui.close();
@@ -1132,6 +1175,18 @@ impl ApplicationHandler for CairnEditorApp {
                                         }
                                         if ui.button("Timeline").clicked() {
                                             state.bottom_tab = BottomTab::Timeline;
+                                            ui.close();
+                                        }
+                                        if ui.button("Landscape Editor").clicked() {
+                                            state.bottom_tab = BottomTab::Landscape;
+                                            ui.close();
+                                        }
+                                        if ui.button("Tilemap Palette").clicked() {
+                                            state.bottom_tab = BottomTab::Tilemap;
+                                            ui.close();
+                                        }
+                                        if ui.button("Collaboration").clicked() {
+                                            state.bottom_tab = BottomTab::Collab;
                                             ui.close();
                                         }
                                     });
