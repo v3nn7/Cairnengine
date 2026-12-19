@@ -793,7 +793,7 @@ fn render_frame(state: &mut EditorState) {
     let play_controls = state.is_playing && !state.is_paused && state.center_tab == CenterTab::Game;
     if play_controls {
         if state.viewport_hovered {
-            state.camera.yaw -= state.mouse_delta.x * 0.003;
+            state.camera.yaw += state.mouse_delta.x * 0.003;
             state.camera.pitch =
                 (state.camera.pitch - state.mouse_delta.y * 0.003).clamp(-1.45, 1.45);
         }
@@ -856,12 +856,12 @@ fn render_frame(state: &mut EditorState) {
             right: state.pressed_keys.contains(&KeyCode::KeyD),
             up: state.pressed_keys.contains(&KeyCode::KeyE)
                 || state.pressed_keys.contains(&KeyCode::Space),
-            down: state.pressed_keys.contains(&KeyCode::KeyQ)
-                || state.pressed_keys.contains(&KeyCode::ControlLeft),
+            down: state.pressed_keys.contains(&KeyCode::KeyQ),
             boost: state.pressed_keys.contains(&KeyCode::ShiftLeft),
             mouse_delta: state.mouse_delta,
         };
         state.camera.update(&cam_input, dt);
+        state.camera.position.y = state.camera.position.y.max(0.25);
     }
     state.mouse_delta = GVec2::ZERO;
 
