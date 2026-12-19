@@ -1331,8 +1331,36 @@ fn build_editor_ui(state: &mut EditorState) {
                 state.active_gizmo_axis = None;
             }
 
-            // Camera/Light badges & selected entity gizmo
+            // Selected entity Unity-orange OBB outline + 3D Transform Gizmo
             if let Some(sel_id) = state.selected_entity_id {
+                let model = state.scene.world_matrix(sel_id);
+                let corners = [
+                    Vec3::new(-0.5, -0.5, -0.5),
+                    Vec3::new(0.5, -0.5, -0.5),
+                    Vec3::new(0.5, 0.5, -0.5),
+                    Vec3::new(-0.5, 0.5, -0.5),
+                    Vec3::new(-0.5, -0.5, 0.5),
+                    Vec3::new(0.5, -0.5, 0.5),
+                    Vec3::new(0.5, 0.5, 0.5),
+                    Vec3::new(-0.5, 0.5, 0.5),
+                ];
+                let proj_corners: [Option<Vec2>; 8] = std::array::from_fn(|i| {
+                    let wp = model * glam::Vec4::new(corners[i].x, corners[i].y, corners[i].z, 1.0);
+                    project(Vec3::new(wp.x, wp.y, wp.z))
+                });
+                let edges = [
+                    (0, 1), (1, 2), (2, 3), (3, 0),
+                    (4, 5), (5, 6), (6, 7), (7, 4),
+                    (0, 4), (1, 5), (2, 6), (3, 7),
+                ];
+                let outline_col = im_col32(255, 166, 52, 240);
+                let dl = ctx.current_draw_list_mut();
+                for (a, b) in edges {
+                    if let (Some(pa), Some(pb)) = (proj_corners[a], proj_corners[b]) {
+                        dl.add_line(pa, pb, outline_col, 2.0);
+                    }
+                }
+
                 let origin_w = state.scene.world_position(sel_id);
                 let dist = (origin_w - state.camera.position).length().max(1.5);
                 let axis_len = (dist * 0.19).clamp(0.65, 3.0);
