@@ -401,6 +401,7 @@ dependencies = [
  "env_logger",
  "glam",
  "log",
+ "serde_json",
  "wgpu",
  "winit",
 ]
@@ -411,6 +412,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "glam",
+ "miasma1024",
  "serde",
  "serde_json",
 ]
@@ -422,13 +424,14 @@ dependencies = [
  "anyhow",
  "cairn-core",
  "cairn-render",
- "egui",
- "egui-wgpu",
- "egui-winit",
  "env_logger",
  "glam",
  "image",
  "log",
+ "rimgui",
+ "rimgui-ttf",
+ "rimgui-wgpu",
+ "rimgui-winit",
  "serde",
  "serde_json",
  "wgpu",
@@ -1743,6 +1746,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "miasma1024"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c916155f0762a832ad34e7db8ce8c348fa45f8782329245218d75f716498d3d3"
+dependencies = [
+ "rayon",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2808,6 +2822,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
 
 [[package]]
+name = "rimgui"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "807068961f295255a8e69c32c8c290503f9ad1180f35c59e17be7bec4dfda080"
+
+[[package]]
+name = "rimgui-ttf"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d5312e9a31d8043a228c7f7947e15384df10426527bd9e5560f0e80d3abbda54"
+dependencies = [
+ "ab_glyph",
+ "rimgui",
+]
+
+[[package]]
+name = "rimgui-wgpu"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "61ed1652c03f352d87a76c39c72c47cf17735811f4b4b12a180d82a7565750b8"
+dependencies = [
+ "rimgui",
+ "wgpu",
+]
+
+[[package]]
+name = "rimgui-winit"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8b0e39e7e05fe48c8220db366b3bbe97868cc4b3ef2796cbd49350d6208c9b4"
+dependencies = [
+ "rimgui",
+ "winit",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3105,6 +3155,12 @@ name = "strict-num"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6637bab7722d379c8b41ba849228d680cc12d0a45ba1fa2b48f2a30577a06731"
+
+[[package]]
+name = "subtle"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "syn"
@@ -4318,6 +4374,26 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "synstructure",
+]
+
+[[package]]
+name = "zeroize"
+version = "1.9.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+dependencies = [
+ "zeroize_derive",
+]
+
+[[package]]
+name = "zeroize_derive"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

@@ -186,6 +186,8 @@ pub struct Entity {
     pub script: Option<ScriptComponent>,
     #[serde(default)]
     pub audio_source: Option<AudioSourceComponent>,
+    #[serde(default)]
+    pub extra_components: Vec<String>,
 }
 
 impl Entity {
@@ -214,6 +216,7 @@ impl Entity {
             camera_component: None,
             script: None,
             audio_source: None,
+            extra_components: Vec::new(),
         }
     }
 

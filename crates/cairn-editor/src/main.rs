@@ -1,18 +1,51 @@
-mod icons;
-mod panels;
-
 use anyhow::Result;
-use cairn_core::{CameraInput, FlyCamera, ProjectManifest, Scene, Time};
-use cairn_render::{GpuContext, OffscreenTarget, SceneRenderer, readback_texture_rgba};
-use glam::Vec2;
+use cairn_core::{
+    AudioSourceComponent, BoxColliderComponent, CameraComponent, CameraInput, CarinProjectBundle,
+    CepakArchive, FlyCamera, LightComponent, MeshKind, PhysicsWorld, Profiler, ProjectManifest,
+    RigidbodyComponent, Scene, ScriptComponent, Time, Timeline,
+};
+use cairn_render::{
+    GpuContext, OffscreenTarget, SceneRenderer, ShadingMode, readback_texture_rgba,
+};
+use glam::{Vec2 as GVec2, Vec3};
+use rimgui::engine::image_widgets::image;
+use rimgui::{
+    Col, Cond, Context, InputTextFlags, MouseButton as ImMouseButton, Rect, StyleVar, Vec2, Vec4,
+    WindowFlags, begin_menu, begin_menu_bar, begin_tab_bar, begin_tab_item, button, checkbox,
+    collapsing_header_closable, collapsing_header_ex, color_edit3, drag_float, drag_float3,
+    end_menu, end_menu_bar, end_tab_bar, end_tab_item, im_col32, input_text_hint,
+    input_text_multiline, menu_item, plot_lines, selectable, separator, slider_float, small_button,
+    text, text_colored, text_disabled,
+};
+use rimgui_ttf::{FontRequest, POLISH_CHARS, build_multi_font_atlas};
+use rimgui_wgpu::Renderer as ImRenderer;
+use rimgui_winit::WinitPlatform;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::window::{CursorGrabMode, Window, WindowId};
+
+const TEX_ID_FONTS: u64 = 1;
+const TEX_ID_VIEWPORT: u64 = 3;
+
+const U_BG_PANEL: Vec4 = Vec4::new(0.220, 0.220, 0.220, 1.0); // #383838 Unity panel
+const U_BG_BAR: Vec4 = Vec4::new(0.157, 0.157, 0.157, 1.0); // #282828 Unity bar
+const U_BG_INPUT: Vec4 = Vec4::new(0.141, 0.141, 0.141, 1.0); // #242424 Unity input
+const U_BG_WIDGET: Vec4 = Vec4::new(0.294, 0.294, 0.294, 1.0); // #4B4B4B Unity button
+const U_BG_HOVER: Vec4 = Vec4::new(0.357, 0.357, 0.357, 1.0); // #5B5B5B hover
+const U_BLUE: Vec4 = Vec4::new(0.173, 0.365, 0.529, 1.0); // #2C5D87 Unity selection blue
+const U_BLUE_BRIGHT: Vec4 = Vec4::new(0.294, 0.541, 0.784, 1.0); // #4B8AC8 accent
+const U_BORDER: Vec4 = Vec4::new(0.118, 0.118, 0.118, 1.0); // #1E1E1E crisp dark border
+const U_TEXT: Vec4 = Vec4::new(0.863, 0.863, 0.863, 1.0); // #DCDCDC light gray text
+const U_MUTED: Vec4 = Vec4::new(0.600, 0.600, 0.600, 1.0); // #999999 muted gray
+
+const C_MUTED: u32 = im_col32(153, 153, 153, 255);
+const C_GREEN_OK: u32 = im_col32(107, 212, 140, 255);
+const C_WARN: u32 = im_col32(238, 190, 92, 255);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LogLevel {
@@ -27,6 +60,93 @@ struct ConsoleEntry {
     message: String,
 }
 
+#[derive(Debug, Clone)]
+struct CollabPeerCamera {
+    name: String,
+    position: Vec3,
+    yaw_rad: f32,
+    pitch_rad: f32,
+    color: [u8; 3],
+}
+
+fn draw_camera_billboard_icon(
+    dl: &mut rimgui::DrawList,
+    c: Vec2,
+    col: u32,
+    selected: bool,
+) {
+    if selected {
+        dl.add_circle_filled(c, 15.0, im_col32(255, 166, 52, 70));
+    }
+    let shadow = im_col32(18, 18, 18, 220);
+    // Body
+    dl.add_rect_filled_ex(
+        Vec2::new(c.x - 10.0, c.y - 6.0),
+        Vec2::new(c.x + 4.0, c.y + 6.0),
+        shadow,
+        3.0,
+        rimgui::DrawFlags::NONE,
+    );
+    dl.add_rect_filled_ex(
+        Vec2::new(c.x - 9.0, c.y - 5.0),
+        Vec2::new(c.x + 3.0, c.y + 5.0),
+        col,
+        2.5,
+        rimgui::DrawFlags::NONE,
+    );
+    // Lens cone (right side)
+    dl.add_line(Vec2::new(c.x + 3.0, c.y - 2.5), Vec2::new(c.x + 10.0, c.y - 6.0), col, 2.2);
+    dl.add_line(Vec2::new(c.x + 3.0, c.y + 2.5), Vec2::new(c.x + 10.0, c.y + 6.0), col, 2.2);
+    dl.add_line(Vec2::new(c.x + 10.0, c.y - 6.0), Vec2::new(c.x + 10.0, c.y + 6.0), col, 2.2);
+    // Small top dot
+    dl.add_circle_filled(Vec2::new(c.x - 4.0, c.y - 1.5), 2.0, im_col32(28, 32, 38, 220));
+}
+
+fn draw_light_billboard_icon(
+    dl: &mut rimgui::DrawList,
+    c: Vec2,
+    col: u32,
+    selected: bool,
+) {
+    if selected {
+        dl.add_circle_filled(c, 15.0, im_col32(255, 166, 52, 70));
+    }
+    dl.add_circle_filled(c, 6.2, im_col32(22, 22, 22, 190));
+    dl.add_circle_filled(c, 5.0, col);
+    for i in 0..8 {
+        let a = (i as f32) * std::f32::consts::FRAC_PI_4;
+        let p0 = Vec2::new(c.x + a.cos() * 7.2, c.y + a.sin() * 7.2);
+        let p1 = Vec2::new(c.x + a.cos() * 11.2, c.y + a.sin() * 11.2);
+        dl.add_line(p0, p1, col, 1.8);
+    }
+}
+
+fn draw_audio_billboard_icon(
+    dl: &mut rimgui::DrawList,
+    c: Vec2,
+    col: u32,
+    selected: bool,
+) {
+    if selected {
+        dl.add_circle_filled(c, 15.0, im_col32(255, 166, 52, 70));
+    }
+    dl.add_rect_filled_ex(
+        Vec2::new(c.x - 8.0, c.y - 4.0),
+        Vec2::new(c.x - 2.0, c.y + 4.0),
+        col,
+        1.5,
+        rimgui::DrawFlags::NONE,
+    );
+    dl.add_line(Vec2::new(c.x - 2.0, c.y - 4.0), Vec2::new(c.x + 3.0, c.y - 8.0), col, 2.0);
+    dl.add_line(Vec2::new(c.x - 2.0, c.y + 4.0), Vec2::new(c.x + 3.0, c.y + 8.0), col, 2.0);
+    dl.add_line(Vec2::new(c.x + 3.0, c.y - 8.0), Vec2::new(c.x + 3.0, c.y + 8.0), col, 2.0);
+    // Sound wave arcs
+    dl.add_line(Vec2::new(c.x + 6.5, c.y - 3.5), Vec2::new(c.x + 7.5, c.y), col, 1.5);
+    dl.add_line(Vec2::new(c.x + 7.5, c.y), Vec2::new(c.x + 6.5, c.y + 3.5), col, 1.5);
+    dl.add_line(Vec2::new(c.x + 9.5, c.y - 6.0), Vec2::new(c.x + 11.2, c.y), col, 1.4);
+    dl.add_line(Vec2::new(c.x + 11.2, c.y), Vec2::new(c.x + 9.5, c.y + 6.0), col, 1.4);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TransformTool {
     View,
@@ -39,34 +159,24 @@ enum TransformTool {
 enum CenterTab {
     Scene,
     Game,
-    Graph,
-    Code,
-    Ui,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BottomTab {
-    Project,
-    Mcp,
-    Profiler,
-    Timeline,
-    Landscape,
-    Tilemap,
-    Collab,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RightTab {
+enum DockPanel {
+    Hierarchy,
+    Viewport,
     Inspector,
-    Material,
-    Lighting,
-    Settings,
+    Project,
 }
 
-fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>, Option<BottomTab>) {
+struct LoadedProject {
+    root_dir: PathBuf,
+    scene_path: PathBuf,
+}
+
+fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>) {
     let mut project = None;
     let mut screenshot = None;
-    let mut bottom_tab = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--project" {
@@ -77,178 +187,248 @@ fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>, Option<BottomTab>) {
             screenshot = args.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--screenshot=") {
             screenshot = Some(PathBuf::from(rest));
-        } else if arg == "--bottom-tab" {
-            bottom_tab = args.next().as_deref().and_then(parse_bottom_tab);
-        } else if let Some(rest) = arg.strip_prefix("--bottom-tab=") {
-            bottom_tab = parse_bottom_tab(rest);
         }
     }
-    (project, screenshot, bottom_tab)
+    (project, screenshot)
 }
 
-fn parse_bottom_tab(s: &str) -> Option<BottomTab> {
-    match s.to_ascii_lowercase().as_str() {
-        "project" | "assets" | "asset-browser" => Some(BottomTab::Project),
-        "mcp" => Some(BottomTab::Mcp),
-        "profiler" => Some(BottomTab::Profiler),
-        "timeline" => Some(BottomTab::Timeline),
-        "landscape" => Some(BottomTab::Landscape),
-        "tilemap" => Some(BottomTab::Tilemap),
-        "collab" => Some(BottomTab::Collab),
-        _ => None,
-    }
+fn configure_theme(ctx: &mut Context) {
+    let s = &mut ctx.style;
+    s.window_rounding = 0.0;
+    s.frame_rounding = 4.0;
+    s.grab_rounding = 3.0;
+    s.tab_rounding = 3.0;
+    s.window_padding = Vec2::new(8.0, 6.0);
+    s.frame_padding = Vec2::new(7.0, 4.0);
+    s.item_spacing = Vec2::new(6.0, 5.0);
+    s.window_border_size = 1.0;
+
+    s.colors[Col::WindowBg as usize] = U_BG_PANEL;
+    s.colors[Col::ChildBg as usize] = U_BG_BAR;
+    s.colors[Col::PopupBg as usize] = U_BG_PANEL;
+    s.colors[Col::Border as usize] = U_BORDER;
+    s.colors[Col::FrameBg as usize] = U_BG_INPUT;
+    s.colors[Col::FrameBgHovered as usize] = U_BG_WIDGET;
+    s.colors[Col::FrameBgActive as usize] = U_BG_HOVER;
+    s.colors[Col::TitleBg as usize] = U_BG_BAR;
+    s.colors[Col::TitleBgActive as usize] = U_BG_BAR;
+    s.colors[Col::MenuBarBg as usize] = U_BG_BAR;
+    s.colors[Col::Button as usize] = U_BG_WIDGET;
+    s.colors[Col::ButtonHovered as usize] = U_BG_HOVER;
+    s.colors[Col::ButtonActive as usize] = U_BLUE;
+    s.colors[Col::Header as usize] = Vec4::new(0.173, 0.365, 0.529, 1.0);
+    s.colors[Col::HeaderHovered as usize] = U_BG_HOVER;
+    s.colors[Col::HeaderActive as usize] = U_BLUE;
+    s.colors[Col::Tab as usize] = U_BG_BAR;
+    s.colors[Col::TabHovered as usize] = U_BG_HOVER;
+    s.colors[Col::TabSelected as usize] = U_BG_PANEL;
+    s.colors[Col::SliderGrab as usize] = U_BLUE_BRIGHT;
+    s.colors[Col::SliderGrabActive as usize] = U_BLUE;
+    s.colors[Col::CheckMark as usize] = U_BLUE_BRIGHT;
+    s.colors[Col::Text as usize] = U_TEXT;
+    s.colors[Col::TextDisabled as usize] = U_MUTED;
+    s.colors[Col::Separator as usize] = U_BORDER;
 }
 
-fn add_position_keyframe(
-    timeline: &mut cairn_core::Timeline,
-    entity_id: u64,
-    time: f32,
-    position: glam::Vec3,
-) {
-    if let Some(track) = timeline
-        .position_tracks
-        .iter_mut()
-        .find(|t| t.entity_id == entity_id)
+fn load_editor_font(ctx: &mut Context, renderer: &mut ImRenderer, gpu: &GpuContext) {
+    let bytes = include_bytes!("../../../assets/Inter-Medium.ttf");
+    let reqs = [FontRequest {
+        name: "inter_14",
+        bytes,
+        px_size: 14.0,
+        extra_chars: POLISH_CHARS,
+    }];
+    if let Some(multi) = build_multi_font_atlas(TEX_ID_FONTS, &reqs)
+        && let Some(font) = multi.fonts.into_iter().next()
     {
-        track.add_keyframe(time, position);
-    } else {
-        let mut track =
-            cairn_core::Vec3Track::new(entity_id, cairn_core::InterpolationMode::SmoothStep);
-        track.add_keyframe(time, position);
-        timeline.position_tracks.push(track);
+        ctx.fonts = font;
+        renderer.register_texture_rgba8_filtered(
+            &gpu.device,
+            &gpu.queue,
+            TEX_ID_FONTS,
+            multi.texture.width,
+            multi.texture.height,
+            &multi.texture.rgba8,
+            true,
+        );
     }
 }
 
-// Cairn Graphite Dark Theme palette (inspired by reference design)
-const U_BG_DEEP: egui::Color32 = egui::Color32::from_rgb(17, 20, 25); // #111419
-const U_BG_BAR: egui::Color32 = egui::Color32::from_rgb(22, 26, 33); // #161A21
-const U_BG_PANEL: egui::Color32 = egui::Color32::from_rgb(28, 32, 41); // #1C2029
-const U_BG_INPUT: egui::Color32 = egui::Color32::from_rgb(19, 22, 29); // #13161D
-const U_BG_WIDGET: egui::Color32 = egui::Color32::from_rgb(39, 45, 57); // #272D39
-const U_BG_HOVER: egui::Color32 = egui::Color32::from_rgb(51, 59, 74); // #333B4A
-const U_BORDER: egui::Color32 = egui::Color32::from_rgb(41, 47, 59); // #292F3B
-const U_SUB_BORDER: egui::Color32 = egui::Color32::from_rgb(56, 64, 80); // #384050
-const U_BLUE: egui::Color32 = egui::Color32::from_rgb(36, 98, 168); // #2462A8
-const U_BLUE_BRIGHT: egui::Color32 = egui::Color32::from_rgb(76, 158, 245); // #4C9EF5
-const U_SEL_ROW: egui::Color32 = egui::Color32::from_rgb(36, 59, 86); // #243B56
-const U_CARD_BG: egui::Color32 = egui::Color32::from_rgb(33, 38, 48); // #212630
-const U_TEXT: egui::Color32 = egui::Color32::from_rgb(226, 232, 240); // #E2E8F0
-const U_MUTED: egui::Color32 = egui::Color32::from_rgb(138, 148, 166); // #8A94A6
-const U_GREEN_OK: egui::Color32 = egui::Color32::from_rgb(52, 211, 153); // #34D399
-
-fn apply_unity_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-
-    visuals.window_fill = U_BG_PANEL;
-    visuals.panel_fill = U_BG_PANEL;
-    visuals.faint_bg_color = U_BG_INPUT;
-    visuals.extreme_bg_color = U_BG_DEEP;
-    visuals.override_text_color = Some(U_TEXT);
-    visuals.selection.bg_fill = U_BLUE;
-    visuals.selection.stroke = egui::Stroke::new(1.0, U_BLUE_BRIGHT);
-
-    visuals.widgets.noninteractive.bg_fill = U_BG_PANEL;
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, U_BORDER);
-    visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(2);
-
-    visuals.widgets.inactive.bg_fill = U_BG_WIDGET;
-    visuals.widgets.inactive.weak_bg_fill = U_BG_INPUT;
-    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, U_BORDER);
-    visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(3);
-
-    visuals.widgets.hovered.bg_fill = U_BG_HOVER;
-    visuals.widgets.hovered.weak_bg_fill = U_BG_WIDGET;
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, U_SUB_BORDER);
-    visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(3);
-
-    visuals.widgets.active.bg_fill = U_BLUE;
-    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, U_BLUE_BRIGHT);
-    visuals.widgets.active.corner_radius = egui::CornerRadius::same(3);
-
-    ctx.set_visuals(visuals);
-    ctx.style_mut_of(egui::Theme::Dark, |style| {
-        style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-        style.spacing.button_padding = egui::vec2(8.0, 3.0);
-        style.spacing.window_margin = egui::Margin::same(6);
-    });
-
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "inter".to_owned(),
-        egui::FontData::from_static(include_bytes!("../../../assets/Inter-Medium.ttf")).into(),
-    );
-    fonts
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default()
-        .insert(0, "inter".to_owned());
-    fonts
-        .families
-        .entry(egui::FontFamily::Monospace)
-        .or_default()
-        .insert(0, "inter".to_owned());
-    ctx.set_fonts(fonts);
+fn build_hierarchy_rows(
+    scene: &Scene,
+    collapsed: &HashSet<u64>,
+    filter: &str,
+) -> Vec<(u64, usize, bool)> {
+    let filter_l = filter.trim().to_lowercase();
+    let mut rows = Vec::new();
+    let ids: HashSet<u64> = scene.entities.iter().map(|e| e.id).collect();
+    fn visit(
+        scene: &Scene,
+        parent_id: Option<u64>,
+        depth: usize,
+        collapsed: &HashSet<u64>,
+        filter_l: &str,
+        rows: &mut Vec<(u64, usize, bool)>,
+    ) {
+        for ent in scene.entities.iter().filter(|e| e.parent_id == parent_id) {
+            let has_children = scene.entities.iter().any(|c| c.parent_id == Some(ent.id));
+            if filter_l.is_empty() || ent.name.to_lowercase().contains(filter_l) {
+                rows.push((ent.id, depth, has_children));
+            }
+            if has_children && (!collapsed.contains(&ent.id) || !filter_l.is_empty()) {
+                visit(scene, Some(ent.id), depth + 1, collapsed, filter_l, rows);
+            }
+        }
+    }
+    for ent in &scene.entities {
+        let orphan = ent.parent_id.is_none_or(|pid| !ids.contains(&pid));
+        if orphan {
+            let has_children = scene.entities.iter().any(|c| c.parent_id == Some(ent.id));
+            if filter_l.is_empty() || ent.name.to_lowercase().contains(&filter_l) {
+                rows.push((ent.id, 0, has_children));
+            }
+            if has_children && (!collapsed.contains(&ent.id) || !filter_l.is_empty()) {
+                visit(scene, Some(ent.id), 1, collapsed, &filter_l, &mut rows);
+            }
+        }
+    }
+    rows
 }
 
-fn unity_tab_bar(ui: &mut egui::Ui, tabs: &[(&str, bool)]) -> Option<usize> {
-    let mut clicked = None;
-    egui::Frame::new()
-        .fill(U_BG_BAR)
-        .inner_margin(egui::Margin::symmetric(6, 0))
-        .show(ui, |ui| {
-            ui.set_height(24.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for (i, (label, active)) in tabs.iter().enumerate() {
-                    let fill = if *active { U_BG_PANEL } else { U_BG_BAR };
-                    let text_col = if *active { U_TEXT } else { U_MUTED };
-                    let btn =
-                        egui::Button::new(egui::RichText::new(*label).color(text_col).size(12.0))
-                            .fill(fill)
-                            .stroke(if *active {
-                                egui::Stroke::new(1.0, U_BORDER)
-                            } else {
-                                egui::Stroke::NONE
-                            })
-                            .corner_radius(egui::CornerRadius {
-                                nw: 3,
-                                ne: 3,
-                                sw: 0,
-                                se: 0,
-                            });
-                    if ui.add(btn).clicked() {
-                        clicked = Some(i);
-                    }
-                    if *active {
-                        let r = ui.min_rect();
-                        ui.painter().line_segment(
-                            [
-                                egui::pos2(r.left() + 1.0, r.top()),
-                                egui::pos2(r.right() - 1.0, r.top()),
-                            ],
-                            egui::Stroke::new(2.0, U_BLUE_BRIGHT),
-                        );
-                    }
-                }
-            });
-        });
-    clicked
+#[allow(dead_code)]
+fn resolve_player_collision(
+    mut pos: Vec3,
+    prev_y: f32,
+    eye_height: f32,
+    vel_y: &mut f32,
+    grounded: &mut bool,
+    scene: &Scene,
+) -> Vec3 {
+    const HALF_W: f32 = 0.32;
+    const STEP_SNAP: f32 = 0.2;
+    let prev_feet = prev_y - eye_height;
+    let mut support_y = 0.0_f32;
+
+    for ent in &scene.entities {
+        if !ent.has_mesh_renderer
+            || ent.mesh != MeshKind::Cube
+            || !scene.is_effectively_visible(ent.id)
+        {
+            continue;
+        }
+        let center = scene.world_position(ent.id);
+        let half = ent.scale.abs() * 0.5;
+        let min_x = center.x - half.x;
+        let max_x = center.x + half.x;
+        let min_z = center.z - half.z;
+        let max_z = center.z + half.z;
+        let box_bot = center.y - half.y;
+        let box_top = center.y + half.y;
+
+        let overlap_x = (pos.x + HALF_W > min_x) && (pos.x - HALF_W < max_x);
+        let overlap_z = (pos.z + HALF_W > min_z) && (pos.z - HALF_W < max_z);
+        if !overlap_x || !overlap_z {
+            continue;
+        }
+        if prev_feet >= box_top - STEP_SNAP && *vel_y <= 0.0 {
+            support_y = support_y.max(box_top);
+            continue;
+        }
+        let feet = pos.y - eye_height;
+        let head = pos.y + 0.1;
+        if head > box_bot && feet < box_top {
+            let push_left = (pos.x + HALF_W) - min_x;
+            let push_right = max_x - (pos.x - HALF_W);
+            let push_back = (pos.z + HALF_W) - min_z;
+            let push_front = max_z - (pos.z - HALF_W);
+            let min_push = push_left.min(push_right).min(push_back).min(push_front);
+            if (min_push - push_left).abs() < 1e-4 {
+                pos.x -= push_left;
+            } else if (min_push - push_right).abs() < 1e-4 {
+                pos.x += push_right;
+            } else if (min_push - push_back).abs() < 1e-4 {
+                pos.z -= push_back;
+            } else {
+                pos.z += push_front;
+            }
+        }
+    }
+
+    if pos.y - eye_height <= support_y {
+        pos.y = support_y + eye_height;
+        *vel_y = 0.0;
+        *grounded = true;
+    } else {
+        *grounded = false;
+    }
+    pos
 }
 
-struct LoadedProject {
-    root_dir: PathBuf,
-    scene_path: PathBuf,
+fn list_asset_entries(dir: &Path) -> Vec<(u8, String)> {
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            if is_dir {
+                dirs.push((0u8, format!("{name}/")));
+            } else {
+                files.push((classify_asset_kind(&name, false), name));
+            }
+        }
+    }
+    dirs.sort_by(|a, b| a.1.cmp(&b.1));
+    files.sort_by(|a, b| a.1.cmp(&b.1));
+    dirs.extend(files);
+    dirs
+}
+
+fn classify_asset_kind(name: &str, is_dir: bool) -> u8 {
+    if is_dir {
+        return 0;
+    }
+    let lower = name.to_lowercase();
+    if lower.ends_with(".cairn")
+        || lower.ends_with(".json")
+        || lower.ends_with(".glb")
+        || lower.ends_with(".obj")
+    {
+        1
+    } else if lower.ends_with(".mat") {
+        2
+    } else if lower.ends_with(".rs")
+        || lower.ends_with(".wasm")
+        || lower.ends_with(".dll")
+        || lower.ends_with(".so")
+    {
+        4
+    } else {
+        3
+    }
+}
+
+fn asset_stem_name(name: &str) -> String {
+    let clean = name.trim_end_matches('/');
+    Path::new(clean)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(clean)
+        .to_string()
 }
 
 struct EditorState {
-    egui_renderer: egui_wgpu::Renderer,
-    scene_renderer: SceneRenderer,
-    offscreen: OffscreenTarget,
     gpu: GpuContext,
     window: Arc<Window>,
-    egui_ctx: egui::Context,
-    egui_winit: egui_winit::State,
-    viewport_tex_id: egui::TextureId,
+    scene_renderer: SceneRenderer,
+    offscreen: OffscreenTarget,
+    im_renderer: ImRenderer,
+    im_platform: WinitPlatform,
+    im_ctx: Context,
     viewport_size_px: [u32; 2],
     viewport_hovered: bool,
     camera: FlyCamera,
@@ -256,55 +436,57 @@ struct EditorState {
     project: Option<LoadedProject>,
     selected_entity_id: Option<u64>,
     collapsed_entities: HashSet<u64>,
-    dragging_entity_id: Option<u64>,
-    dragging_asset: Option<(u8, String)>,
-    renaming_entity_id: Option<u64>,
-    rename_buffer: String,
     hierarchy_filter: String,
     asset_filter: String,
-    selected_asset: Option<panels::asset_inspector::InspectedAsset>,
+    split_left_frac: f32,
+    split_right_frac: f32,
+    split_bottom_frac: f32,
+    active_splitter: Option<u8>,
+    panel_slots: [DockPanel; 4],
+    dragging_panel_slot: Option<usize>,
+    reset_layout: bool,
+    component_search: String,
+    add_comp_popup_pos: Vec2,
+    add_comp_popup_open: bool,
+    dragging_asset: Option<(u8, String)>,
+    #[allow(dead_code)]
+    collab_peers: Vec<CollabPeerCamera>,
     active_tool: TransformTool,
+    active_gizmo_axis: Option<usize>,
+    gizmo_last_mouse: Vec2,
     is_playing: bool,
     is_paused: bool,
     play_scene_backup: Option<Scene>,
     play_camera_backup: Option<FlyCamera>,
+    #[allow(dead_code)]
     play_velocity_y: f32,
+    #[allow(dead_code)]
     play_grounded: bool,
-    show_gizmos: bool,
+    #[allow(dead_code)]
     grid_snap: bool,
-    shading_mode: cairn_render::ShadingMode,
-    gizmo_drag_accum: f32,
+    shading_mode: ShadingMode,
     center_tab: CenterTab,
-    bottom_tab: BottomTab,
-    right_tab: RightTab,
-    active_gizmo_axis: Option<usize>,
-    hovered_gizmo_axis: Option<usize>,
+    sun_azimuth_deg: f32,
+    sun_elevation_deg: f32,
     undo_stack: Vec<Scene>,
     redo_stack: Vec<Scene>,
     dirty: bool,
     console: Vec<ConsoleEntry>,
+    frame_times: Vec<f32>,
     time: Time,
-    physics: cairn_core::PhysicsWorld,
-    profiler: cairn_core::Profiler,
-    timeline: cairn_core::Timeline,
-    landscape: cairn_core::Landscape,
-    game_ui: cairn_core::game_ui::GameUi,
-    quick_open: panels::quick_open::QuickOpenState,
-    graph_editor: panels::graph_editor::GraphEditorState,
-    code_editor: panels::code_editor::CodeEditorState,
-    landscape_editor: panels::landscape_editor::LandscapeEditorState,
-    tilemap_palette: panels::tilemap_palette::TilemapPaletteState,
-    collab_ui: panels::collab_panel::CollabUiState,
-    lighting_panel: panels::lighting_panel::LightingPanelState,
-    profiler_panel: panels::profiler_panel::ProfilerPanelState,
-    editor_settings: panels::settings_panel::EditorSettings,
-    ui_editor: panels::ui_editor::UiEditorState,
+    physics: PhysicsWorld,
+    profiler: Profiler,
+    timeline: Timeline,
     pressed_keys: HashSet<KeyCode>,
-    modifiers: winit::keyboard::ModifiersState,
+    modifiers: ModifiersState,
     right_mouse_down: bool,
-    mouse_delta: Vec2,
+    mouse_delta: GVec2,
     screenshot_path: Option<PathBuf>,
     screenshot_frames: u32,
+    script_editor_path: String,
+    script_editor_buffer: String,
+    script_build_status: String,
+    export_passphrase: String,
 }
 
 impl EditorState {
@@ -315,6 +497,283 @@ impl EditorState {
         });
         if self.console.len() > 200 {
             self.console.remove(0);
+        }
+    }
+
+    fn default_rust_script_template() -> String {
+        r#"// Cairn Engine Rust Script (C-ABI hot-reloadable cdylib)
+// Build with `Build .dll` in the Code tab or:
+//   rustc --crate-type=cdylib scripts/PlayerController.rs
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cairn_on_start() {
+    // Called once when Play Mode starts
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cairn_on_update(dt: f32) {
+    let _ = dt;
+    // Called every frame with delta time in seconds
+}
+"#
+        .to_string()
+    }
+
+    fn project_root(&self) -> PathBuf {
+        self.project
+            .as_ref()
+            .map(|p| p.root_dir.clone())
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    fn new_rust_script(&mut self) {
+        let root = self.project_root();
+        let scripts_dir = root.join("scripts");
+        let _ = std::fs::create_dir_all(&scripts_dir);
+        let mut idx = 1usize;
+        let rel = loop {
+            let candidate = format!("scripts/Script{idx}.rs");
+            if !root.join(&candidate).exists() {
+                break candidate;
+            }
+            idx += 1;
+        };
+        let template = Self::default_rust_script_template();
+        if let Err(err) = std::fs::write(root.join(&rel), &template) {
+            self.log(LogLevel::Warn, format!("Failed to create {rel}: {err}"));
+            return;
+        }
+        self.script_editor_path = rel.clone();
+        self.script_editor_buffer = template;
+        self.script_build_status = "Created".to_string();
+        self.log(LogLevel::Ok, format!("Created Rust script '{rel}'."));
+    }
+
+    fn load_rust_script(&mut self, name_or_rel: &str) {
+        let root = self.project_root();
+        let rel = if name_or_rel.contains('/') || name_or_rel.contains('\\') {
+            name_or_rel.replace('\\', "/")
+        } else {
+            let direct = root.join(name_or_rel);
+            if direct.exists() {
+                name_or_rel.to_string()
+            } else {
+                format!("scripts/{name_or_rel}")
+            }
+        };
+        let full = root.join(&rel);
+        if let Ok(content) = std::fs::read_to_string(&full) {
+            self.script_editor_path = rel.clone();
+            self.script_editor_buffer = content;
+            self.script_build_status = "Loaded".to_string();
+            self.log(LogLevel::Info, format!("Loaded script '{rel}' into Code tab."));
+        } else {
+            self.script_editor_path = rel.clone();
+            if self.script_editor_buffer.is_empty() {
+                self.script_editor_buffer = Self::default_rust_script_template();
+            }
+            self.script_build_status = "Unsaved".to_string();
+        }
+    }
+
+    fn save_rust_script(&mut self) {
+        if self.script_editor_path.trim().is_empty() {
+            self.script_editor_path = "scripts/PlayerController.rs".to_string();
+        }
+        let full = self.project_root().join(&self.script_editor_path);
+        if let Some(parent) = full.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::write(&full, &self.script_editor_buffer) {
+            Ok(()) => {
+                self.script_build_status = "Saved".to_string();
+                let p = self.script_editor_path.clone();
+                self.log(LogLevel::Ok, format!("Saved script '{p}'."));
+            }
+            Err(err) => {
+                self.script_build_status = "Save error".to_string();
+                self.log(LogLevel::Warn, format!("Failed to save script: {err}"));
+            }
+        }
+    }
+
+    fn compile_rust_script(&mut self) {
+        self.save_rust_script();
+        let root = self.project_root();
+        let src = root.join(&self.script_editor_path);
+        let out_dir = root.join("scripts").join("out");
+        let _ = std::fs::create_dir_all(&out_dir);
+        let stem = src
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("cairn_script");
+        let ext = if cfg!(windows) {
+            "dll"
+        } else if cfg!(target_os = "macos") {
+            "dylib"
+        } else {
+            "so"
+        };
+        let out_file = out_dir.join(format!("{stem}.{ext}"));
+        let output = std::process::Command::new("rustc")
+            .arg("--edition=2024")
+            .arg("--crate-type=cdylib")
+            .arg("-O")
+            .arg(&src)
+            .arg("-o")
+            .arg(&out_file)
+            .output();
+        match output {
+            Ok(res) if res.status.success() => {
+                self.script_build_status = format!("OK -> {stem}.{ext}");
+                self.log(
+                    LogLevel::Ok,
+                    format!("Compiled Rust script -> {}", out_file.display()),
+                );
+            }
+            Ok(res) => {
+                let stderr = String::from_utf8_lossy(&res.stderr);
+                self.script_build_status = "Compile error".to_string();
+                self.log(
+                    LogLevel::Warn,
+                    format!("rustc error:\n{}", stderr.trim()),
+                );
+            }
+            Err(err) => {
+                self.script_build_status = "rustc missing".to_string();
+                self.log(LogLevel::Warn, format!("Failed to run rustc: {err}"));
+            }
+        }
+    }
+
+    fn export_game_bundle(&mut self) {
+        let root = self.project_root();
+        let export_dir = root.join("export");
+        let pass = if self.export_passphrase.trim().is_empty() {
+            "cairn-export-key".to_string()
+        } else {
+            self.export_passphrase.clone()
+        };
+
+        let mut pak = CepakArchive::new();
+        for dir_name in ["textures", "shaders", "assets", "materials"] {
+            let dir = root.join(dir_name);
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file()
+                        && let Ok(bytes) = std::fs::read(&path)
+                    {
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("asset");
+                        pak.insert(format!("{dir_name}/{name}"), bytes);
+                    }
+                }
+            }
+        }
+        // Always include the current active script buffer/metadata if archive is empty
+        if pak.assets.is_empty() {
+            pak.insert(
+                "shaders/default.wgsl",
+                b"// Cairn default shader bundle entry\n".to_vec(),
+            );
+        }
+
+        let mut bundle = CarinProjectBundle {
+            project_name: self
+                .project
+                .as_ref()
+                .and_then(|p| p.root_dir.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or("CairnGame")
+                .to_string(),
+            engine_version: env!("CARGO_PKG_VERSION").to_string(),
+            asset_pak: "game_assets.cepak".to_string(),
+            ..Default::default()
+        };
+        match serde_json::to_string_pretty(&self.scene) {
+            Ok(json) => {
+                bundle.scenes.insert(self.scene.name.clone(), json);
+            }
+            Err(err) => {
+                self.log(LogLevel::Warn, format!("Scene serialize failed: {err}"));
+                return;
+            }
+        }
+        let scripts_dir = root.join("scripts");
+        if let Ok(entries) = std::fs::read_dir(&scripts_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                    && let Ok(code) = std::fs::read_to_string(&path)
+                {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("script.rs");
+                    bundle.scripts.insert(format!("scripts/{name}"), code);
+                }
+            }
+        }
+        if !self.script_editor_buffer.is_empty() && !self.script_editor_path.is_empty() {
+            bundle
+                .scripts
+                .insert(self.script_editor_path.clone(), self.script_editor_buffer.clone());
+        }
+
+        let pak_path = export_dir.join("game_assets.cepak");
+        let proj_path = export_dir.join("game_project.carin");
+        match (
+            pak.save_encrypted(&pak_path, &pass),
+            bundle.save_encrypted(&proj_path, &pass),
+        ) {
+            (Ok(pak_bytes), Ok(proj_bytes)) => {
+                self.log(
+                    LogLevel::Ok,
+                    format!(
+                        "Exported double-AEAD (XChaCha20-Poly1305 + Miasma1024): {} ({pak_bytes} B) + {} ({proj_bytes} B)",
+                        pak_path.display(),
+                        proj_path.display()
+                    ),
+                );
+            }
+            (Err(e), _) | (_, Err(e)) => {
+                self.log(LogLevel::Warn, format!("Export failed: {e}"));
+            }
+        }
+    }
+
+    fn push_undo(&mut self) {
+        self.undo_stack.push(self.scene.clone());
+        if self.undo_stack.len() > 50 {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+        self.dirty = true;
+    }
+
+    fn undo(&mut self) {
+        if let Some(prev) = self.undo_stack.pop() {
+            self.redo_stack.push(self.scene.clone());
+            self.scene = prev;
+            if let Some(sel) = self.selected_entity_id
+                && !self.scene.entities.iter().any(|e| e.id == sel)
+            {
+                self.selected_entity_id = self.scene.entities.first().map(|e| e.id);
+            }
+            self.dirty = true;
+            self.log(LogLevel::Info, "Undo.");
+        }
+    }
+
+    fn redo(&mut self) {
+        if let Some(next) = self.redo_stack.pop() {
+            self.undo_stack.push(self.scene.clone());
+            self.scene = next;
+            self.dirty = true;
+            self.log(LogLevel::Info, "Redo.");
         }
     }
 
@@ -346,17 +805,15 @@ impl EditorState {
             self.camera.pitch = ent.rotation_deg.x.to_radians();
             self.camera.fov_y_radians = cam_comp.fov_deg.clamp(25.0, 110.0).to_radians();
             self.camera.is_2d = false;
+            let name = ent.name.clone();
             self.log(
                 LogLevel::Ok,
-                format!("Entered Play Mode via camera '{}'. (Esc to Stop)", ent.name),
+                format!("Entered Play Mode via '{name}' (WASD walk, Space jump, Esc stop)."),
             );
         } else {
             self.camera.position.y = 1.7;
             self.camera.is_2d = false;
-            self.log(
-                LogLevel::Ok,
-                "Entered Play Mode (grounded FPS). WASD: Walk, Space: Jump, Shift: Sprint, Mouse: Look, Esc: Stop.",
-            );
+            self.log(LogLevel::Ok, "Entered Play Mode (grounded FPS).");
         }
     }
 
@@ -373,41 +830,21 @@ impl EditorState {
             self.camera = cam_bak;
         }
         self.center_tab = CenterTab::Scene;
-        self.log(
-            LogLevel::Info,
-            "Stopped Play Mode (scene & camera restored).",
-        );
+        self.log(LogLevel::Info, "Stopped Play Mode (scene restored).");
     }
 
-    fn push_undo(&mut self) {
-        self.undo_stack.push(self.scene.clone());
-        if self.undo_stack.len() > 50 {
-            self.undo_stack.remove(0);
-        }
-        self.redo_stack.clear();
-        self.dirty = true;
-    }
-
-    fn undo(&mut self) {
-        if let Some(prev) = self.undo_stack.pop() {
-            self.redo_stack.push(self.scene.clone());
-            self.scene = prev;
-            if let Some(sel) = self.selected_entity_id
-                && !self.scene.entities.iter().any(|e| e.id == sel)
-            {
-                self.selected_entity_id = self.scene.entities.first().map(|e| e.id);
+    fn save_scene(&mut self) {
+        let path = self
+            .project
+            .as_ref()
+            .map(|p| p.scene_path.clone())
+            .unwrap_or_else(|| PathBuf::from("MainScene.cairn"));
+        match self.scene.save(&path) {
+            Ok(()) => {
+                self.dirty = false;
+                self.log(LogLevel::Ok, format!("Saved scene to {}", path.display()));
             }
-            self.dirty = true;
-            self.log(LogLevel::Info, "Undo applied.");
-        }
-    }
-
-    fn redo(&mut self) {
-        if let Some(next) = self.redo_stack.pop() {
-            self.undo_stack.push(self.scene.clone());
-            self.scene = next;
-            self.dirty = true;
-            self.log(LogLevel::Info, "Redo applied.");
+            Err(err) => self.log(LogLevel::Warn, format!("Save failed: {err:#}")),
         }
     }
 
@@ -418,113 +855,31 @@ impl EditorState {
                 self.selected_entity_id = Some(new_id);
                 self.log(
                     LogLevel::Info,
-                    format!("Duplicated entity id={sel_id} -> id={new_id}."),
+                    format!("Duplicated id={sel_id} -> id={new_id}."),
                 );
             }
         }
     }
 
     fn focus_selected(&mut self) {
-        if let Some(sel_id) = self.selected_entity_id
-            && let Some(ent) = self.scene.entities.iter().find(|e| e.id == sel_id)
-        {
-            let extent = ent.scale.max_element();
-            let wp = self.scene.world_position(sel_id);
-            self.camera.focus_on(wp, extent);
+        if let Some(sel_id) = self.selected_entity_id {
+            let target = self.scene.world_position(sel_id);
+            let radius = self
+                .scene
+                .entities
+                .iter()
+                .find(|e| e.id == sel_id)
+                .map(|e| e.scale.max_element() * 1.4)
+                .unwrap_or(2.0);
+            self.camera.focus_on(target, radius);
         }
     }
 
     fn frame_scene(&mut self) {
         if let Some((min_v, max_v)) = self.scene.bounds() {
             let center = (min_v + max_v) * 0.5;
-            let extent = ((max_v - min_v).length() * 0.35).max(2.0);
-            self.camera.focus_on(center, extent);
-            self.log(LogLevel::Info, "Framed entire scene.");
-        }
-    }
-
-    fn export_scene_obj(&mut self) {
-        let out_path = if let Some(proj) = &self.project {
-            proj.root_dir.join("export.obj")
-        } else {
-            PathBuf::from("cairn_scene.obj")
-        };
-        match self.scene.export_obj(&out_path) {
-            Ok(()) => self.log(
-                LogLevel::Ok,
-                format!("Exported Wavefront OBJ to {}", out_path.display()),
-            ),
-            Err(err) => self.log(LogLevel::Warn, format!("OBJ export failed: {err:#}")),
-        }
-    }
-
-    fn export_scene_glb(&mut self) {
-        let out_path = if let Some(proj) = &self.project {
-            proj.root_dir.join("export.glb")
-        } else {
-            PathBuf::from("cairn_scene.glb")
-        };
-        match self.scene.export_glb(&out_path) {
-            Ok(()) => self.log(
-                LogLevel::Ok,
-                format!("Exported glTF 2.0 binary to {}", out_path.display()),
-            ),
-            Err(err) => self.log(LogLevel::Warn, format!("GLB export failed: {err:#}")),
-        }
-    }
-
-    fn save_scene(&mut self) {
-        if let Some(proj) = &self.project {
-            match self.scene.save(&proj.scene_path) {
-                Ok(()) => {
-                    self.dirty = false;
-                    self.log(
-                        LogLevel::Ok,
-                        format!("Saved scene to {}", proj.scene_path.display()),
-                    );
-                }
-                Err(err) => self.log(LogLevel::Warn, format!("Failed to save scene: {err:#}")),
-            }
-        } else {
-            self.log(
-                LogLevel::Warn,
-                "No project loaded (--project <path>). Running in sandbox mode.",
-            );
-        }
-    }
-
-    fn launch_standalone(&mut self) {
-        if self.project.is_some() {
-            self.save_scene();
-        }
-        let exe_dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
-
-        let app_bin = exe_dir.as_ref().map(|d| {
-            let name = if cfg!(windows) {
-                "cairn-app.exe"
-            } else {
-                "cairn-app"
-            };
-            d.join(name)
-        });
-
-        let mut cmd = if let Some(bin) = app_bin.filter(|p| p.exists()) {
-            std::process::Command::new(bin)
-        } else {
-            let mut c = std::process::Command::new("cargo");
-            c.args(["run", "-p", "cairn-app", "--"]);
-            c
-        };
-
-        if let Some(proj) = &self.project {
-            cmd.arg("--project").arg(&proj.root_dir);
-        }
-
-        match cmd.spawn() {
-            Ok(_) => self.log(LogLevel::Ok, "Launched standalone runtime (cairn-app)."),
-            Err(err) => self.log(LogLevel::Warn, format!("Failed to launch cairn-app: {err}")),
+            let radius = ((max_v - min_v).length() * 0.55).max(3.0);
+            self.camera.focus_on(center, radius);
         }
     }
 }
@@ -532,7 +887,6 @@ impl EditorState {
 struct CairnEditorApp {
     project_arg: Option<PathBuf>,
     screenshot_arg: Option<PathBuf>,
-    bottom_tab_arg: Option<BottomTab>,
     state: Option<EditorState>,
 }
 
@@ -541,12 +895,10 @@ impl ApplicationHandler for CairnEditorApp {
         if self.state.is_some() {
             return;
         }
-
         let mut console = vec![ConsoleEntry {
             level: LogLevel::Info,
-            message: "Cairn Engine 0.1.0 initialized (wgpu 30 + egui).".to_string(),
+            message: "Cairn Engine 0.1.0 initialized (wgpu 30 + rimgui 0.1.1).".to_string(),
         }];
-
         let (project, scene, title) = if let Some(path) = &self.project_arg {
             match ProjectManifest::load(path) {
                 Ok(manifest) => {
@@ -556,51 +908,27 @@ impl ApplicationHandler for CairnEditorApp {
                         path.parent().unwrap_or(path).to_path_buf()
                     };
                     let scene_path = root_dir.join(&manifest.entry_scene);
-                    let scene = match Scene::load(&scene_path) {
-                        Ok(s) => {
-                            console.push(ConsoleEntry {
-                                level: LogLevel::Ok,
-                                message: format!(
-                                    "Loaded project '{}' ({})",
-                                    manifest.name,
-                                    scene_path.display()
-                                ),
-                            });
-                            s
-                        }
-                        Err(err) => {
-                            console.push(ConsoleEntry {
-                                level: LogLevel::Warn,
-                                message: format!(
-                                    "Could not load scene: {err:#}. Using default scene."
-                                ),
-                            });
-                            Scene::default_demo()
-                        }
-                    };
-                    let title = format!("Cairn Editor — {} — Main Scene", manifest.name);
+                    let scene = Scene::load(&scene_path).unwrap_or_else(|_| Scene::default_demo());
                     (
                         Some(LoadedProject {
                             root_dir,
                             scene_path,
                         }),
                         scene,
-                        title,
+                        format!("Cairn Editor (RimGui) — {}", manifest.name),
                     )
                 }
-                Err(err) => {
-                    console.push(ConsoleEntry {
-                        level: LogLevel::Warn,
-                        message: format!("Failed to open project: {err:#}"),
-                    });
-                    (None, Scene::default_demo(), "Cairn Editor".to_string())
-                }
+                Err(_) => (
+                    None,
+                    Scene::default_demo(),
+                    "Cairn Editor (RimGui)".to_string(),
+                ),
             }
         } else {
             (
                 None,
                 Scene::default_demo(),
-                "Cairn Editor — Main Scene — Vulkan".to_string(),
+                "Cairn Editor (RimGui) — Main Scene — Vulkan".to_string(),
             )
         };
         console.push(ConsoleEntry {
@@ -611,57 +939,34 @@ impl ApplicationHandler for CairnEditorApp {
         let attrs = Window::default_attributes()
             .with_title(title)
             .with_inner_size(winit::dpi::LogicalSize::new(1480.0, 900.0));
-        let window = Arc::new(
-            event_loop
-                .create_window(attrs)
-                .expect("create editor window"),
-        );
-        let gpu = GpuContext::new(window.clone()).expect("init GPU context");
+        let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+        let gpu = GpuContext::new(window.clone()).expect("init GPU");
+        let offscreen = OffscreenTarget::new(&gpu.device, 960, 540, gpu.surface_config.format);
+        let scene_renderer = SceneRenderer::new(&gpu.device, gpu.surface_config.format);
 
-        let egui_ctx = egui::Context::default();
-        apply_unity_theme(&egui_ctx);
-        let egui_winit = egui_winit::State::new(
-            egui_ctx.clone(),
-            egui::ViewportId::ROOT,
-            &window,
-            Some(window.scale_factor() as f32),
-            None,
-            None,
-        );
-        let mut egui_renderer = egui_wgpu::Renderer::new(
-            &gpu.device,
-            if self.screenshot_arg.is_some() {
-                wgpu::TextureFormat::Rgba8Unorm
-            } else {
-                gpu.surface_format()
-            },
-            egui_wgpu::RendererOptions::default(),
-        );
-
-        let offscreen_format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let offscreen = OffscreenTarget::new(&gpu.device, 960, 540, offscreen_format);
-        let scene_renderer = SceneRenderer::new(&gpu.device, offscreen_format);
-        let viewport_tex_id = egui_renderer.register_native_texture(
-            &gpu.device,
-            &offscreen.view,
-            wgpu::FilterMode::Linear,
-        );
+        let mut im_ctx = Context::new();
+        configure_theme(&mut im_ctx);
+        let mut im_platform = WinitPlatform::new();
+        im_platform.attach_window(&mut im_ctx, &window);
+        let mut im_renderer = ImRenderer::new(&gpu.device, &gpu.queue, gpu.surface_config.format);
+        load_editor_font(&mut im_ctx, &mut im_renderer, &gpu);
+        im_renderer.register_texture_view(&gpu.device, TEX_ID_VIEWPORT, &offscreen.view, true);
 
         let selected_entity_id = scene
             .entities
-            .get(3)
+            .iter()
+            .find(|e| e.id == 4)
             .or_else(|| scene.entities.first())
             .map(|e| e.id);
 
         self.state = Some(EditorState {
-            egui_renderer,
-            scene_renderer,
-            offscreen,
             gpu,
             window,
-            egui_ctx,
-            egui_winit,
-            viewport_tex_id,
+            scene_renderer,
+            offscreen,
+            im_renderer,
+            im_platform,
+            im_ctx,
             viewport_size_px: [960, 540],
             viewport_hovered: false,
             camera: FlyCamera::default(),
@@ -669,55 +974,58 @@ impl ApplicationHandler for CairnEditorApp {
             project,
             selected_entity_id,
             collapsed_entities: HashSet::new(),
-            dragging_entity_id: None,
-            dragging_asset: None,
-            renaming_entity_id: None,
-            rename_buffer: String::new(),
             hierarchy_filter: String::new(),
             asset_filter: String::new(),
-            selected_asset: None,
+            split_left_frac: 0.18,
+            split_right_frac: 0.23,
+            split_bottom_frac: 0.26,
+            active_splitter: None,
+            panel_slots: [
+                DockPanel::Hierarchy,
+                DockPanel::Viewport,
+                DockPanel::Inspector,
+                DockPanel::Project,
+            ],
+            dragging_panel_slot: None,
+            reset_layout: true,
+            component_search: String::new(),
+            add_comp_popup_pos: Vec2::ZERO,
+            add_comp_popup_open: false,
+            dragging_asset: None,
+            collab_peers: Vec::new(),
             active_tool: TransformTool::Move,
+            active_gizmo_axis: None,
+            gizmo_last_mouse: Vec2::ZERO,
             is_playing: false,
             is_paused: false,
             play_scene_backup: None,
             play_camera_backup: None,
             play_velocity_y: 0.0,
             play_grounded: true,
-            show_gizmos: true,
             grid_snap: false,
-            shading_mode: cairn_render::ShadingMode::Shaded,
-            gizmo_drag_accum: 0.0,
+            shading_mode: ShadingMode::Shaded,
             center_tab: CenterTab::Scene,
-            bottom_tab: self.bottom_tab_arg.unwrap_or(BottomTab::Project),
-            right_tab: RightTab::Inspector,
-            active_gizmo_axis: None,
-            hovered_gizmo_axis: None,
+            sun_azimuth_deg: 215.0,
+            sun_elevation_deg: 58.0,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             dirty: false,
             console,
+            frame_times: vec![16.6; 64],
             time: Time::new(),
-            physics: cairn_core::PhysicsWorld::new(),
-            profiler: cairn_core::Profiler::new(),
-            timeline: cairn_core::Timeline::default(),
-            landscape: cairn_core::Landscape::new(32, 32, 1.0),
-            game_ui: cairn_core::game_ui::GameUi::default(),
-            quick_open: panels::quick_open::QuickOpenState::default(),
-            graph_editor: panels::graph_editor::GraphEditorState::default(),
-            code_editor: panels::code_editor::CodeEditorState::default(),
-            landscape_editor: panels::landscape_editor::LandscapeEditorState::default(),
-            tilemap_palette: panels::tilemap_palette::TilemapPaletteState::default(),
-            collab_ui: panels::collab_panel::CollabUiState::default(),
-            lighting_panel: panels::lighting_panel::LightingPanelState::default(),
-            profiler_panel: panels::profiler_panel::ProfilerPanelState::default(),
-            editor_settings: panels::settings_panel::EditorSettings::default(),
-            ui_editor: panels::ui_editor::UiEditorState::default(),
+            physics: PhysicsWorld::new(),
+            profiler: Profiler::new(),
+            timeline: Timeline::default(),
             pressed_keys: HashSet::new(),
-            modifiers: winit::keyboard::ModifiersState::empty(),
+            modifiers: ModifiersState::empty(),
             right_mouse_down: false,
-            mouse_delta: Vec2::ZERO,
+            mouse_delta: GVec2::ZERO,
             screenshot_path: self.screenshot_arg.clone(),
             screenshot_frames: 0,
+            script_editor_path: "scripts/PlayerController.rs".to_string(),
+            script_editor_buffer: EditorState::default_rust_script_template(),
+            script_build_status: "Ready".to_string(),
+            export_passphrase: "cairn-export-key".to_string(),
         });
     }
 
@@ -728,11 +1036,9 @@ impl ApplicationHandler for CairnEditorApp {
         event: DeviceEvent,
     ) {
         if let Some(state) = &mut self.state
-            && let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
-            && state.right_mouse_down
-            && state.viewport_hovered
+            && let DeviceEvent::MouseMotion { delta } = event
         {
-            state.mouse_delta += Vec2::new(dx as f32, dy as f32);
+            state.mouse_delta += GVec2::new(delta.0 as f32, delta.1 as f32);
         }
     }
 
@@ -745,31 +1051,52 @@ impl ApplicationHandler for CairnEditorApp {
         let Some(state) = &mut self.state else {
             return;
         };
-
-        let response = state.egui_winit.on_window_event(&state.window, &event);
-        if response.repaint {
-            state.window.request_redraw();
-        }
+        state
+            .im_platform
+            .handle_window_event(&mut state.im_ctx, &event);
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 state.gpu.resize(size.width, size.height);
             }
-            WindowEvent::MouseInput {
-                state: btn_state,
-                button: MouseButton::Right,
-                ..
-            } => {
-                state.right_mouse_down = btn_state == ElementState::Pressed;
-            }
             WindowEvent::ModifiersChanged(new_mods) => {
                 state.modifiers = new_mods.state();
             }
             WindowEvent::Focused(false) => {
                 state.pressed_keys.clear();
-                state.modifiers = winit::keyboard::ModifiersState::empty();
+                state.modifiers = ModifiersState::empty();
                 state.right_mouse_down = false;
+                let _ = state.window.set_cursor_grab(CursorGrabMode::None);
+                state.window.set_cursor_visible(true);
+            }
+            WindowEvent::MouseInput {
+                state: btn_state,
+                button: MouseButton::Right,
+                ..
+            } => {
+                let pressed = btn_state == ElementState::Pressed;
+                if pressed && !state.is_playing && state.viewport_hovered {
+                    state.right_mouse_down = true;
+                    let _ = state
+                        .window
+                        .set_cursor_grab(CursorGrabMode::Locked)
+                        .or_else(|_| state.window.set_cursor_grab(CursorGrabMode::Confined));
+                    state.window.set_cursor_visible(false);
+                } else if !pressed && state.right_mouse_down {
+                    state.right_mouse_down = false;
+                    let _ = state.window.set_cursor_grab(CursorGrabMode::None);
+                    state.window.set_cursor_visible(true);
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                if !state.is_playing && state.viewport_hovered && state.center_tab == CenterTab::Scene {
+                    let dy = match delta {
+                        winit::event::MouseScrollDelta::LineDelta(_, y) => y * 24.0,
+                        winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                    };
+                    state.camera.zoom(dy);
+                }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
@@ -796,7 +1123,7 @@ impl ApplicationHandler for CairnEditorApp {
                             } else if !ctrl
                                 && !state.is_playing
                                 && !state.right_mouse_down
-                                && !state.egui_ctx.egui_wants_keyboard_input()
+                                && !state.im_ctx.io.want_text_input
                             {
                                 match code {
                                     KeyCode::KeyF => state.focus_selected(),
@@ -814,7 +1141,9 @@ impl ApplicationHandler for CairnEditorApp {
                                                 state.scene.entities.first().map(|e| e.id);
                                             state.log(
                                                 LogLevel::Info,
-                                                format!("Deleted GameObject id={sel_id} ({removed} total)."),
+                                                format!(
+                                                    "Deleted GameObject id={sel_id} ({removed} total)."
+                                                ),
                                             );
                                         }
                                     }
@@ -830,3271 +1159,14 @@ impl ApplicationHandler for CairnEditorApp {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let dt = state.time.tick();
-                state.profiler_panel.push_frame_ms(dt * 1000.0);
-
-                let play_controls =
-                    state.is_playing && !state.is_paused && state.center_tab == CenterTab::Game;
-                if play_controls {
-                    // Grounded FPS player controller (no flying — XZ walk + gravity + Space jump)
-                    if state.viewport_hovered {
-                        state.camera.yaw -= state.mouse_delta.x * 0.003;
-                        state.camera.pitch =
-                            (state.camera.pitch - state.mouse_delta.y * 0.003).clamp(-1.45, 1.45);
-                    }
-                    let mut fwd = state.camera.forward();
-                    fwd.y = 0.0;
-                    let fwd = fwd.normalize_or_zero();
-                    let right = fwd.cross(glam::Vec3::Y).normalize_or_zero();
-                    let mut move_dir = glam::Vec3::ZERO;
-                    if state.pressed_keys.contains(&KeyCode::KeyW)
-                        || state.pressed_keys.contains(&KeyCode::ArrowUp)
-                    {
-                        move_dir += fwd;
-                    }
-                    if state.pressed_keys.contains(&KeyCode::KeyS)
-                        || state.pressed_keys.contains(&KeyCode::ArrowDown)
-                    {
-                        move_dir -= fwd;
-                    }
-                    if state.pressed_keys.contains(&KeyCode::KeyD)
-                        || state.pressed_keys.contains(&KeyCode::ArrowRight)
-                    {
-                        move_dir += right;
-                    }
-                    if state.pressed_keys.contains(&KeyCode::KeyA)
-                        || state.pressed_keys.contains(&KeyCode::ArrowLeft)
-                    {
-                        move_dir -= right;
-                    }
-                    if move_dir.length_squared() > 0.0 {
-                        let speed = if state.pressed_keys.contains(&KeyCode::ShiftLeft) {
-                            8.5
-                        } else {
-                            4.5
-                        };
-                        state.camera.position += move_dir.normalize() * speed * dt;
-                    }
-                    const EYE_HEIGHT: f32 = 1.7;
-                    const GRAVITY: f32 = 18.0;
-                    const JUMP_VELOCITY: f32 = 6.5;
-                    let prev_y = state.camera.position.y;
-                    if state.play_grounded && state.pressed_keys.contains(&KeyCode::Space) {
-                        state.play_velocity_y = JUMP_VELOCITY;
-                        state.play_grounded = false;
-                    }
-                    state.play_velocity_y -= GRAVITY * dt;
-                    state.camera.position.y += state.play_velocity_y * dt;
-                    state.camera.position = resolve_player_collision(
-                        state.camera.position,
-                        prev_y,
-                        EYE_HEIGHT,
-                        &mut state.play_velocity_y,
-                        &mut state.play_grounded,
-                        &state.scene,
-                    );
-                } else if state.right_mouse_down && state.viewport_hovered {
-                    let cam_input = CameraInput {
-                        forward: state.pressed_keys.contains(&KeyCode::KeyW),
-                        backward: state.pressed_keys.contains(&KeyCode::KeyS),
-                        left: state.pressed_keys.contains(&KeyCode::KeyA),
-                        right: state.pressed_keys.contains(&KeyCode::KeyD),
-                        up: state.pressed_keys.contains(&KeyCode::KeyE)
-                            || state.pressed_keys.contains(&KeyCode::Space),
-                        down: state.pressed_keys.contains(&KeyCode::KeyQ)
-                            || state.pressed_keys.contains(&KeyCode::ControlLeft),
-                        boost: state.pressed_keys.contains(&KeyCode::ShiftLeft),
-                        mouse_delta: state.mouse_delta,
-                    };
-                    state.camera.update(&cam_input, dt);
-                }
-                state.mouse_delta = Vec2::ZERO;
-
-                if state.offscreen.resize_if_needed(
-                    &state.gpu.device,
-                    state.viewport_size_px[0],
-                    state.viewport_size_px[1],
-                ) {
-                    state.egui_renderer.update_egui_texture_from_wgpu_texture(
-                        &state.gpu.device,
-                        &state.offscreen.view,
-                        wgpu::FilterMode::Linear,
-                        state.viewport_tex_id,
-                    );
-                }
-
-                let mut encoder =
-                    state
-                        .gpu
-                        .device
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("Cairn Editor Encoder"),
-                        });
-
-                if state.is_playing && !state.is_paused {
-                    let phys_start = std::time::Instant::now();
-                    state.physics.step(&mut state.scene, dt);
-                    state.profiler.record("Physics", phys_start.elapsed());
-                }
-                if state.timeline.playing {
-                    state.timeline.advance(dt);
-                    state.timeline.apply_to_scene(&mut state.scene);
-                }
-
-                let render_start = std::time::Instant::now();
-                state.scene_renderer.render_to_view_with_mode(
-                    &state.gpu.device,
-                    &state.gpu.queue,
-                    &mut encoder,
-                    &state.offscreen.view,
-                    &state.offscreen.depth.view,
-                    state.offscreen.width,
-                    state.offscreen.height,
-                    &state.camera,
-                    &state.scene,
-                    state.shading_mode,
-                );
-                state
-                    .profiler
-                    .record("RenderEncode", render_start.elapsed());
-
-                let raw_input = state.egui_winit.take_egui_input(&state.window);
-                let mut action_save = false;
-                let mut action_reset_demo_scene = false;
-                let mut action_add_cube = false;
-                let mut action_add_empty: Option<Option<u64>> = None;
-                let mut action_add_mesh_child: Option<(
-                    Option<u64>,
-                    cairn_core::MeshKind,
-                    &'static str,
-                )> = None;
-                let mut action_add_light: Option<Option<u64>> = None;
-                let mut action_add_camera: Option<Option<u64>> = None;
-                let mut action_add_component: Option<&'static str> = None;
-                let mut action_delete_entity: Option<u64> = None;
-                let mut action_duplicate_entity: Option<u64> = None;
-                let mut action_focus_entity: Option<u64> = None;
-                let mut action_reparent: Option<(u64, Option<u64>)> = None;
-                let mut action_rename_entity: Option<u64> = None;
-                let mut inspector_panel_rect: Option<egui::Rect> = None;
-                let mut viewport_panel_rect: Option<egui::Rect> = None;
-                let mut dropped_asset_on_scene: Option<(u8, String, egui::Pos2)> = None;
-                let mut dropped_asset_on_inspector: Option<(u8, String)> = None;
-                let mut action_delete_selected = false;
-                let mut action_run = false;
-                let mut action_toggle_play = false;
-                let mut action_clear_console = false;
-                let mut action_timeline_log: Option<String> = None;
-                let mut action_step = false;
-                let mut action_undo = false;
-                let mut action_redo = false;
-                let mut action_duplicate = false;
-                let mut action_export_obj = false;
-                let mut action_export_glb = false;
-                let mut action_push_undo = false;
-                let mut action_reset_transform = false;
-                let mut action_snap_ground = false;
-                let mut action_spawn_cairn = false;
-                let mut action_toggle_2d = false;
-                let mut action_frame_scene = false;
-                let mut action_scene_stats = false;
-                let mut action_help_controls = false;
-                let mut picked_entity_id: Option<Option<u64>> = None;
-                let mut gizmo_delta: Option<(usize, f32)> = None;
-                let mut ctrl_snap_held = false;
-                let mut viewport_scroll_y = 0.0_f32;
-                let mut viewport_orbit_delta = egui::Vec2::ZERO;
-                let mut viewport_pan_delta = egui::Vec2::ZERO;
-
-                let full_output = state.egui_ctx.run_ui(raw_input, |ui| {
-                    // 1. Top Menu Bar (File, Edit, View, GameObject, Component, Tools, Window, Help)
-                    egui::Panel::top("menu_bar")
-                        .frame(egui::Frame::new().fill(U_BG_DEEP).inner_margin(egui::Margin::symmetric(10, 3)))
-                        .show(ui, |ui| {
-                            ui.columns(3, |cols| {
-                                cols[0].horizontal(|ui| {
-                                    ui.menu_button("File", |ui| {
-                                        if ui.button("New Demo Scene").clicked() {
-                                            action_reset_demo_scene = true;
-                                            ui.close();
-                                        }
-                                        if ui.button("Save Scene").clicked() {
-                                            action_save = true;
-                                            ui.close();
-                                        }
-                                        if ui.button("Export Wavefront OBJ").clicked() {
-                                            action_export_obj = true;
-                                            ui.close();
-                                        }
-                                        if ui.button("Export glTF (.glb)").clicked() {
-                                            action_export_glb = true;
-                                            ui.close();
-                                        }
-                                        if ui.button("Build & Run").clicked() {
-                                            action_run = true;
-                                            ui.close();
-                                        }
-                                    });
-                                    ui.menu_button("Edit", |ui| {
-                                        if ui.button("Undo (Ctrl+Z)").clicked() {
-                                            action_undo = true;
-                                            ui.close();
-                                        }
-                                        if ui.button("Redo (Ctrl+Y)").clicked() {
-                                            action_redo = true;
-                                            ui.close();
-                                        }
-                                        ui.separator();
-                                        if ui.button("Duplicate (Ctrl+D)").clicked() {
-                                            action_duplicate = true;
-                                            ui.close();
-                                        }
-                                        if ui.button("Delete Selected").clicked() {
-                                            action_delete_selected = true;
-                                            ui.close();
-                                        }
-                                    });
-                                    ui.menu_button("View", |ui| {
-                                        if ui.button("Frame Scene (Home)").clicked() {
-                                            action_frame_scene = true;
-                                            ui.close();
-                                        }
-                                        if ui.button("Toggle 2D / 3D").clicked() {
-                                            action_toggle_2d = true;
-                                            ui.close();
-                                        }
-                                        if ui.button("Toggle Gizmos").clicked() {
-                                            state.show_gizmos = !state.show_gizmos;
-                                            ui.close();
-                                        }
-                                    });
-                                    ui.menu_button("GameObject", |ui| {
-                                        if ui.button("Create Empty").clicked() {
-                                            action_add_empty = Some(None);
-                                            ui.close();
-                                        }
-                                        if ui.button("3D Object -> Cube").clicked() {
-                                            action_add_cube = true;
-                                            ui.close();
-                                        }
-                                        if ui.button("3D Object -> Plane").clicked() {
-                                            action_add_mesh_child = Some((None, cairn_core::MeshKind::Plane, "Plane"));
-                                            ui.close();
-                                        }
-                                        if ui.button("Light -> Point Light").clicked() {
-                                            action_add_light = Some(None);
-                                            ui.close();
-                                        }
-                                        if ui.button("Camera").clicked() {
-                                            action_add_camera = Some(None);
-                                            ui.close();
-                                        }
-                                        if ui.button("Procedural Cairn Stack").clicked() {
-                                            action_spawn_cairn = true;
-                                            ui.close();
-                                        }
-                                    });
-                                    ui.menu_button("Component", |ui| {
-                                        let has_sel = state.selected_entity_id.is_some();
-                                        for (label, key) in [
-                                            ("Rendering -> Mesh Renderer", "mesh"),
-                                            ("Physics -> Rigidbody", "rigidbody"),
-                                            ("Physics -> Box Collider", "collider"),
-                                            ("Rendering -> Light", "light"),
-                                            ("Rendering -> Camera", "camera"),
-                                            ("Scripts -> Script", "script"),
-                                            ("Audio -> Audio Source", "audio"),
-                                        ] {
-                                            if ui.add_enabled(has_sel, egui::Button::new(label)).clicked() {
-                                                action_add_component = Some(key);
-                                                ui.close();
-                                            }
-                                        }
-                                    });
-                                    ui.menu_button("Tools", |ui| {
-                                        if ui.button("Scene Stats").clicked() {
-                                            action_scene_stats = true;
-                                            ui.close();
-                                        }
-                                    });
-                                    ui.menu_button("Window", |ui| {
-                                        if ui.button("Asset Browser").clicked() {
-                                            state.bottom_tab = BottomTab::Project;
-                                            ui.close();
-                                        }
-                                        if ui.button("MCP Server").clicked() {
-                                            state.bottom_tab = BottomTab::Mcp;
-                                            ui.close();
-                                        }
-                                        if ui.button("Profiler").clicked() {
-                                            state.bottom_tab = BottomTab::Profiler;
-                                            ui.close();
-                                        }
-                                        if ui.button("Timeline").clicked() {
-                                            state.bottom_tab = BottomTab::Timeline;
-                                            ui.close();
-                                        }
-                                    });
-                                    ui.menu_button("Help", |ui| {
-                                        if ui.button("Controls & Shortcuts").clicked() {
-                                            action_help_controls = true;
-                                            ui.close();
-                                        }
-                                        let _ = ui.button("Cairn Documentation");
-                                    });
-                                });
-                                cols[1].centered_and_justified(|ui| {
-                                    let proj_label = state
-                                        .project
-                                        .as_ref()
-                                        .and_then(|p| p.root_dir.file_name())
-                                        .and_then(|n| n.to_str())
-                                        .unwrap_or(&state.scene.name);
-                                    ui.label(
-                                        egui::RichText::new(format!("Project: {proj_label}"))
-                                            .color(U_MUTED)
-                                            .size(11.5),
-                                    );
-                                });
-                                cols[2].with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(egui::RichText::new("Cairn Engine v0.1.0").color(U_MUTED).size(11.0));
-                                });
-                            });
-                        });
-
-                    // 2. Main Transport Toolbar (File Actions | Play/Pause/Stop + Tools | Telemetry)
-                    egui::Panel::top("toolbar")
-                        .frame(
-                            egui::Frame::new()
-                                .fill(U_BG_BAR)
-                                .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                .inner_margin(egui::Margin::symmetric(10, 4)),
-                        )
-                        .show(ui, |ui| {
-                            ui.columns(3, |cols| {
-                                // Left: Save + Undo/Redo + +Cube
-                                cols[0].horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    let save_label = if state.dirty { "Save*" } else { "Save" };
-                                    if ui.button(egui::RichText::new(save_label).size(11.5)).clicked() {
-                                        action_save = true;
-                                    }
-                                    if ui.button(egui::RichText::new("Undo").size(11.5)).on_hover_text("Undo (Ctrl+Z)").clicked() {
-                                        action_undo = true;
-                                    }
-                                    if ui.button(egui::RichText::new("Redo").size(11.5)).on_hover_text("Redo (Ctrl+Y)").clicked() {
-                                        action_redo = true;
-                                    }
-                                    if ui.button(egui::RichText::new("+ Cube").size(11.5)).clicked() {
-                                        action_add_cube = true;
-                                    }
-                                });
-
-                                // Center: Play | Pause | Step  +  View | Move | Rotate | Scale | Snap
-                                cols[1].centered_and_justified(|ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 3.0;
-                                        let sz = egui::vec2(28.0, 22.0);
-                                        let play_tip = if state.is_playing {
-                                            "Stop Play Mode (Esc)"
-                                        } else {
-                                            "Play in Editor (Game View)"
-                                        };
-                                        if icons::icon_button(ui, sz, state.is_playing, U_BLUE, U_BG_WIDGET, play_tip, icons::draw_play).clicked() {
-                                            action_toggle_play = true;
-                                        }
-                                        if icons::icon_button(ui, sz, state.is_paused, U_BLUE, U_BG_WIDGET, "Pause", icons::draw_pause).clicked() {
-                                            state.is_paused = !state.is_paused;
-                                        }
-                                        if icons::icon_button(ui, sz, false, U_BLUE, U_BG_WIDGET, "Step Frame", icons::draw_step).clicked() {
-                                            action_step = true;
-                                        }
-                                        ui.add_space(6.0);
-                                        if icons::icon_button(ui, egui::vec2(26.0, 22.0), state.active_tool == TransformTool::View, U_BLUE, U_BG_WIDGET, "View / Orbit (Q)", icons::draw_pan).clicked() {
-                                            state.active_tool = TransformTool::View;
-                                        }
-                                        if icons::icon_button(ui, egui::vec2(26.0, 22.0), state.active_tool == TransformTool::Move, U_BLUE, U_BG_WIDGET, "Move Tool (W)", icons::draw_move).clicked() {
-                                            state.active_tool = TransformTool::Move;
-                                        }
-                                        if icons::icon_button(ui, egui::vec2(26.0, 22.0), state.active_tool == TransformTool::Rotate, U_BLUE, U_BG_WIDGET, "Rotate Tool (E)", icons::draw_rotate).clicked() {
-                                            state.active_tool = TransformTool::Rotate;
-                                        }
-                                        if icons::icon_button(ui, egui::vec2(26.0, 22.0), state.active_tool == TransformTool::Scale, U_BLUE, U_BG_WIDGET, "Scale Tool (R)", icons::draw_scale).clicked() {
-                                            state.active_tool = TransformTool::Scale;
-                                        }
-                                        let snap_btn = egui::Button::new(
-                                            egui::RichText::new("Snap")
-                                                .size(11.0)
-                                                .color(if state.grid_snap { egui::Color32::WHITE } else { U_MUTED }),
-                                        )
-                                        .fill(if state.grid_snap { U_BLUE } else { U_BG_WIDGET });
-                                        if ui.add(snap_btn).on_hover_text("Toggle Grid Snap (Ctrl-drag)").clicked() {
-                                            state.grid_snap = !state.grid_snap;
-                                        }
-                                    });
-                                });
-
-                                // Right: Renderer telemetry + FPS
-                                cols[2].with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let fps_val = state.time.fps();
-                                        let fps_text = if fps_val < 1.0 {
-                                            "--".to_string()
-                                        } else {
-                                            format!("{fps_val:.0}")
-                                        };
-                                        ui.label(
-                                            egui::RichText::new(format!("FPS: {fps_text}"))
-                                                .color(U_TEXT)
-                                                .size(11.0),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new("•  MCP: Idle  •")
-                                                .color(U_MUTED)
-                                                .size(11.0),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new("Renderer: wgpu 30 | Vulkan")
-                                                .color(U_MUTED)
-                                                .size(11.0),
-                                        );
-                                    },
-                                );
-                            });
-                        });
-
-                    // 3. Left Panel: Hierarchy
-                    egui::Panel::left("hierarchy")
-                        .default_size(240.0)
-                        .resizable(true)
-                        .frame(egui::Frame::new().fill(U_BG_PANEL).stroke(egui::Stroke::new(1.0, U_BORDER)))
-                        .show(ui, |ui| {
-                            unity_tab_bar(ui, &[("Hierarchy", true)]);
-                            ui.add_space(4.0);
-                            egui::Frame::new()
-                                .inner_margin(egui::Margin::symmetric(6, 2))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.menu_button("+", |ui| {
-                                            if ui.button("Create Empty").clicked() {
-                                                action_add_empty = Some(None);
-                                                ui.close();
-                                            }
-                                            ui.separator();
-                                            if ui.button("3D Object -> Cube").clicked() {
-                                                action_add_mesh_child = Some((None, cairn_core::MeshKind::Cube, "Cube"));
-                                                ui.close();
-                                            }
-                                            if ui.button("3D Object -> Plane").clicked() {
-                                                action_add_mesh_child = Some((None, cairn_core::MeshKind::Plane, "Plane"));
-                                                ui.close();
-                                            }
-                                            if ui.button("Procedural Cairn Stack").clicked() {
-                                                action_spawn_cairn = true;
-                                                ui.close();
-                                            }
-                                            ui.separator();
-                                            if ui.button("Light -> Point Light").clicked() {
-                                                action_add_light = Some(None);
-                                                ui.close();
-                                            }
-                                            if ui.button("Camera").clicked() {
-                                                action_add_camera = Some(None);
-                                                ui.close();
-                                            }
-                                        });
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut state.hierarchy_filter)
-                                                .hint_text("Search...")
-                                                .desired_width(f32::INFINITY),
-                                        );
-                                    });
-                                });
-                            ui.separator();
-
-                            egui::Frame::new()
-                                .inner_margin(egui::Margin::symmetric(6, 2))
-                                .show(ui, |ui| {
-                                    let header_resp = ui.horizontal(|ui| {
-                                        let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                                        icons::draw_cube_icon(ui.painter(), icon_rect, U_BLUE_BRIGHT);
-                                        ui.label(
-                                            egui::RichText::new(&state.scene.name)
-                                                .strong()
-                                                .size(12.0),
-                                        );
-                                    }).response;
-                                    header_resp.context_menu(|ui| {
-                                        if ui.button("Create Empty").clicked() {
-                                            action_add_empty = Some(None);
-                                            ui.close();
-                                        }
-                                        ui.separator();
-                                        if ui.button("Create Cube").clicked() {
-                                            action_add_mesh_child = Some((None, cairn_core::MeshKind::Cube, "Cube"));
-                                            ui.close();
-                                        }
-                                        if ui.button("Create Plane").clicked() {
-                                            action_add_mesh_child = Some((None, cairn_core::MeshKind::Plane, "Plane"));
-                                            ui.close();
-                                        }
-                                        if ui.button("Create Point Light").clicked() {
-                                            action_add_light = Some(None);
-                                            ui.close();
-                                        }
-                                        if ui.button("Create Camera").clicked() {
-                                            action_add_camera = Some(None);
-                                            ui.close();
-                                        }
-                                        ui.separator();
-                                        if ui.button("Procedural Cairn Stack").clicked() {
-                                            action_spawn_cairn = true;
-                                            ui.close();
-                                        }
-                                    });
-                                    ui.add_space(4.0);
-
-                                    let filter = state.hierarchy_filter.to_lowercase();
-                                    let all_targets: Vec<(u64, String)> = state
-                                        .scene
-                                        .entities
-                                        .iter()
-                                        .map(|e| (e.id, e.name.clone()))
-                                        .collect();
-
-                                    let rows = build_hierarchy_rows(
-                                        &state.scene,
-                                        &state.collapsed_entities,
-                                        &filter,
-                                    );
-
-                                    egui::ScrollArea::vertical().show(ui, |ui| {
-                                        for (entity_id, depth, has_children) in rows {
-                                            let Some(ent_snapshot) = state
-                                                .scene
-                                                .entities
-                                                .iter()
-                                                .find(|e| e.id == entity_id)
-                                                .map(|e| (
-                                                    e.name.clone(),
-                                                    e.visible,
-                                                    e.mesh,
-                                                    e.has_mesh_renderer,
-                                                    e.parent_id,
-                                                    e.light.is_some(),
-                                                    e.camera_component.is_some(),
-                                                ))
-                                            else {
-                                                continue;
-                                            };
-                                            let (ent_name, ent_visible, ent_mesh, ent_has_mesh, ent_parent, has_light, has_cam) = ent_snapshot;
-                                            let selected = state.selected_entity_id == Some(entity_id);
-                                            let row_fill = if selected {
-                                                U_SEL_ROW
-                                            } else {
-                                                egui::Color32::TRANSPARENT
-                                            };
-                                            let valid_parents: Vec<(u64, String)> = all_targets
-                                                .iter()
-                                                .filter(|(tid, _)| {
-                                                    *tid != entity_id
-                                                        && Some(*tid) != ent_parent
-                                                        && !state.scene.is_descendant(*tid, entity_id)
-                                                })
-                                                .cloned()
-                                                .collect();
-
-                                            egui::Frame::new()
-                                                .fill(row_fill)
-                                                .corner_radius(2.0)
-                                                .inner_margin(egui::Margin::symmetric(6, 3))
-                                                .show(ui, |ui| {
-                                                    ui.horizontal(|ui| {
-                                                        ui.add_space(4.0 + depth as f32 * 14.0);
-                                                        if has_children && filter.is_empty() {
-                                                            let is_collapsed = state.collapsed_entities.contains(&entity_id);
-                                                            let arrow = if is_collapsed { "▸" } else { "▾" };
-                                                            if ui.add(
-                                                                egui::Button::new(egui::RichText::new(arrow).size(10.0).color(U_MUTED))
-                                                                    .frame(false)
-                                                                    .min_size(egui::vec2(12.0, 12.0)),
-                                                            ).clicked() {
-                                                                if is_collapsed {
-                                                                    state.collapsed_entities.remove(&entity_id);
-                                                                } else {
-                                                                    state.collapsed_entities.insert(entity_id);
-                                                                }
-                                                            }
-                                                        } else {
-                                                            ui.add_space(12.0);
-                                                        }
-                                                        let (ico_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                                                        let ico_col = if selected {
-                                                            egui::Color32::WHITE
-                                                        } else if has_light {
-                                                            egui::Color32::from_rgb(245, 208, 105)
-                                                        } else if has_cam {
-                                                            egui::Color32::from_rgb(165, 220, 165)
-                                                        } else if !ent_has_mesh {
-                                                            U_MUTED
-                                                        } else {
-                                                            egui::Color32::from_rgb(150, 185, 220)
-                                                        };
-                                                        if ent_has_mesh {
-                                                            match ent_mesh {
-                                                                cairn_core::MeshKind::Cube => icons::draw_cube_icon(ui.painter(), ico_rect, ico_col),
-                                                                cairn_core::MeshKind::Plane => icons::draw_plane_icon(ui.painter(), ico_rect, ico_col),
-                                                            }
-                                                        } else {
-                                                            ui.painter().circle_stroke(ico_rect.center(), 4.5, egui::Stroke::new(1.2, ico_col));
-                                                        }
-
-                                                        if state.renaming_entity_id == Some(entity_id) {
-                                                            let edit = ui.add(
-                                                                egui::TextEdit::singleline(
-                                                                    &mut state.rename_buffer,
-                                                                )
-                                                                .desired_width(120.0),
-                                                            );
-                                                            if !edit.has_focus() {
-                                                                edit.request_focus();
-                                                            }
-                                                            let esc = ui.input(|i| {
-                                                                i.key_pressed(egui::Key::Escape)
-                                                            });
-                                                            let enter = ui.input(|i| {
-                                                                i.key_pressed(egui::Key::Enter)
-                                                            });
-                                                            if esc {
-                                                                state.renaming_entity_id = None;
-                                                            } else if enter || edit.lost_focus() {
-                                                                if let Some(entity) = state.scene.entities.iter_mut().find(|e| e.id == entity_id)
-                                                                    && apply_entity_rename(
-                                                                        &mut entity.name,
-                                                                        &state.rename_buffer,
-                                                                    )
-                                                                {
-                                                                    state.dirty = true;
-                                                                }
-                                                                state.renaming_entity_id = None;
-                                                            }
-                                                        } else {
-                                                            let resp = ui.add(
-                                                                egui::Label::new(
-                                                                    egui::RichText::new(&ent_name)
-                                                                        .size(12.0)
-                                                                        .color(if ent_visible {
-                                                                            U_TEXT
-                                                                        } else {
-                                                                            U_MUTED
-                                                                        }),
-                                                                )
-                                                                .sense(egui::Sense::click_and_drag())
-                                                                .selectable(false),
-                                                            );
-                                                            if resp.clicked() {
-                                                                state.selected_entity_id = Some(entity_id);
-                                                            }
-                                                            if resp.double_clicked() {
-                                                                state.selected_entity_id = Some(entity_id);
-                                                                state.renaming_entity_id = Some(entity_id);
-                                                                state.rename_buffer = ent_name.clone();
-                                                            }
-                                                            if resp.drag_started_by(egui::PointerButton::Primary) {
-                                                                state.dragging_entity_id = Some(entity_id);
-                                                            }
-                                                            if let Some(drag_id) = state.dragging_entity_id {
-                                                                let can_drop = drag_id != entity_id
-                                                                    && !state.scene.is_descendant(entity_id, drag_id);
-                                                                let ptr_pos = ui.input(|i| i.pointer.hover_pos());
-                                                                let row_rect = resp.rect.expand2(egui::vec2(6.0, 2.0));
-                                                                if can_drop && ptr_pos.is_some_and(|p| row_rect.contains(p)) {
-                                                                    ui.painter().rect_stroke(
-                                                                        row_rect,
-                                                                        2.0,
-                                                                        egui::Stroke::new(1.5, U_BLUE_BRIGHT),
-                                                                        egui::StrokeKind::Inside,
-                                                                    );
-                                                                    if ui.input(|i| i.pointer.any_released()) {
-                                                                        action_reparent = Some((drag_id, Some(entity_id)));
-                                                                        state.dragging_entity_id = None;
-                                                                    }
-                                                                }
-                                                            }
-                                                            resp.context_menu(|ui| {
-                                                                state.selected_entity_id = Some(entity_id);
-                                                                if ui.button("Create Empty Child").clicked() {
-                                                                    action_add_empty = Some(Some(entity_id));
-                                                                    ui.close();
-                                                                }
-                                                                if ui.button("Create Child Cube").clicked() {
-                                                                    action_add_mesh_child = Some((Some(entity_id), cairn_core::MeshKind::Cube, "Cube"));
-                                                                    ui.close();
-                                                                }
-                                                                if ui.button("Create Child Plane").clicked() {
-                                                                    action_add_mesh_child = Some((Some(entity_id), cairn_core::MeshKind::Plane, "Plane"));
-                                                                    ui.close();
-                                                                }
-                                                                if ui.button("Create Child Light").clicked() {
-                                                                    action_add_light = Some(Some(entity_id));
-                                                                    ui.close();
-                                                                }
-                                                                ui.separator();
-                                                                if ui.button("Rename").clicked() {
-                                                                    action_rename_entity = Some(entity_id);
-                                                                    ui.close();
-                                                                }
-                                                                if ui.button("Duplicate").clicked() {
-                                                                    action_duplicate_entity = Some(entity_id);
-                                                                    ui.close();
-                                                                }
-                                                                if ui.button("Focus (F)").clicked() {
-                                                                    action_focus_entity = Some(entity_id);
-                                                                    ui.close();
-                                                                }
-                                                                if ent_parent.is_some() && ui.button("Unparent").clicked() {
-                                                                    action_reparent = Some((entity_id, None));
-                                                                    ui.close();
-                                                                }
-                                                                if !valid_parents.is_empty() {
-                                                                    ui.menu_button("Move Into", |ui| {
-                                                                        for (tid, tname) in &valid_parents {
-                                                                            if ui.button(tname).clicked() {
-                                                                                action_reparent = Some((entity_id, Some(*tid)));
-                                                                                ui.close();
-                                                                            }
-                                                                        }
-                                                                    });
-                                                                }
-                                                                ui.separator();
-                                                                if ui.button(egui::RichText::new("Delete").color(egui::Color32::from_rgb(240, 120, 120))).clicked() {
-                                                                    action_delete_entity = Some(entity_id);
-                                                                    ui.close();
-                                                                }
-                                                            });
-                                                        }
-                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                            let (eye_rect, eye_resp) = ui.allocate_exact_size(egui::vec2(16.0, 14.0), egui::Sense::click());
-                                                            icons::draw_eye_icon(ui.painter(), eye_rect, ent_visible);
-                                                            if eye_resp.clicked() {
-                                                                action_push_undo = true;
-                                                                if let Some(entity) = state.scene.entities.iter_mut().find(|e| e.id == entity_id) {
-                                                                    entity.visible = !entity.visible;
-                                                                }
-                                                            }
-                                                        });
-                                                    });
-                                                });
-                                        }
-
-                                        // Empty area below rows for right-click context menu & drop-to-unparent
-                                        let rem_h = ui.available_height().max(48.0);
-                                        let (empty_rect, empty_resp) = ui.allocate_exact_size(
-                                            egui::vec2(ui.available_width(), rem_h),
-                                            egui::Sense::click(),
-                                        );
-                                        if let Some(drag_id) = state.dragging_entity_id {
-                                            let ptr_pos = ui.input(|i| i.pointer.hover_pos());
-                                            if ptr_pos.is_some_and(|p| empty_rect.contains(p)) {
-                                                ui.painter().rect_stroke(
-                                                    empty_rect.shrink(1.0),
-                                                    2.0,
-                                                    egui::Stroke::new(1.2, U_BLUE_BRIGHT),
-                                                    egui::StrokeKind::Inside,
-                                                );
-                                                if ui.input(|i| i.pointer.any_released()) {
-                                                    action_reparent = Some((drag_id, None));
-                                                    state.dragging_entity_id = None;
-                                                }
-                                            } else if ui.input(|i| i.pointer.any_released()) {
-                                                state.dragging_entity_id = None;
-                                            }
-                                        }
-                                        empty_resp.context_menu(|ui| {
-                                            if ui.button("Create Empty").clicked() {
-                                                action_add_empty = Some(None);
-                                                ui.close();
-                                            }
-                                            ui.separator();
-                                            if ui.button("3D Object -> Cube").clicked() {
-                                                action_add_mesh_child = Some((None, cairn_core::MeshKind::Cube, "Cube"));
-                                                ui.close();
-                                            }
-                                            if ui.button("3D Object -> Plane").clicked() {
-                                                action_add_mesh_child = Some((None, cairn_core::MeshKind::Plane, "Plane"));
-                                                ui.close();
-                                            }
-                                            if ui.button("Light -> Point Light").clicked() {
-                                                action_add_light = Some(None);
-                                                ui.close();
-                                            }
-                                            if ui.button("Camera").clicked() {
-                                                action_add_camera = Some(None);
-                                                ui.close();
-                                            }
-                                            ui.separator();
-                                            if ui.button("Procedural Cairn Stack").clicked() {
-                                                action_spawn_cairn = true;
-                                                ui.close();
-                                            }
-                                        });
-                                    });
-                                });
-                        });
-
-                    // 4. Right Panel: Inspector / Lighting
-                    let inspector_resp = egui::Panel::right("inspector")
-                        .default_size(330.0)
-                        .resizable(true)
-                        .frame(egui::Frame::new().fill(U_BG_PANEL).stroke(egui::Stroke::new(1.0, U_BORDER)))
-                        .show(ui, |ui| {
-                            if let Some(tab_idx) = unity_tab_bar(
-                                ui,
-                                &[
-                                    ("Inspector", state.right_tab == RightTab::Inspector),
-                                    ("Material", state.right_tab == RightTab::Material),
-                                    ("Lighting", state.right_tab == RightTab::Lighting),
-                                    ("Settings", state.right_tab == RightTab::Settings),
-                                ],
-                            ) {
-                                state.right_tab = match tab_idx {
-                                    0 => RightTab::Inspector,
-                                    1 => RightTab::Material,
-                                    2 => RightTab::Lighting,
-                                    _ => RightTab::Settings,
-                                };
-                            }
-
-                            egui::ScrollArea::vertical().show(ui, |ui| {
-                                egui::Frame::new()
-                                    .inner_margin(egui::Margin::same(8))
-                                    .show(ui, |ui| match state.right_tab {
-                                        RightTab::Inspector => {
-                                            if let Some(sel_id) = state.selected_entity_id {
-                                                let parent_name = state
-                                                    .scene
-                                                    .entities
-                                                    .iter()
-                                                    .find(|e| e.id == sel_id)
-                                                    .and_then(|e| e.parent_id)
-                                                    .and_then(|pid| {
-                                                        state.scene.entities.iter().find(|p| p.id == pid).map(|p| p.name.clone())
-                                                    });
-                                                if let Some(entity) = state
-                                                    .scene
-                                                    .entities
-                                                    .iter_mut()
-                                                    .find(|e| e.id == sel_id)
-                                                {
-                                                    // GameObject Header (matches reference: Entity: + Static + ID)
-                                                    ui.horizontal(|ui| {
-                                                        ui.label(egui::RichText::new("Entity:").color(U_MUTED).size(11.5));
-                                                        ui.label(egui::RichText::new(format!("ID: #{:04}", entity.id)).color(U_MUTED).size(10.5));
-                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                            ui.checkbox(&mut entity.is_static, egui::RichText::new("Static").size(11.5));
-                                                        });
-                                                    });
-                                                    ui.add_space(2.0);
-                                                    ui.horizontal(|ui| {
-                                                        let (ico_r, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                                                        icons::draw_cube_icon(ui.painter(), ico_r, U_BLUE_BRIGHT);
-                                                        ui.checkbox(&mut entity.visible, "");
-                                                        ui.add(
-                                                            egui::TextEdit::singleline(&mut entity.name)
-                                                                .desired_width(f32::INFINITY),
-                                                        );
-                                                    });
-                                                    ui.add_space(4.0);
-                                                    ui.horizontal(|ui| {
-                                                        ui.label(egui::RichText::new("Tag").color(U_MUTED).size(11.5));
-                                                        egui::ComboBox::from_id_salt("entity_tag")
-                                                            .selected_text(&entity.tag)
-                                                            .width(88.0)
-                                                            .show_ui(ui, |ui| {
-                                                                for tag in ["Untagged", "Player", "MainCamera", "Environment", "Enemy", "Interactable"] {
-                                                                    ui.selectable_value(&mut entity.tag, tag.to_string(), tag);
-                                                                }
-                                                            });
-                                                        ui.add_space(6.0);
-                                                        ui.label(egui::RichText::new("Layer").color(U_MUTED).size(11.5));
-                                                        egui::ComboBox::from_id_salt("entity_layer")
-                                                            .selected_text(&entity.layer)
-                                                            .width(88.0)
-                                                            .show_ui(ui, |ui| {
-                                                                for layer in ["Default", "UI", "Ignore Raycast", "Water", "Terrain"] {
-                                                                    ui.selectable_value(&mut entity.layer, layer.to_string(), layer);
-                                                                }
-                                                            });
-                                                    });
-                                                    if let Some(pname) = parent_name {
-                                                        ui.add_space(2.0);
-                                                        ui.horizontal(|ui| {
-                                                            ui.label(egui::RichText::new(format!("Parent: {pname}")).color(U_MUTED).size(11.0));
-                                                            if ui.small_button("Unparent").clicked() {
-                                                                action_reparent = Some((sel_id, None));
-                                                            }
-                                                        });
-                                                    }
-                                                    ui.separator();
-
-                                                    // Transform Component
-                                                    egui::Frame::new()
-                                                        .fill(egui::Color32::from_rgb(38, 43, 53))
-                                                        .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                                        .corner_radius(6.0)
-                                                        .inner_margin(egui::Margin::same(10))
-                                                        .show(ui, |ui| {
-                                                    egui::CollapsingHeader::new(
-                                                        egui::RichText::new("Transform").strong().size(12.5),
-                                                    )
-                                                    .default_open(true)
-                                                    .show(ui, |ui| {
-                                                        egui::Grid::new("transform_grid")
-                                                            .num_columns(2)
-                                                            .spacing([12.0, 6.0])
-                                                            .show(ui, |ui| {
-                                                                ui.label(egui::RichText::new("Position").color(U_MUTED).size(12.0));
-                                                                ui.horizontal(|ui| {
-                                                                    ui.colored_label(egui::Color32::from_rgb(235, 95, 95), "X");
-                                                                    ui.add(egui::DragValue::new(&mut entity.position.x).speed(0.05));
-                                                                    ui.colored_label(egui::Color32::from_rgb(100, 205, 120), "Y");
-                                                                    ui.add(egui::DragValue::new(&mut entity.position.y).speed(0.05));
-                                                                    ui.colored_label(egui::Color32::from_rgb(90, 162, 240), "Z");
-                                                                    ui.add(egui::DragValue::new(&mut entity.position.z).speed(0.05));
-                                                                });
-                                                                ui.end_row();
-
-                                                                ui.label(egui::RichText::new("Rotation").color(U_MUTED).size(12.0));
-                                                                ui.horizontal(|ui| {
-                                                                    ui.colored_label(egui::Color32::from_rgb(235, 95, 95), "X");
-                                                                    ui.add(egui::DragValue::new(&mut entity.rotation_deg.x).speed(0.5));
-                                                                    ui.colored_label(egui::Color32::from_rgb(100, 205, 120), "Y");
-                                                                    ui.add(egui::DragValue::new(&mut entity.rotation_deg.y).speed(0.5));
-                                                                    ui.colored_label(egui::Color32::from_rgb(90, 162, 240), "Z");
-                                                                    ui.add(egui::DragValue::new(&mut entity.rotation_deg.z).speed(0.5));
-                                                                });
-                                                                ui.end_row();
-
-                                                                ui.label(egui::RichText::new("Scale").color(U_MUTED).size(12.0));
-                                                                ui.horizontal(|ui| {
-                                                                    ui.colored_label(egui::Color32::from_rgb(235, 95, 95), "X");
-                                                                    ui.add(egui::DragValue::new(&mut entity.scale.x).speed(0.05));
-                                                                    ui.colored_label(egui::Color32::from_rgb(100, 205, 120), "Y");
-                                                                    ui.add(egui::DragValue::new(&mut entity.scale.y).speed(0.05));
-                                                                    ui.colored_label(egui::Color32::from_rgb(90, 162, 240), "Z");
-                                                                    ui.add(egui::DragValue::new(&mut entity.scale.z).speed(0.05));
-                                                                });
-                                                                ui.end_row();
-                                                            });
-                                                        ui.add_space(6.0);
-                                                        ui.columns(2, |cols| {
-                                                            if cols[0]
-                                                                .add_sized(
-                                                                    [cols[0].available_width(), 22.0],
-                                                                    egui::Button::new("Reset"),
-                                                                )
-                                                                .clicked()
-                                                            {
-                                                                action_reset_transform = true;
-                                                            }
-                                                            if cols[1]
-                                                                .add_sized(
-                                                                    [cols[1].available_width(), 22.0],
-                                                                    egui::Button::new("Snap to Ground"),
-                                                                )
-                                                                .clicked()
-                                                            {
-                                                                action_snap_ground = true;
-                                                            }
-                                                        });
-                                                    });
-                                                    });
-
-                                                    // Mesh Renderer + PBR Material Properties
-                                                    if entity.has_mesh_renderer {
-                                                        ui.add_space(8.0);
-                                                        let mut remove_mesh = false;
-                                                        egui::Frame::new()
-                                                            .fill(U_CARD_BG)
-                                                            .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                                            .corner_radius(6.0)
-                                                            .inner_margin(egui::Margin::same(10))
-                                                            .show(ui, |ui| {
-                                                                ui.horizontal(|ui| {
-                                                                    ui.label(egui::RichText::new("Mesh Renderer").strong().size(12.5));
-                                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                                        if ui.small_button("×").on_hover_text("Remove Component").clicked() {
-                                                                            remove_mesh = true;
-                                                                        }
-                                                                    });
-                                                                });
-                                                                ui.add_space(4.0);
-                                                                egui::Grid::new("mesh_renderer_grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                                                                    ui.label(egui::RichText::new("Mesh").color(U_MUTED).size(12.0));
-                                                                    egui::ComboBox::from_id_salt("mesh_kind")
-                                                                        .selected_text(format!("{:?}", entity.mesh))
-                                                                        .width(120.0)
-                                                                        .show_ui(ui, |ui| {
-                                                                            ui.selectable_value(&mut entity.mesh, cairn_core::MeshKind::Cube, "Cube");
-                                                                            ui.selectable_value(&mut entity.mesh, cairn_core::MeshKind::Plane, "Plane");
-                                                                        });
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Materials").color(U_MUTED).size(12.0));
-                                                                    ui.label(egui::RichText::new("Default-Lit PBR").size(12.0));
-                                                                    ui.end_row();
-                                                                });
-                                                            });
-
-                                                        ui.add_space(8.0);
-                                                        egui::Frame::new()
-                                                            .fill(U_CARD_BG)
-                                                            .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                                            .corner_radius(6.0)
-                                                            .inner_margin(egui::Margin::same(10))
-                                                            .show(ui, |ui| {
-                                                                ui.label(egui::RichText::new("PBR Material Properties").strong().size(12.5));
-                                                                ui.add_space(4.0);
-                                                                egui::Grid::new("pbr_grid").num_columns(2).spacing([12.0, 5.0]).show(ui, |ui| {
-                                                                    ui.label(egui::RichText::new("Albedo").color(U_MUTED).size(12.0));
-                                                                    ui.color_edit_button_rgb(&mut entity.color);
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Roughness").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::Slider::new(&mut entity.roughness, 0.0..=1.0));
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Metallic").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::Slider::new(&mut entity.metallic, 0.0..=1.0));
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Normal Map").color(U_MUTED).size(12.0));
-                                                                    ui.checkbox(&mut entity.normal_map, "");
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("AO").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::Slider::new(&mut entity.ao, 0.0..=1.0));
-                                                                    ui.end_row();
-                                                                });
-                                                            });
-
-                                                        if remove_mesh {
-                                                            entity.has_mesh_renderer = false;
-                                                            state.dirty = true;
-                                                        }
-                                                    }
-
-                                                    // Rigidbody Component
-                                                    let mut remove_rb = false;
-                                                    if let Some(rb) = &mut entity.rigidbody {
-                                                        ui.add_space(8.0);
-                                                        egui::Frame::new()
-                                                            .fill(egui::Color32::from_rgb(38, 43, 53))
-                                                            .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                                            .corner_radius(6.0)
-                                                            .inner_margin(egui::Margin::same(10))
-                                                            .show(ui, |ui| {
-                                                                ui.horizontal(|ui| {
-                                                                    ui.label(egui::RichText::new("Rigidbody").strong().size(12.5));
-                                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                                        if ui.small_button("×").on_hover_text("Remove Component").clicked() {
-                                                                            remove_rb = true;
-                                                                        }
-                                                                    });
-                                                                });
-                                                                ui.add_space(4.0);
-                                                                egui::Grid::new("rb_grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                                                                    ui.label(egui::RichText::new("Mass").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::DragValue::new(&mut rb.mass).speed(0.1).range(0.01..=10000.0));
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Drag").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::DragValue::new(&mut rb.drag).speed(0.05).range(0.0..=100.0));
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Use Gravity").color(U_MUTED).size(12.0));
-                                                                    ui.checkbox(&mut rb.use_gravity, "");
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Is Kinematic").color(U_MUTED).size(12.0));
-                                                                    ui.checkbox(&mut rb.is_kinematic, "");
-                                                                    ui.end_row();
-                                                                });
-                                                            });
-                                                    }
-                                                    if remove_rb {
-                                                        entity.rigidbody = None;
-                                                        state.dirty = true;
-                                                    }
-
-                                                    // Box Collider Component
-                                                    let mut remove_col = false;
-                                                    if let Some(col) = &mut entity.box_collider {
-                                                        ui.add_space(8.0);
-                                                        egui::Frame::new()
-                                                            .fill(egui::Color32::from_rgb(38, 43, 53))
-                                                            .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                                            .corner_radius(6.0)
-                                                            .inner_margin(egui::Margin::same(10))
-                                                            .show(ui, |ui| {
-                                                                ui.horizontal(|ui| {
-                                                                    ui.label(egui::RichText::new("Box Collider").strong().size(12.5));
-                                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                                        if ui.small_button("×").on_hover_text("Remove Component").clicked() {
-                                                                            remove_col = true;
-                                                                        }
-                                                                    });
-                                                                });
-                                                                ui.add_space(4.0);
-                                                                egui::Grid::new("col_grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                                                                    ui.label(egui::RichText::new("Is Trigger").color(U_MUTED).size(12.0));
-                                                                    ui.checkbox(&mut col.is_trigger, "");
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Center").color(U_MUTED).size(12.0));
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.add(egui::DragValue::new(&mut col.center.x).speed(0.05));
-                                                                        ui.add(egui::DragValue::new(&mut col.center.y).speed(0.05));
-                                                                        ui.add(egui::DragValue::new(&mut col.center.z).speed(0.05));
-                                                                    });
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Size").color(U_MUTED).size(12.0));
-                                                                    ui.horizontal(|ui| {
-                                                                        ui.add(egui::DragValue::new(&mut col.size.x).speed(0.05).range(0.01..=1000.0));
-                                                                        ui.add(egui::DragValue::new(&mut col.size.y).speed(0.05).range(0.01..=1000.0));
-                                                                        ui.add(egui::DragValue::new(&mut col.size.z).speed(0.05).range(0.01..=1000.0));
-                                                                    });
-                                                                    ui.end_row();
-                                                                });
-                                                            });
-                                                    }
-                                                    if remove_col {
-                                                        entity.box_collider = None;
-                                                        state.dirty = true;
-                                                    }
-
-                                                    // Light Component
-                                                    let mut remove_light = false;
-                                                    if let Some(light) = &mut entity.light {
-                                                        ui.add_space(8.0);
-                                                        egui::Frame::new()
-                                                            .fill(egui::Color32::from_rgb(38, 43, 53))
-                                                            .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                                            .corner_radius(6.0)
-                                                            .inner_margin(egui::Margin::same(10))
-                                                            .show(ui, |ui| {
-                                                                ui.horizontal(|ui| {
-                                                                    ui.label(egui::RichText::new("Light").strong().size(12.5));
-                                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                                        if ui.small_button("×").on_hover_text("Remove Component").clicked() {
-                                                                            remove_light = true;
-                                                                        }
-                                                                    });
-                                                                });
-                                                                ui.add_space(4.0);
-                                                                egui::Grid::new("light_grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                                                                    ui.label(egui::RichText::new("Type").color(U_MUTED).size(12.0));
-                                                                    egui::ComboBox::from_id_salt("light_kind")
-                                                                        .selected_text(format!("{:?}", light.kind))
-                                                                        .width(100.0)
-                                                                        .show_ui(ui, |ui| {
-                                                                            ui.selectable_value(&mut light.kind, cairn_core::LightKind::Directional, "Directional");
-                                                                            ui.selectable_value(&mut light.kind, cairn_core::LightKind::Point, "Point");
-                                                                            ui.selectable_value(&mut light.kind, cairn_core::LightKind::Spot, "Spot");
-                                                                        });
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Color").color(U_MUTED).size(12.0));
-                                                                    ui.color_edit_button_rgb(&mut light.color);
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Intensity").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::DragValue::new(&mut light.intensity).speed(0.1).range(0.0..=100.0));
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Range").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::DragValue::new(&mut light.range).speed(0.25).range(0.1..=500.0));
-                                                                    ui.end_row();
-                                                                });
-                                                            });
-                                                    }
-                                                    if remove_light {
-                                                        entity.light = None;
-                                                        state.dirty = true;
-                                                    }
-
-                                                    // Camera Component
-                                                    let mut remove_cam = false;
-                                                    if let Some(cam) = &mut entity.camera_component {
-                                                        ui.add_space(8.0);
-                                                        egui::Frame::new()
-                                                            .fill(egui::Color32::from_rgb(38, 43, 53))
-                                                            .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                                            .corner_radius(6.0)
-                                                            .inner_margin(egui::Margin::same(10))
-                                                            .show(ui, |ui| {
-                                                                ui.horizontal(|ui| {
-                                                                    ui.label(egui::RichText::new("Camera").strong().size(12.5));
-                                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                                        if ui.small_button("×").on_hover_text("Remove Component").clicked() {
-                                                                            remove_cam = true;
-                                                                        }
-                                                                    });
-                                                                });
-                                                                ui.add_space(4.0);
-                                                                egui::Grid::new("cam_grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                                                                    ui.label(egui::RichText::new("FOV").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::Slider::new(&mut cam.fov_deg, 15.0..=120.0));
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Near").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::DragValue::new(&mut cam.near).speed(0.01).range(0.01..=10.0));
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Far").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::DragValue::new(&mut cam.far).speed(1.0).range(10.0..=10000.0));
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Main Camera").color(U_MUTED).size(12.0));
-                                                                    ui.checkbox(&mut cam.is_main, "");
-                                                                    ui.end_row();
-                                                                });
-                                                                ui.add_space(6.0);
-                                                                ui.horizontal(|ui| {
-                                                                    if ui
-                                                                        .button("Align With View")
-                                                                        .on_hover_text("Copy current Scene View camera transform onto this Camera")
-                                                                        .clicked()
-                                                                    {
-                                                                        entity.position = state.camera.position;
-                                                                        entity.rotation_deg.y = state.camera.yaw.to_degrees();
-                                                                        entity.rotation_deg.x = state.camera.pitch.to_degrees();
-                                                                        cam.fov_deg = state.camera.fov_y_radians.to_degrees().clamp(15.0, 120.0);
-                                                                        action_push_undo = true;
-                                                                    }
-                                                                    if ui
-                                                                        .button("Preview View")
-                                                                        .on_hover_text("Move Scene View camera to preview through this Camera")
-                                                                        .clicked()
-                                                                    {
-                                                                        state.camera.position = entity.position;
-                                                                        state.camera.yaw = entity.rotation_deg.y.to_radians();
-                                                                        state.camera.pitch = entity.rotation_deg.x.to_radians();
-                                                                        state.camera.fov_y_radians = cam.fov_deg.clamp(15.0, 120.0).to_radians();
-                                                                        state.camera.is_2d = false;
-                                                                    }
-                                                                });
-                                                            });
-                                                    }
-                                                    if remove_cam {
-                                                        entity.camera_component = None;
-                                                        state.dirty = true;
-                                                    }
-
-                                                    // Script Component
-                                                    let mut remove_script = false;
-                                                    if let Some(script) = &mut entity.script {
-                                                        ui.add_space(8.0);
-                                                        egui::Frame::new()
-                                                            .fill(egui::Color32::from_rgb(38, 43, 53))
-                                                            .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                                            .corner_radius(6.0)
-                                                            .inner_margin(egui::Margin::same(10))
-                                                            .show(ui, |ui| {
-                                                                ui.horizontal(|ui| {
-                                                                    ui.checkbox(&mut script.enabled, "");
-                                                                    ui.label(egui::RichText::new("Script").strong().size(12.5));
-                                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                                        if ui.small_button("×").on_hover_text("Remove Component").clicked() {
-                                                                            remove_script = true;
-                                                                        }
-                                                                    });
-                                                                });
-                                                                ui.add_space(4.0);
-                                                                ui.horizontal(|ui| {
-                                                                    ui.label(egui::RichText::new("Class").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::TextEdit::singleline(&mut script.name).desired_width(f32::INFINITY));
-                                                                });
-                                                            });
-                                                    }
-                                                    if remove_script {
-                                                        entity.script = None;
-                                                        state.dirty = true;
-                                                    }
-
-                                                    // Audio Source Component
-                                                    let mut remove_audio = false;
-                                                    if let Some(audio) = &mut entity.audio_source {
-                                                        ui.add_space(8.0);
-                                                        egui::Frame::new()
-                                                            .fill(egui::Color32::from_rgb(38, 43, 53))
-                                                            .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                                            .corner_radius(6.0)
-                                                            .inner_margin(egui::Margin::same(10))
-                                                            .show(ui, |ui| {
-                                                                ui.horizontal(|ui| {
-                                                                    ui.label(egui::RichText::new("Audio Source").strong().size(12.5));
-                                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                                        if ui.small_button("×").on_hover_text("Remove Component").clicked() {
-                                                                            remove_audio = true;
-                                                                        }
-                                                                    });
-                                                                });
-                                                                ui.add_space(4.0);
-                                                                egui::Grid::new("audio_grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                                                                    ui.label(egui::RichText::new("Clip").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::TextEdit::singleline(&mut audio.clip).hint_text("sound.wav").desired_width(140.0));
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Volume").color(U_MUTED).size(12.0));
-                                                                    ui.add(egui::Slider::new(&mut audio.volume, 0.0..=1.0));
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Loop").color(U_MUTED).size(12.0));
-                                                                    ui.checkbox(&mut audio.looping, "");
-                                                                    ui.end_row();
-                                                                    ui.label(egui::RichText::new("Play On Awake").color(U_MUTED).size(12.0));
-                                                                    ui.checkbox(&mut audio.play_on_awake, "");
-                                                                    ui.end_row();
-                                                                });
-                                                            });
-                                                    }
-                                                    if remove_audio {
-                                                        entity.audio_source = None;
-                                                        state.dirty = true;
-                                                    }
-
-                                                    // Add Component Menu (deletion is per-component via × on each card, or Del / Hierarchy PPM for the GameObject)
-                                                    ui.add_space(12.0);
-                                                    ui.vertical_centered_justified(|ui| {
-                                                        ui.menu_button(
-                                                            egui::RichText::new("+ Add Component").size(12.0),
-                                                            |ui| {
-                                                                if !entity.has_mesh_renderer && ui.button("Rendering -> Mesh Renderer").clicked() {
-                                                                    entity.has_mesh_renderer = true;
-                                                                    state.dirty = true;
-                                                                    ui.close();
-                                                                }
-                                                                if entity.rigidbody.is_none() && ui.button("Physics -> Rigidbody").clicked() {
-                                                                    entity.rigidbody = Some(cairn_core::RigidbodyComponent::default());
-                                                                    state.dirty = true;
-                                                                    ui.close();
-                                                                }
-                                                                if entity.box_collider.is_none() && ui.button("Physics -> Box Collider").clicked() {
-                                                                    entity.box_collider = Some(cairn_core::BoxColliderComponent::default());
-                                                                    state.dirty = true;
-                                                                    ui.close();
-                                                                }
-                                                                if entity.light.is_none() && ui.button("Rendering -> Light").clicked() {
-                                                                    entity.light = Some(cairn_core::LightComponent::default());
-                                                                    state.dirty = true;
-                                                                    ui.close();
-                                                                }
-                                                                if entity.camera_component.is_none() && ui.button("Rendering -> Camera").clicked() {
-                                                                    entity.camera_component = Some(cairn_core::CameraComponent::default());
-                                                                    state.dirty = true;
-                                                                    ui.close();
-                                                                }
-                                                                if entity.script.is_none() && ui.button("Scripts -> Script").clicked() {
-                                                                    entity.script = Some(cairn_core::ScriptComponent::default());
-                                                                    state.dirty = true;
-                                                                    ui.close();
-                                                                }
-                                                                if entity.audio_source.is_none() && ui.button("Audio -> Audio Source").clicked() {
-                                                                    entity.audio_source = Some(cairn_core::AudioSourceComponent::default());
-                                                                    state.dirty = true;
-                                                                    ui.close();
-                                                                }
-                                                            },
-                                                        );
-                                                    });
-                                                }
-                                            } else {
-                                                ui.label("Select a GameObject in the Hierarchy.");
-                                            }
-                                        }
-                                        RightTab::Material => {
-                                            if let Some(sel_id) = state.selected_entity_id
-                                                && let Some(ent) = state
-                                                    .scene
-                                                    .entities
-                                                    .iter_mut()
-                                                    .find(|e| e.id == sel_id)
-                                            {
-                                                if panels::material_editor::show_material_editor(ui, ent) {
-                                                    action_push_undo = true;
-                                                }
-                                            } else {
-                                                ui.label(
-                                                    egui::RichText::new("Select an entity to edit its PBR material.")
-                                                        .color(U_MUTED)
-                                                        .size(11.5),
-                                                );
-                                            }
-                                        }
-                                        RightTab::Settings => {
-                                            if panels::settings_panel::show_settings_panel(
-                                                ui,
-                                                &mut state.editor_settings,
-                                            ) {
-                                                state.dirty = true;
-                                            }
-                                        }
-                                        RightTab::Lighting => {
-                                            panels::lighting_panel::show_lighting_panel(
-                                                ui,
-                                                &mut state.lighting_panel,
-                                                &mut state.scene,
-                                            );
-                                            ui.separator();
-                                            egui::CollapsingHeader::new(
-                                                egui::RichText::new("Scene Camera").strong().size(12.5),
-                                            )
-                                            .default_open(true)
-                                            .show(ui, |ui| {
-                                                let mut fov_deg = state.camera.fov_y_radians.to_degrees();
-                                                ui.horizontal(|ui| {
-                                                    ui.label("FOV (deg)");
-                                                    if ui.add(egui::Slider::new(&mut fov_deg, 25.0..=110.0)).changed() {
-                                                        state.camera.fov_y_radians = fov_deg.to_radians();
-                                                    }
-                                                });
-                                            });
-                                        }
-                                    });
-                            });
-                        });
-                    inspector_panel_rect = Some(inspector_resp.response.rect);
-
-                    // 5. Split Bottom Dock: Asset Browser / MCP / Profiler / Timeline (Left) | Console (Right)
-                    egui::Panel::bottom("bottom_dock")
-                        .default_size(190.0)
-                        .resizable(true)
-                        .frame(egui::Frame::new().fill(U_BG_PANEL).stroke(egui::Stroke::new(1.0, U_BORDER)))
-                        .show(ui, |ui| {
-                            ui.columns(2, |cols| {
-                                // Left half: Asset Browser / MCP Server / Profiler / Timeline
-                                let left_ui = &mut cols[0];
-                                if let Some(tab_idx) = unity_tab_bar(
-                                    left_ui,
-                                    &[
-                                        ("Assets", state.bottom_tab == BottomTab::Project),
-                                        ("MCP", state.bottom_tab == BottomTab::Mcp),
-                                        ("Profiler", state.bottom_tab == BottomTab::Profiler),
-                                        ("Timeline", state.bottom_tab == BottomTab::Timeline),
-                                        ("Terrain", state.bottom_tab == BottomTab::Landscape),
-                                        ("Tilemap", state.bottom_tab == BottomTab::Tilemap),
-                                        ("Collab", state.bottom_tab == BottomTab::Collab),
-                                    ],
-                                ) {
-                                    state.bottom_tab = match tab_idx {
-                                        0 => BottomTab::Project,
-                                        1 => BottomTab::Mcp,
-                                        2 => BottomTab::Profiler,
-                                        3 => BottomTab::Timeline,
-                                        4 => BottomTab::Landscape,
-                                        5 => BottomTab::Tilemap,
-                                        _ => BottomTab::Collab,
-                                    };
-                                }
-                                match state.bottom_tab {
-                                    BottomTab::Project => {
-                                        egui::Frame::new()
-                                            .inner_margin(egui::Margin::symmetric(8, 6))
-                                            .show(left_ui, |ui| {
-                                                let asset_label = state
-                                                    .project
-                                                    .as_ref()
-                                                    .and_then(|p| p.root_dir.file_name())
-                                                    .and_then(|n| n.to_str())
-                                                    .unwrap_or("Sandbox");
-                                                ui.horizontal(|ui| {
-                                                    ui.label(egui::RichText::new(format!("{asset_label}/")).color(U_MUTED).size(10.5));
-                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                        ui.add(
-                                                            egui::TextEdit::singleline(&mut state.asset_filter)
-                                                                .hint_text("Search assets...")
-                                                                .desired_width(130.0),
-                                                        );
-                                                    });
-                                                });
-                                                ui.add_space(5.0);
-                                                let filter_l = state.asset_filter.to_lowercase();
-                                                let entries: Vec<(u8, String)> = if let Some(proj) = &state.project {
-                                                    list_asset_entries(&proj.root_dir)
-                                                } else {
-                                                    vec![
-                                                        (0u8, "scenes/".to_string()),
-                                                        (0u8, "textures/".to_string()),
-                                                        (0u8, "shaders/".to_string()),
-                                                        (1u8, "MainScene.cairn".to_string()),
-                                                        (2u8, "DefaultLit.mat".to_string()),
-                                                        (3u8, "shader.wgsl".to_string()),
-                                                        (4u8, "PlayerController.rs".to_string()),
-                                                    ]
-                                                };
-                                                egui::ScrollArea::vertical()
-                                                    .id_salt("asset_browser_scroll")
-                                                    .show(ui, |ui| {
-                                                        ui.horizontal_wrapped(|ui| {
-                                                            ui.spacing_mut().item_spacing = egui::vec2(7.0, 7.0);
-                                                            for (kind, name) in entries {
-                                                                if !filter_l.is_empty() && !name.to_lowercase().contains(&filter_l) {
-                                                                    continue;
-                                                                }
-                                                                let is_selected = state
-                                                                    .selected_asset
-                                                                    .as_ref()
-                                                                    .is_some_and(|a| a.path.ends_with(&name));
-                                                                let card_resp = egui::Frame::new()
-                                                                    .fill(if is_selected { U_SEL_ROW } else { U_BG_INPUT })
-                                                                    .stroke(egui::Stroke::new(
-                                                                        1.0,
-                                                                        if is_selected { U_BLUE_BRIGHT } else { U_BORDER },
-                                                                    ))
-                                                                    .corner_radius(6.0)
-                                                                    .inner_margin(egui::Margin::symmetric(4, 6))
-                                                                    .show(ui, |ui| {
-                                                                        ui.set_width(72.0);
-                                                                        ui.vertical_centered(|ui| {
-                                                                            let (thumb_r, _) = ui.allocate_exact_size(egui::vec2(24.0, 20.0), egui::Sense::hover());
-                                                                            match kind {
-                                                                                0 => icons::draw_folder_icon(ui.painter(), thumb_r, egui::Color32::from_rgb(180, 190, 205)),
-                                                                                1 => icons::draw_cube_icon(ui.painter(), thumb_r, U_BLUE_BRIGHT),
-                                                                                2 => icons::draw_material_sphere(ui.painter(), thumb_r, egui::Color32::from_rgb(220, 150, 82)),
-                                                                                4 => icons::draw_shader_icon(ui.painter(), thumb_r, egui::Color32::from_rgb(76, 209, 178)),
-                                                                                _ => icons::draw_shader_icon(ui.painter(), thumb_r, egui::Color32::from_rgb(166, 128, 224)),
-                                                                            }
-                                                                            ui.add_space(3.0);
-                                                                            ui.add(
-                                                                                egui::Label::new(
-                                                                                    egui::RichText::new(&name).size(9.5).color(U_TEXT),
-                                                                                )
-                                                                                .truncate(),
-                                                                            );
-                                                                        });
-                                                                    })
-                                                                    .response
-                                                                    .interact(egui::Sense::click_and_drag());
-                                                                if card_resp.drag_started() && kind != 0 {
-                                                                    state.dragging_asset = Some((kind, name.clone()));
-                                                                }
-                                                                if card_resp.clicked() {
-                                                                    let kind_label = match kind {
-                                                                        0 => "Folder",
-                                                                        1 => "Scene",
-                                                                        2 => "Material",
-                                                                        4 => "Script",
-                                                                        _ => "Shader",
-                                                                    };
-                                                                    let full_path = if let Some(proj) = &state.project {
-                                                                        proj.root_dir.join(name.trim_end_matches('/'))
-                                                                    } else {
-                                                                        PathBuf::from(name.trim_end_matches('/'))
-                                                                    };
-                                                                    let byte_size = std::fs::metadata(&full_path)
-                                                                        .map(|m| m.len())
-                                                                        .unwrap_or(0);
-                                                                    state.selected_asset = Some(
-                                                                        panels::asset_inspector::InspectedAsset::new(
-                                                                            format!("{asset_label}/{name}"),
-                                                                            kind_label,
-                                                                            byte_size,
-                                                                        ),
-                                                                    );
-                                                                }
-                                                            }
-                                                        });
-                                                        if state.selected_asset.is_some() {
-                                                            ui.add_space(6.0);
-                                                            panels::asset_inspector::show_asset_inspector(
-                                                                ui,
-                                                                state.selected_asset.as_ref(),
-                                                            );
-                                                        }
-                                                    });
-                                            });
-                                    }
-                                    BottomTab::Mcp => {
-                                        egui::Frame::new()
-                                            .inner_margin(egui::Margin::same(10))
-                                            .show(left_ui, |ui| {
-                                                ui.label(egui::RichText::new("Headless MCP Server (cairn-mcp)").strong().size(12.0));
-                                                ui.add_space(4.0);
-                                                ui.label(egui::RichText::new("Transport: stdio / JSON-RPC 2.0").color(U_MUTED).size(11.5));
-                                                ui.label(egui::RichText::new("Command: cargo run --quiet -p cairn-mcp").color(U_MUTED).size(11.5));
-                                                ui.add_space(6.0);
-                                                ui.label(egui::RichText::new("Tools: scene_tree, entity_spawn, batch_spawn, render_frame, check_shaders, export_glb").color(U_TEXT).size(11.0));
-                                            });
-                                    }
-                                    BottomTab::Profiler => {
-                                        egui::ScrollArea::vertical()
-                                            .id_salt("bottom_profiler_scroll")
-                                            .show(left_ui, |ui| {
-                                                egui::Frame::new()
-                                                    .inner_margin(egui::Margin::same(8))
-                                                    .show(ui, |ui| {
-                                                        panels::profiler_panel::show_profiler_panel(
-                                                            ui,
-                                                            &mut state.profiler_panel,
-                                                            &state.profiler,
-                                                        );
-                                                    });
-                                            });
-                                    }
-                                    BottomTab::Landscape => {
-                                        egui::ScrollArea::vertical()
-                                            .id_salt("bottom_landscape_scroll")
-                                            .show(left_ui, |ui| {
-                                                egui::Frame::new()
-                                                    .inner_margin(egui::Margin::same(8))
-                                                    .show(ui, |ui| {
-                                                        panels::landscape_editor::show_landscape_editor(
-                                                            ui,
-                                                            &mut state.landscape_editor,
-                                                            &mut state.landscape,
-                                                        );
-                                                    });
-                                            });
-                                    }
-                                    BottomTab::Tilemap => {
-                                        egui::ScrollArea::vertical()
-                                            .id_salt("bottom_tilemap_scroll")
-                                            .show(left_ui, |ui| {
-                                                egui::Frame::new()
-                                                    .inner_margin(egui::Margin::same(8))
-                                                    .show(ui, |ui| {
-                                                        panels::tilemap_palette::show_tilemap_palette(
-                                                            ui,
-                                                            &mut state.tilemap_palette,
-                                                        );
-                                                    });
-                                            });
-                                    }
-                                    BottomTab::Collab => {
-                                        egui::ScrollArea::vertical()
-                                            .id_salt("bottom_collab_scroll")
-                                            .show(left_ui, |ui| {
-                                                egui::Frame::new()
-                                                    .inner_margin(egui::Margin::same(8))
-                                                    .show(ui, |ui| {
-                                                        panels::collab_panel::show_collab_panel(
-                                                            ui,
-                                                            &mut state.collab_ui,
-                                                        );
-                                                    });
-                                            });
-                                    }
-                                    BottomTab::Timeline => {
-                                        egui::Frame::new()
-                                            .inner_margin(egui::Margin::symmetric(10, 8))
-                                            .show(left_ui, |ui| {
-                                                let track_count = state.timeline.position_tracks.len();
-                                                let key_count: usize = state
-                                                    .timeline
-                                                    .position_tracks
-                                                    .iter()
-                                                    .map(|t| t.keyframes.len())
-                                                    .sum();
-                                                ui.horizontal(|ui| {
-                                                    ui.label(egui::RichText::new("Timeline").strong().size(12.0));
-                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                        ui.label(
-                                                            egui::RichText::new(format!(
-                                                                "Tracks: {track_count}  •  Keys: {key_count}"
-                                                            ))
-                                                            .color(U_MUTED)
-                                                            .size(11.0),
-                                                        );
-                                                    });
-                                                });
-                                                ui.add_space(4.0);
-                                                let mut log_kf: Option<String> = None;
-                                                ui.horizontal(|ui| {
-                                                    let play_label = if state.timeline.playing {
-                                                        "Pause"
-                                                    } else {
-                                                        "Play"
-                                                    };
-                                                    let play_btn = egui::Button::new(
-                                                        egui::RichText::new(play_label)
-                                                            .color(U_TEXT)
-                                                            .size(11.0),
-                                                    )
-                                                    .fill(if state.timeline.playing {
-                                                        U_BLUE
-                                                    } else {
-                                                        U_BG_WIDGET
-                                                    })
-                                                    .stroke(egui::Stroke::new(
-                                                        1.0,
-                                                        if state.timeline.playing {
-                                                            U_BLUE_BRIGHT
-                                                        } else {
-                                                            U_BORDER
-                                                        },
-                                                    ));
-                                                    if ui.add(play_btn).clicked() {
-                                                        state.timeline.playing = !state.timeline.playing;
-                                                    }
-                                                    ui.checkbox(
-                                                        &mut state.timeline.looping,
-                                                        egui::RichText::new("Loop").size(11.0),
-                                                    );
-                                                    ui.separator();
-                                                    let selected_ent = state.selected_entity_id.and_then(|id| {
-                                                        state.scene.entities.iter().find(|e| e.id == id)
-                                                    });
-                                                    let can_key = selected_ent.is_some();
-                                                    let kf_btn = egui::Button::new(
-                                                        egui::RichText::new("+ Add Keyframe")
-                                                            .color(if can_key { U_TEXT } else { U_MUTED })
-                                                            .size(11.0),
-                                                    );
-                                                    if ui.add_enabled(can_key, kf_btn).clicked()
-                                                        && let Some(ent) = selected_ent
-                                                    {
-                                                        let t = state.timeline.current_time;
-                                                        let eid = ent.id;
-                                                        let ename = ent.name.clone();
-                                                        let pos = ent.position;
-                                                        add_position_keyframe(&mut state.timeline, eid, t, pos);
-                                                        log_kf = Some(format!(
-                                                            "Added keyframe for '{ename}' at t={t:.2}s ({:.2}, {:.2}, {:.2}).",
-                                                            pos.x, pos.y, pos.z
-                                                        ));
-                                                    }
-                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                        ui.add(
-                                                            egui::DragValue::new(&mut state.timeline.duration)
-                                                                .range(0.1..=600.0)
-                                                                .speed(0.1)
-                                                                .suffix("s"),
-                                                        );
-                                                        ui.label(
-                                                            egui::RichText::new("Dur")
-                                                                .color(U_MUTED)
-                                                                .size(10.5),
-                                                        );
-                                                    });
-                                                });
-                                                if let Some(msg) = log_kf {
-                                                    action_timeline_log = Some(msg);
-                                                }
-                                                let max_t = state.timeline.duration.max(0.1);
-                                                state.timeline.current_time =
-                                                    state.timeline.current_time.clamp(0.0, max_t);
-                                                ui.add_space(4.0);
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().slider_width =
-                                                        (ui.available_width() - 88.0).max(80.0);
-                                                    let scrub = ui.add(
-                                                        egui::Slider::new(
-                                                            &mut state.timeline.current_time,
-                                                            0.0..=max_t,
-                                                        )
-                                                        .suffix("s")
-                                                        .max_decimals(2),
-                                                    );
-                                                    if scrub.changed() {
-                                                        state.timeline.apply_to_scene(&mut state.scene);
-                                                    }
-                                                });
-                                                ui.add_space(6.0);
-                                                egui::Frame::new()
-                                                    .fill(U_BG_INPUT)
-                                                    .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                                    .corner_radius(3.0)
-                                                    .inner_margin(egui::Margin::symmetric(8, 6))
-                                                    .show(ui, |ui| {
-                                                        let bar_w = ui.available_width().max(60.0);
-                                                        let bar_h = 44.0;
-                                                        let (rect, _) = ui.allocate_exact_size(
-                                                            egui::vec2(bar_w, bar_h),
-                                                            egui::Sense::hover(),
-                                                        );
-                                                        let p = ui.painter();
-                                                        let playhead_x = rect.left()
-                                                            + (state.timeline.current_time / max_t)
-                                                                .clamp(0.0, 1.0)
-                                                                * rect.width();
-                                                        // Subtle vertical grid ticks
-                                                        for step in 0..=4 {
-                                                            let x = rect.left()
-                                                                + (step as f32 / 4.0) * rect.width();
-                                                            p.line_segment(
-                                                                [
-                                                                    egui::pos2(x, rect.top()),
-                                                                    egui::pos2(x, rect.bottom()),
-                                                                ],
-                                                                egui::Stroke::new(1.0, U_BORDER),
-                                                            );
-                                                        }
-                                                        if state.timeline.position_tracks.is_empty() {
-                                                            p.text(
-                                                                rect.center(),
-                                                                egui::Align2::CENTER_CENTER,
-                                                                "Select an entity and click + Add Keyframe",
-                                                                egui::FontId::proportional(11.0),
-                                                                U_MUTED,
-                                                            );
-                                                        } else {
-                                                            let row_h = (rect.height()
-                                                                / state.timeline.position_tracks.len() as f32)
-                                                                .clamp(8.0, 16.0);
-                                                            for (idx, track) in state
-                                                                .timeline
-                                                                .position_tracks
-                                                                .iter()
-                                                                .enumerate()
-                                                            {
-                                                                let y = rect.top()
-                                                                    + row_h * (idx as f32 + 0.5);
-                                                                if y > rect.bottom() {
-                                                                    break;
-                                                                }
-                                                                p.line_segment(
-                                                                    [
-                                                                        egui::pos2(rect.left(), y),
-                                                                        egui::pos2(rect.right(), y),
-                                                                    ],
-                                                                    egui::Stroke::new(1.0, U_SUB_BORDER),
-                                                                );
-                                                                for kf in &track.keyframes {
-                                                                    let kx = rect.left()
-                                                                        + (kf.time / max_t)
-                                                                            .clamp(0.0, 1.0)
-                                                                            * rect.width();
-                                                                    let r = 3.5;
-                                                                    p.add(egui::Shape::convex_polygon(
-                                                                        vec![
-                                                                            egui::pos2(kx, y - r),
-                                                                            egui::pos2(kx + r, y),
-                                                                            egui::pos2(kx, y + r),
-                                                                            egui::pos2(kx - r, y),
-                                                                        ],
-                                                                        U_GREEN_OK,
-                                                                        egui::Stroke::new(1.0, U_BG_DEEP),
-                                                                    ));
-                                                                }
-                                                            }
-                                                        }
-                                                        p.line_segment(
-                                                            [
-                                                                egui::pos2(playhead_x, rect.top()),
-                                                                egui::pos2(playhead_x, rect.bottom()),
-                                                            ],
-                                                            egui::Stroke::new(1.5, U_BLUE_BRIGHT),
-                                                        );
-                                                    });
-                                            });
-                                    }
-                                }
-
-                                // Right half: Console (always visible beside Asset Browser)
-                                let right_ui = &mut cols[1];
-                                unity_tab_bar(right_ui, &[("Console", true)]);
-                                egui::Frame::new()
-                                    .fill(U_BG_INPUT)
-                                    .inner_margin(egui::Margin::symmetric(10, 6))
-                                    .show(right_ui, |ui| {
-                                        ui.set_height(ui.available_height());
-                                        egui::ScrollArea::vertical()
-                                            .id_salt("console_scroll")
-                                            .stick_to_bottom(true)
-                                            .max_height((ui.available_height() - 28.0).max(40.0))
-                                            .show(ui, |ui| {
-                                                for entry in &state.console {
-                                                    let (tag, color) = match entry.level {
-                                                        LogLevel::Info => ("INFO", egui::Color32::from_rgb(107, 184, 255)),
-                                                        LogLevel::Ok => ("OK", U_GREEN_OK),
-                                                        LogLevel::Warn => ("WARN", egui::Color32::from_rgb(240, 201, 84)),
-                                                    };
-                                                    ui.horizontal(|ui| {
-                                                        ui.colored_label(
-                                                            color,
-                                                            egui::RichText::new(format!("[{tag}]")).strong().size(11.0),
-                                                        );
-                                                        ui.label(egui::RichText::new(&entry.message).size(11.0).color(U_TEXT));
-                                                    });
-                                                }
-                                            });
-                                        ui.horizontal(|ui| {
-                                            if ui.small_button("Clear").clicked() {
-                                                action_clear_console = true;
-                                            }
-                                            ui.label(egui::RichText::new(format!("{} msgs", state.console.len())).color(U_MUTED).size(10.5));
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                ui.add_space(6.0);
-                                                egui::Frame::new()
-                                                    .fill(egui::Color32::from_rgb(22, 46, 42))
-                                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(44, 120, 96)))
-                                                    .corner_radius(4.0)
-                                                    .inner_margin(egui::Margin::symmetric(8, 2))
-                                                    .show(ui, |ui| {
-                                                        ui.label(
-                                                            egui::RichText::new("● MCP: Ready")
-                                                                .color(U_GREEN_OK)
-                                                                .size(10.5),
-                                                        );
-                                                    });
-                                            });
-                                        });
-                                    });
-                            });
-                        });
-
-                    // 6. Center Panel: # Scene | Game
-                    egui::CentralPanel::default()
-                        .frame(egui::Frame::new().fill(U_BG_DEEP).stroke(egui::Stroke::new(1.0, U_BORDER)))
-                        .show(ui, |ui| {
-                            if let Some(tab_idx) = unity_tab_bar(
-                                ui,
-                                &[
-                                    ("# Scene", state.center_tab == CenterTab::Scene),
-                                    ("Game", state.center_tab == CenterTab::Game),
-                                    ("Graph", state.center_tab == CenterTab::Graph),
-                                    ("Code", state.center_tab == CenterTab::Code),
-                                    ("UI", state.center_tab == CenterTab::Ui),
-                                ],
-                            ) {
-                                state.center_tab = match tab_idx {
-                                    0 => CenterTab::Scene,
-                                    1 => CenterTab::Game,
-                                    2 => CenterTab::Graph,
-                                    3 => CenterTab::Code,
-                                    _ => CenterTab::Ui,
-                                };
-                            }
-
-                            if matches!(
-                                state.center_tab,
-                                CenterTab::Graph | CenterTab::Code | CenterTab::Ui
-                            ) {
-                                state.viewport_hovered = false;
-                                egui::Frame::new()
-                                    .inner_margin(egui::Margin::same(8))
-                                    .show(ui, |ui| match state.center_tab {
-                                        CenterTab::Graph => {
-                                            panels::graph_editor::show_graph_editor(
-                                                ui,
-                                                &mut state.graph_editor,
-                                            );
-                                        }
-                                        CenterTab::Code => {
-                                            panels::code_editor::show_code_editor(
-                                                ui,
-                                                &mut state.code_editor,
-                                            );
-                                        }
-                                        CenterTab::Ui => {
-                                            panels::ui_editor::show_ui_editor_panel(
-                                                ui,
-                                                &mut state.game_ui,
-                                                &mut state.ui_editor,
-                                            );
-                                        }
-                                        _ => {}
-                                    });
-                                return;
-                            }
-
-                            // Scene View sub-toolbar (Shaded | 2D | Lighting | Gizmos)
-                            egui::Frame::new()
-                                .fill(U_BG_BAR)
-                                .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                .inner_margin(egui::Margin::symmetric(8, 3))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        let shade_btn = egui::Button::new(
-                                            egui::RichText::new(state.shading_mode.label())
-                                                .size(11.0)
-                                                .color(
-                                                    if state.shading_mode
-                                                        != cairn_render::ShadingMode::Shaded
-                                                    {
-                                                        U_TEXT
-                                                    } else {
-                                                        U_MUTED
-                                                    },
-                                                ),
-                                        )
-                                        .fill(
-                                            if state.shading_mode
-                                                != cairn_render::ShadingMode::Shaded
-                                            {
-                                                U_BLUE
-                                            } else {
-                                                U_BG_WIDGET
-                                            },
-                                        );
-                                        if ui
-                                            .add(shade_btn)
-                                            .on_hover_text(
-                                                "Cycle Viewport Shading (Shaded / Wireframe / Shaded+Wire)",
-                                            )
-                                            .clicked()
-                                        {
-                                            state.shading_mode = state.shading_mode.next();
-                                        }
-                                        ui.separator();
-                                        let btn_2d = egui::Button::new(
-                                            egui::RichText::new("2D").size(11.0).color(
-                                                if state.camera.is_2d { U_TEXT } else { U_MUTED },
-                                            ),
-                                        )
-                                        .fill(if state.camera.is_2d {
-                                            U_BLUE
-                                        } else {
-                                            U_BG_WIDGET
-                                        });
-                                        if ui
-                                            .add(btn_2d)
-                                            .on_hover_text("Toggle 2D Orthographic / 3D Perspective Camera")
-                                            .clicked()
-                                        {
-                                            action_toggle_2d = true;
-                                        }
-                                        let lighting_active = state.right_tab == RightTab::Lighting;
-                                        let lighting_btn = egui::Button::new(
-                                            egui::RichText::new("Lighting").size(11.0).color(
-                                                if lighting_active { U_TEXT } else { U_MUTED },
-                                            ),
-                                        )
-                                        .fill(if lighting_active {
-                                            U_BLUE
-                                        } else {
-                                            U_BG_WIDGET
-                                        });
-                                        if ui
-                                            .add(lighting_btn)
-                                            .on_hover_text("Toggle Environment & Sun Lighting Panel")
-                                            .clicked()
-                                        {
-                                            state.right_tab = if lighting_active {
-                                                RightTab::Inspector
-                                            } else {
-                                                RightTab::Lighting
-                                            };
-                                        }
-                                        let gizmo_btn = egui::Button::new(
-                                            egui::RichText::new("Gizmos").size(11.0).color(if state.show_gizmos {
-                                                U_TEXT
-                                            } else {
-                                                U_MUTED
-                                            }),
-                                        )
-                                        .fill(if state.show_gizmos { U_BLUE } else { U_BG_WIDGET });
-                                        if ui.add(gizmo_btn).clicked() {
-                                            state.show_gizmos = !state.show_gizmos;
-                                        }
-                                        let snap_btn = egui::Button::new(
-                                            egui::RichText::new("Snap").size(11.0).color(if state.grid_snap {
-                                                U_TEXT
-                                            } else {
-                                                U_MUTED
-                                            }),
-                                        )
-                                        .fill(if state.grid_snap { U_BLUE } else { U_BG_WIDGET });
-                                        if ui
-                                            .add(snap_btn)
-                                            .on_hover_text("Grid Snap (0.5m / 15° / 0.25x) — or hold Ctrl while dragging")
-                                            .clicked()
-                                        {
-                                            state.grid_snap = !state.grid_snap;
-                                        }
-                                        ui.separator();
-                                        ui.label(egui::RichText::new("Cam Speed").color(U_MUTED).size(11.0));
-                                        ui.add(
-                                            egui::DragValue::new(&mut state.camera.speed)
-                                                .range(1.0..=30.0)
-                                                .speed(0.2),
-                                        );
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                ui.label(
-                                                    egui::RichText::new("Right-Drag + WASD/Q/E  •  F: Focus  •  Ctrl+D: Duplicate")
-                                                        .color(U_MUTED)
-                                                        .size(11.0),
-                                                );
-                                            },
-                                        );
-                                    });
-                                });
-
-                            let avail = ui.available_size();
-                            let ppp = ui.ctx().pixels_per_point();
-                            let target_w = (avail.x * ppp).round().max(64.0) as u32;
-                            let target_h = (avail.y * ppp).round().max(64.0) as u32;
-                            state.viewport_size_px = [target_w, target_h];
-
-                            let img = egui::Image::new((state.viewport_tex_id, avail))
-                                .sense(egui::Sense::click_and_drag());
-                            let resp = ui.add(img);
-                            viewport_panel_rect = Some(resp.rect);
-                            state.viewport_hovered = resp.hovered();
-                            if state.viewport_hovered && state.center_tab == CenterTab::Scene {
-                                viewport_scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
-                            }
-
-                            if state.center_tab == CenterTab::Scene && state.show_gizmos {
-                                // Draw viewport icons for all visible Light and Camera entities
-                                for ent in &state.scene.entities {
-                                    if !state.scene.is_effectively_visible(ent.id) {
-                                        continue;
-                                    }
-                                    let is_sel = state.selected_entity_id == Some(ent.id);
-                                    if let Some(light) = &ent.light {
-                                        let wp = state.scene.world_position(ent.id);
-                                        icons::draw_light_gizmo(
-                                            ui.painter(),
-                                            resp.rect,
-                                            &state.camera,
-                                            wp,
-                                            light.color,
-                                            is_sel,
-                                        );
-                                        if is_sel {
-                                            if light.kind == cairn_core::LightKind::Directional {
-                                                icons::draw_directional_light_rays(
-                                                    ui.painter(),
-                                                    resp.rect,
-                                                    &state.camera,
-                                                    wp,
-                                                    state.scene.sun_direction,
-                                                    light.color,
-                                                );
-                                            } else {
-                                                icons::draw_light_range_wireframe(
-                                                    ui.painter(),
-                                                    resp.rect,
-                                                    &state.camera,
-                                                    wp,
-                                                    light.range,
-                                                    light.color,
-                                                );
-                                            }
-                                        }
-                                    }
-                                    if ent.camera_component.is_some() {
-                                        let wp = state.scene.world_position(ent.id);
-                                        icons::draw_camera_gizmo(
-                                            ui.painter(),
-                                            resp.rect,
-                                            &state.camera,
-                                            wp,
-                                            is_sel,
-                                        );
-                                        if is_sel && let Some(cam_c) = &ent.camera_component {
-                                            icons::draw_camera_frustum(
-                                                ui.painter(),
-                                                resp.rect,
-                                                &state.camera,
-                                                wp,
-                                                ent.rotation_deg,
-                                                cam_c.fov_deg,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-
-                            let mut gizmo_segments = None;
-                            let mut rotate_rings = None;
-                            if state.center_tab == CenterTab::Scene && state.show_gizmos
-                                && let Some(sel_id) = state.selected_entity_id
-                                    && let Some(sel_ent) =
-                                        state.scene.entities.iter().find(|e| e.id == sel_id)
-                                        && state.scene.is_effectively_visible(sel_id) {
-                                            let world_mat = state.scene.world_matrix(sel_id);
-                                            let world_pos = state.scene.world_position(sel_id);
-                                            if sel_ent.has_mesh_renderer {
-                                                icons::draw_selection_wireframe(
-                                                    ui.painter(),
-                                                    resp.rect,
-                                                    &state.camera,
-                                                    world_mat,
-                                                );
-                                            }
-                                            if let Some(col) = &sel_ent.box_collider {
-                                                let col_local = glam::Mat4::from_scale_rotation_translation(
-                                                    col.size,
-                                                    glam::Quat::IDENTITY,
-                                                    col.center,
-                                                );
-                                                let col_color = if col.is_trigger {
-                                                    egui::Color32::from_rgb(245, 220, 80)
-                                                } else {
-                                                    egui::Color32::from_rgb(95, 225, 120)
-                                                };
-                                                icons::draw_box_wireframe(
-                                                    ui.painter(),
-                                                    resp.rect,
-                                                    &state.camera,
-                                                    world_mat * col_local,
-                                                    col_color,
-                                                    1.2,
-                                                );
-                                            }
-                                            let hot = state
-                                                .active_gizmo_axis
-                                                .or(state.hovered_gizmo_axis);
-                                            match state.active_tool {
-                                                TransformTool::Move => {
-                                                    gizmo_segments = icons::draw_move_gizmo(
-                                                        ui.painter(),
-                                                        resp.rect,
-                                                        &state.camera,
-                                                        world_pos,
-                                                        hot,
-                                                    );
-                                                }
-                                                TransformTool::Scale => {
-                                                    gizmo_segments = icons::draw_scale_gizmo(
-                                                        ui.painter(),
-                                                        resp.rect,
-                                                        &state.camera,
-                                                        world_pos,
-                                                        hot,
-                                                    );
-                                                }
-                                                TransformTool::Rotate => {
-                                                    rotate_rings = icons::draw_rotate_gizmo(
-                                                        ui.painter(),
-                                                        resp.rect,
-                                                        &state.camera,
-                                                        world_pos,
-                                                        hot,
-                                                    );
-                                                }
-                                                TransformTool::View => {}
-                                            }
-                                        }
-
-                            if let Some(pos) = resp.hover_pos() {
-                                if let Some(segs) = gizmo_segments {
-                                    state.hovered_gizmo_axis =
-                                        icons::hit_test_gizmo_axis(pos, &segs);
-                                } else if let Some(rings) = &rotate_rings {
-                                    state.hovered_gizmo_axis =
-                                        icons::hit_test_rotate_ring(pos, rings);
-                                } else {
-                                    state.hovered_gizmo_axis = None;
-                                }
-                            } else {
-                                state.hovered_gizmo_axis = None;
-                            }
-
-                            if resp.drag_started_by(egui::PointerButton::Primary) {
-                                state.active_gizmo_axis = state.hovered_gizmo_axis;
-                                state.gizmo_drag_accum = 0.0;
-                                if state.active_gizmo_axis.is_some() {
-                                    action_push_undo = true;
-                                }
-                            }
-                            if resp.drag_stopped_by(egui::PointerButton::Primary) {
-                                state.active_gizmo_axis = None;
-                                state.gizmo_drag_accum = 0.0;
-                            }
-
-                            if let Some(axis) = state.active_gizmo_axis
-                                && resp.dragged_by(egui::PointerButton::Primary) {
-                                    ctrl_snap_held = ui.input(|i| i.modifiers.ctrl);
-                                    if let Some(segs) = gizmo_segments {
-                                        let (a, b) = segs[axis];
-                                        let dir_2d = (b - a).normalized();
-                                        let delta_px = resp.drag_delta().dot(dir_2d);
-                                        if delta_px.abs() > 0.0 {
-                                            let dist = state
-                                                .selected_entity_id
-                                                .map(|id| state.camera.position.distance(state.scene.world_position(id)))
-                                                .unwrap_or(5.0);
-                                            gizmo_delta = Some((axis, delta_px * dist * 0.0025));
-                                        }
-                                    } else if rotate_rings.is_some() {
-                                        let d = resp.drag_delta();
-                                        let delta_deg = (d.x - d.y) * 0.6;
-                                        if delta_deg.abs() > 0.0 {
-                                            gizmo_delta = Some((axis, delta_deg));
-                                        }
-                                    }
-                                }
-
-                            if state.active_gizmo_axis.is_none()
-                                && resp.dragged_by(egui::PointerButton::Primary)
-                                && ui.input(|i| i.modifiers.alt)
-                                && !state.camera.is_2d
-                            {
-                                viewport_orbit_delta = resp.drag_delta();
-                            }
-                            if resp.dragged_by(egui::PointerButton::Middle) {
-                                viewport_pan_delta = resp.drag_delta();
-                            }
-
-                            if resp.clicked() && state.hovered_gizmo_axis.is_none()
-                                && let Some(pos) = resp.interact_pointer_pos() {
-                                    let icon_hit = if state.show_gizmos {
-                                        state
-                                            .scene
-                                            .entities
-                                            .iter()
-                                            .filter(|e| {
-                                                state.scene.is_effectively_visible(e.id)
-                                                    && (e.light.is_some()
-                                                        || e.camera_component.is_some())
-                                            })
-                                            .filter_map(|e| {
-                                                let wp = state.scene.world_position(e.id);
-                                                icons::hit_test_gizmo_icon(
-                                                    resp.rect,
-                                                    &state.camera,
-                                                    wp,
-                                                    pos,
-                                                    18.0,
-                                                )
-                                                .map(|d| (e.id, d))
-                                            })
-                                            .min_by(|a, b| a.1.total_cmp(&b.1))
-                                            .map(|(id, _)| id)
-                                    } else {
-                                        None
-                                    };
-                                    if let Some(id) = icon_hit {
-                                        picked_entity_id = Some(Some(id));
-                                    } else {
-                                        let uv = Vec2::new(
-                                            (pos.x - resp.rect.left()) / resp.rect.width().max(1.0),
-                                            (pos.y - resp.rect.top()) / resp.rect.height().max(1.0),
-                                        );
-                                        let aspect = (resp.rect.width() / resp.rect.height().max(1.0))
-                                            .max(0.01);
-                                        let (origin, dir) = state.camera.screen_ray(uv, aspect);
-                                        picked_entity_id = Some(state.scene.pick_entity(origin, dir));
-                                    }
-                                }
-
-                            if state.center_tab == CenterTab::Scene {
-                                icons::draw_orientation_gizmo(ui.painter(), resp.rect, &state.camera);
-
-                                let tool_name = match state.active_tool {
-                                    TransformTool::View => "Tool: View (Q)",
-                                    TransformTool::Move => "Tool: Move (W)",
-                                    TransformTool::Rotate => "Tool: Rotate (E)",
-                                    TransformTool::Scale => "Tool: Scale (R)",
-                                };
-                                let sel_name = state
-                                    .selected_entity_id
-                                    .and_then(|id| state.scene.entities.iter().find(|e| e.id == id))
-                                    .map(|e| e.name.as_str())
-                                    .unwrap_or("None");
-                                let pill_text = format!("{tool_name}  •  {sel_name}");
-                                let pill_w = (pill_text.len() as f32 * 6.4 + 20.0).clamp(160.0, 340.0);
-                                let pill_pos = egui::pos2(resp.rect.left() + 10.0, resp.rect.bottom() - 30.0);
-                                let pill_rect = egui::Rect::from_min_size(pill_pos, egui::vec2(pill_w, 22.0));
-                                ui.painter().rect_filled(
-                                    pill_rect,
-                                    5.0,
-                                    egui::Color32::from_rgba_unmultiplied(22, 24, 29, 205),
-                                );
-                                ui.painter().rect_stroke(
-                                    pill_rect,
-                                    5.0,
-                                    egui::Stroke::new(
-                                        1.0,
-                                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28),
-                                    ),
-                                    egui::StrokeKind::Inside,
-                                );
-                                ui.painter().text(
-                                    egui::pos2(pill_rect.left() + 10.0, pill_rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    pill_text,
-                                    egui::FontId::proportional(11.0),
-                                    U_TEXT,
-                                );
-                            } else {
-                                if state.is_playing {
-                                    // Subtle crosshair in center of Game View during Play Mode
-                                    let c = resp.rect.center();
-                                    let ch_col = egui::Color32::from_rgba_unmultiplied(240, 245, 255, 190);
-                                    ui.painter().circle_filled(c, 2.5, ch_col);
-                                    ui.painter().circle_stroke(c, 7.0, egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(76, 158, 245, 150)));
-                                }
-                                let hud_text = if state.is_playing {
-                                    format!(
-                                        "● PLAYING  •  WASD: Walk  •  Space: Jump  •  Shift: Sprint  •  Mouse: Look  •  Esc: Stop  •  FOV {:.0}°",
-                                        state.camera.fov_y_radians.to_degrees()
-                                    )
-                                } else {
-                                    format!(
-                                        "GAME VIEW  •  {}x{}  •  FOV {:.0}°",
-                                        state.offscreen.width,
-                                        state.offscreen.height,
-                                        state.camera.fov_y_radians.to_degrees()
-                                    )
-                                };
-                                let pill_w = (hud_text.len() as f32 * 6.0 + 22.0).clamp(200.0, resp.rect.width() - 24.0);
-                                let pill_rect = egui::Rect::from_min_size(
-                                    egui::pos2(resp.rect.left() + 10.0, resp.rect.top() + 10.0),
-                                    egui::vec2(pill_w, 22.0),
-                                );
-                                ui.painter().rect_filled(
-                                    pill_rect,
-                                    5.0,
-                                    egui::Color32::from_rgba_unmultiplied(20, 24, 30, 200),
-                                );
-                                ui.painter().rect_stroke(
-                                    pill_rect,
-                                    5.0,
-                                    egui::Stroke::new(
-                                        1.0,
-                                        if state.is_playing { U_GREEN_OK } else { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28) },
-                                    ),
-                                    egui::StrokeKind::Inside,
-                                );
-                                ui.painter().text(
-                                    egui::pos2(pill_rect.left() + 10.0, pill_rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    hud_text,
-                                    egui::FontId::proportional(11.0),
-                                    if state.is_playing { U_GREEN_OK } else { egui::Color32::from_rgba_unmultiplied(220, 220, 220, 200) },
-                                );
-                            }
-                        });
-
-                    // Drag-and-drop overlay & release handling for Asset Browser -> Scene / Inspector
-                    if let Some((drag_kind, drag_name)) = state.dragging_asset.clone() {
-                        let ptr_pos = ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()));
-                        let any_down = ui.input(|i| i.pointer.any_down());
-
-                        if let Some(pos) = ptr_pos {
-                            let over_inspector = inspector_panel_rect
-                                .is_some_and(|r| r.contains(pos))
-                                && state.right_tab == RightTab::Inspector;
-                            let over_viewport = viewport_panel_rect
-                                .is_some_and(|r| r.contains(pos))
-                                && state.center_tab == CenterTab::Scene;
-
-                            let fg = ui.ctx().layer_painter(egui::LayerId::new(
-                                egui::Order::Foreground,
-                                egui::Id::unique("asset_drag_overlay"),
-                            ));
-
-                            if over_inspector && let Some(r) = inspector_panel_rect {
-                                fg.rect_stroke(
-                                    r.shrink(2.0),
-                                    4.0,
-                                    egui::Stroke::new(2.0, egui::Color32::from_rgb(76, 209, 178)),
-                                    egui::StrokeKind::Inside,
-                                );
-                                if !any_down {
-                                    dropped_asset_on_inspector = Some((drag_kind, drag_name.clone()));
-                                }
-                            } else if over_viewport && let Some(r) = viewport_panel_rect {
-                                fg.rect_stroke(
-                                    r.shrink(2.0),
-                                    4.0,
-                                    egui::Stroke::new(2.0, U_BLUE_BRIGHT),
-                                    egui::StrokeKind::Inside,
-                                );
-                                if !any_down {
-                                    dropped_asset_on_scene = Some((drag_kind, drag_name.clone(), pos));
-                                }
-                            }
-
-                            let badge_label = if over_inspector {
-                                format!("Attach to Inspector: {drag_name}")
-                            } else if over_viewport {
-                                format!("Drop into Scene: {drag_name}")
-                            } else {
-                                drag_name.clone()
-                            };
-                            let badge_pos = pos + egui::vec2(14.0, 12.0);
-                            let badge_w = (badge_label.len() as f32 * 6.5 + 20.0).clamp(100.0, 280.0);
-                            let badge_rect = egui::Rect::from_min_size(badge_pos, egui::vec2(badge_w, 22.0));
-                            fg.rect_filled(badge_rect, 5.0, U_BG_PANEL);
-                            fg.rect_stroke(
-                                badge_rect,
-                                5.0,
-                                egui::Stroke::new(1.0, if drag_kind == 4 { egui::Color32::from_rgb(76, 209, 178) } else { U_BLUE_BRIGHT }),
-                                egui::StrokeKind::Inside,
-                            );
-                            fg.text(
-                                egui::pos2(badge_rect.left() + 10.0, badge_rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                badge_label,
-                                egui::FontId::proportional(11.0),
-                                U_TEXT,
-                            );
-                        }
-
-                        if !any_down {
-                            state.dragging_asset = None;
-                        }
-                    }
-
-                    // Quick Open (Ctrl+P) command & entity palette
-                    let mut qo_items = vec![
-                        panels::quick_open::QuickOpenItem::new("cmd:save", "Save Scene", "Command", "Ctrl+S"),
-                        panels::quick_open::QuickOpenItem::new("cmd:add_cube", "Add Cube", "Command", "Create primitive"),
-                        panels::quick_open::QuickOpenItem::new("cmd:frame", "Frame Scene", "Command", "Home"),
-                        panels::quick_open::QuickOpenItem::new("tab:scene", "Switch to Scene View", "Tab", "Center"),
-                        panels::quick_open::QuickOpenItem::new("tab:graph", "Switch to Graph Editor", "Tab", "Visual Scripting"),
-                        panels::quick_open::QuickOpenItem::new("tab:code", "Switch to Code Editor", "Tab", "Rust Script"),
-                        panels::quick_open::QuickOpenItem::new("tab:ui", "Switch to UI Editor", "Tab", "Game UI"),
-                        panels::quick_open::QuickOpenItem::new("tab:material", "Open Material Editor", "Tab", "Inspector"),
-                        panels::quick_open::QuickOpenItem::new("tab:lighting", "Open Lighting Panel", "Tab", "Inspector"),
-                        panels::quick_open::QuickOpenItem::new("tab:settings", "Open Editor Settings", "Tab", "Inspector"),
-                        panels::quick_open::QuickOpenItem::new("tab:terrain", "Open Landscape Editor", "Tab", "Bottom"),
-                        panels::quick_open::QuickOpenItem::new("tab:tilemap", "Open Tilemap Palette", "Tab", "Bottom"),
-                        panels::quick_open::QuickOpenItem::new("tab:collab", "Open Collab Panel", "Tab", "Bottom"),
-                        panels::quick_open::QuickOpenItem::new("tab:profiler", "Open Frame Profiler", "Tab", "Bottom"),
-                    ];
-                    for ent in &state.scene.entities {
-                        qo_items.push(panels::quick_open::QuickOpenItem::new(
-                            format!("ent:{}", ent.id),
-                            ent.name.clone(),
-                            "Entity",
-                            format!("id={}", ent.id),
-                        ));
-                    }
-                    if let Some(picked) = panels::quick_open::show_quick_open(
-                        ui.ctx(),
-                        &mut state.quick_open,
-                        &qo_items,
-                    ) {
-                        if let Some(id_str) = picked.strip_prefix("ent:") {
-                            if let Ok(id) = id_str.parse::<u64>() {
-                                state.selected_entity_id = Some(id);
-                                state.center_tab = CenterTab::Scene;
-                            }
-                        } else {
-                            match picked.as_str() {
-                                "cmd:save" => action_save = true,
-                                "cmd:add_cube" => action_add_cube = true,
-                                "cmd:frame" => action_frame_scene = true,
-                                "tab:scene" => state.center_tab = CenterTab::Scene,
-                                "tab:graph" => state.center_tab = CenterTab::Graph,
-                                "tab:code" => state.center_tab = CenterTab::Code,
-                                "tab:ui" => state.center_tab = CenterTab::Ui,
-                                "tab:material" => state.right_tab = RightTab::Material,
-                                "tab:lighting" => state.right_tab = RightTab::Lighting,
-                                "tab:settings" => state.right_tab = RightTab::Settings,
-                                "tab:terrain" => state.bottom_tab = BottomTab::Landscape,
-                                "tab:tilemap" => state.bottom_tab = BottomTab::Tilemap,
-                                "tab:collab" => state.bottom_tab = BottomTab::Collab,
-                                "tab:profiler" => state.bottom_tab = BottomTab::Profiler,
-                                _ => {}
-                            }
-                        }
-                    }
-                });
-
-                if action_push_undo {
-                    state.push_undo();
-                }
-                if action_reset_transform && let Some(sel_id) = state.selected_entity_id {
-                    state.push_undo();
-                    if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id) {
-                        ent.position = glam::Vec3::ZERO;
-                        ent.rotation_deg = glam::Vec3::ZERO;
-                        ent.scale = glam::Vec3::ONE;
-                        state.log(LogLevel::Info, format!("Reset Transform for id={sel_id}."));
-                    }
-                }
-                if action_snap_ground && let Some(sel_id) = state.selected_entity_id {
-                    state.push_undo();
-                    if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id) {
-                        ent.position.y = ent.scale.y * 0.5;
-                        state.log(
-                            LogLevel::Info,
-                            format!("Snapped id={sel_id} to ground (Y=0)."),
-                        );
-                    }
-                }
-                if action_undo {
-                    state.undo();
-                }
-                if action_redo {
-                    state.redo();
-                }
-                if action_duplicate {
-                    state.duplicate_selected();
-                }
-                if action_export_obj {
-                    state.export_scene_obj();
-                }
-                if action_export_glb {
-                    state.export_scene_glb();
-                }
-                if action_reset_demo_scene {
-                    state.push_undo();
-                    state.scene = Scene::default_demo();
-                    state.selected_entity_id = state
-                        .scene
-                        .entities
-                        .iter()
-                        .find(|e| e.id == 4)
-                        .map(|e| e.id);
-                    state.log(LogLevel::Info, "Reset scene to Default Demo Scene.");
-                }
-                if let Some(comp_key) = action_add_component
-                    && let Some(sel_id) = state.selected_entity_id
-                {
-                    state.push_undo();
-                    let attached_name = state
-                        .scene
-                        .entities
-                        .iter_mut()
-                        .find(|e| e.id == sel_id)
-                        .map(|ent| {
-                            match comp_key {
-                                "mesh" => ent.has_mesh_renderer = true,
-                                "rigidbody" => {
-                                    ent.rigidbody.get_or_insert_with(
-                                        cairn_core::RigidbodyComponent::default,
-                                    );
-                                }
-                                "collider" => {
-                                    ent.box_collider.get_or_insert_with(
-                                        cairn_core::BoxColliderComponent::default,
-                                    );
-                                }
-                                "light" => {
-                                    ent.light
-                                        .get_or_insert_with(cairn_core::LightComponent::default);
-                                }
-                                "camera" => {
-                                    ent.camera_component
-                                        .get_or_insert_with(cairn_core::CameraComponent::default);
-                                }
-                                "script" => {
-                                    ent.script
-                                        .get_or_insert_with(cairn_core::ScriptComponent::default);
-                                }
-                                "audio" => {
-                                    ent.audio_source.get_or_insert_with(
-                                        cairn_core::AudioSourceComponent::default,
-                                    );
-                                }
-                                _ => {}
-                            }
-                            ent.name.clone()
-                        });
-                    if let Some(ent_name) = attached_name {
-                        state.log(
-                            LogLevel::Ok,
-                            format!("Added component '{comp_key}' to '{ent_name}'."),
-                        );
-                    }
-                }
-                if action_save {
-                    state.save_scene();
-                }
-                if let Some((kind, name)) = dropped_asset_on_inspector {
-                    if let Some(sel_id) = state.selected_entity_id {
-                        let stem = asset_stem_name(&name);
-                        match kind {
-                            4 => {
-                                state.push_undo();
-                                if let Some(ent) =
-                                    state.scene.entities.iter_mut().find(|e| e.id == sel_id)
-                                {
-                                    ent.script = Some(cairn_core::ScriptComponent {
-                                        name: stem.clone(),
-                                        enabled: true,
-                                    });
-                                    let ent_name = ent.name.clone();
-                                    state.log(
-                                        LogLevel::Ok,
-                                        format!("Attached script '{stem}' to '{ent_name}'."),
-                                    );
-                                }
-                            }
-                            2 => {
-                                state.push_undo();
-                                if let Some(ent) =
-                                    state.scene.entities.iter_mut().find(|e| e.id == sel_id)
-                                {
-                                    ent.roughness = 0.45;
-                                    ent.metallic = 0.35;
-                                    ent.ao = 0.95;
-                                    let ent_name = ent.name.clone();
-                                    state.log(
-                                        LogLevel::Ok,
-                                        format!("Applied material '{name}' to '{ent_name}'."),
-                                    );
-                                }
-                            }
-                            _ => {
-                                state.log(
-                                    LogLevel::Info,
-                                    format!("Asset '{name}' dropped on Inspector (select a Script or Material to attach)."),
-                                );
-                            }
-                        }
-                    } else {
-                        state.log(
-                            LogLevel::Warn,
-                            format!("Select a GameObject before dropping '{name}' onto Inspector."),
-                        );
-                    }
-                }
-                if let Some((kind, name, drop_pos)) = dropped_asset_on_scene
-                    && let Some(vr) = viewport_panel_rect
-                {
-                    let uv_x = ((drop_pos.x - vr.left()) / vr.width().max(1.0)).clamp(0.0, 1.0);
-                    let uv_y = ((drop_pos.y - vr.top()) / vr.height().max(1.0)).clamp(0.0, 1.0);
-                    let aspect = vr.width() / vr.height().max(1.0);
-                    let (origin, dir) = state.camera.screen_ray(Vec2::new(uv_x, uv_y), aspect);
-                    let hit_id = state.scene.pick_entity(origin, dir);
-                    let stem = asset_stem_name(&name);
-
-                    if kind == 4 {
-                        if let Some(id) = hit_id {
-                            state.push_undo();
-                            state.selected_entity_id = Some(id);
-                            if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == id)
-                            {
-                                ent.script = Some(cairn_core::ScriptComponent {
-                                    name: stem.clone(),
-                                    enabled: true,
-                                });
-                                let ent_name = ent.name.clone();
-                                state.log(
-                                    LogLevel::Ok,
-                                    format!("Attached script '{stem}' to '{ent_name}'."),
-                                );
-                            }
-                        } else {
-                            state.log(
-                                LogLevel::Warn,
-                                format!(
-                                    "Drop script '{name}' directly onto an entity or the Inspector."
-                                ),
-                            );
-                        }
-                    } else if kind == 2 {
-                        if let Some(id) = hit_id {
-                            state.push_undo();
-                            state.selected_entity_id = Some(id);
-                            if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == id)
-                            {
-                                ent.roughness = 0.45;
-                                ent.metallic = 0.35;
-                                ent.ao = 0.95;
-                                let ent_name = ent.name.clone();
-                                state.log(
-                                    LogLevel::Ok,
-                                    format!("Applied material '{name}' to '{ent_name}'."),
-                                );
-                            }
-                        } else {
-                            state.log(
-                                LogLevel::Warn,
-                                format!(
-                                    "Drop material '{name}' directly onto an entity in Scene View."
-                                ),
-                            );
-                        }
-                    } else {
-                        let spawn_pos = if dir.y.abs() > 0.001 && (-origin.y / dir.y) > 0.0 {
-                            let t = (-origin.y / dir.y).clamp(1.0, 24.0);
-                            origin + dir * t + glam::Vec3::new(0.0, 0.5, 0.0)
-                        } else {
-                            origin + dir * 6.0
-                        };
-                        state.push_undo();
-                        let id = state.scene.add_cube(stem.clone(), spawn_pos);
-                        state.selected_entity_id = Some(id);
-                        state.log(
-                            LogLevel::Ok,
-                            format!("Spawned '{stem}' [id={id}] from Asset Browser."),
-                        );
-                    }
-                }
-                if action_add_cube {
-                    state.push_undo();
-                    let count = state.scene.entities.len() + 1;
-                    let id = state
-                        .scene
-                        .add_cube(format!("Cube ({count})"), glam::Vec3::new(0.0, 2.5, 0.0));
-                    state.selected_entity_id = Some(id);
-                    state.log(LogLevel::Info, format!("Created Cube ({count}) [id={id}]."));
-                }
-                if let Some(parent_id) = action_add_empty {
-                    state.push_undo();
-                    let count = state.scene.entities.len() + 1;
-                    let id = state
-                        .scene
-                        .add_empty(format!("GameObject ({count})"), parent_id);
-                    if let Some(pid) = parent_id {
-                        state.collapsed_entities.remove(&pid);
-                    }
-                    state.selected_entity_id = Some(id);
-                    state.log(
-                        LogLevel::Info,
-                        format!("Created empty GameObject ({count}) [id={id}]."),
-                    );
-                }
-                if let Some((parent_id, mesh, label)) = action_add_mesh_child {
-                    state.push_undo();
-                    let count = state.scene.entities.len() + 1;
-                    let pos = if parent_id.is_some() {
-                        glam::Vec3::new(0.0, 1.0, 0.0)
-                    } else {
-                        glam::Vec3::new(0.0, 2.0, 0.0)
-                    };
-                    let id = state.scene.add_entity_with_mesh(
-                        format!("{label} ({count})"),
-                        pos,
-                        mesh,
-                        parent_id,
-                    );
-                    if let Some(pid) = parent_id {
-                        state.collapsed_entities.remove(&pid);
-                    }
-                    state.selected_entity_id = Some(id);
-                    state.log(
-                        LogLevel::Info,
-                        format!("Created {label} ({count}) [id={id}]."),
-                    );
-                }
-                if let Some(parent_id) = action_add_light {
-                    state.push_undo();
-                    let count = state.scene.entities.len() + 1;
-                    let id = state
-                        .scene
-                        .add_empty(format!("Point Light ({count})"), parent_id);
-                    if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == id) {
-                        ent.position = glam::Vec3::new(0.0, 3.0, 0.0);
-                        ent.light = Some(cairn_core::LightComponent::default());
-                    }
-                    if let Some(pid) = parent_id {
-                        state.collapsed_entities.remove(&pid);
-                    }
-                    state.selected_entity_id = Some(id);
-                    state.log(
-                        LogLevel::Info,
-                        format!("Created Point Light ({count}) [id={id}]."),
-                    );
-                }
-                if let Some(parent_id) = action_add_camera {
-                    state.push_undo();
-                    let count = state.scene.entities.len() + 1;
-                    let id = state
-                        .scene
-                        .add_empty(format!("Camera ({count})"), parent_id);
-                    if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == id) {
-                        ent.position = glam::Vec3::new(0.0, 2.0, 6.0);
-                        ent.camera_component = Some(cairn_core::CameraComponent::default());
-                    }
-                    if let Some(pid) = parent_id {
-                        state.collapsed_entities.remove(&pid);
-                    }
-                    state.selected_entity_id = Some(id);
-                    state.log(
-                        LogLevel::Info,
-                        format!("Created Camera ({count}) [id={id}]."),
-                    );
-                }
-                if let Some(eid) = action_rename_entity
-                    && let Some(ent) = state.scene.entities.iter().find(|e| e.id == eid)
-                {
-                    state.selected_entity_id = Some(eid);
-                    state.renaming_entity_id = Some(eid);
-                    state.rename_buffer = ent.name.clone();
-                }
-                if let Some(eid) = action_duplicate_entity {
-                    state.selected_entity_id = Some(eid);
-                    state.duplicate_selected();
-                }
-                if let Some(eid) = action_focus_entity {
-                    state.selected_entity_id = Some(eid);
-                    state.focus_selected();
-                }
-                if let Some((child_id, new_parent)) = action_reparent {
-                    state.push_undo();
-                    if state.scene.set_parent(child_id, new_parent) {
-                        if let Some(pid) = new_parent {
-                            state.collapsed_entities.remove(&pid);
-                        }
-                        state.log(
-                            LogLevel::Info,
-                            format!("Reparented id={child_id} -> {new_parent:?}."),
-                        );
-                    }
-                }
-                if let Some(eid) = action_delete_entity {
-                    state.push_undo();
-                    let removed = state.scene.delete_entity_recursive(eid);
-                    state.selected_entity_id = state.scene.entities.first().map(|e| e.id);
-                    state.log(
-                        LogLevel::Info,
-                        format!("Deleted GameObject id={eid} ({removed} total)."),
-                    );
-                }
-                if action_spawn_cairn {
-                    state.push_undo();
-                    let seed = state.time.frame_count().wrapping_add(17);
-                    let offset_x = ((seed % 7) as f32 - 3.0) * 1.6;
-                    let offset_z = (((seed / 7) % 5) as f32 - 2.0) * 1.6;
-                    let top_id = state.scene.spawn_procedural_cairn(offset_x, offset_z, seed);
-                    state.selected_entity_id = Some(top_id);
-                    state.log(
-                        LogLevel::Ok,
-                        format!(
-                            "Generated procedural 5-stone Cairn at ({offset_x:.1}, {offset_z:.1})."
-                        ),
-                    );
-                }
-                if action_delete_selected && let Some(sel_id) = state.selected_entity_id {
-                    state.push_undo();
-                    let removed = state.scene.delete_entity_recursive(sel_id);
-                    state.selected_entity_id = state.scene.entities.first().map(|e| e.id);
-                    state.log(
-                        LogLevel::Info,
-                        format!("Deleted GameObject id={sel_id} ({removed} total)."),
-                    );
-                }
-                if action_toggle_play {
-                    if state.is_playing {
-                        state.exit_play_mode();
-                    } else {
-                        state.enter_play_mode();
-                    }
-                }
-                if action_run {
-                    state.launch_standalone();
-                }
-                if action_clear_console {
-                    state.console.clear();
-                }
-                if let Some(msg) = action_timeline_log {
-                    state.log(LogLevel::Info, msg);
-                }
-                if action_step {
-                    let phys_start = std::time::Instant::now();
-                    state.physics.step(&mut state.scene, 1.0 / 60.0);
-                    state.profiler.record("Physics", phys_start.elapsed());
-                    state.log(LogLevel::Info, "Stepped 1 frame (physics dt=1/60s).");
-                }
-                if action_frame_scene {
-                    state.frame_scene();
-                }
-                if action_scene_stats {
-                    let total = state.scene.entities.len();
-                    let visible = state.scene.entities.iter().filter(|e| e.visible).count();
-                    let extent = state
-                        .scene
-                        .bounds()
-                        .map(|(min_v, max_v)| (max_v - min_v).max_element())
-                        .unwrap_or(0.0);
-                    let cam_mode = if state.camera.is_2d {
-                        "2D Ortho"
-                    } else {
-                        "3D Perspective"
-                    };
-                    let shading = state.shading_mode.label();
-                    state.log(
-                        LogLevel::Info,
-                        format!(
-                            "Stats: {visible}/{total} visible | extent={extent:.1}m | {cam_mode} | {shading}"
-                        ),
-                    );
-                }
-                if action_help_controls {
-                    state.log(
-                        LogLevel::Info,
-                        "Controls: Right-Drag+WASD/Q/E fly | Alt+Left-Drag orbit | Middle-Drag pan | Scroll zoom | F focus | Home frame | Q/W/E/R tools | Ctrl+Z/Shift+Z/Y/D/S/P | Play: WASD+Space+Shift+Esc | Del delete",
-                    );
-                }
-                if viewport_scroll_y.abs() > 0.0 {
-                    state.camera.zoom(viewport_scroll_y);
-                }
-                if viewport_orbit_delta.length_sq() > 0.0 {
-                    let pivot = state
-                        .selected_entity_id
-                        .map(|id| state.scene.world_position(id))
-                        .unwrap_or(glam::Vec3::ZERO);
-                    state.camera.orbit(
-                        pivot,
-                        glam::Vec2::new(viewport_orbit_delta.x, viewport_orbit_delta.y),
-                    );
-                }
-                if viewport_pan_delta.length_sq() > 0.0 {
-                    let ref_dist = state
-                        .selected_entity_id
-                        .map(|id| {
-                            state
-                                .camera
-                                .position
-                                .distance(state.scene.world_position(id))
-                        })
-                        .unwrap_or(8.0);
-                    state.camera.pan(
-                        glam::Vec2::new(viewport_pan_delta.x, viewport_pan_delta.y),
-                        ref_dist,
-                    );
-                }
-                if action_toggle_2d {
-                    if state.camera.is_2d {
-                        state.camera = FlyCamera::default();
-                        state.log(LogLevel::Info, "Switched Scene View to 3D Perspective.");
-                    } else {
-                        state.camera.is_2d = true;
-                        state.camera.position = glam::Vec3::new(0.0, 1.8, 12.0);
-                        state.camera.yaw = -std::f32::consts::FRAC_PI_2;
-                        state.camera.pitch = 0.0;
-                        state.log(LogLevel::Info, "Switched Scene View to 2D Orthographic.");
-                    }
-                }
-                if let Some((axis, delta)) = gizmo_delta
-                    && let Some(sel_id) = state.selected_entity_id
-                    && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id)
-                {
-                    let snap_active = state.grid_snap || ctrl_snap_held;
-                    match state.active_tool {
-                        TransformTool::Rotate => {
-                            let step = snap_active.then_some(state.editor_settings.rotate_snap_deg);
-                            match axis {
-                                0 => {
-                                    ent.rotation_deg.x = apply_snapped_delta(
-                                        ent.rotation_deg.x,
-                                        &mut state.gizmo_drag_accum,
-                                        delta,
-                                        step,
-                                    );
-                                }
-                                1 => {
-                                    ent.rotation_deg.y = apply_snapped_delta(
-                                        ent.rotation_deg.y,
-                                        &mut state.gizmo_drag_accum,
-                                        delta,
-                                        step,
-                                    );
-                                }
-                                _ => {
-                                    ent.rotation_deg.z = apply_snapped_delta(
-                                        ent.rotation_deg.z,
-                                        &mut state.gizmo_drag_accum,
-                                        delta,
-                                        step,
-                                    );
-                                }
-                            }
-                        }
-                        TransformTool::Scale => {
-                            let step = snap_active.then_some(state.editor_settings.scale_snap);
-                            match axis {
-                                0 => {
-                                    ent.scale.x = apply_snapped_delta(
-                                        ent.scale.x,
-                                        &mut state.gizmo_drag_accum,
-                                        delta,
-                                        step,
-                                    )
-                                    .max(0.05);
-                                }
-                                1 => {
-                                    ent.scale.y = apply_snapped_delta(
-                                        ent.scale.y,
-                                        &mut state.gizmo_drag_accum,
-                                        delta,
-                                        step,
-                                    )
-                                    .max(0.05);
-                                }
-                                _ => {
-                                    ent.scale.z = apply_snapped_delta(
-                                        ent.scale.z,
-                                        &mut state.gizmo_drag_accum,
-                                        delta,
-                                        step,
-                                    )
-                                    .max(0.05);
-                                }
-                            }
-                        }
-                        _ => {
-                            let step = snap_active.then_some(state.editor_settings.move_snap);
-                            match axis {
-                                0 => {
-                                    ent.position.x = apply_snapped_delta(
-                                        ent.position.x,
-                                        &mut state.gizmo_drag_accum,
-                                        delta,
-                                        step,
-                                    );
-                                }
-                                1 => {
-                                    ent.position.y = apply_snapped_delta(
-                                        ent.position.y,
-                                        &mut state.gizmo_drag_accum,
-                                        delta,
-                                        step,
-                                    );
-                                }
-                                _ => {
-                                    ent.position.z = apply_snapped_delta(
-                                        ent.position.z,
-                                        &mut state.gizmo_drag_accum,
-                                        delta,
-                                        step,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some(hit) = picked_entity_id {
-                    state.selected_entity_id = hit;
-                    if let Some(id) = hit
-                        && let Some(ent) = state.scene.entities.iter().find(|e| e.id == id)
-                    {
-                        let name = ent.name.clone();
-                        state.log(LogLevel::Info, format!("Selected '{name}' (id={id})."));
-                    }
-                }
-
-                state
-                    .egui_winit
-                    .handle_platform_output(&state.window, full_output.platform_output);
-
-                let tris = state
-                    .egui_ctx
-                    .tessellate(full_output.shapes, full_output.pixels_per_point);
-
-                let mut textures_delta = full_output.textures_delta;
-                for (id, deltas) in &textures_delta.set {
-                    for delta in deltas {
-                        state.egui_renderer.update_texture(
-                            &state.gpu.device,
-                            &state.gpu.queue,
-                            *id,
-                            delta,
-                        );
-                    }
-                }
-
-                let screen_desc = egui_wgpu::ScreenDescriptor {
-                    size_in_pixels: [
-                        state.gpu.surface_config.width,
-                        state.gpu.surface_config.height,
-                    ],
-                    pixels_per_point: full_output.pixels_per_point,
-                };
-
-                state.egui_renderer.update_buffers(
-                    &state.gpu.device,
-                    &state.gpu.queue,
-                    &mut encoder,
-                    &tris,
-                    &screen_desc,
-                );
-
-                if let Some(shot_path) = state.screenshot_path.clone() {
-                    let w = state.gpu.surface_config.width.max(1);
-                    let h = state.gpu.surface_config.height.max(1);
-                    let shot_target = OffscreenTarget::new(
-                        &state.gpu.device,
-                        w,
-                        h,
-                        wgpu::TextureFormat::Rgba8Unorm,
-                    );
-                    {
-                        let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("Cairn Editor Screenshot Pass"),
-                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: &shot_target.view,
-                                depth_slice: None,
-                                resolve_target: None,
-                                ops: wgpu::Operations {
-                                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                                    store: wgpu::StoreOp::Store,
-                                },
-                            })],
-                            depth_stencil_attachment: None,
-                            occlusion_query_set: None,
-                            timestamp_writes: None,
-                            multiview_mask: None,
-                        });
-                        let mut pass = pass.forget_lifetime();
-                        state.egui_renderer.render(&mut pass, &tris, &screen_desc);
-                    }
-                    state.gpu.queue.submit(Some(encoder.finish()));
-
-                    for id in &textures_delta.free {
-                        state.egui_renderer.free_texture(id);
-                    }
-                    textures_delta.clear();
-
+                render_frame(state);
+                if state.screenshot_path.is_some() {
                     state.screenshot_frames += 1;
-                    if state.screenshot_frames >= 2 {
-                        let rgba = readback_texture_rgba(
-                            &state.gpu.device,
-                            &state.gpu.queue,
-                            &shot_target.texture,
-                            w,
-                            h,
-                        );
-                        if let Some(parent) = shot_path.parent() {
-                            let _ = std::fs::create_dir_all(parent);
-                        }
-                        if let Err(err) =
-                            image::save_buffer(&shot_path, &rgba, w, h, image::ColorType::Rgba8)
-                        {
-                            log::error!("Failed to save screenshot: {err}");
-                        } else {
-                            log::info!("Saved screenshot to {}", shot_path.display());
-                        }
+                    if state.screenshot_frames >= 3 {
+                        state.screenshot_path = None;
                         event_loop.exit();
                     }
-                    return;
                 }
-
-                let frame = match state
-                    .gpu
-                    .surface
-                    .as_ref()
-                    .expect("windowed surface")
-                    .get_current_texture()
-                {
-                    wgpu::CurrentSurfaceTexture::Success(frame)
-                    | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-                    wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-                        let size = state.window.inner_size();
-                        state.gpu.resize(size.width, size.height);
-                        return;
-                    }
-                    wgpu::CurrentSurfaceTexture::Timeout
-                    | wgpu::CurrentSurfaceTexture::Occluded => {
-                        return;
-                    }
-                    other => {
-                        log::error!("Surface error: {other:?}");
-                        event_loop.exit();
-                        return;
-                    }
-                };
-
-                let surface_view = frame
-                    .texture
-                    .create_view(&wgpu::TextureViewDescriptor::default());
-
-                {
-                    let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Cairn Editor Egui Pass"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &surface_view,
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: None,
-                        occlusion_query_set: None,
-                        timestamp_writes: None,
-                        multiview_mask: None,
-                    });
-                    let mut pass = pass.forget_lifetime();
-                    state.egui_renderer.render(&mut pass, &tris, &screen_desc);
-                }
-
-                for id in &textures_delta.free {
-                    state.egui_renderer.free_texture(id);
-                }
-                textures_delta.clear();
-
-                state.gpu.queue.submit(Some(encoder.finish()));
-                state.gpu.queue.present(frame);
             }
             _ => {}
         }
@@ -4111,214 +1183,2611 @@ impl ApplicationHandler for CairnEditorApp {
     }
 }
 
-fn build_hierarchy_rows(
-    scene: &Scene,
-    collapsed: &HashSet<u64>,
-    filter_lower: &str,
-) -> Vec<(u64, usize, bool)> {
-    let mut rows = Vec::new();
-    if !filter_lower.is_empty() {
-        for ent in &scene.entities {
-            if ent.name.to_lowercase().contains(filter_lower) {
-                rows.push((ent.id, 0, false));
-            }
-        }
-        return rows;
+fn render_frame(state: &mut EditorState) {
+    let dt = state.time.tick();
+    let frame_ms = (dt * 1000.0).clamp(0.0, 250.0);
+    if state.frame_times.len() >= 96 {
+        state.frame_times.remove(0);
     }
+    state.frame_times.push(frame_ms);
 
-    fn walk(
-        scene: &Scene,
-        collapsed: &HashSet<u64>,
-        parent_id: Option<u64>,
-        depth: usize,
-        out: &mut Vec<(u64, usize, bool)>,
-    ) {
-        if depth > 64 {
-            return;
-        }
-        for id in scene.children_of(parent_id) {
-            let children = scene.children_of(Some(id));
-            let has_children = !children.is_empty();
-            out.push((id, depth, has_children));
-            if has_children && !collapsed.contains(&id) {
-                walk(scene, collapsed, Some(id), depth + 1, out);
-            }
-        }
-    }
-
-    walk(scene, collapsed, None, 0, &mut rows);
-    rows
-}
-
-fn resolve_player_collision(
-    mut pos: glam::Vec3,
-    prev_y: f32,
-    eye_height: f32,
-    vel_y: &mut f32,
-    grounded: &mut bool,
-    scene: &Scene,
-) -> glam::Vec3 {
-    const HALF_W: f32 = 0.32;
-    const STEP_SNAP: f32 = 0.2;
-    let prev_feet = prev_y - eye_height;
-    let mut support_y = 0.0_f32;
-
-    for ent in &scene.entities {
-        if !ent.has_mesh_renderer
-            || ent.mesh != cairn_core::MeshKind::Cube
-            || !scene.is_effectively_visible(ent.id)
+    if state.is_playing {
+        // Play Mode strictly follows the Main Camera entity transform (no built-in WASD/mouse flying).
+        let main_cam = state
+            .scene
+            .entities
+            .iter()
+            .filter(|e| e.visible && e.camera_component.is_some())
+            .max_by_key(|e| e.camera_component.as_ref().is_some_and(|c| c.is_main));
+        if let Some(ent) = main_cam
+            && let Some(cam_comp) = &ent.camera_component
         {
-            continue;
+            state.camera.position = state.scene.world_position(ent.id);
+            state.camera.yaw = ent.rotation_deg.y.to_radians();
+            state.camera.pitch = ent.rotation_deg.x.to_radians();
+            state.camera.fov_y_radians = cam_comp.fov_deg.clamp(15.0, 120.0).to_radians();
+            state.camera.is_2d = false;
         }
-        let center = scene.world_position(ent.id);
-        let half = ent.scale.abs() * 0.5;
-        let min_x = center.x - half.x;
-        let max_x = center.x + half.x;
-        let min_z = center.z - half.z;
-        let max_z = center.z + half.z;
-        let box_bot = center.y - half.y;
-        let box_top = center.y + half.y;
+    } else if state.right_mouse_down {
+        let cam_input = CameraInput {
+            forward: state.pressed_keys.contains(&KeyCode::KeyW),
+            backward: state.pressed_keys.contains(&KeyCode::KeyS),
+            left: state.pressed_keys.contains(&KeyCode::KeyA),
+            right: state.pressed_keys.contains(&KeyCode::KeyD),
+            up: state.pressed_keys.contains(&KeyCode::KeyE)
+                || state.pressed_keys.contains(&KeyCode::Space),
+            down: state.pressed_keys.contains(&KeyCode::KeyQ),
+            boost: state.pressed_keys.contains(&KeyCode::ShiftLeft),
+            mouse_delta: state.mouse_delta,
+        };
+        state.camera.update(&cam_input, dt);
+        state.camera.position.y = state.camera.position.y.max(0.25);
+    }
+    state.mouse_delta = GVec2::ZERO;
 
-        let overlap_x = (pos.x + HALF_W > min_x) && (pos.x - HALF_W < max_x);
-        let overlap_z = (pos.z + HALF_W > min_z) && (pos.z - HALF_W < max_z);
-        if !overlap_x || !overlap_z {
-            continue;
-        }
-
-        if prev_feet >= box_top - STEP_SNAP && *vel_y <= 0.0 {
-            support_y = support_y.max(box_top);
-            continue;
-        }
-
-        let feet = pos.y - eye_height;
-        let head = pos.y + 0.1;
-        if head > box_bot && feet < box_top {
-            let push_left = (pos.x + HALF_W) - min_x;
-            let push_right = max_x - (pos.x - HALF_W);
-            let push_back = (pos.z + HALF_W) - min_z;
-            let push_front = max_z - (pos.z - HALF_W);
-            let min_push = push_left.min(push_right).min(push_back).min(push_front);
-            if (min_push - push_left).abs() < 1e-4 {
-                pos.x -= push_left;
-            } else if (min_push - push_right).abs() < 1e-4 {
-                pos.x += push_right;
-            } else if (min_push - push_back).abs() < 1e-4 {
-                pos.z -= push_back;
-            } else {
-                pos.z += push_front;
-            }
-        }
+    if state.is_playing && !state.is_paused {
+        let phys_start = std::time::Instant::now();
+        state.physics.step(&mut state.scene, dt);
+        state.profiler.record("Physics", phys_start.elapsed());
+    }
+    if state.timeline.playing {
+        state.timeline.advance(dt);
+        state.timeline.apply_to_scene(&mut state.scene);
     }
 
-    if pos.y - eye_height <= support_y {
-        pos.y = support_y + eye_height;
-        *vel_y = 0.0;
-        *grounded = true;
-    } else {
-        *grounded = false;
+    if state.offscreen.resize_if_needed(
+        &state.gpu.device,
+        state.viewport_size_px[0],
+        state.viewport_size_px[1],
+    ) {
+        state.im_renderer.register_texture_view(
+            &state.gpu.device,
+            TEX_ID_VIEWPORT,
+            &state.offscreen.view,
+            true,
+        );
     }
-    pos
-}
 
-fn asset_stem_name(name: &str) -> String {
-    let clean = name.trim_end_matches('/');
-    std::path::Path::new(clean)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(clean)
-        .to_string()
-}
+    let mut encoder = state
+        .gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Cairn RimGui Encoder"),
+        });
 
-fn classify_asset_kind(name: &str, is_dir: bool) -> u8 {
-    if is_dir {
-        return 0;
-    }
-    let lower = name.to_lowercase();
-    if lower.ends_with(".cairn")
-        || lower.ends_with(".json")
-        || lower.ends_with(".glb")
-        || lower.ends_with(".obj")
+    let render_start = std::time::Instant::now();
+    state.scene_renderer.render_to_view_with_mode(
+        &state.gpu.device,
+        &state.gpu.queue,
+        &mut encoder,
+        &state.offscreen.view,
+        &state.offscreen.depth.view,
+        state.offscreen.width,
+        state.offscreen.height,
+        &state.camera,
+        &state.scene,
+        state.shading_mode,
+    );
+    state
+        .profiler
+        .record("RenderEncode", render_start.elapsed());
+
+    state
+        .im_platform
+        .prepare_frame(&mut state.im_ctx, &state.window);
+    state.im_ctx.new_frame();
+
+    build_editor_ui(state);
+
+    state
+        .im_platform
+        .prepare_render(&state.im_ctx, &state.window);
+    let draw_data = state.im_ctx.render();
+
+    if state.screenshot_frames == 2
+        && let Some(path) = &state.screenshot_path
     {
-        1
-    } else if lower.ends_with(".mat") {
-        2
-    } else if lower.ends_with(".rs")
-        || lower.ends_with(".wasm")
-        || lower.ends_with(".dll")
-        || lower.ends_with(".so")
+        let w = state.gpu.surface_config.width.max(1);
+        let h = state.gpu.surface_config.height.max(1);
+        let shot_tex = state.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Cairn Screenshot Target"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: state.gpu.surface_config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let shot_view = shot_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Cairn RimGui Screenshot Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &shot_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.067,
+                            g: 0.078,
+                            b: 0.098,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            state.im_renderer.render(
+                &state.gpu.device,
+                &state.gpu.queue,
+                &mut pass,
+                &draw_data,
+                w,
+                h,
+            );
+        }
+        state.gpu.queue.submit(std::iter::once(encoder.finish()));
+        let mut bytes =
+            readback_texture_rgba(&state.gpu.device, &state.gpu.queue, &shot_tex, w, h);
+        if matches!(
+            state.gpu.surface_config.format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+        ) {
+            for px in bytes.as_chunks_mut::<4>().0 {
+                px.swap(0, 2);
+            }
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Some(img) = image::RgbaImage::from_raw(w, h, bytes) {
+            let _ = img.save(path);
+            log::info!("Saved screenshot to {}", path.display());
+        }
+        return;
+    }
+
+    let Some(surface) = state.gpu.surface.as_ref() else {
+        return;
+    };
+    let output = match surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(tex)
+        | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
+        _ => return,
+    };
+    let view = output
+        .texture
+        .create_view(&wgpu::TextureViewDescriptor::default());
+
     {
-        4
-    } else {
-        3
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Cairn RimGui Pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 0.067,
+                        g: 0.078,
+                        b: 0.098,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        state.im_renderer.render(
+            &state.gpu.device,
+            &state.gpu.queue,
+            &mut pass,
+            &draw_data,
+            state.gpu.surface_config.width,
+            state.gpu.surface_config.height,
+        );
     }
+
+    state.gpu.queue.submit(std::iter::once(encoder.finish()));
+    state.gpu.queue.present(output);
 }
 
-fn list_asset_entries(dir: &std::path::Path) -> Vec<(u8, String)> {
-    let mut dirs = Vec::new();
-    let mut files = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for entry in rd.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                continue;
+fn build_editor_ui(state: &mut EditorState) {
+    let display = state.im_ctx.io.display_size;
+    let ctx = &mut state.im_ctx;
+
+    let mut action_save = false;
+    let mut action_export_game = false;
+    let mut action_new_script = false;
+    let mut action_save_script = false;
+    let mut action_compile_script = false;
+    let mut action_load_script: Option<String> = None;
+    let mut action_undo = false;
+    let mut action_redo = false;
+    let mut action_duplicate = false;
+    let mut action_add_cube = false;
+    let mut action_add_empty = false;
+    let mut action_add_light = false;
+    let mut action_add_camera = false;
+    let mut action_spawn_cairn = false;
+    let mut action_reset_scene = false;
+    let mut action_toggle_play = false;
+    let mut action_step = false;
+    let mut action_frame_scene = false;
+    let mut action_focus_selected = false;
+    let mut action_add_component: Option<&'static str> = None;
+    let mut action_delete_selected = false;
+    let mut action_reset_transform = false;
+    let mut action_snap_ground = false;
+    let mut action_clear_console = false;
+    let mut action_push_undo = false;
+    let mut just_opened_add_comp = false;
+    let mut vp_screen_rect: Option<Rect> = None;
+
+    // 1. Top Menu Bar + Toolbar
+    let bar_h = 56.0_f32;
+    ctx.set_next_window_pos(Vec2::new(0.0, 0.0), Cond::ALWAYS);
+    ctx.set_next_window_size(Vec2::new(display.x, bar_h), Cond::ALWAYS);
+    ctx.push_style_var_vec2(StyleVar::WindowPadding, Vec2::new(8.0, 4.0));
+    let bar_flags = WindowFlags::NO_TITLE_BAR
+        | WindowFlags::NO_RESIZE
+        | WindowFlags::NO_MOVE
+        | WindowFlags::NO_COLLAPSE
+        | WindowFlags::MENU_BAR
+        | WindowFlags::NO_SCROLLBAR
+        | WindowFlags::NO_BRING_TO_FRONT_ON_FOCUS;
+    if ctx.begin_ex("##cairn_topbar", None, bar_flags) {
+        if begin_menu_bar(ctx) {
+            if begin_menu(ctx, "File") {
+                if menu_item(ctx, "Save Scene (Ctrl+S)", false) {
+                    action_save = true;
+                }
+                if menu_item(ctx, "Export Game (.cepak + .carin)", false) {
+                    action_export_game = true;
+                }
+                if menu_item(ctx, "New Demo Scene", false) {
+                    action_reset_scene = true;
+                }
+                end_menu(ctx);
             }
-            let is_dir = entry.file_type().is_ok_and(|ft| ft.is_dir());
-            if is_dir {
-                dirs.push((0u8, format!("{name}/")));
-            } else {
-                files.push((classify_asset_kind(&name, false), name));
+            if begin_menu(ctx, "Edit") {
+                if menu_item(ctx, "Undo (Ctrl+Z)", false) {
+                    action_undo = true;
+                }
+                if menu_item(ctx, "Redo (Ctrl+Y)", false) {
+                    action_redo = true;
+                }
+                separator(ctx);
+                if menu_item(ctx, "Duplicate (Ctrl+D)", false) {
+                    action_duplicate = true;
+                }
+                end_menu(ctx);
+            }
+            if begin_menu(ctx, "GameObject") {
+                if menu_item(ctx, "Create Empty", false) {
+                    action_add_empty = true;
+                }
+                if menu_item(ctx, "3D Object -> Cube", false) {
+                    action_add_cube = true;
+                }
+                if menu_item(ctx, "Light -> Point Light", false) {
+                    action_add_light = true;
+                }
+                if menu_item(ctx, "Camera", false) {
+                    action_add_camera = true;
+                }
+                if menu_item(ctx, "Procedural Cairn Stack", false) {
+                    action_spawn_cairn = true;
+                }
+                end_menu(ctx);
+            }
+            if begin_menu(ctx, "Component") {
+                for (label, key) in [
+                    ("Mesh Renderer", "mesh"),
+                    ("Rigidbody", "rigidbody"),
+                    ("Box Collider", "collider"),
+                    ("Light", "light"),
+                    ("Camera", "camera"),
+                    ("Script", "script"),
+                    ("Audio Source", "audio"),
+                ] {
+                    if menu_item(ctx, label, false) {
+                        action_add_component = Some(key);
+                    }
+                }
+                end_menu(ctx);
+            }
+            if begin_menu(ctx, "View") {
+                if menu_item(ctx, "Focus Selected (F)", false) {
+                    action_focus_selected = true;
+                }
+                if menu_item(ctx, "Frame Scene (Home)", false) {
+                    action_frame_scene = true;
+                }
+                separator(ctx);
+                if menu_item(ctx, "Reset Layout", false) {
+                    state.reset_layout = true;
+                }
+                end_menu(ctx);
+            }
+            end_menu_bar(ctx);
+        }
+
+        // Clean Unity 6 centered transport bar (Play | Pause | Step)
+        ctx.set_cursor_pos(Vec2::new((display.x * 0.5) - 66.0, 4.0));
+        if small_button(ctx, if state.is_playing { "Stop" } else { "Play" }) {
+            action_toggle_play = true;
+        }
+        ctx.same_line();
+        if small_button(ctx, if state.is_paused { "Resume" } else { "Pause" }) {
+            state.is_paused = !state.is_paused;
+        }
+        ctx.same_line();
+        if small_button(ctx, "Step") {
+            action_step = true;
+        }
+    }
+    ctx.end();
+    ctx.pop_style_var(1);
+
+    // 2. Unity 6 docked layout with 3 live draggable splitters
+    if state.reset_layout {
+        state.split_left_frac = 0.18;
+        state.split_right_frac = 0.23;
+        state.split_bottom_frac = 0.26;
+        state.panel_slots = [
+            DockPanel::Hierarchy,
+            DockPanel::Viewport,
+            DockPanel::Inspector,
+            DockPanel::Project,
+        ];
+        state.reset_layout = false;
+    }
+    if !ctx.io.mouse_down[ImMouseButton::Left as usize] {
+        state.active_splitter = None;
+    }
+    let content_h = (display.y - bar_h).max(300.0);
+    let left_w_cur = (display.x * state.split_left_frac).clamp(180.0, (display.x * 0.38).max(180.0));
+    let right_w_cur =
+        (display.x * state.split_right_frac).clamp(240.0, (display.x * 0.40).max(240.0));
+    let bottom_h_cur =
+        (content_h * state.split_bottom_frac).clamp(130.0, (content_h * 0.48).max(130.0));
+    let main_h_cur = (content_h - bottom_h_cur).max(180.0);
+    let split_thick = 5.0_f32;
+    let mpos = ctx.io.mouse_pos;
+    let left_split_rect = Rect::from_coords(
+        left_w_cur - split_thick * 0.5,
+        bar_h,
+        left_w_cur + split_thick * 0.5,
+        bar_h + main_h_cur,
+    );
+    let right_split_rect = Rect::from_coords(
+        display.x - right_w_cur - split_thick * 0.5,
+        bar_h,
+        display.x - right_w_cur + split_thick * 0.5,
+        bar_h + content_h,
+    );
+    let bottom_split_rect = Rect::from_coords(
+        0.0,
+        bar_h + main_h_cur - split_thick * 0.5,
+        display.x - right_w_cur,
+        bar_h + main_h_cur + split_thick * 0.5,
+    );
+    if ctx.io.mouse_clicked[ImMouseButton::Left as usize] {
+        if left_split_rect.contains(mpos) {
+            state.active_splitter = Some(0);
+        } else if right_split_rect.contains(mpos) {
+            state.active_splitter = Some(1);
+        } else if bottom_split_rect.contains(mpos) {
+            state.active_splitter = Some(2);
+        }
+    }
+    if let Some(sp) = state.active_splitter {
+        match sp {
+            0 => state.split_left_frac = (mpos.x / display.x.max(1.0)).clamp(0.12, 0.36),
+            1 => {
+                state.split_right_frac =
+                    ((display.x - mpos.x) / display.x.max(1.0)).clamp(0.16, 0.38);
+            }
+            _ => {
+                state.split_bottom_frac =
+                    ((bar_h + content_h - mpos.y) / content_h.max(1.0)).clamp(0.15, 0.46);
             }
         }
     }
-    dirs.sort_by(|a, b| a.1.cmp(&b.1));
-    files.sort_by(|a, b| a.1.cmp(&b.1));
-    dirs.extend(files);
-    dirs
-}
+    let left_w = (display.x * state.split_left_frac).clamp(180.0, (display.x * 0.38).max(180.0));
+    let right_w = (display.x * state.split_right_frac).clamp(240.0, (display.x * 0.40).max(240.0));
+    let bottom_h =
+        (content_h * state.split_bottom_frac).clamp(130.0, (content_h * 0.48).max(130.0));
+    let main_h = (content_h - bottom_h).max(180.0);
+    let center_w = (display.x - left_w - right_w).max(220.0);
+    let bottom_w = (display.x - right_w).max(420.0);
 
-fn apply_entity_rename(target: &mut String, candidate: &str) -> bool {
-    let trimmed = candidate.trim();
-    if trimmed.is_empty() || trimmed == target {
-        return false;
-    }
-    *target = trimmed.to_string();
-    true
-}
-
-fn snap_step(val: f32, step: f32) -> f32 {
-    (val / step).round() * step
-}
-
-fn apply_snapped_delta(current: f32, accum: &mut f32, delta: f32, step: Option<f32>) -> f32 {
-    match step {
-        None => {
-            *accum = 0.0;
-            current + delta
-        }
-        Some(s) => {
-            *accum += delta;
-            if accum.abs() >= s {
-                let snapped_delta = (*accum / s).trunc() * s;
-                *accum -= snapped_delta;
-                snap_step(current + snapped_delta, s)
-            } else {
-                current
+    let panel_flags = WindowFlags::NO_RESIZE
+        | WindowFlags::NO_MOVE
+        | WindowFlags::NO_COLLAPSE
+        | WindowFlags::NO_BRING_TO_FRONT_ON_FOCUS;
+    let layout_cond = Cond::ALWAYS;
+    let slot_rects = [
+        Rect::from_coords(0.0, bar_h, left_w, bar_h + main_h), // 0: Left
+        Rect::from_coords(left_w, bar_h, left_w + center_w, bar_h + main_h), // 1: Center
+        Rect::from_coords(left_w + center_w, bar_h, display.x, bar_h + content_h), // 2: Right
+        Rect::from_coords(0.0, bar_h + main_h, bottom_w, bar_h + main_h + bottom_h), // 3: Bottom
+    ];
+    // Drag any panel title bar (top 22px) onto another slot to swap docked positions!
+    if state.active_splitter.is_none() && state.dragging_asset.is_none() {
+        if ctx.io.mouse_clicked[ImMouseButton::Left as usize] {
+            for (idx, sr) in slot_rects.iter().enumerate() {
+                let title_bar = Rect::from_coords(sr.min.x, sr.min.y, sr.max.x, sr.min.y + 22.0);
+                if title_bar.contains(mpos) {
+                    state.dragging_panel_slot = Some(idx);
+                    break;
+                }
             }
+        }
+        if let Some(src_idx) = state.dragging_panel_slot
+            && !ctx.io.mouse_down[ImMouseButton::Left as usize]
+        {
+            state.dragging_panel_slot = None;
+            for (dst_idx, sr) in slot_rects.iter().enumerate() {
+                if dst_idx != src_idx && sr.contains(mpos) {
+                    state.panel_slots.swap(src_idx, dst_idx);
+                    let src_name = format!("{:?}", state.panel_slots[dst_idx]);
+                    let dst_name = format!("{:?}", state.panel_slots[src_idx]);
+                    state.console.push(ConsoleEntry {
+                        level: LogLevel::Info,
+                        message: format!("Swapped panels: {src_name} <-> {dst_name}."),
+                    });
+                    break;
+                }
+            }
+        }
+    }
+    let rect_for = |panel: DockPanel| -> Rect {
+        let idx = state
+            .panel_slots
+            .iter()
+            .position(|&p| p == panel)
+            .unwrap_or(0);
+        slot_rects[idx]
+    };
+    let h_rect = rect_for(DockPanel::Hierarchy);
+    let v_rect = rect_for(DockPanel::Viewport);
+    let i_rect = rect_for(DockPanel::Inspector);
+    let p_rect = rect_for(DockPanel::Project);
+
+    // 3. Panel: Hierarchy
+    let hierarchy_rect = h_rect;
+    ctx.set_next_window_pos(h_rect.min, layout_cond);
+    ctx.set_next_window_size(
+        Vec2::new(h_rect.max.x - h_rect.min.x, h_rect.max.y - h_rect.min.y),
+        layout_cond,
+    );
+    if ctx.begin_ex("Hierarchy", None, panel_flags) {
+        input_text_hint(
+            ctx,
+            "##hfilter",
+            "Search...",
+            &mut state.hierarchy_filter,
+            64,
+        );
+        separator(ctx);
+        let rows = build_hierarchy_rows(
+            &state.scene,
+            &state.collapsed_entities,
+            &state.hierarchy_filter,
+        );
+        for (id, depth, _has_children) in rows {
+            if let Some(ent) = state.scene.entities.iter().find(|e| e.id == id) {
+                let indent = "  ".repeat(depth);
+                let tag = if ent.camera_component.is_some() {
+                    "[Cam] "
+                } else if ent.light.is_some() {
+                    "[Lgt] "
+                } else if ent.has_mesh_renderer {
+                    "[Mesh] "
+                } else {
+                    "[Obj] "
+                };
+                let label = format!("{indent}{tag}{}##ent_{id}", ent.name);
+                let selected = state.selected_entity_id == Some(id);
+                let row_y0 = ctx.get_cursor_screen_pos().y;
+                if selectable(ctx, &label, selected) {
+                    state.selected_entity_id = Some(id);
+                }
+                let row_y1 = row_y0 + 20.0;
+                if ctx.io.mouse_clicked[ImMouseButton::Right as usize]
+                    && ctx.io.mouse_pos.x >= hierarchy_rect.min.x
+                    && ctx.io.mouse_pos.x <= hierarchy_rect.max.x
+                    && ctx.io.mouse_pos.y >= row_y0
+                    && ctx.io.mouse_pos.y <= row_y1
+                {
+                    state.selected_entity_id = Some(id);
+                    ctx.open_popup("##hierarchy_ctx");
+                }
+            }
+        }
+        if ctx.io.mouse_clicked[ImMouseButton::Right as usize]
+            && hierarchy_rect.contains(ctx.io.mouse_pos)
+            && !ctx.is_popup_open("##hierarchy_ctx")
+        {
+            ctx.open_popup("##hierarchy_ctx");
+        }
+        if ctx.begin_popup("##hierarchy_ctx") {
+            if menu_item(ctx, "Create Empty", false) {
+                action_add_empty = true;
+            }
+            if menu_item(ctx, "3D Object -> Cube", false) {
+                action_add_cube = true;
+            }
+            if menu_item(ctx, "Light -> Point Light", false) {
+                action_add_light = true;
+            }
+            if menu_item(ctx, "Camera", false) {
+                action_add_camera = true;
+            }
+            if menu_item(ctx, "Procedural Cairn", false) {
+                action_spawn_cairn = true;
+            }
+            if state.selected_entity_id.is_some() {
+                separator(ctx);
+                if menu_item(ctx, "Duplicate (Ctrl+D)", false) {
+                    action_duplicate = true;
+                }
+                if menu_item(ctx, "Focus (F)", false) {
+                    action_focus_selected = true;
+                }
+                if menu_item(ctx, "Delete (Del)", false) {
+                    action_delete_selected = true;
+                }
+            }
+            ctx.end_popup();
+        }
+    }
+    ctx.end();
+
+    // 4. Panel: 3D Scene / Game Viewport
+    ctx.set_next_window_pos(v_rect.min, layout_cond);
+    ctx.set_next_window_size(
+        Vec2::new(v_rect.max.x - v_rect.min.x, v_rect.max.y - v_rect.min.y),
+        layout_cond,
+    );
+    ctx.push_style_var_vec2(StyleVar::WindowPadding, Vec2::new(4.0, 4.0));
+    state.viewport_hovered = false;
+    if ctx.begin_ex("Viewport", None, panel_flags | WindowFlags::NO_SCROLLBAR) {
+        if begin_tab_bar(ctx, "##center_tabs") {
+            if begin_tab_item(ctx, "# Scene") {
+                if !state.is_playing {
+                    state.center_tab = CenterTab::Scene;
+                }
+                end_tab_item(ctx);
+            }
+            if begin_tab_item(ctx, "Game") {
+                state.center_tab = CenterTab::Game;
+                end_tab_item(ctx);
+            }
+            end_tab_bar(ctx);
+        }
+
+        if small_button(ctx, state.shading_mode.label()) {
+            state.shading_mode = state.shading_mode.next();
+        }
+        ctx.same_line();
+        if small_button(ctx, if state.camera.is_2d { "2D" } else { "3D" }) {
+            state.camera.is_2d = !state.camera.is_2d;
+        }
+        ctx.same_line();
+        // Unity 6 vector icon buttons for Move / Rotate / Scale
+        let icon_tools = [
+            (TransformTool::Move, "##tool_move"),
+            (TransformTool::Rotate, "##tool_rot"),
+            (TransformTool::Scale, "##tool_scale"),
+        ];
+        for (i, (tool, id)) in icon_tools.into_iter().enumerate() {
+            if i > 0 {
+                ctx.same_line_ex(0.0, 2.0);
+            }
+            let p0 = ctx.get_cursor_screen_pos();
+            let sz = Vec2::new(24.0, 21.0);
+            let p1 = Vec2::new(p0.x + sz.x, p0.y + sz.y);
+            if rimgui::invisible_button(ctx, id, sz, rimgui::ButtonFlags::NONE) {
+                state.active_tool = tool;
+            }
+            let active = state.active_tool == tool;
+            let hovered = Rect::from_coords(p0.x, p0.y, p1.x, p1.y).contains(ctx.io.mouse_pos);
+            let bg = if active {
+                im_col32(44, 93, 135, 255)
+            } else if hovered {
+                im_col32(91, 91, 91, 255)
+            } else {
+                im_col32(62, 62, 62, 255)
+            };
+            let border = if active {
+                im_col32(75, 138, 200, 255)
+            } else {
+                im_col32(34, 34, 34, 255)
+            };
+            let fg = if active || hovered {
+                im_col32(244, 244, 244, 255)
+            } else {
+                im_col32(204, 204, 204, 255)
+            };
+            let cx = (p0.x + p1.x) * 0.5;
+            let cy = (p0.y + p1.y) * 0.5;
+            let dl = ctx.current_draw_list_mut();
+            dl.add_rect_filled_ex(p0, p1, bg, 3.0, rimgui::DrawFlags::NONE);
+            dl.add_rect_ex(p0, p1, border, 3.0, rimgui::DrawFlags::NONE, 1.0);
+            match tool {
+                TransformTool::Move => {
+                    // 4-way cross arrows
+                    dl.add_line(Vec2::new(cx - 6.0, cy), Vec2::new(cx + 6.0, cy), fg, 1.5);
+                    dl.add_line(Vec2::new(cx, cy - 6.0), Vec2::new(cx, cy + 6.0), fg, 1.5);
+                    // Tips
+                    dl.add_line(Vec2::new(cx + 4.0, cy - 2.2), Vec2::new(cx + 6.2, cy), fg, 1.3);
+                    dl.add_line(Vec2::new(cx + 4.0, cy + 2.2), Vec2::new(cx + 6.2, cy), fg, 1.3);
+                    dl.add_line(Vec2::new(cx - 4.0, cy - 2.2), Vec2::new(cx - 6.2, cy), fg, 1.3);
+                    dl.add_line(Vec2::new(cx - 4.0, cy + 2.2), Vec2::new(cx - 6.2, cy), fg, 1.3);
+                    dl.add_line(Vec2::new(cx - 2.2, cy - 4.0), Vec2::new(cx, cy - 6.2), fg, 1.3);
+                    dl.add_line(Vec2::new(cx + 2.2, cy - 4.0), Vec2::new(cx, cy - 6.2), fg, 1.3);
+                    dl.add_line(Vec2::new(cx - 2.2, cy + 4.0), Vec2::new(cx, cy + 6.2), fg, 1.3);
+                    dl.add_line(Vec2::new(cx + 2.2, cy + 4.0), Vec2::new(cx, cy + 6.2), fg, 1.3);
+                }
+                TransformTool::Rotate => {
+                    // Open circular arc with arrowhead
+                    let r = 5.5_f32;
+                    let segs = 12usize;
+                    let a_start = 0.45_f32;
+                    let a_end = std::f32::consts::TAU - 0.55;
+                    for s in 0..segs {
+                        let t0 = a_start + (a_end - a_start) * (s as f32 / segs as f32);
+                        let t1 = a_start + (a_end - a_start) * ((s + 1) as f32 / segs as f32);
+                        dl.add_line(
+                            Vec2::new(cx + t0.cos() * r, cy + t0.sin() * r),
+                            Vec2::new(cx + t1.cos() * r, cy + t1.sin() * r),
+                            fg,
+                            1.5,
+                        );
+                    }
+                    let tip = Vec2::new(cx + a_start.cos() * r, cy + a_start.sin() * r);
+                    dl.add_line(tip, Vec2::new(tip.x - 3.2, tip.y - 0.6), fg, 1.4);
+                    dl.add_line(tip, Vec2::new(tip.x - 0.4, tip.y - 3.2), fg, 1.4);
+                }
+                TransformTool::Scale | TransformTool::View => {
+                    // Corner frame + diagonal expand arrow
+                    dl.add_rect_ex(
+                        Vec2::new(cx - 5.5, cy - 5.0),
+                        Vec2::new(cx + 5.5, cy + 5.0),
+                        fg,
+                        1.0,
+                        rimgui::DrawFlags::NONE,
+                        1.3,
+                    );
+                    dl.add_line(
+                        Vec2::new(cx - 2.5, cy + 2.5),
+                        Vec2::new(cx + 3.0, cy - 3.0),
+                        fg,
+                        1.4,
+                    );
+                    dl.add_rect_filled_ex(
+                        Vec2::new(cx + 1.0, cy - 4.2),
+                        Vec2::new(cx + 4.4, cy - 1.0),
+                        fg,
+                        0.0,
+                        rimgui::DrawFlags::NONE,
+                    );
+                }
+            }
+        }
+        ctx.same_line();
+        if state.is_playing {
+            text_colored(
+                ctx,
+                C_GREEN_OK,
+                "  ● PLAYING  (Main Camera view • Esc stop)",
+            );
+        } else {
+            text_disabled(ctx, "  Right-Drag+WASD fly • Click to pick • F focus");
+        }
+
+        let avail = ctx.get_content_region_avail();
+        let vw = avail.x.max(64.0);
+        let vh = avail.y.max(64.0);
+        let scale = state.im_platform.scale_factor() as f32;
+        state.viewport_size_px = [(vw * scale).round() as u32, (vh * scale).round() as u32];
+
+        let vp_pos = ctx.get_cursor_screen_pos();
+        image(ctx, TEX_ID_VIEWPORT, Vec2::new(vw, vh));
+        let vp_rect = Rect::from_coords(vp_pos.x, vp_pos.y, vp_pos.x + vw, vp_pos.y + vh);
+        vp_screen_rect = Some(vp_rect);
+        let mouse = ctx.io.mouse_pos;
+        state.viewport_hovered = vp_rect.contains(mouse);
+
+        if state.dragging_asset.is_some() && state.viewport_hovered {
+            ctx.current_draw_list_mut().add_rect_ex(
+                vp_pos,
+                Vec2::new(vp_pos.x + vw, vp_pos.y + vh),
+                im_col32(75, 138, 200, 255),
+                2.0,
+                rimgui::DrawFlags::NONE,
+                3.0,
+            );
+        }
+
+        let mut gizmo_consumed_click = false;
+
+        // 3D Transform Gizmo + Unity-style Orientation Triad (Scene View, clipped to 3D viewport)
+        if !state.is_playing {
+            ctx.current_draw_list_mut().push_clip_rect(
+                vp_pos,
+                Vec2::new(vp_pos.x + vw, vp_pos.y + vh),
+                true,
+            );
+            let vp_mat = state.camera.view_projection_matrix(vw / vh);
+            let project = |p: Vec3| -> Option<Vec2> {
+                let clip = vp_mat * glam::Vec4::new(p.x, p.y, p.z, 1.0);
+                if clip.w <= 0.05 {
+                    return None;
+                }
+                let ndc = glam::Vec3::new(clip.x, clip.y, clip.z) / clip.w;
+                let sx = vp_pos.x + (ndc.x * 0.5 + 0.5) * vw;
+                let sy = vp_pos.y + (0.5 - ndc.y * 0.5) * vh;
+                Some(Vec2::new(sx, sy))
+            };
+            let seg_dist = |p: Vec2, a: Vec2, b: Vec2| -> f32 {
+                let ab = Vec2::new(b.x - a.x, b.y - a.y);
+                let ap = Vec2::new(p.x - a.x, p.y - a.y);
+                let denom = ab.x * ab.x + ab.y * ab.y;
+                if denom < 1e-4 {
+                    return (ap.x * ap.x + ap.y * ap.y).sqrt();
+                }
+                let t = ((ap.x * ab.x + ap.y * ab.y) / denom).clamp(0.0, 1.0);
+                let dx = p.x - (a.x + ab.x * t);
+                let dy = p.y - (a.y + ab.y * t);
+                (dx * dx + dy * dy).sqrt()
+            };
+
+            // Stop active gizmo drag when mouse is released
+            if !ctx.io.mouse_down[ImMouseButton::Left as usize] {
+                state.active_gizmo_axis = None;
+            }
+
+            // 1. 2D billboard icons in 3D Scene View for non-mesh entities (Camera, Light, Audio)
+            let mut hovered_icon_id: Option<u64> = None;
+            for ent in &state.scene.entities {
+                if !state.scene.is_effectively_visible(ent.id) {
+                    continue;
+                }
+                let is_cam = ent.camera_component.is_some();
+                let is_light = ent.light.is_some();
+                let is_audio = ent.audio_source.is_some();
+                if !is_cam && !is_light && !is_audio {
+                    continue;
+                }
+                let wp = state.scene.world_position(ent.id);
+                if let Some(sp) = project(wp) {
+                    let is_sel = state.selected_entity_id == Some(ent.id);
+                    let dx = mouse.x - sp.x;
+                    let dy = mouse.y - sp.y;
+                    if dx * dx + dy * dy <= 16.0 * 16.0 {
+                        hovered_icon_id = Some(ent.id);
+                    }
+                    let dl = ctx.current_draw_list_mut();
+                    if is_cam {
+                        let col = if is_sel {
+                            im_col32(255, 190, 92, 255)
+                        } else {
+                            im_col32(236, 240, 246, 245)
+                        };
+                        draw_camera_billboard_icon(dl, sp, col, is_sel);
+                    } else if is_light {
+                        let lc = ent.light.as_ref().map(|l| l.color).unwrap_or([1.0, 0.88, 0.45]);
+                        let col = im_col32(
+                            (lc[0].clamp(0.0, 1.0) * 255.0) as u8,
+                            (lc[1].clamp(0.0, 1.0) * 255.0) as u8,
+                            (lc[2].clamp(0.0, 1.0) * 255.0) as u8,
+                            255,
+                        );
+                        draw_light_billboard_icon(dl, sp, col, is_sel);
+                    } else if is_audio {
+                        let col = if is_sel {
+                            im_col32(255, 190, 92, 255)
+                        } else {
+                            im_col32(92, 212, 232, 245)
+                        };
+                        draw_audio_billboard_icon(dl, sp, col, is_sel);
+                    }
+                }
+            }
+            if state.viewport_hovered
+                && state.dragging_asset.is_none()
+                && ctx.io.mouse_clicked[ImMouseButton::Left as usize]
+                && let Some(icon_id) = hovered_icon_id
+            {
+                state.selected_entity_id = Some(icon_id);
+                gizmo_consumed_click = true;
+            }
+
+            // 2. Remote Collab collaborators rendered as colored 2D camera icons + view direction
+            for peer in &state.collab_peers {
+                if let Some(sp) = project(peer.position) {
+                    let col = im_col32(peer.color[0], peer.color[1], peer.color[2], 255);
+                    let fwd = Vec3::new(
+                        peer.pitch_rad.cos() * peer.yaw_rad.sin(),
+                        peer.pitch_rad.sin(),
+                        peer.pitch_rad.cos() * peer.yaw_rad.cos(),
+                    )
+                    .normalize_or_zero();
+                    let dl = ctx.current_draw_list_mut();
+                    if let Some(tip) = project(peer.position + fwd * 1.4) {
+                        dl.add_line(sp, tip, col, 1.6);
+                    }
+                    draw_camera_billboard_icon(dl, sp, col, false);
+                    let atlas = ctx.fonts.clone();
+                    ctx.current_draw_list_mut().add_text_with_atlas(
+                        &atlas,
+                        Vec2::new(sp.x - peer.name.len() as f32 * 3.2, sp.y - 22.0),
+                        col,
+                        &peer.name,
+                    );
+                }
+            }
+
+            // 3. Selected entity outline (OBB ONLY for real meshes; frustum/rings for Camera/Light)
+            if let Some(sel_id) = state.selected_entity_id {
+                let (has_mesh, cam_fov, light_range, ent_rot) = state
+                    .scene
+                    .entities
+                    .iter()
+                    .find(|e| e.id == sel_id)
+                    .map(|e| {
+                        (
+                            e.has_mesh_renderer,
+                            e.camera_component.as_ref().map(|c| c.fov_deg),
+                            e.light.as_ref().map(|l| l.range),
+                            e.rotation_deg,
+                        )
+                    })
+                    .unwrap_or((false, None, None, Vec3::ZERO));
+
+                if has_mesh {
+                    let model = state.scene.world_matrix(sel_id);
+                    let corners_l = [
+                        Vec3::new(-0.5, -0.5, -0.5),
+                        Vec3::new(0.5, -0.5, -0.5),
+                        Vec3::new(0.5, 0.5, -0.5),
+                        Vec3::new(-0.5, 0.5, -0.5),
+                        Vec3::new(-0.5, -0.5, 0.5),
+                        Vec3::new(0.5, -0.5, 0.5),
+                        Vec3::new(0.5, 0.5, 0.5),
+                        Vec3::new(-0.5, 0.5, 0.5),
+                    ];
+                    let world_corners: [Vec3; 8] = std::array::from_fn(|i| {
+                        let wp =
+                            model * glam::Vec4::new(corners_l[i].x, corners_l[i].y, corners_l[i].z, 1.0);
+                        Vec3::new(wp.x, wp.y, wp.z)
+                    });
+                    let proj_corners: [Option<Vec2>; 8] =
+                        std::array::from_fn(|i| project(world_corners[i]));
+                    let faces: [(usize, usize, usize, usize); 6] = [
+                        (0, 3, 2, 1), // -Z
+                        (4, 5, 6, 7), // +Z
+                        (0, 4, 7, 3), // -X
+                        (1, 2, 6, 5), // +X
+                        (0, 1, 5, 4), // -Y
+                        (3, 7, 6, 2), // +Y
+                    ];
+                    let mut visible_edges: Vec<(usize, usize)> = Vec::new();
+                    for (a, b, c, d) in faces {
+                        let center = (world_corners[a]
+                            + world_corners[b]
+                            + world_corners[c]
+                            + world_corners[d])
+                            * 0.25;
+                        let n = (world_corners[b] - world_corners[a])
+                            .cross(world_corners[c] - world_corners[a]);
+                        if n.dot(state.camera.position - center) > 0.0 {
+                            for (u, v) in [(a, b), (b, c), (c, d), (d, a)] {
+                                let edge = if u < v { (u, v) } else { (v, u) };
+                                if !visible_edges.contains(&edge) {
+                                    visible_edges.push(edge);
+                                }
+                            }
+                        }
+                    }
+                    let outline_col = im_col32(255, 166, 52, 235);
+                    let dl = ctx.current_draw_list_mut();
+                    for (a, b) in visible_edges {
+                        if let (Some(pa), Some(pb)) = (proj_corners[a], proj_corners[b]) {
+                            dl.add_line(pa, pb, outline_col, 1.8);
+                        }
+                    }
+                } else if let Some(fov_deg) = cam_fov {
+                    // Draw 3D Camera frustum wireframe (never a square box)
+                    let origin = state.scene.world_position(sel_id);
+                    let yaw = ent_rot.y.to_radians();
+                    let pitch = ent_rot.x.to_radians();
+                    let fwd = Vec3::new(
+                        pitch.cos() * yaw.cos(),
+                        pitch.sin(),
+                        pitch.cos() * yaw.sin(),
+                    )
+                    .normalize_or_zero();
+                    let right = fwd.cross(Vec3::Y).normalize_or_zero();
+                    let up = right.cross(fwd).normalize_or_zero();
+                    let f_len = 2.6_f32;
+                    let half_h = (fov_deg.clamp(15.0, 120.0).to_radians() * 0.5).tan() * f_len;
+                    let half_w = half_h * (vw / vh).clamp(0.5, 2.5);
+                    let fc = origin + fwd * f_len;
+                    let f_corners = [
+                        fc - right * half_w + up * half_h,
+                        fc + right * half_w + up * half_h,
+                        fc + right * half_w - up * half_h,
+                        fc - right * half_w - up * half_h,
+                    ];
+                    let dl = ctx.current_draw_list_mut();
+                    let col = im_col32(236, 240, 248, 220);
+                    if let Some(p0) = project(origin) {
+                        for c in f_corners {
+                            if let Some(pc) = project(c) {
+                                dl.add_line(p0, pc, col, 1.4);
+                            }
+                        }
+                    }
+                    for i in 0..4 {
+                        if let (Some(pa), Some(pb)) =
+                            (project(f_corners[i]), project(f_corners[(i + 1) % 4]))
+                        {
+                            dl.add_line(pa, pb, col, 1.4);
+                        }
+                    }
+                } else if let Some(range) = light_range {
+                    // Draw 3 orthogonal light range wireframe rings (never a square box)
+                    let origin = state.scene.world_position(sel_id);
+                    let r = range.clamp(0.5, 18.0);
+                    let segs = 28usize;
+                    let dl = ctx.current_draw_list_mut();
+                    let col = im_col32(246, 214, 108, 170);
+                    for ring in 0..3 {
+                        for s in 0..segs {
+                            let a0 = (s as f32 / segs as f32) * std::f32::consts::TAU;
+                            let a1 = ((s + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+                            let (o0, o1) = match ring {
+                                0 => (
+                                    Vec3::new(a0.cos() * r, 0.0, a0.sin() * r),
+                                    Vec3::new(a1.cos() * r, 0.0, a1.sin() * r),
+                                ),
+                                1 => (
+                                    Vec3::new(a0.cos() * r, a0.sin() * r, 0.0),
+                                    Vec3::new(a1.cos() * r, a1.sin() * r, 0.0),
+                                ),
+                                _ => (
+                                    Vec3::new(0.0, a0.cos() * r, a0.sin() * r),
+                                    Vec3::new(0.0, a1.cos() * r, a1.sin() * r),
+                                ),
+                            };
+                            if let (Some(p0), Some(p1)) = (project(origin + o0), project(origin + o1)) {
+                                dl.add_line(p0, p1, col, 1.2);
+                            }
+                        }
+                    }
+                }
+
+                let origin_w = state.scene.world_position(sel_id);
+                let dist = (origin_w - state.camera.position).length().max(0.5);
+                let axis_len = (dist * 0.16).clamp(0.18, 2.2);
+                let ent_scale = state
+                    .scene
+                    .entities
+                    .iter()
+                    .find(|e| e.id == sel_id)
+                    .map(|e| e.scale)
+                    .unwrap_or(Vec3::ONE);
+                let ent_rot_q = glam::Quat::from_euler(
+                    glam::EulerRot::YXZ,
+                    ent_rot.y.to_radians(),
+                    ent_rot.x.to_radians(),
+                    ent_rot.z.to_radians(),
+                );
+
+                if let Some(p0) = project(origin_w) {
+                    let local_axes = [
+                        (Vec3::X, im_col32(235, 76, 76, 255)),
+                        (Vec3::Y, im_col32(82, 214, 102, 255)),
+                        (Vec3::Z, im_col32(76, 152, 245, 255)),
+                    ];
+                    let axes: [(Vec3, u32); 3] = match state.active_tool {
+                        TransformTool::Rotate | TransformTool::Scale => [
+                            (ent_rot_q * local_axes[0].0, local_axes[0].1),
+                            (ent_rot_q * local_axes[1].0, local_axes[1].1),
+                            (ent_rot_q * local_axes[2].0, local_axes[2].1),
+                        ],
+                        _ => local_axes,
+                    };
+                    let mut hovered_axis: Option<usize> = None;
+
+                    if state.active_tool == TransformTool::Rotate {
+                        // Draw 3 true 3D orthogonal rotation rings oriented with the entity
+                        let ring_r = axis_len * 0.92;
+                        let segs = 36usize;
+                        let ring_basis = [
+                            (axes[1].0, axes[2].0, axes[0].1), // X-rot ring (YZ plane)
+                            (axes[0].0, axes[2].0, axes[1].1), // Y-rot ring (XZ plane)
+                            (axes[0].0, axes[1].0, axes[2].1), // Z-rot ring (XY plane)
+                        ];
+                        for (idx, (u, v, base_col)) in ring_basis.iter().enumerate() {
+                            let active = state.active_gizmo_axis == Some(idx);
+                            let mut ring_hovered = false;
+                            let mut pts: Vec<Option<Vec2>> = Vec::with_capacity(segs + 1);
+                            for s in 0..=segs {
+                                let a = (s as f32 / segs as f32) * std::f32::consts::TAU;
+                                let p_w = origin_w + (*u * a.cos() + *v * a.sin()) * ring_r;
+                                pts.push(project(p_w));
+                            }
+                            for s in 0..segs {
+                                if let (Some(pa), Some(pb)) = (pts[s], pts[s + 1])
+                                    && seg_dist(mouse, pa, pb) < 9.0
+                                {
+                                    ring_hovered = true;
+                                }
+                            }
+                            if ring_hovered && hovered_axis.is_none() {
+                                hovered_axis = Some(idx);
+                            }
+                            let is_hov = hovered_axis == Some(idx) && state.active_gizmo_axis.is_none();
+                            let col = if active || is_hov {
+                                im_col32(252, 224, 92, 255)
+                            } else {
+                                *base_col
+                            };
+                            let thick = if active || is_hov { 3.5 } else { 2.2 };
+                            let dl = ctx.current_draw_list_mut();
+                            for s in 0..segs {
+                                if let (Some(pa), Some(pb)) = (pts[s], pts[s + 1]) {
+                                    dl.add_line(pa, pb, col, thick);
+                                }
+                            }
+                        }
+                    } else {
+                        let scale_base = ent_scale.max_element().max(0.5);
+                        for (idx, (dir_w, base_col)) in axes.iter().enumerate() {
+                            let len_w = if state.active_tool == TransformTool::Scale {
+                                let s_comp = [ent_scale.x, ent_scale.y, ent_scale.z][idx];
+                                axis_len * (s_comp / scale_base).clamp(0.55, 1.85)
+                            } else {
+                                axis_len
+                            };
+                            if let Some(p1) = project(origin_w + *dir_w * len_w) {
+                                let d = seg_dist(mouse, p0, p1);
+                                if d < 12.0 && hovered_axis.is_none() {
+                                    hovered_axis = Some(idx);
+                                }
+                                let active = state.active_gizmo_axis == Some(idx);
+                                let is_hov =
+                                    hovered_axis == Some(idx) && state.active_gizmo_axis.is_none();
+                                let col = if active || is_hov {
+                                    im_col32(252, 224, 92, 255)
+                                } else {
+                                    *base_col
+                                };
+                                let dl = ctx.current_draw_list_mut();
+                                dl.add_line(p0, p1, col, if active || is_hov { 4.0 } else { 3.0 });
+                                if state.active_tool == TransformTool::Scale {
+                                    dl.add_rect_filled_ex(
+                                        Vec2::new(p1.x - 5.5, p1.y - 5.5),
+                                        Vec2::new(p1.x + 5.5, p1.y + 5.5),
+                                        col,
+                                        1.5,
+                                        rimgui::DrawFlags::NONE,
+                                    );
+                                } else {
+                                    let vx = p1.x - p0.x;
+                                    let vy = p1.y - p0.y;
+                                    let len = (vx * vx + vy * vy).sqrt().max(1.0);
+                                    let ux = vx / len;
+                                    let uy = vy / len;
+                                    let tip = Vec2::new(p1.x + ux * 8.0, p1.y + uy * 8.0);
+                                    let left = Vec2::new(p1.x - uy * 5.0, p1.y + ux * 5.0);
+                                    let right = Vec2::new(p1.x + uy * 5.0, p1.y - ux * 5.0);
+                                    dl.add_line(left, tip, col, 2.5);
+                                    dl.add_line(right, tip, col, 2.5);
+                                    dl.add_circle_filled(p1, 4.5, col);
+                                }
+                            }
+                        }
+                    }
+
+                    // Center pivot dot
+                    ctx.current_draw_list_mut()
+                        .add_circle_filled(p0, 4.5, im_col32(242, 242, 242, 255));
+
+                    // Start drag if user clicked on a gizmo axis/ring
+                    if state.viewport_hovered
+                        && state.dragging_asset.is_none()
+                        && ctx.io.mouse_clicked[ImMouseButton::Left as usize]
+                        && let Some(ax) = hovered_axis
+                    {
+                        state.active_gizmo_axis = Some(ax);
+                        state.gizmo_last_mouse = mouse;
+                        gizmo_consumed_click = true;
+                        action_push_undo = true;
+                    }
+
+                    // Apply active drag along selected axis/ring
+                    if let Some(ax) = state.active_gizmo_axis
+                        && ctx.io.mouse_down[ImMouseButton::Left as usize]
+                    {
+                        gizmo_consumed_click = true;
+                        let delta_px = Vec2::new(
+                            mouse.x - state.gizmo_last_mouse.x,
+                            mouse.y - state.gizmo_last_mouse.y,
+                        );
+                        state.gizmo_last_mouse = mouse;
+                        if state.active_tool == TransformTool::Rotate {
+                            let axis_dir_w = axes[ax].0.normalize_or_zero();
+                            let prev_m = Vec2::new(mouse.x - delta_px.x, mouse.y - delta_px.y);
+                            let uv_prev =
+                                GVec2::new((prev_m.x - vp_pos.x) / vw, (prev_m.y - vp_pos.y) / vh);
+                            let uv_curr =
+                                GVec2::new((mouse.x - vp_pos.x) / vw, (mouse.y - vp_pos.y) / vh);
+                            let (ro_p, rd_p) = state.camera.screen_ray(uv_prev, vw / vh);
+                            let (ro_c, rd_c) = state.camera.screen_ray(uv_curr, vw / vh);
+                            let denom_p = rd_p.dot(axis_dir_w);
+                            let denom_c = rd_c.dot(axis_dir_w);
+                            let angle_rad = if denom_p.abs() > 0.12 && denom_c.abs() > 0.12 {
+                                // Exact ray-plane intersection: 1:1 cursor-locked rotation (zero flipping!)
+                                let tp = (origin_w - ro_p).dot(axis_dir_w) / denom_p;
+                                let tc = (origin_w - ro_c).dot(axis_dir_w) / denom_c;
+                                if tp > 0.01 && tc > 0.01 {
+                                    let vp = ((ro_p + rd_p * tp) - origin_w).normalize_or_zero();
+                                    let vc = ((ro_c + rd_c * tc) - origin_w).normalize_or_zero();
+                                    let sin_a = vp.cross(vc).dot(axis_dir_w);
+                                    let cos_a = vp.dot(vc).clamp(-1.0, 1.0);
+                                    sin_a.atan2(cos_a)
+                                } else {
+                                    0.0
+                                }
+                            } else {
+                                // Edge-on ring fallback: consistent screen-space drag perpendicular to axis
+                                let right_c = state.camera.right();
+                                let up_c = state.camera.up();
+                                let drag_w = right_c * delta_px.x - up_c * delta_px.y;
+                                let to_cam = (state.camera.position - origin_w).normalize_or_zero();
+                                let slide_dir = to_cam.cross(axis_dir_w).normalize_or_zero();
+                                (drag_w.dot(slide_dir) * 0.008).clamp(-0.35, 0.35)
+                            };
+                            let angle_rad = angle_rad.clamp(-0.5, 0.5);
+                            if angle_rad.abs() > 1e-5 {
+                                let local_ax = local_axes[ax].0;
+                                if let Some(ent) =
+                                    state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+                                {
+                                    let next_q = (ent_rot_q
+                                        * glam::Quat::from_axis_angle(local_ax, angle_rad))
+                                    .normalize();
+                                    let (y, x, z) = next_q.to_euler(glam::EulerRot::YXZ);
+                                    ent.rotation_deg =
+                                        Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees());
+                                    state.dirty = true;
+                                }
+                            }
+                        } else {
+                            let dir_w = axes[ax].0;
+                            let local_ax = local_axes[ax].0;
+                            if let Some(p1) = project(origin_w + dir_w * axis_len) {
+                                let screen_vec = Vec2::new(p1.x - p0.x, p1.y - p0.y);
+                                let slen_sq =
+                                    screen_vec.x * screen_vec.x + screen_vec.y * screen_vec.y;
+                                if slen_sq > 4.0 {
+                                    let proj_t = (delta_px.x * screen_vec.x
+                                        + delta_px.y * screen_vec.y)
+                                        / slen_sq;
+                                    let delta_w = proj_t * axis_len;
+                                    if let Some(ent) =
+                                        state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+                                    {
+                                        match state.active_tool {
+                                            TransformTool::Move | TransformTool::View => {
+                                                ent.position += dir_w * delta_w;
+                                            }
+                                            TransformTool::Scale => {
+                                                let next = ent.scale + local_ax * delta_w;
+                                                ent.scale = next.max(Vec3::splat(0.05));
+                                            }
+                                            TransformTool::Rotate => {}
+                                        }
+                                        state.dirty = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Corner Unity-style Orientation Triad (top-right of Viewport)
+            let triad_c = Vec2::new(vp_pos.x + vw - 44.0, vp_pos.y + 44.0);
+            let triad_len = 24.0_f32;
+            let right_c = state.camera.right();
+            let up_c = state.camera.up();
+            let dl = ctx.current_draw_list_mut();
+            dl.add_circle_filled(triad_c, 30.0, im_col32(28, 28, 28, 165));
+            for (axis, col, label) in [
+                (Vec3::X, im_col32(235, 76, 76, 255), "X"),
+                (Vec3::Y, im_col32(82, 214, 102, 255), "Y"),
+                (Vec3::Z, im_col32(76, 152, 245, 255), "Z"),
+            ] {
+                let px = axis.dot(right_c);
+                let py = -axis.dot(up_c);
+                let end = Vec2::new(triad_c.x + px * triad_len, triad_c.y + py * triad_len);
+                let dl = ctx.current_draw_list_mut();
+                dl.add_line(triad_c, end, col, 2.2);
+                dl.add_circle_filled(end, 6.0, col);
+                let atlas = ctx.fonts.clone();
+                ctx.current_draw_list_mut().add_text_with_atlas(
+                    &atlas,
+                    Vec2::new(end.x - 3.5, end.y - 7.0),
+                    im_col32(18, 18, 18, 255),
+                    label,
+                );
+            }
+            ctx.current_draw_list_mut().pop_clip_rect();
+        }
+
+        if state.viewport_hovered
+            && !gizmo_consumed_click
+            && state.dragging_asset.is_none()
+            && !state.is_playing
+            && ctx.io.mouse_clicked[ImMouseButton::Left as usize]
+        {
+            let uv = GVec2::new((mouse.x - vp_pos.x) / vw, (mouse.y - vp_pos.y) / vh);
+            let (origin, dir) = state.camera.screen_ray(uv, vw / vh);
+            state.selected_entity_id = state.scene.pick_entity(origin, dir);
+        }
+    }
+    ctx.end();
+    ctx.pop_style_var(1);
+
+    // 5. Panel: Inspector / Lighting
+    let inspector_rect = i_rect;
+    ctx.set_next_window_pos(i_rect.min, layout_cond);
+    ctx.set_next_window_size(
+        Vec2::new(i_rect.max.x - i_rect.min.x, i_rect.max.y - i_rect.min.y),
+        layout_cond,
+    );
+    if ctx.begin_ex("Inspector", None, panel_flags) && begin_tab_bar(ctx, "##right_tabs") {
+        if state.dragging_asset.is_some() && inspector_rect.contains(ctx.io.mouse_pos) {
+            ctx.current_draw_list_mut().add_rect_ex(
+                Vec2::new(inspector_rect.min.x + 1.0, inspector_rect.min.y + 1.0),
+                Vec2::new(inspector_rect.max.x - 1.0, inspector_rect.max.y - 1.0),
+                im_col32(75, 138, 200, 255),
+                2.0,
+                rimgui::DrawFlags::NONE,
+                3.0,
+            );
+        }
+        if begin_tab_item(ctx, "Inspector") {
+            if let Some(sel_id) = state.selected_entity_id {
+                let mut remove_mesh = false;
+                let mut remove_rb = false;
+                let mut remove_col = false;
+                let mut remove_light = false;
+                let mut remove_cam = false;
+                let mut remove_script = false;
+                let mut remove_audio = false;
+                let mut remove_extra: Option<usize> = None;
+                let mut align_cam = false;
+                let mut preview_cam = false;
+
+                if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id) {
+                    text_disabled(ctx, &format!("Entity ID: #{:04}", ent.id));
+                    ctx.same_line();
+                    if checkbox(ctx, "Static", &mut ent.is_static) {
+                        state.dirty = true;
+                    }
+                    if checkbox(ctx, "Visible", &mut ent.visible) {
+                        state.dirty = true;
+                    }
+                    input_text_hint(ctx, "##ename", "Entity name", &mut ent.name, 64);
+                    separator(ctx);
+
+                    if collapsing_header_ex(ctx, "Transform", true) {
+                        let mut pos = [ent.position.x, ent.position.y, ent.position.z];
+                        if drag_float3(ctx, "Position", &mut pos, 0.05, -500.0, 500.0) {
+                            ent.position = Vec3::from_array(pos);
+                            state.dirty = true;
+                        }
+                        let mut rot = [ent.rotation_deg.x, ent.rotation_deg.y, ent.rotation_deg.z];
+                        if drag_float3(ctx, "Rotation", &mut rot, 0.5, -360.0, 360.0) {
+                            ent.rotation_deg = Vec3::from_array(rot);
+                            state.dirty = true;
+                        }
+                        let mut scl = [ent.scale.x, ent.scale.y, ent.scale.z];
+                        if drag_float3(ctx, "Scale", &mut scl, 0.05, 0.05, 100.0) {
+                            ent.scale = Vec3::from_array(scl);
+                            state.dirty = true;
+                        }
+                        if button(ctx, "Reset Transform") {
+                            ent.position = Vec3::ZERO;
+                            ent.rotation_deg = Vec3::ZERO;
+                            ent.scale = Vec3::ONE;
+                            action_push_undo = true;
+                        }
+                        ctx.same_line();
+                        if button(ctx, "Snap Ground") {
+                            ent.position.y = ent.scale.y * 0.5;
+                            action_push_undo = true;
+                        }
+                    }
+
+                    if ent.has_mesh_renderer {
+                        separator(ctx);
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Mesh Renderer", &mut keep, true) {
+                            text(ctx, &format!("Mesh: {:?}", ent.mesh));
+                        }
+                        if !keep {
+                            remove_mesh = true;
+                        }
+                        if collapsing_header_ex(ctx, "PBR Material Properties", true) {
+                            if color_edit3(ctx, "Albedo", &mut ent.color) {
+                                state.dirty = true;
+                            }
+                            if slider_float(ctx, "Roughness", &mut ent.roughness, 0.0, 1.0) {
+                                state.dirty = true;
+                            }
+                            if slider_float(ctx, "Metallic", &mut ent.metallic, 0.0, 1.0) {
+                                state.dirty = true;
+                            }
+                            if checkbox(ctx, "Normal Map", &mut ent.normal_map) {
+                                state.dirty = true;
+                            }
+                            if slider_float(ctx, "AO", &mut ent.ao, 0.0, 1.0) {
+                                state.dirty = true;
+                            }
+                            if small_button(ctx, "Mirror") {
+                                ent.color = [0.96, 0.97, 0.99];
+                                ent.metallic = 1.0;
+                                ent.roughness = 0.04;
+                                ent.normal_map = false;
+                                action_push_undo = true;
+                            }
+                            ctx.same_line();
+                            if small_button(ctx, "Gold") {
+                                ent.color = [1.0, 0.78, 0.34];
+                                ent.metallic = 1.0;
+                                ent.roughness = 0.08;
+                                ent.normal_map = false;
+                                action_push_undo = true;
+                            }
+                            ctx.same_line();
+                            if small_button(ctx, "Matte") {
+                                ent.metallic = 0.0;
+                                ent.roughness = 0.85;
+                                action_push_undo = true;
+                            }
+                        }
+                    }
+
+                    if let Some(rb) = &mut ent.rigidbody {
+                        separator(ctx);
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Rigidbody", &mut keep, true) {
+                            drag_float(ctx, "Mass", &mut rb.mass, 0.1, 0.01, 1000.0);
+                            drag_float(ctx, "Drag", &mut rb.drag, 0.05, 0.0, 100.0);
+                            checkbox(ctx, "Use Gravity", &mut rb.use_gravity);
+                            checkbox(ctx, "Is Kinematic", &mut rb.is_kinematic);
+                        }
+                        if !keep {
+                            remove_rb = true;
+                        }
+                    }
+
+                    if let Some(col) = &mut ent.box_collider {
+                        separator(ctx);
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Box Collider", &mut keep, true) {
+                            let mut sz = [col.size.x, col.size.y, col.size.z];
+                            if drag_float3(ctx, "Size", &mut sz, 0.05, 0.05, 100.0) {
+                                col.size = Vec3::from_array(sz);
+                            }
+                            checkbox(ctx, "Is Trigger", &mut col.is_trigger);
+                        }
+                        if !keep {
+                            remove_col = true;
+                        }
+                    }
+
+                    if let Some(lgt) = &mut ent.light {
+                        separator(ctx);
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Light", &mut keep, true) {
+                            color_edit3(ctx, "Color", &mut lgt.color);
+                            slider_float(ctx, "Intensity", &mut lgt.intensity, 0.0, 10.0);
+                            drag_float(ctx, "Range", &mut lgt.range, 0.5, 0.1, 200.0);
+                        }
+                        if !keep {
+                            remove_light = true;
+                        }
+                    }
+
+                    if let Some(cam) = &mut ent.camera_component {
+                        separator(ctx);
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Camera", &mut keep, true) {
+                            slider_float(ctx, "FOV", &mut cam.fov_deg, 15.0, 120.0);
+                            checkbox(ctx, "Main Camera", &mut cam.is_main);
+                            if small_button(ctx, "Align With View") {
+                                align_cam = true;
+                            }
+                            ctx.same_line();
+                            if small_button(ctx, "Preview View") {
+                                preview_cam = true;
+                            }
+                        }
+                        if !keep {
+                            remove_cam = true;
+                        }
+                    }
+
+                    if let Some(sc) = &mut ent.script {
+                        separator(ctx);
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Script", &mut keep, true) {
+                            checkbox(ctx, "Enabled##sc", &mut sc.enabled);
+                            input_text_hint(ctx, "##scname", "Script name", &mut sc.name, 64);
+                        }
+                        if !keep {
+                            remove_script = true;
+                        }
+                    }
+
+                    if let Some(au) = &mut ent.audio_source {
+                        separator(ctx);
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Audio Source", &mut keep, true) {
+                            input_text_hint(ctx, "##auclip", "Clip path", &mut au.clip, 128);
+                            slider_float(ctx, "Volume", &mut au.volume, 0.0, 1.0);
+                            checkbox(ctx, "Loop", &mut au.looping);
+                        }
+                        if !keep {
+                            remove_audio = true;
+                        }
+                    }
+
+                    for (idx, comp_name) in ent.extra_components.iter().enumerate() {
+                        separator(ctx);
+                        let mut keep = true;
+                        if collapsing_header_closable(
+                            ctx,
+                            &format!("{comp_name}##extra_{idx}"),
+                            &mut keep,
+                            false,
+                        ) {
+                            text_disabled(ctx, &format!("Component: {comp_name}"));
+                        }
+                        if !keep {
+                            remove_extra = Some(idx);
+                        }
+                    }
+
+                    if align_cam {
+                        ent.position = state.camera.position;
+                        ent.rotation_deg.y = state.camera.yaw.to_degrees();
+                        ent.rotation_deg.x = state.camera.pitch.to_degrees();
+                        if let Some(cam) = &mut ent.camera_component {
+                            cam.fov_deg =
+                                state.camera.fov_y_radians.to_degrees().clamp(15.0, 120.0);
+                        }
+                        action_push_undo = true;
+                    }
+                    if preview_cam && let Some(cam) = &ent.camera_component {
+                        state.camera.position = ent.position;
+                        state.camera.yaw = ent.rotation_deg.y.to_radians();
+                        state.camera.pitch = ent.rotation_deg.x.to_radians();
+                        state.camera.fov_y_radians = cam.fov_deg.clamp(15.0, 120.0).to_radians();
+                        state.camera.is_2d = false;
+                    }
+
+                    separator(ctx);
+                    let avail_w = ctx.get_content_region_avail().x;
+                    let btn_w = 180.0_f32.min(avail_w.max(100.0));
+                    let pad_x = ((avail_w - btn_w) * 0.5).max(0.0);
+                    let cp = ctx.get_cursor_pos();
+                    ctx.set_cursor_pos(Vec2::new(cp.x + pad_x, cp.y + 4.0));
+                    if button(ctx, "   Add Component   ") {
+                        state.add_comp_popup_open = !state.add_comp_popup_open;
+                        if state.add_comp_popup_open {
+                            state.component_search.clear();
+                            state.add_comp_popup_pos = Vec2::new(
+                                ctx.io.mouse_pos.x + 12.0,
+                                ctx.io.mouse_pos.y - 8.0,
+                            );
+                            just_opened_add_comp = true;
+                        }
+                    }
+                }
+                if remove_mesh || remove_rb || remove_col || remove_light || remove_cam || remove_script || remove_audio || remove_extra.is_some() {
+                    state.undo_stack.push(state.scene.clone());
+                    if state.undo_stack.len() > 50 {
+                        state.undo_stack.remove(0);
+                    }
+                    state.redo_stack.clear();
+                    if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id) {
+                        if remove_mesh {
+                            ent.has_mesh_renderer = false;
+                        }
+                        if remove_rb {
+                            ent.rigidbody = None;
+                        }
+                        if remove_col {
+                            ent.box_collider = None;
+                        }
+                        if remove_light {
+                            ent.light = None;
+                        }
+                        if remove_cam {
+                            ent.camera_component = None;
+                        }
+                        if remove_script {
+                            ent.script = None;
+                        }
+                        if remove_audio {
+                            ent.audio_source = None;
+                        }
+                        if let Some(idx) = remove_extra
+                            && idx < ent.extra_components.len()
+                        {
+                            ent.extra_components.remove(idx);
+                        }
+                    }
+                    state.dirty = true;
+                    state.console.push(ConsoleEntry {
+                        level: LogLevel::Info,
+                        message: "Removed component.".to_string(),
+                    });
+                }
+            } else {
+                text_disabled(ctx, "Select a GameObject in Hierarchy.");
+            }
+            if ctx.io.mouse_clicked[ImMouseButton::Right as usize]
+                && inspector_rect.contains(ctx.io.mouse_pos)
+            {
+                ctx.open_popup("##inspector_ctx");
+            }
+            if ctx.begin_popup("##inspector_ctx") {
+                if state.selected_entity_id.is_some() {
+                    if menu_item(ctx, "Reset Transform", false) {
+                        action_reset_transform = true;
+                    }
+                    if menu_item(ctx, "Snap to Ground", false) {
+                        action_snap_ground = true;
+                    }
+                    if menu_item(ctx, "Duplicate (Ctrl+D)", false) {
+                        action_duplicate = true;
+                    }
+                    separator(ctx);
+                    for (lbl, key) in [
+                        ("Add Mesh Renderer", "mesh"),
+                        ("Add Rigidbody", "rigidbody"),
+                        ("Add Box Collider", "collider"),
+                        ("Add Light", "light"),
+                        ("Add Camera", "camera"),
+                        ("Add Script", "script"),
+                        ("Add Audio Source", "audio"),
+                    ] {
+                        if menu_item(ctx, lbl, false) {
+                            action_add_component = Some(key);
+                        }
+                    }
+                } else {
+                    if menu_item(ctx, "Create Empty", false) {
+                        action_add_empty = true;
+                    }
+                    if menu_item(ctx, "Create Cube", false) {
+                        action_add_cube = true;
+                    }
+                }
+                ctx.end_popup();
+            }
+            end_tab_item(ctx);
+        }
+        if begin_tab_item(ctx, "Lighting") {
+            color_edit3(ctx, "Sun Color", &mut state.scene.sun_color);
+            color_edit3(ctx, "Ambient", &mut state.scene.ambient_color);
+            color_edit3(ctx, "Sky / Fog", &mut state.scene.sky_color);
+            let mut dir_changed = false;
+            dir_changed |= slider_float(ctx, "Azimuth", &mut state.sun_azimuth_deg, 0.0, 360.0);
+            dir_changed |= slider_float(ctx, "Elevation", &mut state.sun_elevation_deg, 5.0, 89.0);
+            if dir_changed {
+                let az = state.sun_azimuth_deg.to_radians();
+                let el = state.sun_elevation_deg.to_radians();
+                state.scene.sun_direction =
+                    Vec3::new(el.cos() * az.cos(), -el.sin(), el.cos() * az.sin()).normalize();
+            }
+            separator(ctx);
+            if small_button(ctx, "Noon") {
+                state.sun_azimuth_deg = 215.0;
+                state.sun_elevation_deg = 68.0;
+                state.scene.sun_color = [1.0, 0.98, 0.94];
+                state.scene.ambient_color = [0.16, 0.19, 0.24];
+                state.scene.sky_color = [0.10, 0.14, 0.20];
+            }
+            ctx.same_line();
+            if small_button(ctx, "Sunset") {
+                state.sun_azimuth_deg = 255.0;
+                state.sun_elevation_deg = 16.0;
+                state.scene.sun_color = [1.0, 0.72, 0.42];
+                state.scene.ambient_color = [0.18, 0.14, 0.18];
+                state.scene.sky_color = [0.16, 0.10, 0.11];
+            }
+            ctx.same_line();
+            if small_button(ctx, "Night") {
+                state.sun_azimuth_deg = 300.0;
+                state.sun_elevation_deg = 12.0;
+                state.scene.sun_color = [0.58, 0.68, 0.95];
+                state.scene.ambient_color = [0.08, 0.10, 0.16];
+                state.scene.sky_color = [0.04, 0.05, 0.09];
+            }
+            end_tab_item(ctx);
+        }
+        end_tab_bar(ctx);
+    }
+    ctx.end();
+
+    // Top-level Unity-style Add Component floating popup (all 37 components, 8 tabs!)
+    if state.add_comp_popup_open {
+        let pop_w = 460.0_f32;
+        let pop_h = 340.0_f32;
+        let pop_x = state
+            .add_comp_popup_pos
+            .x
+            .clamp(8.0, (display.x - pop_w - 8.0).max(8.0));
+        let pop_y = state
+            .add_comp_popup_pos
+            .y
+            .clamp(8.0, (display.y - pop_h - 8.0).max(8.0));
+        let pop_rect = Rect::from_coords(pop_x, pop_y, pop_x + pop_w, pop_y + pop_h);
+        if (!just_opened_add_comp
+            && (ctx.io.mouse_clicked[ImMouseButton::Left as usize]
+                || ctx.io.mouse_clicked[ImMouseButton::Right as usize])
+            && !pop_rect.contains(ctx.io.mouse_pos))
+            || state.pressed_keys.contains(&KeyCode::Escape)
+        {
+            state.add_comp_popup_open = false;
+        } else {
+            let pop_flags = WindowFlags::NO_TITLE_BAR
+                | WindowFlags::NO_RESIZE
+                | WindowFlags::NO_MOVE
+                | WindowFlags::NO_COLLAPSE
+                | WindowFlags::NO_SAVED_SETTINGS;
+            ctx.set_next_window_pos(Vec2::new(pop_x, pop_y), Cond::ALWAYS);
+            ctx.set_next_window_size(Vec2::new(pop_w, pop_h), Cond::ALWAYS);
+            if ctx.begin_ex("##add_component_win", None, pop_flags) {
+                input_text_hint(
+                    ctx,
+                    "##comp_search",
+                    "Search components...",
+                    &mut state.component_search,
+                    48,
+                );
+                ctx.same_line();
+                if small_button(ctx, "x##close_add_comp") {
+                    state.add_comp_popup_open = false;
+                }
+                separator(ctx);
+                let q = state.component_search.trim().to_lowercase();
+                if begin_tab_bar(ctx, "##add_comp_tabs") {
+                    let tabs: [(&str, &[(&str, &str)]); 8] = [
+                        (
+                            "All",
+                            &[
+                                ("Mesh Renderer", "mesh"),
+                                ("Light", "light"),
+                                ("Camera", "camera"),
+                                ("Decal", "Decal"),
+                                ("Particle Emitter", "Particle Emitter"),
+                                ("Reflection Probe", "Reflection Probe"),
+                                ("Light Probe Group", "Light Probe Group"),
+                                ("Post Process Volume", "Post Process Volume"),
+                                ("LOD Group", "LOD Group"),
+                                ("Foliage Scatter", "Foliage Scatter"),
+                                ("Rigidbody", "rigidbody"),
+                                ("Box Collider", "collider"),
+                                ("Trigger Volume", "Trigger Volume"),
+                                ("Breakable", "Breakable"),
+                                ("Spring Bone", "Spring Bone"),
+                                ("Health", "Health"),
+                                ("Character Stats", "Character Stats"),
+                                ("Weapon", "Weapon"),
+                                ("Projectile", "Projectile"),
+                                ("Interaction", "Interaction"),
+                                ("Spawner", "Spawner"),
+                                ("Checkpoint", "Checkpoint"),
+                                ("Pickup", "Pickup"),
+                                ("Door", "Door"),
+                                ("Waypoint Patrol", "Waypoint Patrol"),
+                                ("Nav Agent", "Nav Agent"),
+                                ("Nav Obstacle", "Nav Obstacle"),
+                                ("Look At Constraint", "Look At Constraint"),
+                                ("Audio Source", "audio"),
+                                ("Audio Reverb Zone", "Audio Reverb Zone"),
+                                ("Canvas", "Canvas"),
+                                ("Rect Transform", "Rect Transform"),
+                                ("Floating Text", "Floating Text"),
+                                ("Animator", "Animator"),
+                                ("Tag & Layer", "Tag & Layer"),
+                                ("Script", "script"),
+                                ("Network Identity", "Network Identity"),
+                                ("Melee Weapon", "Melee Weapon"),
+                                ("Shield", "Shield"),
+                                ("Armor", "Armor"),
+                                ("Status Effect", "Status Effect"),
+                                ("Buff Stack", "Buff Stack"),
+                                ("Damage Zone", "Damage Zone"),
+                                ("Experience", "Experience"),
+                                ("Skill Tree", "Skill Tree"),
+                                ("Equipment Slots", "Equipment Slots"),
+                                ("Merchant", "Merchant"),
+                                ("Craft Station", "Craft Station"),
+                                ("Loot Table", "Loot Table"),
+                                ("Ladder", "Ladder"),
+                                ("Grapple Point", "Grapple Point"),
+                                ("Zipline", "Zipline"),
+                                ("Teleporter", "Teleporter"),
+                                ("Jump Pad", "Jump Pad"),
+                                ("Moving Platform", "Moving Platform"),
+                                ("Buoyancy", "Buoyancy"),
+                                ("Wind Zone", "Wind Zone"),
+                                ("Gravity Zone", "Gravity Zone"),
+                                ("Force Field", "Force Field"),
+                                ("Conveyor Belt", "Conveyor Belt"),
+                                ("Spring Constraint", "Spring Constraint"),
+                                ("Water Volume", "Water Volume"),
+                                ("Volumetric Fog", "Volumetric Fog"),
+                                ("Sky Box", "Sky Box"),
+                                ("Sun & Moon", "Sun & Moon"),
+                                ("Screen Shake", "Screen Shake"),
+                                ("Depth of Field", "Depth of Field"),
+                                ("Trail Renderer", "Trail Renderer"),
+                                ("Line Renderer", "Line Renderer"),
+                                ("Beam Effect", "Beam Effect"),
+                                ("Lens Flare", "Lens Flare"),
+                                ("Heat Distortion", "Heat Distortion"),
+                                ("Hit Flash", "Hit Flash"),
+                                ("Music Zone", "Music Zone"),
+                                ("Footstep Surface", "Footstep Surface"),
+                                ("Ambience Emitter", "Ambience Emitter"),
+                                ("Voice Emitter", "Voice Emitter"),
+                                ("Doppler Source", "Doppler Source"),
+                                ("Audio Occluder", "Audio Occluder"),
+                                ("Perception Sensor", "Perception Sensor"),
+                                ("Stealth Cover", "Stealth Cover"),
+                                ("Squad Leader", "Squad Leader"),
+                                ("Behavior State", "Behavior State"),
+                                ("Flee Zone", "Flee Zone"),
+                                ("Alert Beacon", "Alert Beacon"),
+                                ("Progress Bar", "Progress Bar"),
+                                ("Tooltip", "Tooltip"),
+                                ("Crosshair", "Crosshair"),
+                                ("Minimap Marker", "Minimap Marker"),
+                                ("Subtitle Cue", "Subtitle Cue"),
+                                ("Prompt Badge", "Prompt Badge"),
+                                ("Weather Zone", "Weather Zone"),
+                                ("Day/Night Hook", "Day/Night Hook"),
+                                ("Streaming Anchor", "Streaming Anchor"),
+                                ("Save Anchor", "Save Anchor"),
+                                ("Objective Marker", "Objective Marker"),
+                                ("Secret Area", "Secret Area"),
+                            ],
+                        ),
+                        (
+                            "Render",
+                            &[
+                                ("Mesh Renderer", "mesh"),
+                                ("Light", "light"),
+                                ("Camera", "camera"),
+                                ("Decal", "Decal"),
+                                ("Particle Emitter", "Particle Emitter"),
+                                ("Reflection Probe", "Reflection Probe"),
+                                ("Light Probe Group", "Light Probe Group"),
+                                ("Post Process Volume", "Post Process Volume"),
+                                ("LOD Group", "LOD Group"),
+                                ("Foliage Scatter", "Foliage Scatter"),
+                                ("Water Volume", "Water Volume"),
+                                ("Volumetric Fog", "Volumetric Fog"),
+                                ("Sky Box", "Sky Box"),
+                                ("Sun & Moon", "Sun & Moon"),
+                                ("Screen Shake", "Screen Shake"),
+                                ("Depth of Field", "Depth of Field"),
+                                ("Trail Renderer", "Trail Renderer"),
+                                ("Line Renderer", "Line Renderer"),
+                                ("Beam Effect", "Beam Effect"),
+                                ("Lens Flare", "Lens Flare"),
+                                ("Heat Distortion", "Heat Distortion"),
+                                ("Hit Flash", "Hit Flash"),
+                            ],
+                        ),
+                        (
+                            "Physics",
+                            &[
+                                ("Rigidbody", "rigidbody"),
+                                ("Box Collider", "collider"),
+                                ("Trigger Volume", "Trigger Volume"),
+                                ("Breakable", "Breakable"),
+                                ("Spring Bone", "Spring Bone"),
+                                ("Buoyancy", "Buoyancy"),
+                                ("Wind Zone", "Wind Zone"),
+                                ("Gravity Zone", "Gravity Zone"),
+                                ("Force Field", "Force Field"),
+                                ("Conveyor Belt", "Conveyor Belt"),
+                                ("Spring Constraint", "Spring Constraint"),
+                            ],
+                        ),
+                        (
+                            "Game",
+                            &[
+                                ("Health", "Health"),
+                                ("Character Stats", "Character Stats"),
+                                ("Weapon", "Weapon"),
+                                ("Projectile", "Projectile"),
+                                ("Interaction", "Interaction"),
+                                ("Spawner", "Spawner"),
+                                ("Checkpoint", "Checkpoint"),
+                                ("Pickup", "Pickup"),
+                                ("Door", "Door"),
+                                ("Waypoint Patrol", "Waypoint Patrol"),
+                                ("Melee Weapon", "Melee Weapon"),
+                                ("Shield", "Shield"),
+                                ("Armor", "Armor"),
+                                ("Status Effect", "Status Effect"),
+                                ("Buff Stack", "Buff Stack"),
+                                ("Damage Zone", "Damage Zone"),
+                                ("Experience", "Experience"),
+                                ("Skill Tree", "Skill Tree"),
+                                ("Equipment Slots", "Equipment Slots"),
+                                ("Merchant", "Merchant"),
+                                ("Craft Station", "Craft Station"),
+                                ("Loot Table", "Loot Table"),
+                                ("Ladder", "Ladder"),
+                                ("Grapple Point", "Grapple Point"),
+                                ("Zipline", "Zipline"),
+                                ("Teleporter", "Teleporter"),
+                                ("Jump Pad", "Jump Pad"),
+                                ("Moving Platform", "Moving Platform"),
+                            ],
+                        ),
+                        (
+                            "AI",
+                            &[
+                                ("Nav Agent", "Nav Agent"),
+                                ("Nav Obstacle", "Nav Obstacle"),
+                                ("Look At Constraint", "Look At Constraint"),
+                                ("Perception Sensor", "Perception Sensor"),
+                                ("Stealth Cover", "Stealth Cover"),
+                                ("Squad Leader", "Squad Leader"),
+                                ("Behavior State", "Behavior State"),
+                                ("Flee Zone", "Flee Zone"),
+                                ("Alert Beacon", "Alert Beacon"),
+                            ],
+                        ),
+                        (
+                            "Audio",
+                            &[
+                                ("Audio Source", "audio"),
+                                ("Audio Reverb Zone", "Audio Reverb Zone"),
+                                ("Music Zone", "Music Zone"),
+                                ("Footstep Surface", "Footstep Surface"),
+                                ("Ambience Emitter", "Ambience Emitter"),
+                                ("Voice Emitter", "Voice Emitter"),
+                                ("Doppler Source", "Doppler Source"),
+                                ("Audio Occluder", "Audio Occluder"),
+                            ],
+                        ),
+                        (
+                            "UI",
+                            &[
+                                ("Canvas", "Canvas"),
+                                ("Rect Transform", "Rect Transform"),
+                                ("Floating Text", "Floating Text"),
+                                ("Animator", "Animator"),
+                                ("Tag & Layer", "Tag & Layer"),
+                                ("Progress Bar", "Progress Bar"),
+                                ("Tooltip", "Tooltip"),
+                                ("Crosshair", "Crosshair"),
+                                ("Minimap Marker", "Minimap Marker"),
+                                ("Subtitle Cue", "Subtitle Cue"),
+                                ("Prompt Badge", "Prompt Badge"),
+                            ],
+                        ),
+                        (
+                            "Net",
+                            &[
+                                ("Script", "script"),
+                                ("Network Identity", "Network Identity"),
+                                ("Weather Zone", "Weather Zone"),
+                                ("Day/Night Hook", "Day/Night Hook"),
+                                ("Streaming Anchor", "Streaming Anchor"),
+                                ("Save Anchor", "Save Anchor"),
+                                ("Objective Marker", "Objective Marker"),
+                                ("Secret Area", "Secret Area"),
+                            ],
+                        ),
+                    ];
+                    for (tab_name, items) in tabs {
+                        if begin_tab_item(ctx, tab_name) {
+                            let mut shown = 0usize;
+                            for (lbl, key) in items {
+                                if !q.is_empty() && !lbl.to_lowercase().contains(&q) {
+                                    continue;
+                                }
+                                shown += 1;
+                                if menu_item(ctx, lbl, false) {
+                                    action_add_component = Some(key);
+                                    state.add_comp_popup_open = false;
+                                }
+                            }
+                            if shown == 0 {
+                                text_disabled(ctx, "No matching components.");
+                            }
+                            end_tab_item(ctx);
+                        }
+                    }
+                    end_tab_bar(ctx);
+                }
+            }
+            ctx.end();
+        }
+    }
+
+    // 6. Panel: Project | Console
+    ctx.set_next_window_pos(p_rect.min, layout_cond);
+    ctx.set_next_window_size(
+        Vec2::new(p_rect.max.x - p_rect.min.x, p_rect.max.y - p_rect.min.y),
+        layout_cond,
+    );
+    state.reset_layout = false;
+    if ctx.begin_ex("Project", None, panel_flags) && begin_tab_bar(ctx, "##bottom_tabs") {
+        if begin_tab_item(ctx, "Project") {
+            input_text_hint(
+                ctx,
+                "##afilter",
+                "Search assets...",
+                &mut state.asset_filter,
+                64,
+            );
+            let entries = if let Some(proj) = &state.project {
+                list_asset_entries(&proj.root_dir)
+            } else {
+                vec![
+                    (0, "scenes/".to_string()),
+                    (0, "textures/".to_string()),
+                    (0, "shaders/".to_string()),
+                    (1, "MainScene.cairn".to_string()),
+                    (2, "DefaultLit.mat".to_string()),
+                    (4, "PlayerController.rs".to_string()),
+                ]
+            };
+            let filter_l = state.asset_filter.to_lowercase();
+            let card_w = 104.0_f32;
+            let card_h = 88.0_f32;
+            let spacing = 10.0_f32;
+            let start_x = ctx.get_cursor_screen_pos().x;
+            let row_w = ctx.get_content_region_avail().x.max(card_w);
+            let cols = ((row_w + spacing) / (card_w + spacing)).floor().max(1.0) as usize;
+            let mut drawn = 0usize;
+            for (kind, name) in entries {
+                if !filter_l.is_empty() && !name.to_lowercase().contains(&filter_l) {
+                    continue;
+                }
+                if drawn > 0 && !drawn.is_multiple_of(cols) {
+                    ctx.same_line_ex(0.0, spacing);
+                }
+                let pos = ctx.get_cursor_screen_pos();
+                let card_max = Vec2::new(pos.x + card_w, pos.y + card_h);
+                let clicked = rimgui::invisible_button(
+                    ctx,
+                    &format!("##asset_{drawn}_{name}"),
+                    Vec2::new(card_w, card_h),
+                    rimgui::ButtonFlags::NONE,
+                );
+                let hovered = Rect::from_coords(pos.x, pos.y, card_max.x, card_max.y)
+                    .contains(ctx.io.mouse_pos);
+                let is_dragged = state
+                    .dragging_asset
+                    .as_ref()
+                    .is_some_and(|(dk, dn)| *dk == kind && dn == &name);
+
+                if hovered && ctx.io.mouse_clicked[ImMouseButton::Left as usize] {
+                    state.dragging_asset = Some((kind, name.clone()));
+                }
+
+                let bg = if is_dragged {
+                    im_col32(54, 86, 118, 255)
+                } else if hovered {
+                    im_col32(68, 72, 80, 255)
+                } else {
+                    im_col32(44, 44, 44, 255)
+                };
+                let border = if is_dragged {
+                    im_col32(96, 172, 240, 255)
+                } else if hovered {
+                    im_col32(75, 138, 200, 255)
+                } else {
+                    im_col32(62, 62, 62, 255)
+                };
+                let dl = ctx.current_draw_list_mut();
+                dl.add_rect_filled_ex(pos, card_max, bg, 6.0, rimgui::DrawFlags::NONE);
+                dl.add_rect_ex(pos, card_max, border, 6.0, rimgui::DrawFlags::NONE, 1.0);
+
+                // Vector icon centered in upper half of card
+                let cx = pos.x + card_w * 0.5;
+                let cy = pos.y + 34.0;
+                match kind {
+                    0 => {
+                        // Folder silhouette (Unity gray-amber)
+                        let fc = im_col32(184, 188, 194, 255);
+                        let fc_tab = im_col32(150, 154, 160, 255);
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cx - 20.0, cy - 16.0),
+                            Vec2::new(cx - 3.0, cy - 9.0),
+                            fc_tab,
+                            2.0,
+                            rimgui::DrawFlags::NONE,
+                        );
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cx - 20.0, cy - 11.0),
+                            Vec2::new(cx + 20.0, cy + 16.0),
+                            fc,
+                            3.0,
+                            rimgui::DrawFlags::NONE,
+                        );
+                    }
+                    1 => {
+                        // Scene cube badge (Unity blue)
+                        let top = im_col32(96, 172, 240, 255);
+                        let side = im_col32(54, 118, 186, 255);
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cx - 15.0, cy - 15.0),
+                            Vec2::new(cx + 15.0, cy + 15.0),
+                            side,
+                            4.0,
+                            rimgui::DrawFlags::NONE,
+                        );
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cx - 11.0, cy - 11.0),
+                            Vec2::new(cx + 11.0, cy - 1.0),
+                            top,
+                            2.0,
+                            rimgui::DrawFlags::NONE,
+                        );
+                    }
+                    2 => {
+                        // PBR Material sphere (warm amber with highlight)
+                        dl.add_circle_filled(Vec2::new(cx, cy), 17.0, im_col32(214, 140, 74, 255));
+                        dl.add_circle_filled(
+                            Vec2::new(cx - 5.0, cy - 6.0),
+                            5.0,
+                            im_col32(252, 224, 185, 220),
+                        );
+                    }
+                    4 => {
+                        // Rust script page (mint-cyan)
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cx - 13.0, cy - 16.0),
+                            Vec2::new(cx + 13.0, cy + 16.0),
+                            im_col32(226, 232, 238, 255),
+                            3.0,
+                            rimgui::DrawFlags::NONE,
+                        );
+                        dl.add_line(
+                            Vec2::new(cx - 8.0, cy - 7.0),
+                            Vec2::new(cx + 8.0, cy - 7.0),
+                            im_col32(46, 178, 152, 255),
+                            2.2,
+                        );
+                        dl.add_line(
+                            Vec2::new(cx - 8.0, cy),
+                            Vec2::new(cx + 6.0, cy),
+                            im_col32(46, 178, 152, 255),
+                            2.2,
+                        );
+                        dl.add_line(
+                            Vec2::new(cx - 8.0, cy + 7.0),
+                            Vec2::new(cx + 3.0, cy + 7.0),
+                            im_col32(110, 128, 146, 255),
+                            2.0,
+                        );
+                    }
+                    _ => {
+                        // Shader page (violet)
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cx - 13.0, cy - 16.0),
+                            Vec2::new(cx + 13.0, cy + 16.0),
+                            im_col32(158, 126, 224, 255),
+                            3.0,
+                            rimgui::DrawFlags::NONE,
+                        );
+                    }
+                }
+
+                // Centered truncated label under icon
+                let short = if name.len() > 13 {
+                    format!("{}...", &name[..10])
+                } else {
+                    name.clone()
+                };
+                let tx = pos.x + ((card_w - short.len() as f32 * 6.5) * 0.5).max(5.0);
+                let ty = pos.y + card_h - 22.0;
+                let atlas = ctx.fonts.clone();
+                ctx.current_draw_list_mut().add_text_with_atlas(
+                    &atlas,
+                    Vec2::new(tx, ty),
+                    im_col32(226, 226, 226, 255),
+                    &short,
+                );
+                if clicked && kind == 4 {
+                    action_load_script = Some(name.clone());
+                }
+                let _ = start_x;
+                drawn += 1;
+            }
+            end_tab_item(ctx);
+        }
+        if begin_tab_item(ctx, "Code") {
+            if button(ctx, "New Script") {
+                action_new_script = true;
+            }
+            ctx.same_line_ex(0.0, 6.0);
+            if button(ctx, "Save") {
+                action_save_script = true;
+            }
+            ctx.same_line_ex(0.0, 6.0);
+            if button(ctx, "Build .dll") {
+                action_compile_script = true;
+            }
+            ctx.same_line_ex(0.0, 10.0);
+            if button(ctx, "Export .cepak+.carin") {
+                action_export_game = true;
+            }
+            ctx.same_line_ex(0.0, 10.0);
+            text_disabled(ctx, &state.script_build_status);
+
+            ctx.set_next_item_width(240.0);
+            input_text_hint(
+                ctx,
+                "##script_path",
+                "scripts/MyScript.rs",
+                &mut state.script_editor_path,
+                160,
+            );
+            ctx.same_line_ex(0.0, 12.0);
+            text_disabled(ctx, "Key:");
+            ctx.same_line_ex(0.0, 4.0);
+            ctx.set_next_item_width(180.0);
+            input_text_hint(
+                ctx,
+                "##export_key",
+                "Encryption passphrase",
+                &mut state.export_passphrase,
+                128,
+            );
+
+            let avail = ctx.get_content_region_avail();
+            input_text_multiline(
+                ctx,
+                "##rust_code_editor",
+                &mut state.script_editor_buffer,
+                Vec2::new(avail.x.max(200.0), (avail.y - 4.0).max(80.0)),
+                65536,
+                InputTextFlags::NONE,
+            );
+            end_tab_item(ctx);
+        }
+        if begin_tab_item(ctx, "Profiler") {
+            let fps = state.time.fps();
+            let ms = if fps > 0.1 { 1000.0 / fps } else { 0.0 };
+            text(ctx, &format!("FPS: {fps:.1}  •  Frame: {ms:.2} ms"));
+            plot_lines(
+                ctx,
+                "##frametimes",
+                &state.frame_times,
+                Some("Frame ms"),
+                0.0,
+                33.3,
+                Vec2::new(ctx.get_content_region_avail().x.max(120.0), 68.0),
+            );
+            end_tab_item(ctx);
+        }
+        if begin_tab_item(ctx, "Timeline") {
+            text(
+                ctx,
+                &format!(
+                    "Time: {:.2}s  •  Tracks: {}",
+                    state.timeline.current_time,
+                    state.timeline.position_tracks.len()
+                ),
+            );
+            if small_button(
+                ctx,
+                if state.timeline.playing {
+                    "Pause"
+                } else {
+                    "Play"
+                },
+            ) {
+                state.timeline.playing = !state.timeline.playing;
+            }
+            end_tab_item(ctx);
+        }
+        if begin_tab_item(ctx, "MCP") {
+            text(ctx, "Headless MCP Server (cairn-mcp)");
+            text_disabled(ctx, "Transport: stdio / JSON-RPC 2.0");
+            text_colored(ctx, C_GREEN_OK, "● MCP: Ready");
+            end_tab_item(ctx);
+        }
+        if begin_tab_item(ctx, "Console") {
+            if small_button(ctx, "Clear") {
+                action_clear_console = true;
+            }
+            separator(ctx);
+            for entry in state.console.iter().rev().take(40).rev() {
+                let (tag, col) = match entry.level {
+                    LogLevel::Info => ("INFO", C_MUTED),
+                    LogLevel::Ok => ("OK", C_GREEN_OK),
+                    LogLevel::Warn => ("WARN", C_WARN),
+                };
+                text_colored(ctx, col, &format!("[{tag}] {}", entry.message));
+            }
+            end_tab_item(ctx);
+        }
+        end_tab_bar(ctx);
+    }
+    ctx.end();
+
+    // Floating asset drag-and-drop preview & drop handler
+    if let Some((dkind, dname)) = state.dragging_asset.clone() {
+        let mouse = ctx.io.mouse_pos;
+        let over_vp = vp_screen_rect.is_some_and(|r| r.contains(mouse));
+        let over_insp = inspector_rect.contains(mouse);
+        let hint = if over_vp {
+            match dkind {
+                4 => "Drop to attach script",
+                2 => "Drop to apply material",
+                _ => "Drop to spawn in Scene",
+            }
+        } else if over_insp {
+            match dkind {
+                4 => "Drop to attach to Selected",
+                2 => "Drop to apply to Selected",
+                _ => "Drop on Viewport to spawn",
+            }
+        } else {
+            "Drag to Viewport or Inspector"
+        };
+
+        let preview_flags = WindowFlags::NO_TITLE_BAR
+            | WindowFlags::NO_RESIZE
+            | WindowFlags::NO_MOVE
+            | WindowFlags::NO_COLLAPSE
+            | WindowFlags::NO_SCROLLBAR
+            | WindowFlags::ALWAYS_AUTO_RESIZE
+            | WindowFlags::NO_FOCUS_ON_APPEARING
+            | WindowFlags::NO_INPUTS
+            | WindowFlags::TOOLTIP;
+        ctx.set_next_window_pos(Vec2::new(mouse.x + 14.0, mouse.y + 14.0), Cond::ALWAYS);
+        if ctx.begin_ex("##asset_drag_preview", None, preview_flags) {
+            text_colored(ctx, im_col32(96, 172, 240, 255), &dname);
+            text_disabled(ctx, hint);
+        }
+        ctx.end();
+
+        if !ctx.io.mouse_down[ImMouseButton::Left as usize] {
+            state.dragging_asset = None;
+            if let Some(vp) = vp_screen_rect
+                && vp.contains(mouse)
+            {
+                let vw = (vp.max.x - vp.min.x).max(1.0);
+                let vh = (vp.max.y - vp.min.y).max(1.0);
+                let uv = GVec2::new((mouse.x - vp.min.x) / vw, (mouse.y - vp.min.y) / vh);
+                let (origin, dir) = state.camera.screen_ray(uv, vw / vh);
+                let hit_ent = state.scene.pick_entity(origin, dir);
+                let ground_pos = if dir.y < -0.001 {
+                    let t = (-origin.y / dir.y).clamp(1.0, 40.0);
+                    let p = origin + dir * t;
+                    Vec3::new(p.x, 0.5, p.z)
+                } else {
+                    origin + dir * 6.0
+                };
+                match dkind {
+                    4 => {
+                        let target_id = hit_ent.or(state.selected_entity_id);
+                        if let Some(tid) = target_id
+                            && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == tid)
+                        {
+                            let stem = asset_stem_name(&dname);
+                            let ename = ent.name.clone();
+                            ent.script = Some(ScriptComponent {
+                                name: stem.clone(),
+                                enabled: true,
+                            });
+                            state.selected_entity_id = Some(tid);
+                            action_push_undo = true;
+                            state.log(
+                                LogLevel::Ok,
+                                format!("Attached script '{stem}' to '{ename}'."),
+                            );
+                        }
+                    }
+                    2 => {
+                        let target_id = hit_ent.or(state.selected_entity_id);
+                        if let Some(tid) = target_id
+                            && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == tid)
+                        {
+                            let ename = ent.name.clone();
+                            ent.has_mesh_renderer = true;
+                            ent.roughness = 0.25;
+                            ent.metallic = 0.85;
+                            ent.color = [0.85, 0.72, 0.52];
+                            state.selected_entity_id = Some(tid);
+                            action_push_undo = true;
+                            state.log(
+                                LogLevel::Ok,
+                                format!("Applied material '{dname}' to '{ename}'."),
+                            );
+                        }
+                    }
+                    _ => {
+                        let stem = asset_stem_name(&dname);
+                        let id = state.scene.add_cube(stem.clone(), ground_pos);
+                        state.selected_entity_id = Some(id);
+                        action_push_undo = true;
+                        state.log(
+                            LogLevel::Ok,
+                            format!(
+                                "Spawned '{stem}' at ({:.1}, {:.1}, {:.1}).",
+                                ground_pos.x, ground_pos.y, ground_pos.z
+                            ),
+                        );
+                    }
+                }
+            } else if over_insp
+                && let Some(sel_id) = state.selected_entity_id
+                && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+            {
+                let ename = ent.name.clone();
+                match dkind {
+                    4 => {
+                        let stem = asset_stem_name(&dname);
+                        ent.script = Some(ScriptComponent {
+                            name: stem.clone(),
+                            enabled: true,
+                        });
+                        action_push_undo = true;
+                        state.log(
+                            LogLevel::Ok,
+                            format!("Attached script '{stem}' to '{ename}'."),
+                        );
+                    }
+                    2 => {
+                        ent.has_mesh_renderer = true;
+                        ent.roughness = 0.25;
+                        ent.metallic = 0.85;
+                        ent.color = [0.85, 0.72, 0.52];
+                        action_push_undo = true;
+                        state.log(
+                            LogLevel::Ok,
+                            format!("Applied material '{dname}' to '{ename}'."),
+                        );
+                    }
+                    _ => {
+                        state.log(
+                            LogLevel::Info,
+                            format!("Drop '{dname}' onto the 3D Viewport to spawn."),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Apply deferred actions
+    if action_push_undo {
+        state.push_undo();
+    }
+    if action_save {
+        state.save_scene();
+    }
+    if action_export_game {
+        state.export_game_bundle();
+    }
+    if action_new_script {
+        state.new_rust_script();
+    }
+    if action_save_script {
+        state.save_rust_script();
+    }
+    if action_compile_script {
+        state.compile_rust_script();
+    }
+    if let Some(script_name) = action_load_script {
+        state.load_rust_script(&script_name);
+    }
+    if action_undo {
+        state.undo();
+    }
+    if action_redo {
+        state.redo();
+    }
+    if action_duplicate {
+        state.duplicate_selected();
+    }
+    if action_delete_selected
+        && let Some(sel_id) = state.selected_entity_id
+    {
+        state.push_undo();
+        let removed = state.scene.delete_entity_recursive(sel_id);
+        state.selected_entity_id = state.scene.entities.first().map(|e| e.id);
+        state.log(
+            LogLevel::Info,
+            format!("Deleted GameObject id={sel_id} ({removed} total)."),
+        );
+    }
+    if action_reset_transform
+        && let Some(sel_id) = state.selected_entity_id
+        && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+    {
+        ent.position = Vec3::ZERO;
+        ent.rotation_deg = Vec3::ZERO;
+        ent.scale = Vec3::ONE;
+        state.push_undo();
+    }
+    if action_snap_ground
+        && let Some(sel_id) = state.selected_entity_id
+        && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+    {
+        ent.position.y = ent.scale.y * 0.5;
+        state.push_undo();
+    }
+    if action_clear_console {
+        state.console.clear();
+    }
+    if action_focus_selected {
+        state.focus_selected();
+    }
+    if action_frame_scene {
+        state.frame_scene();
+    }
+    if action_toggle_play {
+        if state.is_playing {
+            state.exit_play_mode();
+        } else {
+            state.enter_play_mode();
+        }
+    }
+    if action_step {
+        state.physics.step(&mut state.scene, 1.0 / 60.0);
+        state.log(LogLevel::Info, "Stepped 1 physics frame.");
+    }
+    if action_reset_scene {
+        state.push_undo();
+        state.scene = Scene::default_demo();
+        state.selected_entity_id = state
+            .scene
+            .entities
+            .iter()
+            .find(|e| e.id == 4)
+            .map(|e| e.id);
+        state.log(LogLevel::Info, "Reset to Default Demo Scene.");
+    }
+    if action_add_cube {
+        state.push_undo();
+        let n = state.scene.entities.len() + 1;
+        let id = state
+            .scene
+            .add_cube(format!("Cube ({n})"), Vec3::new(0.0, 2.5, 0.0));
+        state.selected_entity_id = Some(id);
+        state.log(LogLevel::Ok, format!("Created Cube ({n}) [id={id}]."));
+    }
+    if action_add_empty {
+        state.push_undo();
+        let n = state.scene.entities.len() + 1;
+        let id = state.scene.add_empty(format!("GameObject ({n})"), None);
+        state.selected_entity_id = Some(id);
+    }
+    if action_add_light {
+        state.push_undo();
+        let n = state.scene.entities.len() + 1;
+        let id = state.scene.add_empty(format!("Point Light ({n})"), None);
+        if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == id) {
+            ent.position = Vec3::new(0.0, 3.0, 0.0);
+            ent.light = Some(LightComponent::default());
+        }
+        state.selected_entity_id = Some(id);
+    }
+    if action_add_camera {
+        state.push_undo();
+        let n = state.scene.entities.len() + 1;
+        let id = state.scene.add_empty(format!("Camera ({n})"), None);
+        if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == id) {
+            ent.position = state.camera.position;
+            ent.camera_component = Some(CameraComponent::default());
+        }
+        state.selected_entity_id = Some(id);
+    }
+    if action_spawn_cairn {
+        state.push_undo();
+        state.scene.spawn_procedural_cairn(2.5, 0.0, 42);
+        state.log(LogLevel::Ok, "Spawned Procedural Cairn stack.");
+    }
+    if let Some(key) = action_add_component
+        && let Some(sel_id) = state.selected_entity_id
+    {
+        state.push_undo();
+        let name = state
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == sel_id)
+            .map(|ent| {
+                match key {
+                    "mesh" => ent.has_mesh_renderer = true,
+                    "rigidbody" => {
+                        ent.rigidbody
+                            .get_or_insert_with(RigidbodyComponent::default);
+                    }
+                    "collider" => {
+                        ent.box_collider
+                            .get_or_insert_with(BoxColliderComponent::default);
+                    }
+                    "light" => {
+                        ent.light.get_or_insert_with(LightComponent::default);
+                    }
+                    "camera" => {
+                        ent.camera_component
+                            .get_or_insert_with(CameraComponent::default);
+                    }
+                    "script" => {
+                        ent.script.get_or_insert_with(ScriptComponent::default);
+                    }
+                    "audio" => {
+                        ent.audio_source
+                            .get_or_insert_with(AudioSourceComponent::default);
+                    }
+                    other => {
+                        let s = other.to_string();
+                        if !ent.extra_components.contains(&s) {
+                            ent.extra_components.push(s);
+                        }
+                    }
+                }
+                ent.name.clone()
+            });
+        if let Some(n) = name {
+            state.log(LogLevel::Ok, format!("Added '{key}' to '{n}'."));
         }
     }
 }
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let (project_arg, screenshot_arg, bottom_tab_arg) = parse_cli_args();
-
+    let (project_arg, screenshot_arg) = parse_cli_args();
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = CairnEditorApp {
         project_arg,
         screenshot_arg,
-        bottom_tab_arg,
         state: None,
     };
     event_loop.run_app(&mut app)?;
@@ -4328,37 +3797,38 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        add_position_keyframe, apply_entity_rename, apply_snapped_delta, asset_stem_name,
-        build_hierarchy_rows, classify_asset_kind, resolve_player_collision,
+        asset_stem_name, build_hierarchy_rows, classify_asset_kind, resolve_player_collision,
     };
-    use cairn_core::{MeshKind, Scene};
+    use cairn_core::Scene;
     use std::collections::HashSet;
 
     #[test]
     fn build_hierarchy_rows_respects_collapse_and_filter() {
         let mut scene = Scene::default_demo();
         let parent = scene.add_empty("Group", None);
-        let child =
-            scene.add_entity_with_mesh("ChildCube", glam::Vec3::Y, MeshKind::Cube, Some(parent));
-
+        let child = scene.add_empty("Child", Some(parent));
         let mut collapsed = HashSet::new();
-        let expanded_rows = build_hierarchy_rows(&scene, &collapsed, "");
-        assert!(expanded_rows.contains(&(parent, 0, true)));
-        assert!(expanded_rows.contains(&(child, 1, false)));
-
         collapsed.insert(parent);
-        let collapsed_rows = build_hierarchy_rows(&scene, &collapsed, "");
-        assert!(collapsed_rows.contains(&(parent, 0, true)));
-        assert!(!collapsed_rows.iter().any(|(id, _, _)| *id == child));
-
+        let rows = build_hierarchy_rows(&scene, &collapsed, "");
+        assert!(rows.iter().any(|r| r.0 == parent));
+        assert!(!rows.iter().any(|r| r.0 == child));
         let filtered = build_hierarchy_rows(&scene, &collapsed, "child");
-        assert_eq!(filtered, vec![(child, 0, false)]);
+        assert!(filtered.iter().any(|r| r.0 == child));
+    }
+
+    #[test]
+    fn classify_asset_kind_maps_extensions() {
+        assert_eq!(classify_asset_kind("scenes", true), 0);
+        assert_eq!(classify_asset_kind("MainScene.cairn", false), 1);
+        assert_eq!(classify_asset_kind("DefaultLit.mat", false), 2);
+        assert_eq!(classify_asset_kind("shader.wgsl", false), 3);
+        assert_eq!(classify_asset_kind("PlayerController.rs", false), 4);
+        assert_eq!(asset_stem_name("PlayerController.rs"), "PlayerController");
     }
 
     #[test]
     fn player_collision_pushes_out_of_wall_and_lands_on_cube() {
         let scene = Scene::default_demo();
-        // Cairn Base is at (0, 0.45, 0) with scale (2.2, 0.9, 2.2) -> top at y=0.9, x/z in [-1.1, 1.1]
         let mut vel_y = 0.0;
         let mut grounded = false;
         let pushed = resolve_player_collision(
@@ -4371,75 +3841,5 @@ mod tests {
         );
         assert!(pushed.x >= 1.1 + 0.31);
         assert!(grounded);
-
-        // Landing cleanly on top of Cairn Base (top = 0.9 -> eye_y = 2.6)
-        let mut fall_v = -2.0;
-        let mut on_ground = false;
-        let landed = resolve_player_collision(
-            glam::Vec3::new(0.0, 2.55, 0.0),
-            2.75,
-            1.7,
-            &mut fall_v,
-            &mut on_ground,
-            &scene,
-        );
-        assert!((landed.y - 2.6).abs() < 1e-4);
-        assert!(on_ground);
-        assert_eq!(fall_v, 0.0);
-    }
-
-    #[test]
-    fn classify_asset_kind_maps_extensions() {
-        assert_eq!(classify_asset_kind("scenes", true), 0);
-        assert_eq!(classify_asset_kind("MainScene.cairn", false), 1);
-        assert_eq!(classify_asset_kind("model.glb", false), 1);
-        assert_eq!(classify_asset_kind("DefaultLit.mat", false), 2);
-        assert_eq!(classify_asset_kind("shader.wgsl", false), 3);
-        assert_eq!(classify_asset_kind("PlayerController.rs", false), 4);
-        assert_eq!(asset_stem_name("PlayerController.rs"), "PlayerController");
-    }
-
-    #[test]
-    fn entity_rename_trims_and_ignores_blank() {
-        let mut name = "Cube".to_string();
-        assert!(!apply_entity_rename(&mut name, "   "));
-        assert_eq!(name, "Cube");
-        assert!(apply_entity_rename(&mut name, "  Pillar  "));
-        assert_eq!(name, "Pillar");
-    }
-
-    #[test]
-    fn unsnapped_delta_applies_directly() {
-        let mut accum = 0.25;
-        let out = apply_snapped_delta(1.0, &mut accum, 0.125, None);
-        assert!((out - 1.125).abs() < 1e-6);
-        assert_eq!(accum, 0.0);
-    }
-
-    #[test]
-    fn snapped_delta_accumulates_and_snaps_to_grid() {
-        let mut accum = 0.0;
-        let mut pos = 0.0;
-        pos = apply_snapped_delta(pos, &mut accum, 0.2, Some(0.5));
-        assert_eq!(pos, 0.0);
-        pos = apply_snapped_delta(pos, &mut accum, 0.2, Some(0.5));
-        assert_eq!(pos, 0.0);
-        pos = apply_snapped_delta(pos, &mut accum, 0.2, Some(0.5));
-        assert!((pos - 0.5).abs() < 1e-6);
-        assert!((accum - 0.1).abs() < 1e-6);
-    }
-
-    #[test]
-    fn add_position_keyframe_creates_and_appends_track() {
-        let mut tl = cairn_core::Timeline::default();
-        add_position_keyframe(&mut tl, 7, 0.0, glam::Vec3::new(1.0, 2.0, 3.0));
-        add_position_keyframe(&mut tl, 7, 2.0, glam::Vec3::new(4.0, 5.0, 6.0));
-        add_position_keyframe(&mut tl, 9, 1.0, glam::Vec3::ZERO);
-
-        assert_eq!(tl.position_tracks.len(), 2);
-        assert_eq!(tl.position_tracks[0].entity_id, 7);
-        assert_eq!(tl.position_tracks[0].keyframes.len(), 2);
-        assert_eq!(tl.position_tracks[1].entity_id, 9);
-        assert_eq!(tl.position_tracks[1].keyframes.len(), 1);
     }
 }

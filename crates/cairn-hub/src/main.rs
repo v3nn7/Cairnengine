@@ -12,6 +12,28 @@ mod registry;
 mod signature;
 #[allow(dead_code)]
 mod zip_extractor;
+#[allow(dead_code)]
+mod crash_report;
+#[allow(dead_code)]
+mod download_queue;
+#[allow(dead_code)]
+mod plugin_manifest;
+#[allow(dead_code)]
+mod project_tags;
+#[allow(dead_code)]
+mod telemetry;
+#[allow(dead_code)]
+mod template_gallery;
+#[allow(dead_code)]
+mod asset_store_index;
+#[allow(dead_code)]
+mod changelog_parser;
+#[allow(dead_code)]
+mod doctor;
+#[allow(dead_code)]
+mod shortcut_registry;
+#[allow(dead_code)]
+mod workspace_launcher;
 
 use anyhow::Result;
 use cairn_core::{

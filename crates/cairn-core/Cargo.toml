@@ -14,3 +14,4 @@ glam.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+miasma1024 = "0.1.1"
