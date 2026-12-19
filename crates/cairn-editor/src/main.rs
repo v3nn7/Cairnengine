@@ -1216,16 +1216,106 @@ fn build_editor_ui(state: &mut EditorState) {
             state.camera.is_2d = !state.camera.is_2d;
         }
         ctx.same_line();
-        if small_button(ctx, if state.active_tool == TransformTool::Move { "[Move]" } else { "Move" }) {
-            state.active_tool = TransformTool::Move;
-        }
-        ctx.same_line();
-        if small_button(ctx, if state.active_tool == TransformTool::Rotate { "[Rot]" } else { "Rot" }) {
-            state.active_tool = TransformTool::Rotate;
-        }
-        ctx.same_line();
-        if small_button(ctx, if state.active_tool == TransformTool::Scale { "[Scale]" } else { "Scale" }) {
-            state.active_tool = TransformTool::Scale;
+        // Unity 6 vector icon buttons for Move / Rotate / Scale
+        let icon_tools = [
+            (TransformTool::Move, "##tool_move"),
+            (TransformTool::Rotate, "##tool_rot"),
+            (TransformTool::Scale, "##tool_scale"),
+        ];
+        for (i, (tool, id)) in icon_tools.into_iter().enumerate() {
+            if i > 0 {
+                ctx.same_line_ex(0.0, 2.0);
+            }
+            let p0 = ctx.get_cursor_screen_pos();
+            let sz = Vec2::new(24.0, 21.0);
+            let p1 = Vec2::new(p0.x + sz.x, p0.y + sz.y);
+            if rimgui::invisible_button(ctx, id, sz, rimgui::ButtonFlags::NONE) {
+                state.active_tool = tool;
+            }
+            let active = state.active_tool == tool;
+            let hovered = Rect::from_coords(p0.x, p0.y, p1.x, p1.y).contains(ctx.io.mouse_pos);
+            let bg = if active {
+                im_col32(44, 93, 135, 255)
+            } else if hovered {
+                im_col32(91, 91, 91, 255)
+            } else {
+                im_col32(62, 62, 62, 255)
+            };
+            let border = if active {
+                im_col32(75, 138, 200, 255)
+            } else {
+                im_col32(34, 34, 34, 255)
+            };
+            let fg = if active || hovered {
+                im_col32(244, 244, 244, 255)
+            } else {
+                im_col32(204, 204, 204, 255)
+            };
+            let cx = (p0.x + p1.x) * 0.5;
+            let cy = (p0.y + p1.y) * 0.5;
+            let dl = ctx.current_draw_list_mut();
+            dl.add_rect_filled_ex(p0, p1, bg, 3.0, rimgui::DrawFlags::NONE);
+            dl.add_rect_ex(p0, p1, border, 3.0, rimgui::DrawFlags::NONE, 1.0);
+            match tool {
+                TransformTool::Move => {
+                    // 4-way cross arrows
+                    dl.add_line(Vec2::new(cx - 6.0, cy), Vec2::new(cx + 6.0, cy), fg, 1.5);
+                    dl.add_line(Vec2::new(cx, cy - 6.0), Vec2::new(cx, cy + 6.0), fg, 1.5);
+                    // Tips
+                    dl.add_line(Vec2::new(cx + 4.0, cy - 2.2), Vec2::new(cx + 6.2, cy), fg, 1.3);
+                    dl.add_line(Vec2::new(cx + 4.0, cy + 2.2), Vec2::new(cx + 6.2, cy), fg, 1.3);
+                    dl.add_line(Vec2::new(cx - 4.0, cy - 2.2), Vec2::new(cx - 6.2, cy), fg, 1.3);
+                    dl.add_line(Vec2::new(cx - 4.0, cy + 2.2), Vec2::new(cx - 6.2, cy), fg, 1.3);
+                    dl.add_line(Vec2::new(cx - 2.2, cy - 4.0), Vec2::new(cx, cy - 6.2), fg, 1.3);
+                    dl.add_line(Vec2::new(cx + 2.2, cy - 4.0), Vec2::new(cx, cy - 6.2), fg, 1.3);
+                    dl.add_line(Vec2::new(cx - 2.2, cy + 4.0), Vec2::new(cx, cy + 6.2), fg, 1.3);
+                    dl.add_line(Vec2::new(cx + 2.2, cy + 4.0), Vec2::new(cx, cy + 6.2), fg, 1.3);
+                }
+                TransformTool::Rotate => {
+                    // Open circular arc with arrowhead
+                    let r = 5.5_f32;
+                    let segs = 12usize;
+                    let a_start = 0.45_f32;
+                    let a_end = std::f32::consts::TAU - 0.55;
+                    for s in 0..segs {
+                        let t0 = a_start + (a_end - a_start) * (s as f32 / segs as f32);
+                        let t1 = a_start + (a_end - a_start) * ((s + 1) as f32 / segs as f32);
+                        dl.add_line(
+                            Vec2::new(cx + t0.cos() * r, cy + t0.sin() * r),
+                            Vec2::new(cx + t1.cos() * r, cy + t1.sin() * r),
+                            fg,
+                            1.5,
+                        );
+                    }
+                    let tip = Vec2::new(cx + a_start.cos() * r, cy + a_start.sin() * r);
+                    dl.add_line(tip, Vec2::new(tip.x - 3.2, tip.y - 0.6), fg, 1.4);
+                    dl.add_line(tip, Vec2::new(tip.x - 0.4, tip.y - 3.2), fg, 1.4);
+                }
+                TransformTool::Scale | TransformTool::View => {
+                    // Corner frame + diagonal expand arrow
+                    dl.add_rect_ex(
+                        Vec2::new(cx - 5.5, cy - 5.0),
+                        Vec2::new(cx + 5.5, cy + 5.0),
+                        fg,
+                        1.0,
+                        rimgui::DrawFlags::NONE,
+                        1.3,
+                    );
+                    dl.add_line(
+                        Vec2::new(cx - 2.5, cy + 2.5),
+                        Vec2::new(cx + 3.0, cy - 3.0),
+                        fg,
+                        1.4,
+                    );
+                    dl.add_rect_filled_ex(
+                        Vec2::new(cx + 1.0, cy - 4.2),
+                        Vec2::new(cx + 4.4, cy - 1.0),
+                        fg,
+                        0.0,
+                        rimgui::DrawFlags::NONE,
+                    );
+                }
+            }
         }
         ctx.same_line();
         if state.is_playing {
