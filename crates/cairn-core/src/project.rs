@@ -94,7 +94,86 @@ impl ProjectManifest {
         }
         initial_scene.save(&scene_path)?;
 
+        init_project_git_repo(root_dir, None);
+
         Ok(manifest_path)
+    }
+
+    /// Scaffolds a new Cairn project directory, initializes `.git` + `.gitignore`,
+    /// and optionally configures an `origin` remote repository URL.
+    pub fn create_project_dir_with_git(
+        root_dir: &Path,
+        name: &str,
+        template: ProjectTemplate,
+        remote_url: Option<&str>,
+    ) -> Result<PathBuf> {
+        let manifest_path = Self::create_project_dir_with_template(root_dir, name, template)?;
+        if let Some(url) = remote_url.map(str::trim).filter(|u| !u.is_empty()) {
+            set_project_git_remote(root_dir, url);
+        }
+        Ok(manifest_path)
+    }
+}
+
+/// Initializes a `.git` repository and writes a default `.gitignore` for a Cairn project.
+/// Fails silently if `git` is unavailable so offline scaffolding still succeeds.
+pub fn init_project_git_repo(root_dir: &Path, remote_url: Option<&str>) {
+    let gitignore_path = root_dir.join(".gitignore");
+    if !gitignore_path.exists() {
+        let content = "# Cairn Engine generated artifacts\n\
+target/\n\
+export/\n\
+scripts/out/\n\
+*.dll\n\
+*.so\n\
+*.dylib\n\
+*.pdb\n\
+*.tmp\n";
+        let _ = fs::write(&gitignore_path, content);
+    }
+
+    if !root_dir.join(".git").exists() {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("init").current_dir(root_dir);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let _ = cmd.output();
+    }
+
+    if let Some(url) = remote_url.map(str::trim).filter(|u| !u.is_empty()) {
+        set_project_git_remote(root_dir, url);
+    }
+}
+
+/// Adds or updates the `origin` Git remote for a Cairn project directory.
+pub fn set_project_git_remote(root_dir: &Path, remote_url: &str) {
+    let url = remote_url.trim();
+    if url.is_empty() {
+        return;
+    }
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(["remote", "add", "origin", url])
+        .current_dir(root_dir);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let res = cmd.output();
+    if res.is_ok_and(|o| !o.status.success()) {
+        let mut set_cmd = std::process::Command::new("git");
+        set_cmd
+            .args(["remote", "set-url", "origin", url])
+            .current_dir(root_dir);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            set_cmd.creation_flags(0x0800_0000);
+        }
+        let _ = set_cmd.output();
     }
 }
 

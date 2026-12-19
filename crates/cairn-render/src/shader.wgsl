@@ -80,27 +80,67 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     return out;
 }
 
-fn sample_shadow_pcf(light_clip_pos: vec4<f32>, ndotl: f32) -> f32 {
+fn vogel_disk_sample(idx: i32, count: i32) -> vec2<f32> {
+    let golden_angle = 2.39996323;
+    let r = sqrt((f32(idx) + 0.5) / max(f32(count), 1.0));
+    let theta = f32(idx) * golden_angle;
+    return vec2<f32>(cos(theta), sin(theta)) * r;
+}
+
+fn sample_shadow_pcss(light_clip_pos: vec4<f32>, ndotl: f32) -> f32 {
     let proj = light_clip_pos.xyz / max(light_clip_pos.w, 0.0001);
     let uv = vec2<f32>(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || proj.z < 0.0 || proj.z > 1.0) {
         return 1.0;
     }
 
+    let dims_u = textureDimensions(shadow_map);
+    let dims = vec2<f32>(f32(dims_u.x), f32(dims_u.y));
+    let max_coord = vec2<i32>(i32(dims_u.x) - 1, i32(dims_u.y) - 1);
+    let texel = vec2<f32>(1.0) / max(dims, vec2<f32>(1.0));
     let bias = max(0.0018 * (1.0 - ndotl), 0.00045);
-    let texel = 1.0 / 2048.0;
-    var sum = 0.0;
-    for (var y = -1; y <= 1; y = y + 1) {
-        for (var x = -1; x <= 1; x = x + 1) {
-            let offset = vec2<f32>(f32(x), f32(y)) * texel;
-            sum += textureSampleCompare(shadow_map, shadow_sampler, uv + offset, proj.z - bias);
+
+    // Phase 1: Blocker search using Vogel-disk depth loads for contact-hardening penumbra
+    let search_radius = 8.0 * texel;
+    let search_bias = bias * 1.8 + 0.0006;
+    var blocker_sum = 0.0;
+    var blocker_count = 0.0;
+    for (var s = 0; s < 8; s = s + 1) {
+        let s_uv = uv + vogel_disk_sample(s, 8) * search_radius;
+        let coord = clamp(vec2<i32>(s_uv * dims), vec2<i32>(0), max_coord);
+        let d = textureLoad(shadow_map, coord, 0);
+        if (d < proj.z - search_bias) {
+            blocker_sum += d;
+            blocker_count += 1.0;
         }
     }
-    return sum / 9.0;
+
+    if (blocker_count < 0.5) {
+        return 1.0;
+    }
+
+    let avg_blocker = blocker_sum / blocker_count;
+    let penumbra_ratio = clamp((proj.z - avg_blocker) * 48.0, 0.0, 1.0);
+    let filter_texels = mix(0.85, 9.0, penumbra_ratio);
+    let filter_radius = filter_texels * texel;
+    let pcf_bias = bias + filter_texels * 0.00014 * (1.0 - ndotl * 0.7);
+
+    // Phase 2: 12-tap Vogel-disk PCF with adaptive contact-hardened radius
+    var sum = 0.0;
+    for (var i = 0; i < 12; i = i + 1) {
+        let offset = vogel_disk_sample(i, 12) * filter_radius;
+        sum += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, proj.z - pcf_bias);
+    }
+    return sum / 12.0;
 }
 
 fn intersect_unit_box(ro_l: vec3<f32>, rd_l: vec3<f32>) -> vec2<f32> {
-    let inv_d = 1.0 / rd_l;
+    let safe_rd = select(
+        rd_l,
+        select(vec3<f32>(-1e-6), vec3<f32>(1e-6), rd_l >= vec3<f32>(0.0)),
+        abs(rd_l) < vec3<f32>(1e-6),
+    );
+    let inv_d = 1.0 / safe_rd;
     let t0 = (-vec3<f32>(0.5) - ro_l) * inv_d;
     let t1 = (vec3<f32>(0.5) - ro_l) * inv_d;
     let tmin_v = min(t0, t1);
@@ -152,7 +192,15 @@ fn box_hit_normal(p_l: vec3<f32>, inv_m: mat4x4<f32>) -> vec3<f32> {
     return normalize((transpose(inv_m) * vec4<f32>(n_l, 0.0)).xyz);
 }
 
-fn trace_box_shadow(ro: vec3<f32>, sun_l: vec3<f32>, skip_idx: i32) -> f32 {
+fn build_light_tangent(sun_l: vec3<f32>) -> vec3<f32> {
+    let up = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(sun_l.y) < 0.92);
+    return normalize(cross(up, sun_l));
+}
+
+// Returns vec2(closest_t, chord_thickness). closest_t < 0.0 means miss.
+fn trace_box_blocker_hit(ro: vec3<f32>, dir: vec3<f32>, skip_idx: i32) -> vec2<f32> {
+    var best_t = -1.0;
+    var best_chord = 0.0;
     let box_count = i32(camera.debug_flags.z + 0.5);
     for (var i = 0; i < 16; i = i + 1) {
         if (i >= box_count) {
@@ -163,13 +211,163 @@ fn trace_box_shadow(ro: vec3<f32>, sun_l: vec3<f32>, skip_idx: i32) -> f32 {
         }
         let inv_m = camera.refl_box_inv[i];
         let ro_l = (inv_m * vec4<f32>(ro, 1.0)).xyz;
-        let rd_l = (inv_m * vec4<f32>(sun_l, 0.0)).xyz;
+        let rd_l = (inv_m * vec4<f32>(dir, 0.0)).xyz;
         let tt = intersect_unit_box(ro_l, rd_l);
         if (tt.y > tt.x && tt.x > 0.02) {
-            return 0.25;
+            if (best_t < 0.0 || tt.x < best_t) {
+                best_t = tt.x;
+                best_chord = tt.y - tt.x;
+            }
         }
     }
-    return 1.0;
+    return vec2<f32>(best_t, best_chord);
+}
+
+// PCSS-inspired contact-hardening soft box shadow using Vogel-disk sampling
+// and distance-scaled analytic silhouette feathering (noise-free without TAA).
+fn trace_box_shadow_soft(ro: vec3<f32>, sun_l: vec3<f32>, skip_idx: i32, tap_count: i32) -> f32 {
+    let box_count = i32(camera.debug_flags.z + 0.5);
+    if (box_count <= 0) {
+        return 1.0;
+    }
+
+    let tangent = build_light_tangent(sun_l);
+    let bitangent = cross(sun_l, tangent);
+
+    var eff_radius = 0.024;
+    var edge_scale = 0.045;
+    var edge_cap = 0.14;
+
+    if (tap_count > 4) {
+        // Phase 1: Blocker search (center + 4 cone-edge rays) to measure blocker distance
+        let search_angle = 0.056;
+        var blocker_sum = 0.0;
+        var blocker_count = 0.0;
+
+        let c_hit = trace_box_blocker_hit(ro, sun_l, skip_idx);
+        if (c_hit.x > 0.0) {
+            blocker_sum += c_hit.x;
+            blocker_count += 1.0;
+        }
+        for (var k = 0; k < 4; k = k + 1) {
+            let dk = vogel_disk_sample(k, 4) * search_angle;
+            let s_dir = normalize(sun_l + tangent * dk.x + bitangent * dk.y);
+            let s_hit = trace_box_blocker_hit(ro, s_dir, skip_idx);
+            if (s_hit.x > 0.0) {
+                blocker_sum += s_hit.x;
+                blocker_count += 1.0;
+            }
+        }
+
+        if (blocker_count < 0.5) {
+            return 1.0;
+        }
+
+        let avg_blocker = blocker_sum / blocker_count;
+        // Razor-sharp near contact points, softly feathered with blocker distance
+        eff_radius = clamp(avg_blocker * 0.028, 0.006, 0.048);
+        edge_scale = 0.032;
+        edge_cap = 0.11;
+    }
+
+    // Phase 2: Vogel-disk sampling across adaptive sun angular radius
+    var vis_sum = 0.0;
+    for (var s = 0; s < 12; s = s + 1) {
+        if (s >= tap_count) {
+            break;
+        }
+        let disk = vogel_disk_sample(s, tap_count) * eff_radius;
+        let dir = normalize(sun_l + tangent * disk.x + bitangent * disk.y);
+        let hit = trace_box_blocker_hit(ro, dir, skip_idx);
+        if (hit.x < 0.0) {
+            vis_sum += 1.0;
+        } else {
+            let edge_soft = clamp(hit.x * edge_scale, 0.002, edge_cap);
+            let silhouette_occ = smoothstep(0.0, edge_soft, hit.y);
+            let far_fade = smoothstep(0.0, 24.0, hit.x) * 0.14;
+            let occ = silhouette_occ * (1.0 - far_fade);
+            vis_sum += 1.0 - occ;
+        }
+    }
+    return clamp(vis_sum / max(f32(tap_count), 1.0), 0.0, 1.0);
+}
+
+// Analytic ground/box and box/box contact ambient occlusion
+fn eval_contact_ao(p: vec3<f32>, n: vec3<f32>, skip_idx: i32) -> f32 {
+    let box_count = i32(camera.debug_flags.z + 0.5);
+    var occ = 0.0;
+
+    // Subtle analytic contact darkening where vertical/angled surfaces meet the ground plane (y = -0.05)
+    let ground_h = max(p.y + 0.05, 0.0);
+    let ground_facing = 1.0 - max(n.y, 0.0) * 0.85;
+    let ground_ao = exp(-ground_h * 3.8) * ground_facing * 0.40;
+    occ = 1.0 - (1.0 - occ) * (1.0 - ground_ao);
+
+    if (box_count <= 0) {
+        // Fallback grounding for default scene cairn & monolith when no analytic boxes are uploaded
+        let ao_center = exp(-dot(p.xz, p.xz) * 0.32) * 0.42;
+        let mono_d = p.xz - vec2<f32>(-3.2, -2.0);
+        let ao_mono = exp(-dot(mono_d, mono_d) * 0.85) * 0.34;
+        let fallback = clamp(ao_center + ao_mono, 0.0, 0.55) * exp(-ground_h * 2.5);
+        occ = 1.0 - (1.0 - occ) * (1.0 - fallback);
+        return clamp(1.0 - occ * 0.82, 0.30, 1.0);
+    }
+
+    for (var i = 0; i < 16; i = i + 1) {
+        if (i >= box_count) {
+            break;
+        }
+        if (i == skip_idx) {
+            continue;
+        }
+        let inv_m = camera.refl_box_inv[i];
+        let p_l = (inv_m * vec4<f32>(p, 1.0)).xyz;
+        let max_a = max(abs(p_l.x), max(abs(p_l.y), abs(p_l.z)));
+        // Skip the surface's own box (or deeply interior points)
+        if (max_a <= 0.505) {
+            continue;
+        }
+        let clamped_l = clamp(p_l, vec3<f32>(-0.5), vec3<f32>(0.5));
+        let delta_l = clamped_l - p_l;
+
+        let rx = vec3<f32>(inv_m[0].x, inv_m[1].x, inv_m[2].x);
+        let ry = vec3<f32>(inv_m[0].y, inv_m[1].y, inv_m[2].y);
+        let rz = vec3<f32>(inv_m[0].z, inv_m[1].z, inv_m[2].z);
+        let sx2 = 1.0 / max(dot(rx, rx), 0.0001);
+        let sy2 = 1.0 / max(dot(ry, ry), 0.0001);
+        let sz2 = 1.0 / max(dot(rz, rz), 0.0001);
+        let to_box = rx * (sx2 * delta_l.x) + ry * (sy2 * delta_l.y) + rz * (sz2 * delta_l.z);
+        let d_world = length(to_box);
+        if (d_world < 1.65) {
+            let to_box_n = to_box / max(d_world, 0.0001);
+            let facing = clamp(dot(n, to_box_n) * 0.65 + 0.35, 0.0, 1.0);
+            let box_ao_i = exp(-d_world * 2.9) * facing * 0.44;
+            occ = 1.0 - (1.0 - occ) * (1.0 - box_ao_i);
+        }
+    }
+
+    return clamp(1.0 - occ * 0.82, 0.28, 1.0);
+}
+
+// Realistic cool sky-blue daylight bounce tint inside shadow regions
+fn compute_shadow_ambient(
+    base_ambient: vec3<f32>,
+    sky_fill: vec3<f32>,
+    shadow: f32,
+    ndotl: f32,
+    hemi: f32,
+    contact_ao: f32,
+) -> vec3<f32> {
+    let lit_factor = clamp(shadow * smoothstep(0.0, 0.28, ndotl), 0.0, 1.0);
+    let shadow_mask = 1.0 - lit_factor;
+    let cool_sky = camera.sky_color.rgb * vec3<f32>(0.58, 0.88, 1.48) + vec3<f32>(0.04, 0.09, 0.19);
+    let sky_weight = mix(0.28, 1.0, hemi);
+    let tinted = mix(
+        base_ambient,
+        base_ambient * vec3<f32>(0.82, 0.91, 1.12) + cool_sky * (0.14 * sky_weight),
+        shadow_mask * 0.78,
+    );
+    return (tinted + sky_fill * 0.55) * contact_ao;
 }
 
 fn eval_local_lights_simple(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
@@ -239,12 +437,17 @@ fn trace_scene_reflection_single(
         let albedo = camera.refl_box_color[best_idx].rgb;
         let box_rough = clamp(camera.refl_box_color[best_idx].a, 0.04, 1.0);
         let box_ndotl = max(dot(hit_n, sun_l), 0.0);
-        let sh = trace_box_shadow(hit_p + hit_n * 0.015, sun_l, best_idx);
+        var sh = 0.0;
+        if (box_ndotl > 0.001) {
+            sh = trace_box_shadow_soft(hit_p + hit_n * 0.02, sun_l, best_idx, 4);
+        }
+        let refl_ao = eval_contact_ao(hit_p, hit_n, best_idx);
         let hv = normalize(sun_l - rd);
         let spec = pow(max(dot(hit_n, hv), 0.0), mix(128.0, 8.0, box_rough)) * (1.0 - box_rough) * 0.85 * sh;
         let hemi_b = 0.5 * hit_n.y + 0.5;
         let box_sky = mix(vec3<f32>(0.06, 0.075, 0.10), horizon_col + vec3<f32>(0.12, 0.16, 0.24), hemi_b);
-        let base_lit = albedo * (camera.sun_color.rgb * box_ndotl * sh + camera.ambient_color.rgb + box_sky * 0.55)
+        let box_amb = compute_shadow_ambient(camera.ambient_color.rgb, box_sky, sh, box_ndotl, hemi_b, refl_ao);
+        let base_lit = albedo * (camera.sun_color.rgb * box_ndotl * sh + box_amb)
             + eval_local_lights_simple(hit_p, hit_n, albedo)
             + camera.sun_color.rgb * spec;
         let env_2 = eval_sky_env(reflect(rd, hit_n), sun_l, horizon_col, zenith_col, ground_bounce, box_rough);
@@ -269,12 +472,15 @@ fn trace_scene_reflection_single(
             let radial = clamp(1.0 - dist_r / 20.0, 0.0, 1.0);
             gcol = mix(gcol, vec3<f32>(0.62, 0.66, 0.72), minor_hit * 0.26 * radial);
             gcol = mix(gcol, vec3<f32>(0.68, 0.60, 0.50), major_hit * 0.30 * radial);
-            let ao_center = exp(-dot(gp.xz, gp.xz) * 0.32) * 0.45;
-            let mono_d = gp.xz - vec2<f32>(-3.2, -2.0);
-            let ao_mono = exp(-dot(mono_d, mono_d) * 0.85) * 0.38;
-            gcol *= (1.0 - clamp(ao_center + ao_mono, 0.0, 0.6));
-            let sh = trace_box_shadow(gp + vec3<f32>(0.0, 0.04, 0.0), sun_l, -1);
-            let g_lit = gcol * (camera.sun_color.rgb * max(sun_l.y, 0.0) * sh + camera.ambient_color.rgb + sky_fill * 0.55)
+            let g_ao = eval_contact_ao(gp, vec3<f32>(0.0, 1.0, 0.0), -1);
+            gcol *= mix(1.0, g_ao, 0.38);
+            let g_ndotl = max(sun_l.y, 0.0);
+            var sh = 0.0;
+            if (g_ndotl > 0.001) {
+                sh = trace_box_shadow_soft(gp + vec3<f32>(0.0, 0.03, 0.0), sun_l, -1, 4);
+            }
+            let g_amb = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, sh, g_ndotl, 1.0, g_ao);
+            let g_lit = gcol * (camera.sun_color.rgb * g_ndotl * sh + g_amb)
                 + eval_local_lights_simple(gp, vec3<f32>(0.0, 1.0, 0.0), gcol);
             let g_fade = smoothstep(8.5, 22.0, dist_r);
             let sky_match = eval_sky_env(rd, sun_l, horizon_col, zenith_col, ground_bounce, 0.05);
@@ -351,7 +557,8 @@ fn trace_scene_reflection(
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    var n = normalize(in.world_normal);
+    let geo_n = normalize(in.world_normal);
+    var n = geo_n;
     let roughness = clamp(in.pbr.x, 0.04, 1.0);
     let metallic = clamp(in.pbr.y, 0.0, 1.0);
     let mat_ao = clamp(in.pbr.z, 0.0, 1.0);
@@ -399,12 +606,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let radial = clamp(1.0 - length(in.world_pos.xz) / 20.0, 0.0, 1.0);
         base_color = mix(base_color, vec3<f32>(0.38, 0.43, 0.52), grid_alpha * 0.34 * radial);
         base_color = mix(base_color, vec3<f32>(0.72, 0.54, 0.34), major_alpha * 0.52 * radial);
-
-        // Soft contact ambient occlusion under central cairn & monolith
-        let ao_center = exp(-dot(in.world_pos.xz, in.world_pos.xz) * 0.32) * 0.45;
-        let mono_d = in.world_pos.xz - vec2<f32>(-3.2, -2.0);
-        let ao_mono = exp(-dot(mono_d, mono_d) * 0.85) * 0.38;
-        base_color *= (1.0 - clamp(ao_center + ao_mono, 0.0, 0.6));
     } else {
         // Subtle architectural edge bevel (fades out on smooth/metallic mirrors)
         let ap = abs(in.local_pos);
@@ -454,14 +655,32 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    let shadow = sample_shadow_pcf(in.light_clip_pos, ndotl);
+    let contact_ao = eval_contact_ao(in.world_pos, geo_n, -1);
+    if (is_ground) {
+        base_color *= mix(1.0, contact_ao, 0.38);
+    }
+    let map_shadow = sample_shadow_pcss(in.light_clip_pos, ndotl);
+    var box_shadow = 1.0;
+    let box_count_main = i32(camera.debug_flags.z + 0.5);
+    if (ndotl > 0.001 && box_count_main > 0) {
+        box_shadow = trace_box_shadow_soft(in.world_pos + geo_n * 0.035, l, -1, 12);
+    }
+    let shadow = min(map_shadow, box_shadow);
     let direct_radiance = camera.sun_color.rgb * ndotl * shadow;
-    let ambient = (camera.ambient_color.rgb + sky_fill * 0.55) * mat_ao;
+    let ambient = compute_shadow_ambient(
+        camera.ambient_color.rgb,
+        sky_fill,
+        shadow,
+        ndotl,
+        hemi,
+        mat_ao * contact_ao,
+    );
     let ibl_strength = mix(0.28, 1.0, metallic) * (1.0 - roughness * roughness * 0.35);
     // Boost neutral Fresnel rim on polished metals so mirror reflections pop crisply
     let mirror_clear = smoothstep(0.75, 1.0, metallic) * smoothstep(0.25, 0.04, roughness);
     let mirror_fresnel = mix(fresnel_v, mix(fresnel_v, vec3<f32>(1.0), 0.25 + 0.55 * pow(1.0 - ndotv, 3.0)), mirror_clear);
-    let ibl_spec = env_radiance * mirror_fresnel * ibl_strength * mat_ao;
+    let ibl_ao = mat_ao * mix(1.0, contact_ao, mix(0.85, 0.35, metallic));
+    let ibl_spec = env_radiance * mirror_fresnel * ibl_strength * ibl_ao;
     var lit = base_color * (k_d * direct_radiance + ambient * (1.0 - metallic))
         + specular * direct_radiance
         + ibl_spec;

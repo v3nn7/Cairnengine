@@ -16,6 +16,10 @@
   !define OUT_FILE "..\dist\CairnEngine-Setup-${VERSION}.exe"
 !endif
 
+!ifndef LICENSE_FILE
+  !define LICENSE_FILE "..\LICENSE"
+!endif
+
 Name "Cairn Engine ${VERSION}"
 OutFile "${OUT_FILE}"
 Unicode True
@@ -32,6 +36,8 @@ InstallDirRegKey HKCU "Software\CairnEngine" "InstallDir"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch Cairn Hub"
 
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_LICENSEPAGE_RADIOBUTTONS
+!insertmacro MUI_PAGE_LICENSE "${LICENSE_FILE}"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -51,6 +57,7 @@ Section "Cairn Engine (required)" SecMain
   File "${DIST_DIR}\cairn-app.exe"
   File "${DIST_DIR}\cairn-mcp.exe"
   File "${DIST_DIR}\*.dll"
+  File "/oname=LICENSE.txt" "${LICENSE_FILE}"
 
   ; Remember install path
   WriteRegStr HKCU "Software\CairnEngine" "InstallDir" "$INSTDIR"
@@ -86,6 +93,7 @@ Section "Uninstall"
   Delete "$INSTDIR\cairn-app.exe"
   Delete "$INSTDIR\cairn-mcp.exe"
   Delete "$INSTDIR\*.dll"
+  Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 

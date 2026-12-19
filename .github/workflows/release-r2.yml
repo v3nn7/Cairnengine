@@ -50,6 +50,8 @@ jobs:
         run: |
           mkdir -p dist/cairn-${{ matrix.target }}
           cp target/release/cairn-editor target/release/cairn-hub target/release/cairn-app dist/cairn-${{ matrix.target }}/
+          RUSTC_LIBDIR="$(rustc --print target-libdir)"
+          cp "${RUSTC_LIBDIR}"/libstd-*.so dist/cairn-${{ matrix.target }}/
           cp target/release/*.so dist/cairn-${{ matrix.target }}/
           tar -czf dist/cairn-${{ matrix.target }}.tar.gz -C dist cairn-${{ matrix.target }}
 
@@ -59,6 +61,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "dist/cairn-${{ matrix.target }}" | Out-Null
           Copy-Item target/release/cairn-editor.exe, target/release/cairn-hub.exe, target/release/cairn-app.exe "dist/cairn-${{ matrix.target }}/"
+          $targetLibDir = (rustc --print target-libdir).Trim()
+          Copy-Item (Join-Path $targetLibDir "std-*.dll") "dist/cairn-${{ matrix.target }}/"
           Copy-Item target/release/*.dll "dist/cairn-${{ matrix.target }}/"
           Compress-Archive -Path "dist/cairn-${{ matrix.target }}/*" -DestinationPath "dist/cairn-${{ matrix.target }}.zip" -Force
 
