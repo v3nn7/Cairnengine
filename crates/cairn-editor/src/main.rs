@@ -11,7 +11,7 @@ use glam::{Vec2 as GVec2, Vec3};
 use rimgui::engine::image_widgets::image;
 use rimgui::{
     Col, Cond, Context, MouseButton as ImMouseButton, Rect, StyleVar, Vec2, Vec4, WindowFlags,
-    begin_menu, begin_menu_bar, begin_tab_bar, begin_tab_item, button, checkbox, collapsing_header,
+    begin_menu, begin_menu_bar, begin_tab_bar, begin_tab_item, button, checkbox,
     collapsing_header_ex, color_edit3, drag_float, drag_float3, end_menu, end_menu_bar,
     end_tab_bar, end_tab_item, im_col32, input_text_hint, menu_item, plot_lines, selectable,
     separator, slider_float, small_button, text, text_colored, text_disabled,
@@ -429,6 +429,7 @@ struct EditorState {
     collapsed_entities: HashSet<u64>,
     hierarchy_filter: String,
     asset_filter: String,
+    component_search: String,
     dragging_asset: Option<(u8, String)>,
     #[allow(dead_code)]
     collab_peers: Vec<CollabPeerCamera>,
@@ -708,6 +709,7 @@ impl ApplicationHandler for CairnEditorApp {
             collapsed_entities: HashSet::new(),
             hierarchy_filter: String::new(),
             asset_filter: String::new(),
+            component_search: String::new(),
             dragging_asset: None,
             collab_peers: Vec::new(),
             active_tool: TransformTool::Move,
@@ -2290,20 +2292,76 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     separator(ctx);
-                    if collapsing_header(ctx, "+ Add Component") {
-                        for (lbl, key) in [
-                            ("Mesh Renderer", "mesh"),
-                            ("Rigidbody", "rigidbody"),
-                            ("Box Collider", "collider"),
-                            ("Light", "light"),
-                            ("Camera", "camera"),
-                            ("Script", "script"),
-                            ("Audio Source", "audio"),
-                        ] {
-                            if button(ctx, lbl) {
-                                action_add_component = Some(key);
+                    let avail_w = ctx.get_content_region_avail().x;
+                    let btn_w = 180.0_f32.min(avail_w.max(100.0));
+                    let pad_x = ((avail_w - btn_w) * 0.5).max(0.0);
+                    let cp = ctx.get_cursor_pos();
+                    ctx.set_cursor_pos(Vec2::new(cp.x + pad_x, cp.y + 4.0));
+                    if button(ctx, "   Add Component   ") {
+                        state.component_search.clear();
+                        ctx.open_popup("##add_component_popup");
+                    }
+                    if ctx.begin_popup("##add_component_popup") {
+                        input_text_hint(
+                            ctx,
+                            "##comp_search",
+                            "Search components...",
+                            &mut state.component_search,
+                            48,
+                        );
+                        separator(ctx);
+                        let q = state.component_search.trim().to_lowercase();
+                        if begin_tab_bar(ctx, "##add_comp_tabs") {
+                            let tabs: [(&str, &[(&str, &str)]); 5] = [
+                                (
+                                    "All",
+                                    &[
+                                        ("Mesh Renderer", "mesh"),
+                                        ("Light", "light"),
+                                        ("Camera", "camera"),
+                                        ("Rigidbody", "rigidbody"),
+                                        ("Box Collider", "collider"),
+                                        ("Audio Source", "audio"),
+                                        ("Script", "script"),
+                                    ],
+                                ),
+                                (
+                                    "Rendering",
+                                    &[
+                                        ("Mesh Renderer", "mesh"),
+                                        ("Light", "light"),
+                                        ("Camera", "camera"),
+                                    ],
+                                ),
+                                (
+                                    "Physics",
+                                    &[("Rigidbody", "rigidbody"), ("Box Collider", "collider")],
+                                ),
+                                ("Audio", &[("Audio Source", "audio")]),
+                                ("Script", &[("Script", "script")]),
+                            ];
+                            for (tab_name, items) in tabs {
+                                if begin_tab_item(ctx, tab_name) {
+                                    let mut shown = 0usize;
+                                    for (lbl, key) in items {
+                                        if !q.is_empty() && !lbl.to_lowercase().contains(&q) {
+                                            continue;
+                                        }
+                                        shown += 1;
+                                        if menu_item(ctx, lbl, false) {
+                                            action_add_component = Some(key);
+                                            ctx.close_current_popup();
+                                        }
+                                    }
+                                    if shown == 0 {
+                                        text_disabled(ctx, "No matching components.");
+                                    }
+                                    end_tab_item(ctx);
+                                }
                             }
+                            end_tab_bar(ctx);
                         }
+                        ctx.end_popup();
                     }
                 }
             } else {
