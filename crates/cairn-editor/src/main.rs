@@ -31,20 +31,20 @@ use winit::window::{Window, WindowId};
 const TEX_ID_FONTS: u64 = 1;
 const TEX_ID_VIEWPORT: u64 = 3;
 
-const U_BG_PANEL: Vec4 = Vec4::new(0.149, 0.110, 0.094, 1.0); // #261C18 dark cocoa
-const U_BG_BAR: Vec4 = Vec4::new(0.106, 0.075, 0.063, 1.0); // #1B1310 espresso
-const U_BG_INPUT: Vec4 = Vec4::new(0.090, 0.063, 0.051, 1.0); // #17100D roasted bean
-const U_BG_WIDGET: Vec4 = Vec4::new(0.227, 0.169, 0.141, 1.0); // #3A2B24 milk chocolate
-const U_BG_HOVER: Vec4 = Vec4::new(0.290, 0.216, 0.180, 1.0); // #4A372E truffle
-const U_BLUE: Vec4 = Vec4::new(0.769, 0.482, 0.275, 1.0); // #C47B46 caramel accent
-const U_BLUE_BRIGHT: Vec4 = Vec4::new(0.871, 0.584, 0.349, 1.0); // #DE9559 bright caramel
-const U_BORDER: Vec4 = Vec4::new(0.263, 0.196, 0.165, 1.0); // #43322A mocha border
-const U_TEXT: Vec4 = Vec4::new(0.949, 0.906, 0.863, 1.0); // #F2E7DC warm cream
-const U_MUTED: Vec4 = Vec4::new(0.678, 0.596, 0.537, 1.0); // #AD9889 latte dust
+const U_BG_PANEL: Vec4 = Vec4::new(0.220, 0.220, 0.220, 1.0); // #383838 Unity panel
+const U_BG_BAR: Vec4 = Vec4::new(0.157, 0.157, 0.157, 1.0); // #282828 Unity bar
+const U_BG_INPUT: Vec4 = Vec4::new(0.141, 0.141, 0.141, 1.0); // #242424 Unity input
+const U_BG_WIDGET: Vec4 = Vec4::new(0.294, 0.294, 0.294, 1.0); // #4B4B4B Unity button
+const U_BG_HOVER: Vec4 = Vec4::new(0.357, 0.357, 0.357, 1.0); // #5B5B5B hover
+const U_BLUE: Vec4 = Vec4::new(0.173, 0.365, 0.529, 1.0); // #2C5D87 Unity selection blue
+const U_BLUE_BRIGHT: Vec4 = Vec4::new(0.294, 0.541, 0.784, 1.0); // #4B8AC8 accent
+const U_BORDER: Vec4 = Vec4::new(0.118, 0.118, 0.118, 1.0); // #1E1E1E crisp dark border
+const U_TEXT: Vec4 = Vec4::new(0.863, 0.863, 0.863, 1.0); // #DCDCDC light gray text
+const U_MUTED: Vec4 = Vec4::new(0.600, 0.600, 0.600, 1.0); // #999999 muted gray
 
-const C_MUTED: u32 = im_col32(173, 152, 137, 255);
-const C_GREEN_OK: u32 = im_col32(130, 212, 154, 255);
-const C_WARN: u32 = im_col32(238, 178, 92, 255);
+const C_MUTED: u32 = im_col32(153, 153, 153, 255);
+const C_GREEN_OK: u32 = im_col32(107, 212, 140, 255);
+const C_WARN: u32 = im_col32(238, 190, 92, 255);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LogLevel {
@@ -120,7 +120,7 @@ fn configure_theme(ctx: &mut Context) {
     s.colors[Col::Button as usize] = U_BG_WIDGET;
     s.colors[Col::ButtonHovered as usize] = U_BG_HOVER;
     s.colors[Col::ButtonActive as usize] = U_BLUE;
-    s.colors[Col::Header as usize] = Vec4::new(0.365, 0.243, 0.173, 1.0);
+    s.colors[Col::Header as usize] = Vec4::new(0.173, 0.365, 0.529, 1.0);
     s.colors[Col::HeaderHovered as usize] = U_BG_HOVER;
     s.colors[Col::HeaderActive as usize] = U_BLUE;
     s.colors[Col::Tab as usize] = U_BG_BAR;
@@ -1205,29 +1205,28 @@ fn build_editor_ui(state: &mut EditorState) {
     ctx.end();
     ctx.pop_style_var(1);
 
-    // 2. Godot-like layout: Left split (Scene / FileSystem) | Center (3D Viewport + Output) | Right full-height (Inspector)
-    let left_w = (display.x * 0.19).clamp(210.0, 320.0);
-    let right_w = (display.x * 0.24).clamp(260.0, 380.0);
+    // 2. Unity 6 layout: Top-Left Hierarchy | Center Scene/Game | Right full-height Inspector | Bottom Project/Console
+    let left_w = (display.x * 0.18).clamp(200.0, 300.0);
+    let right_w = (display.x * 0.23).clamp(260.0, 360.0);
     let content_h = (display.y - bar_h).max(300.0);
-    let scene_h = (content_h * 0.58).max(160.0);
-    let files_h = (content_h - scene_h).max(120.0);
-    let bottom_h = (content_h * 0.22).clamp(130.0, 230.0);
+    let bottom_h = (content_h * 0.26).clamp(150.0, 260.0);
     let main_h = (content_h - bottom_h).max(200.0);
     let center_w = (display.x - left_w - right_w).max(220.0);
+    let bottom_w = (display.x - right_w).max(420.0);
 
     let panel_flags = WindowFlags::NO_RESIZE
         | WindowFlags::NO_MOVE
         | WindowFlags::NO_COLLAPSE
         | WindowFlags::NO_BRING_TO_FRONT_ON_FOCUS;
 
-    // 3. Top-Left Panel: Scene (Godot-style Node Tree)
+    // 3. Top-Left Panel: Hierarchy
     ctx.set_next_window_pos(Vec2::new(0.0, bar_h), Cond::ALWAYS);
-    ctx.set_next_window_size(Vec2::new(left_w, scene_h), Cond::ALWAYS);
-    if ctx.begin_ex("Scene", None, panel_flags) {
+    ctx.set_next_window_size(Vec2::new(left_w, main_h), Cond::ALWAYS);
+    if ctx.begin_ex("Hierarchy", None, panel_flags) {
         input_text_hint(
             ctx,
             "##hfilter",
-            "Filter Nodes...",
+            "Search...",
             &mut state.hierarchy_filter,
             64,
         );
@@ -1595,11 +1594,11 @@ fn build_editor_ui(state: &mut EditorState) {
     }
     ctx.end();
 
-    // 6. Bottom-Left Panel (Godot-style FileSystem dock)
-    ctx.set_next_window_pos(Vec2::new(0.0, bar_h + scene_h), Cond::ALWAYS);
-    ctx.set_next_window_size(Vec2::new(left_w, files_h), Cond::ALWAYS);
-    if ctx.begin_ex("FileSystem", None, panel_flags) && begin_tab_bar(ctx, "##bottom_tabs") {
-        if begin_tab_item(ctx, "Files") {
+    // 6. Bottom Panel (Unity 6 style): Project | Console spanning Hierarchy + Viewport
+    ctx.set_next_window_pos(Vec2::new(0.0, bar_h + main_h), Cond::ALWAYS);
+    ctx.set_next_window_size(Vec2::new(bottom_w, bottom_h), Cond::ALWAYS);
+    if ctx.begin_ex("Project", None, panel_flags) && begin_tab_bar(ctx, "##bottom_tabs") {
+        if begin_tab_item(ctx, "Project") {
             input_text_hint(
                 ctx,
                 "##afilter",
@@ -1687,28 +1686,22 @@ fn build_editor_ui(state: &mut EditorState) {
             text_colored(ctx, C_GREEN_OK, "● MCP: Ready");
             end_tab_item(ctx);
         }
+        if begin_tab_item(ctx, "Console") {
+            if small_button(ctx, "Clear") {
+                action_clear_console = true;
+            }
+            separator(ctx);
+            for entry in state.console.iter().rev().take(40).rev() {
+                let (tag, col) = match entry.level {
+                    LogLevel::Info => ("INFO", C_MUTED),
+                    LogLevel::Ok => ("OK", C_GREEN_OK),
+                    LogLevel::Warn => ("WARN", C_WARN),
+                };
+                text_colored(ctx, col, &format!("[{tag}] {}", entry.message));
+            }
+            end_tab_item(ctx);
+        }
         end_tab_bar(ctx);
-    }
-    ctx.end();
-
-    // 7. Bottom-Center Panel (Godot-style Output / Console dock)
-    ctx.set_next_window_pos(Vec2::new(left_w, bar_h + main_h), Cond::ALWAYS);
-    ctx.set_next_window_size(Vec2::new(center_w, bottom_h), Cond::ALWAYS);
-    if ctx.begin_ex("Output", None, panel_flags) {
-        if small_button(ctx, "Clear") {
-            action_clear_console = true;
-        }
-        ctx.same_line();
-        text_colored(ctx, C_GREEN_OK, "● MCP: Ready");
-        separator(ctx);
-        for entry in state.console.iter().rev().take(40).rev() {
-            let (tag, col) = match entry.level {
-                LogLevel::Info => ("INFO", C_MUTED),
-                LogLevel::Ok => ("OK", C_GREEN_OK),
-                LogLevel::Warn => ("WARN", C_WARN),
-            };
-            text_colored(ctx, col, &format!("[{tag}] {}", entry.message));
-        }
     }
     ctx.end();
 
