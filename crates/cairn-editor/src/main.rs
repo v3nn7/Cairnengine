@@ -1871,12 +1871,21 @@ fn build_editor_ui(state: &mut EditorState) {
                             let rlen = (rx * rx + ry * ry).sqrt().max(8.0);
                             let tang_x = -ry / rlen;
                             let tang_y = rx / rlen;
-                            let deg = (delta_px.x * tang_x + delta_px.y * tang_y) * 0.65;
+                            let axis_dir_w = axes[ax].0;
+                            let to_cam = (state.camera.position - origin_w).normalize_or_zero();
+                            // Flip rotation sign when viewing the axis from behind so ring follows mouse naturally
+                            let sign = if axis_dir_w.dot(to_cam) >= 0.0 { -1.0 } else { 1.0 };
+                            let deg = (delta_px.x * tang_x + delta_px.y * tang_y) * 0.75 * sign;
                             let local_ax = local_axes[ax].0;
                             if let Some(ent) =
                                 state.scene.entities.iter_mut().find(|e| e.id == sel_id)
                             {
-                                ent.rotation_deg += local_ax * deg;
+                                let next_q = (ent_rot_q
+                                    * glam::Quat::from_axis_angle(local_ax, deg.to_radians()))
+                                .normalize();
+                                let (y, x, z) = next_q.to_euler(glam::EulerRot::YXZ);
+                                ent.rotation_deg =
+                                    Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees());
                                 state.dirty = true;
                             }
                         } else {
