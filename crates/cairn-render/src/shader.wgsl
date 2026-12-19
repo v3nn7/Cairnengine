@@ -118,21 +118,21 @@ fn eval_sky_env(
     ground_bounce: vec3<f32>,
     roughness: f32,
 ) -> vec3<f32> {
-    let sky_t = pow(clamp(rd.y * 1.25, 0.0, 1.0), 0.72);
-    let deep_zenith = zenith_col * vec3<f32>(0.65, 0.88, 1.32) + vec3<f32>(0.02, 0.10, 0.28);
-    let upper_env = mix(horizon_col, deep_zenith, sky_t);
-    // Subtle soft analytical sky wisps so smooth mirror tops never look like flat plastic
-    let cloud_u = rd.x / max(rd.y + 0.18, 0.18);
-    let cloud_v = rd.z / max(rd.y + 0.18, 0.18);
-    let cloud_w = sin(cloud_u * 1.3 + cloud_v * 0.7) * sin(cloud_v * 1.5 - cloud_u * 0.5);
-    let clouds = smoothstep(0.25, 0.85, cloud_w) * smoothstep(0.06, 0.36, rd.y) * (1.0 - roughness * 0.85);
+    let sky_t = pow(clamp(rd.y * 1.6, 0.0, 1.0), 0.58);
+    let deep_zenith = vec3<f32>(0.05, 0.14, 0.34);
+    let upper_env = mix(horizon_col * 1.12, deep_zenith, sky_t);
+    // Crisp high-contrast studio/sky reflection wisps so mirror faces feel genuinely glossy
+    let cloud_u = rd.x / max(rd.y + 0.16, 0.16);
+    let cloud_v = rd.z / max(rd.y + 0.16, 0.16);
+    let cloud_w = sin(cloud_u * 1.6 + cloud_v * 0.9) * cos(cloud_v * 1.4 - cloud_u * 0.6);
+    let clouds = smoothstep(0.18, 0.78, cloud_w) * smoothstep(0.05, 0.30, rd.y) * (1.0 - roughness * 0.88);
     let refl_sun_cos = max(dot(rd, sun_l), 0.0);
-    let sun_disc = smoothstep(0.9985, 0.9996, refl_sun_cos) * mix(10.0, 0.8, roughness);
-    let sun_sharp = pow(refl_sun_cos, mix(640.0, 14.0, roughness)) * mix(5.2, 0.35, roughness);
-    let sun_halo = pow(refl_sun_cos, mix(36.0, 4.0, roughness)) * 0.42;
+    let sun_disc = smoothstep(0.9982, 0.9994, refl_sun_cos) * mix(14.0, 1.0, roughness);
+    let sun_sharp = pow(refl_sun_cos, mix(720.0, 16.0, roughness)) * mix(6.0, 0.4, roughness);
+    let sun_halo = pow(refl_sun_cos, mix(42.0, 4.0, roughness)) * 0.55;
     let env_sharp = select(
-        mix(horizon_col, ground_bounce, clamp(-rd.y * 2.6, 0.0, 1.0)),
-        upper_env + vec3<f32>(0.18, 0.20, 0.24) * clouds,
+        mix(horizon_col * 1.12, ground_bounce, clamp(-rd.y * 2.4, 0.0, 1.0)),
+        upper_env + vec3<f32>(0.34, 0.38, 0.44) * clouds,
         rd.y >= 0.0,
     ) + camera.sun_color.rgb * (sun_disc + sun_sharp + sun_halo);
     let env_blur = mix(ground_bounce, (deep_zenith + horizon_col) * 0.5, 0.5 + 0.5 * rd.y);
@@ -458,7 +458,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let direct_radiance = camera.sun_color.rgb * ndotl * shadow;
     let ambient = (camera.ambient_color.rgb + sky_fill * 0.55) * mat_ao;
     let ibl_strength = mix(0.28, 1.0, metallic) * (1.0 - roughness * roughness * 0.35);
-    let ibl_spec = env_radiance * fresnel_v * ibl_strength * mat_ao;
+    // Boost neutral Fresnel rim on polished metals so mirror reflections pop crisply
+    let mirror_clear = smoothstep(0.75, 1.0, metallic) * smoothstep(0.25, 0.04, roughness);
+    let mirror_fresnel = mix(fresnel_v, mix(fresnel_v, vec3<f32>(1.0), 0.25 + 0.55 * pow(1.0 - ndotv, 3.0)), mirror_clear);
+    let ibl_spec = env_radiance * mirror_fresnel * ibl_strength * mat_ao;
     var lit = base_color * (k_d * direct_radiance + ambient * (1.0 - metallic))
         + specular * direct_radiance
         + ibl_spec;

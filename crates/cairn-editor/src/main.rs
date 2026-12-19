@@ -1331,10 +1331,10 @@ fn build_editor_ui(state: &mut EditorState) {
                 state.active_gizmo_axis = None;
             }
 
-            // Selected entity Unity-orange OBB outline + 3D Transform Gizmo
+            // Selected entity Unity-orange front-facing OBB outline (no X-ray back edges)
             if let Some(sel_id) = state.selected_entity_id {
                 let model = state.scene.world_matrix(sel_id);
-                let corners = [
+                let corners_l = [
                     Vec3::new(-0.5, -0.5, -0.5),
                     Vec3::new(0.5, -0.5, -0.5),
                     Vec3::new(0.5, 0.5, -0.5),
@@ -1344,26 +1344,46 @@ fn build_editor_ui(state: &mut EditorState) {
                     Vec3::new(0.5, 0.5, 0.5),
                     Vec3::new(-0.5, 0.5, 0.5),
                 ];
-                let proj_corners: [Option<Vec2>; 8] = std::array::from_fn(|i| {
-                    let wp = model * glam::Vec4::new(corners[i].x, corners[i].y, corners[i].z, 1.0);
-                    project(Vec3::new(wp.x, wp.y, wp.z))
+                let world_corners: [Vec3; 8] = std::array::from_fn(|i| {
+                    let wp = model * glam::Vec4::new(corners_l[i].x, corners_l[i].y, corners_l[i].z, 1.0);
+                    Vec3::new(wp.x, wp.y, wp.z)
                 });
-                let edges = [
-                    (0, 1), (1, 2), (2, 3), (3, 0),
-                    (4, 5), (5, 6), (6, 7), (7, 4),
-                    (0, 4), (1, 5), (2, 6), (3, 7),
+                let proj_corners: [Option<Vec2>; 8] =
+                    std::array::from_fn(|i| project(world_corners[i]));
+                // 6 faces (CCW outward) + their 4 vertex indices
+                let faces: [(usize, usize, usize, usize); 6] = [
+                    (0, 3, 2, 1), // -Z
+                    (4, 5, 6, 7), // +Z
+                    (0, 4, 7, 3), // -X
+                    (1, 2, 6, 5), // +X
+                    (0, 1, 5, 4), // -Y
+                    (3, 7, 6, 2), // +Y
                 ];
-                let outline_col = im_col32(255, 166, 52, 240);
+                let mut visible_edges: Vec<(usize, usize)> = Vec::new();
+                for (a, b, c, d) in faces {
+                    let center = (world_corners[a] + world_corners[b] + world_corners[c] + world_corners[d]) * 0.25;
+                    let n = (world_corners[b] - world_corners[a])
+                        .cross(world_corners[c] - world_corners[a]);
+                    if n.dot(state.camera.position - center) > 0.0 {
+                        for (u, v) in [(a, b), (b, c), (c, d), (d, a)] {
+                            let edge = if u < v { (u, v) } else { (v, u) };
+                            if !visible_edges.contains(&edge) {
+                                visible_edges.push(edge);
+                            }
+                        }
+                    }
+                }
+                let outline_col = im_col32(255, 166, 52, 235);
                 let dl = ctx.current_draw_list_mut();
-                for (a, b) in edges {
+                for (a, b) in visible_edges {
                     if let (Some(pa), Some(pb)) = (proj_corners[a], proj_corners[b]) {
-                        dl.add_line(pa, pb, outline_col, 2.0);
+                        dl.add_line(pa, pb, outline_col, 1.8);
                     }
                 }
 
                 let origin_w = state.scene.world_position(sel_id);
-                let dist = (origin_w - state.camera.position).length().max(1.5);
-                let axis_len = (dist * 0.19).clamp(0.65, 3.0);
+                let dist = (origin_w - state.camera.position).length().max(0.5);
+                let axis_len = (dist * 0.16).clamp(0.18, 2.2);
 
                 if let Some(p0) = project(origin_w) {
                     let axes = [
@@ -1613,6 +1633,27 @@ fn build_editor_ui(state: &mut EditorState) {
                             }
                             if slider_float(ctx, "AO", &mut ent.ao, 0.0, 1.0) {
                                 state.dirty = true;
+                            }
+                            if small_button(ctx, "Mirror") {
+                                ent.color = [0.96, 0.97, 0.99];
+                                ent.metallic = 1.0;
+                                ent.roughness = 0.04;
+                                ent.normal_map = false;
+                                action_push_undo = true;
+                            }
+                            ctx.same_line();
+                            if small_button(ctx, "Gold") {
+                                ent.color = [1.0, 0.78, 0.34];
+                                ent.metallic = 1.0;
+                                ent.roughness = 0.08;
+                                ent.normal_map = false;
+                                action_push_undo = true;
+                            }
+                            ctx.same_line();
+                            if small_button(ctx, "Matte") {
+                                ent.metallic = 0.0;
+                                ent.roughness = 0.85;
+                                action_push_undo = true;
                             }
                         }
                     }
