@@ -2036,6 +2036,31 @@ impl ApplicationHandler for CairnEditorApp {
                                                                     ui.checkbox(&mut cam.is_main, "");
                                                                     ui.end_row();
                                                                 });
+                                                                ui.add_space(6.0);
+                                                                ui.horizontal(|ui| {
+                                                                    if ui
+                                                                        .button("Align With View")
+                                                                        .on_hover_text("Copy current Scene View camera transform onto this Camera")
+                                                                        .clicked()
+                                                                    {
+                                                                        entity.position = state.camera.position;
+                                                                        entity.rotation_deg.y = state.camera.yaw.to_degrees();
+                                                                        entity.rotation_deg.x = state.camera.pitch.to_degrees();
+                                                                        cam.fov_deg = state.camera.fov_y_radians.to_degrees().clamp(15.0, 120.0);
+                                                                        action_push_undo = true;
+                                                                    }
+                                                                    if ui
+                                                                        .button("Preview View")
+                                                                        .on_hover_text("Move Scene View camera to preview through this Camera")
+                                                                        .clicked()
+                                                                    {
+                                                                        state.camera.position = entity.position;
+                                                                        state.camera.yaw = entity.rotation_deg.y.to_radians();
+                                                                        state.camera.pitch = entity.rotation_deg.x.to_radians();
+                                                                        state.camera.fov_y_radians = cam.fov_deg.clamp(15.0, 120.0).to_radians();
+                                                                        state.camera.is_2d = false;
+                                                                    }
+                                                                });
                                                             });
                                                     }
                                                     if remove_cam {

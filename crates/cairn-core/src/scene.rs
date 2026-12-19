@@ -318,12 +318,8 @@ impl Scene {
                     e
                 },
                 {
-                    let mut e = Entity::new(
-                        6,
-                        "Main Camera",
-                        Vec3::new(0.0, 1.7, 6.8),
-                        MeshKind::Cube,
-                    );
+                    let mut e =
+                        Entity::new(6, "Main Camera", Vec3::new(0.0, 1.7, 6.8), MeshKind::Cube);
                     e.has_mesh_renderer = false;
                     e.camera_component = Some(CameraComponent::default());
                     e

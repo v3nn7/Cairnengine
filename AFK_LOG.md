@@ -1,8 +1,9 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 90
+- **Iterations completed:** 91
 - **Key wins:**
+  - **Iteration 91 (on `dev/cairn-roadmap`):** Added **`Align With View`** and **`Preview View`** actions to the `Camera` component card in `Inspector` (`crates/cairn-editor/src/main.rs`) for instant Unity/Unreal/Godot camera framing, and included the pending `cargo fmt` wrap in `crates/cairn-core/src/scene.rs`. Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**.
   - **Iteration 90 (on `dev/cairn-roadmap`):** Added 2D screen-space **gizmo icon picking** (`icons::hit_test_gizmo_icon` in `crates/cairn-editor/src/icons.rs`, wired in `crates/cairn-editor/src/main.rs`) so clicking `Main Camera` or `Directional Light` icons directly in the 3D Viewport selects them (just like Unity/Unreal/Godot). Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**, `cargo test -p cairn-editor --offline` -> **91/91 passed**.
   - **Iteration 89 (on `dev/cairn-roadmap`):** Captured & visually verified fresh screenshot `editor_iter89.png` (smooth grain-free PBR shading, visible `Main Camera` + `Directional Light` hierarchy & viewport icons, clean single-row tab bars across all 3 docks). Replaced hardcoded `(5 GameObjects, 1 Directional Light)` startup log message with dynamic `scene.entities.len()` in `crates/cairn-editor/src/main.rs`.
   - **Iteration 88 (on `dev/cairn-roadmap`):** Full workspace Clippy & test audit after adding `Main Camera`/`Directional Light`, raytraced block reflections, and Play Mode AABB collisions. Updated 2 stale entity-count assertions in `crates/cairn-mcp/src/main.rs` (`5->7` and `6->8`) and refreshed the `Controls & Shortcuts` help string in `crates/cairn-editor/src/main.rs`. Verified `cargo clippy --workspace --all-targets --offline -- -D warnings` -> **0 warnings** across all 6 crates.
