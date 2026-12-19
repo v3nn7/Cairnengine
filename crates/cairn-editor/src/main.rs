@@ -31,20 +31,20 @@ use winit::window::{Window, WindowId};
 const TEX_ID_FONTS: u64 = 1;
 const TEX_ID_VIEWPORT: u64 = 3;
 
-const U_BG_PANEL: Vec4 = Vec4::new(0.11, 0.125, 0.16, 1.0);
-const U_BG_BAR: Vec4 = Vec4::new(0.086, 0.102, 0.129, 1.0);
-const U_BG_INPUT: Vec4 = Vec4::new(0.075, 0.086, 0.114, 1.0);
-const U_BG_WIDGET: Vec4 = Vec4::new(0.153, 0.176, 0.224, 1.0);
-const U_BG_HOVER: Vec4 = Vec4::new(0.20, 0.231, 0.29, 1.0);
-const U_BLUE: Vec4 = Vec4::new(0.141, 0.384, 0.659, 1.0);
-const U_BLUE_BRIGHT: Vec4 = Vec4::new(0.298, 0.62, 0.961, 1.0);
-const U_BORDER: Vec4 = Vec4::new(0.161, 0.184, 0.231, 1.0);
-const U_TEXT: Vec4 = Vec4::new(0.886, 0.91, 0.941, 1.0);
-const U_MUTED: Vec4 = Vec4::new(0.541, 0.58, 0.651, 1.0);
+const U_BG_PANEL: Vec4 = Vec4::new(0.149, 0.110, 0.094, 1.0); // #261C18 dark cocoa
+const U_BG_BAR: Vec4 = Vec4::new(0.106, 0.075, 0.063, 1.0); // #1B1310 espresso
+const U_BG_INPUT: Vec4 = Vec4::new(0.090, 0.063, 0.051, 1.0); // #17100D roasted bean
+const U_BG_WIDGET: Vec4 = Vec4::new(0.227, 0.169, 0.141, 1.0); // #3A2B24 milk chocolate
+const U_BG_HOVER: Vec4 = Vec4::new(0.290, 0.216, 0.180, 1.0); // #4A372E truffle
+const U_BLUE: Vec4 = Vec4::new(0.769, 0.482, 0.275, 1.0); // #C47B46 caramel accent
+const U_BLUE_BRIGHT: Vec4 = Vec4::new(0.871, 0.584, 0.349, 1.0); // #DE9559 bright caramel
+const U_BORDER: Vec4 = Vec4::new(0.263, 0.196, 0.165, 1.0); // #43322A mocha border
+const U_TEXT: Vec4 = Vec4::new(0.949, 0.906, 0.863, 1.0); // #F2E7DC warm cream
+const U_MUTED: Vec4 = Vec4::new(0.678, 0.596, 0.537, 1.0); // #AD9889 latte dust
 
-const C_MUTED: u32 = im_col32(138, 148, 166, 255);
-const C_GREEN_OK: u32 = im_col32(52, 211, 153, 255);
-const C_WARN: u32 = im_col32(242, 184, 71, 255);
+const C_MUTED: u32 = im_col32(173, 152, 137, 255);
+const C_GREEN_OK: u32 = im_col32(130, 212, 154, 255);
+const C_WARN: u32 = im_col32(238, 178, 92, 255);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LogLevel {
@@ -120,7 +120,7 @@ fn configure_theme(ctx: &mut Context) {
     s.colors[Col::Button as usize] = U_BG_WIDGET;
     s.colors[Col::ButtonHovered as usize] = U_BG_HOVER;
     s.colors[Col::ButtonActive as usize] = U_BLUE;
-    s.colors[Col::Header as usize] = Vec4::new(0.141, 0.231, 0.337, 1.0);
+    s.colors[Col::Header as usize] = Vec4::new(0.365, 0.243, 0.173, 1.0);
     s.colors[Col::HeaderHovered as usize] = U_BG_HOVER;
     s.colors[Col::HeaderActive as usize] = U_BLUE;
     s.colors[Col::Tab as usize] = U_BG_BAR;
@@ -1205,27 +1205,29 @@ fn build_editor_ui(state: &mut EditorState) {
     ctx.end();
     ctx.pop_style_var(1);
 
-    // 2. Fixed studio layout proportions around central 3D viewport
-    let left_w = (display.x * 0.18).clamp(200.0, 320.0);
+    // 2. Godot-like layout: Left split (Scene / FileSystem) | Center (3D Viewport + Output) | Right full-height (Inspector)
+    let left_w = (display.x * 0.19).clamp(210.0, 320.0);
     let right_w = (display.x * 0.24).clamp(260.0, 380.0);
-    let bottom_h = ((display.y - bar_h) * 0.24).clamp(150.0, 260.0);
-    let main_h = (display.y - bar_h - bottom_h).max(200.0);
-    let center_w = (display.x - left_w - right_w).max(200.0);
-    let half_w = display.x * 0.5;
+    let content_h = (display.y - bar_h).max(300.0);
+    let scene_h = (content_h * 0.58).max(160.0);
+    let files_h = (content_h - scene_h).max(120.0);
+    let bottom_h = (content_h * 0.22).clamp(130.0, 230.0);
+    let main_h = (content_h - bottom_h).max(200.0);
+    let center_w = (display.x - left_w - right_w).max(220.0);
 
     let panel_flags = WindowFlags::NO_RESIZE
         | WindowFlags::NO_MOVE
         | WindowFlags::NO_COLLAPSE
         | WindowFlags::NO_BRING_TO_FRONT_ON_FOCUS;
 
-    // 3. Left Panel: Hierarchy
+    // 3. Top-Left Panel: Scene (Godot-style Node Tree)
     ctx.set_next_window_pos(Vec2::new(0.0, bar_h), Cond::ALWAYS);
-    ctx.set_next_window_size(Vec2::new(left_w, main_h), Cond::ALWAYS);
-    if ctx.begin_ex("Hierarchy", None, panel_flags) {
+    ctx.set_next_window_size(Vec2::new(left_w, scene_h), Cond::ALWAYS);
+    if ctx.begin_ex("Scene", None, panel_flags) {
         input_text_hint(
             ctx,
             "##hfilter",
-            "Search hierarchy...",
+            "Filter Nodes...",
             &mut state.hierarchy_filter,
             64,
         );
@@ -1317,9 +1319,9 @@ fn build_editor_ui(state: &mut EditorState) {
     ctx.end();
     ctx.pop_style_var(1);
 
-    // 5. Right Panel: Inspector / Lighting
+    // 5. Right Panel (Full Height like Godot): Inspector / Lighting
     ctx.set_next_window_pos(Vec2::new(left_w + center_w, bar_h), Cond::ALWAYS);
-    ctx.set_next_window_size(Vec2::new(right_w, main_h), Cond::ALWAYS);
+    ctx.set_next_window_size(Vec2::new(right_w, content_h), Cond::ALWAYS);
     if ctx.begin_ex("Inspector", None, panel_flags) && begin_tab_bar(ctx, "##right_tabs") {
         if begin_tab_item(ctx, "Inspector") {
             if let Some(sel_id) = state.selected_entity_id {
@@ -1593,11 +1595,11 @@ fn build_editor_ui(state: &mut EditorState) {
     }
     ctx.end();
 
-    // 6. Bottom Left: Asset Browser / Profiler / Timeline / MCP
-    ctx.set_next_window_pos(Vec2::new(0.0, bar_h + main_h), Cond::ALWAYS);
-    ctx.set_next_window_size(Vec2::new(half_w, bottom_h), Cond::ALWAYS);
-    if ctx.begin_ex("Assets & Tools", None, panel_flags) && begin_tab_bar(ctx, "##bottom_tabs") {
-        if begin_tab_item(ctx, "Assets") {
+    // 6. Bottom-Left Panel (Godot-style FileSystem dock)
+    ctx.set_next_window_pos(Vec2::new(0.0, bar_h + scene_h), Cond::ALWAYS);
+    ctx.set_next_window_size(Vec2::new(left_w, files_h), Cond::ALWAYS);
+    if ctx.begin_ex("FileSystem", None, panel_flags) && begin_tab_bar(ctx, "##bottom_tabs") {
+        if begin_tab_item(ctx, "Files") {
             input_text_hint(
                 ctx,
                 "##afilter",
@@ -1689,10 +1691,10 @@ fn build_editor_ui(state: &mut EditorState) {
     }
     ctx.end();
 
-    // 7. Bottom Right: Console
-    ctx.set_next_window_pos(Vec2::new(half_w, bar_h + main_h), Cond::ALWAYS);
-    ctx.set_next_window_size(Vec2::new(display.x - half_w, bottom_h), Cond::ALWAYS);
-    if ctx.begin_ex("Console", None, panel_flags) {
+    // 7. Bottom-Center Panel (Godot-style Output / Console dock)
+    ctx.set_next_window_pos(Vec2::new(left_w, bar_h + main_h), Cond::ALWAYS);
+    ctx.set_next_window_size(Vec2::new(center_w, bottom_h), Cond::ALWAYS);
+    if ctx.begin_ex("Output", None, panel_flags) {
         if small_button(ctx, "Clear") {
             action_clear_console = true;
         }
