@@ -2930,6 +2930,16 @@ impl ApplicationHandler for CairnEditorApp {
                                             light.color,
                                             is_sel,
                                         );
+                                        if is_sel && light.kind != cairn_core::LightKind::Directional {
+                                            icons::draw_light_range_wireframe(
+                                                ui.painter(),
+                                                resp.rect,
+                                                &state.camera,
+                                                wp,
+                                                light.range,
+                                                light.color,
+                                            );
+                                        }
                                     }
                                     if ent.camera_component.is_some() {
                                         let wp = state.scene.world_position(ent.id);

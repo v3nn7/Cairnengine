@@ -523,6 +523,47 @@ pub fn draw_camera_frustum(
     }
 }
 
+/// Draws 3 orthogonal range circles in Scene View for a selected Point/Spot Light entity.
+pub fn draw_light_range_wireframe(
+    p: &egui::Painter,
+    viewport_rect: Rect,
+    camera: &FlyCamera,
+    world_pos: glam::Vec3,
+    range: f32,
+    light_color: [f32; 3],
+) {
+    let r = range.max(0.1);
+    let aspect = (viewport_rect.width() / viewport_rect.height().max(1.0)).max(0.01);
+    let mvp = camera.view_projection_matrix(aspect);
+    let clipped = p.with_clip_rect(viewport_rect);
+    let col = Color32::from_rgba_unmultiplied(
+        (light_color[0].clamp(0.0, 1.0) * 255.0) as u8,
+        (light_color[1].clamp(0.0, 1.0) * 255.0) as u8,
+        (light_color[2].clamp(0.0, 1.0) * 255.0) as u8,
+        145,
+    );
+    let stroke = Stroke::new(1.1, col);
+    const SEGMENTS: usize = 32;
+
+    for axis in 0..3 {
+        let mut prev: Option<Pos2> = None;
+        for i in 0..=SEGMENTS {
+            let a = (i as f32 / SEGMENTS as f32) * std::f32::consts::TAU;
+            let (ca, sa) = (a.cos() * r, a.sin() * r);
+            let pt = match axis {
+                0 => world_pos + glam::Vec3::new(0.0, ca, sa),
+                1 => world_pos + glam::Vec3::new(ca, 0.0, sa),
+                _ => world_pos + glam::Vec3::new(ca, sa, 0.0),
+            };
+            let proj = project_world_point(mvp, pt, viewport_rect);
+            if let (Some(a_pt), Some(b_pt)) = (prev, proj) {
+                clipped.line_segment([a_pt, b_pt], stroke);
+            }
+            prev = proj;
+        }
+    }
+}
+
 fn project_world_point(mvp: glam::Mat4, world: glam::Vec3, viewport_rect: Rect) -> Option<Pos2> {
     let clip = mvp * glam::Vec4::new(world.x, world.y, world.z, 1.0);
     if clip.w <= 0.001 {
