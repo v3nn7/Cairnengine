@@ -22,6 +22,10 @@ const RESTITUTION_VELOCITY_THRESHOLD: f32 = 0.25;
 /// Minimum upward normal Y component considered supporting ground contact.
 const GROUND_NORMAL_Y_THRESHOLD: f32 = 0.7;
 
+/// Minimum number of broadphase candidate pairs before narrowphase detection
+/// is split across worker threads.
+const PARALLEL_PAIR_THRESHOLD: usize = 64;
+
 /// Returns the C ABI version of the `cairn-physics` dynamic library.
 #[unsafe(no_mangle)]
 pub extern "C" fn cairn_physics_abi_version() -> u32 {
@@ -465,6 +469,14 @@ impl PhysicsSolver {
         self.detect_contacts_with_grid(&grid)
     }
 
+    /// Returns the recommended worker thread count for [`Self::step_parallel`].
+    pub fn default_thread_count() -> usize {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .max(1)
+    }
+
     /// Advances all dynamic bodies by `dt` seconds (clamped to `0.1`s).
     pub fn step(&mut self, dt: f32) {
         if !dt.is_finite() || dt <= 0.0 {
@@ -488,6 +500,52 @@ impl PhysicsSolver {
         let contacts = self.detect_contacts_with_grid(&self.grid);
 
         // Resolve contacts sequentially.
+        for contact in contacts {
+            self.resolve_contact(contact);
+        }
+    }
+
+    /// Advances all dynamic bodies by `dt` seconds (clamped to `0.1`s) using up to
+    /// `threads` worker threads via `std::thread::scope`.
+    ///
+    /// Falls back to [`Self::step`] when `threads <= 1` or there is at most one body.
+    /// Contacts are sorted by `(a, b)` and resolved deterministically so results match
+    /// single-threaded [`Self::step`].
+    pub fn step_parallel(&mut self, dt: f32, threads: usize) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let threads = threads.max(1);
+        if threads <= 1 || self.bodies.len() <= 1 {
+            self.step(dt);
+            return;
+        }
+        let dt = dt.min(MAX_STEP_DT);
+
+        // Reset grounded state and integrate velocity/position in parallel chunks.
+        let gravity = self.gravity;
+        let chunk_size = self.bodies.len().div_ceil(threads);
+        std::thread::scope(|scope| {
+            for chunk in self.bodies.chunks_mut(chunk_size) {
+                scope.spawn(move || {
+                    for body in chunk {
+                        if body.is_static || body.inv_mass <= 0.0 {
+                            body.grounded = false;
+                            continue;
+                        }
+                        body.grounded = false;
+                        body.velocity += gravity * dt;
+                        body.position += body.velocity * dt;
+                    }
+                });
+            }
+        });
+
+        // Broadphase + narrowphase detection using the solver's persistent grid cache.
+        self.grid.rebuild(&self.bodies);
+        let contacts = self.detect_contacts_parallel(&self.grid, threads);
+
+        // Resolve contacts sequentially in deterministic `(a, b)` order to match `step`.
         for contact in contacts {
             self.resolve_contact(contact);
         }
@@ -526,10 +584,49 @@ impl PhysicsSolver {
 
     fn detect_contacts_with_grid(&self, grid: &SpatialGrid) -> Vec<ContactManifold> {
         let pairs = grid.query_pairs();
+        Self::detect_contacts_in_slice(&self.bodies, &pairs)
+    }
+
+    fn detect_contacts_parallel(
+        &self,
+        grid: &SpatialGrid,
+        threads: usize,
+    ) -> Vec<ContactManifold> {
+        let pairs = grid.query_pairs();
+        if threads <= 1 || pairs.len() < PARALLEL_PAIR_THRESHOLD {
+            return Self::detect_contacts_in_slice(&self.bodies, &pairs);
+        }
+
+        let bodies = &self.bodies;
+        let chunk_size = pairs.len().div_ceil(threads);
+        let mut contacts = std::thread::scope(|scope| {
+            let handles: Vec<_> = pairs
+                .chunks(chunk_size)
+                .map(|chunk| scope.spawn(move || Self::detect_contacts_in_slice(bodies, chunk)))
+                .collect();
+
+            let mut merged = Vec::new();
+            for handle in handles {
+                merged.extend(
+                    handle
+                        .join()
+                        .expect("physics contact detection worker panicked"),
+                );
+            }
+            merged
+        });
+        contacts.sort_unstable_by_key(|c| (c.a, c.b));
+        contacts
+    }
+
+    fn detect_contacts_in_slice(
+        bodies: &[PhysicsBody],
+        pairs: &[(usize, usize)],
+    ) -> Vec<ContactManifold> {
         let mut contacts = Vec::new();
-        for (i, j) in pairs {
-            let a = &self.bodies[i];
-            let b = &self.bodies[j];
+        for &(i, j) in pairs {
+            let a = &bodies[i];
+            let b = &bodies[j];
             if (a.is_static || a.inv_mass <= 0.0) && (b.is_static || b.inv_mass <= 0.0) {
                 continue;
             }
@@ -820,6 +917,132 @@ mod tests {
             penetration: 0.125,
         };
         assert_eq!(test_serde::round_trip(&manifold), manifold);
+    }
+
+    fn build_parallel_test_scene() -> PhysicsSolver {
+        let mut solver = PhysicsSolver::new().with_cell_size(2.0);
+        // Oversized static floor (top surface at y = 0.0) ensures > PARALLEL_PAIR_THRESHOLD pairs.
+        solver.add_body(PhysicsBody::new_static(
+            1,
+            Vec3::new(0.0, -0.5, 0.0),
+            Vec3::new(50.0, 0.5, 50.0),
+        ));
+
+        let mut next_id = 2u64;
+        for x in 0..8 {
+            for z in 0..4 {
+                let px = (x as f32 - 3.5) * 2.0;
+                let pz = (z as f32 - 1.5) * 2.0;
+                solver.add_body(
+                    PhysicsBody::new_dynamic(
+                        next_id,
+                        Vec3::new(px, 0.6, pz),
+                        Vec3::splat(0.5),
+                        1.0 + (x % 3) as f32 * 0.5,
+                    )
+                    .with_restitution(0.1 * (z as f32))
+                    .with_friction(0.4 + 0.1 * (x % 3) as f32),
+                );
+                next_id += 1;
+
+                solver.add_body(
+                    PhysicsBody::new_dynamic(
+                        next_id,
+                        Vec3::new(px, 1.8, pz),
+                        Vec3::splat(0.5),
+                        1.5,
+                    )
+                    .with_velocity(Vec3::new(0.2 * ((x as f32) - 3.5), 0.0, 0.0))
+                    .with_restitution(0.2),
+                );
+                next_id += 1;
+            }
+        }
+
+        for i in 0..16 {
+            solver.add_body(PhysicsBody::new_dynamic(
+                next_id,
+                Vec3::new((i as f32 - 7.5) * 2.5, 25.0 + (i % 4) as f32, 12.0),
+                Vec3::splat(0.5),
+                1.0,
+            ));
+            next_id += 1;
+        }
+
+        solver
+    }
+
+    #[test]
+    fn default_thread_count_is_at_least_one() {
+        assert!(PhysicsSolver::default_thread_count() >= 1);
+    }
+
+    #[test]
+    fn step_parallel_matches_single_threaded_step() {
+        let mut single = build_parallel_test_scene();
+        let mut parallel = single.clone();
+        let dt = 1.0 / 60.0;
+
+        for _ in 0..90 {
+            single.step(dt);
+            parallel.step_parallel(dt, 4);
+        }
+
+        assert_eq!(single.bodies.len(), parallel.bodies.len());
+        let mut any_grounded = false;
+        let mut any_airborne = false;
+        for (s, p) in single.bodies.iter().zip(parallel.bodies.iter()) {
+            assert!(
+                (p.position - s.position).length() < 1e-5,
+                "position mismatch for body {}: single={}, parallel={}",
+                s.id,
+                s.position,
+                p.position
+            );
+            assert!(
+                (p.velocity - s.velocity).length() < 1e-5,
+                "velocity mismatch for body {}: single={}, parallel={}",
+                s.id,
+                s.velocity,
+                p.velocity
+            );
+            assert_eq!(
+                p.grounded, s.grounded,
+                "grounded mismatch for body {}",
+                s.id
+            );
+            if !s.is_static {
+                any_grounded |= s.grounded;
+                any_airborne |= !s.grounded;
+            }
+        }
+        assert!(any_grounded, "expected at least one grounded dynamic body");
+        assert!(any_airborne, "expected at least one airborne dynamic body");
+    }
+
+    #[test]
+    fn step_parallel_single_thread_fallback() {
+        let mut single = build_parallel_test_scene();
+        let mut fallback_zero = single.clone();
+        let mut fallback_one = single.clone();
+        let dt = 1.0 / 60.0;
+
+        for _ in 0..30 {
+            single.step(dt);
+            fallback_zero.step_parallel(dt, 0);
+            fallback_one.step_parallel(dt, 1);
+        }
+
+        for (i, s) in single.bodies.iter().enumerate() {
+            let z = &fallback_zero.bodies[i];
+            let o = &fallback_one.bodies[i];
+            assert!((z.position - s.position).length() < 1e-5);
+            assert!((z.velocity - s.velocity).length() < 1e-5);
+            assert_eq!(z.grounded, s.grounded);
+            assert!((o.position - s.position).length() < 1e-5);
+            assert!((o.velocity - s.velocity).length() < 1e-5);
+            assert_eq!(o.grounded, s.grounded);
+        }
     }
 
     /// Minimal self-contained `serde` value serializer/deserializer for unit testing

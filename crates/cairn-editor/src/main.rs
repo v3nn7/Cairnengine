@@ -1,10 +1,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[allow(dead_code)]
+mod prefs_audio;
+#[allow(dead_code)]
+mod prefs_general;
+#[allow(dead_code)]
+mod prefs_graphics;
+#[allow(dead_code)]
+mod prefs_input;
+#[allow(dead_code)]
+mod prefs_physics;
+#[allow(dead_code)]
+mod prefs_scripting;
+#[allow(dead_code)]
+mod prefs_store;
+
 use anyhow::Result;
 use cairn_core::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, CameraInput, CarinProjectBundle,
-    CepakArchive, FlyCamera, LightComponent, MeshKind, PhysicsWorld, Profiler, ProjectManifest,
-    RigidbodyComponent, Scene, ScriptComponent, Time, Timeline,
+    CepakArchive, FlyCamera, JobSystem, LightComponent, MeshKind, PhysicsWorld, Profiler,
+    ProjectManifest, RigidbodyComponent, Scene, ScriptComponent, Time, Timeline,
 };
 use cairn_render::{
     GpuContext, OffscreenTarget, SceneRenderer, ShadingMode, readback_texture_rgba,
@@ -24,7 +39,7 @@ use rimgui_wgpu::Renderer as ImRenderer;
 use rimgui_winit::WinitPlatform;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -161,6 +176,7 @@ enum TransformTool {
 enum CenterTab {
     Scene,
     Game,
+    Code,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -509,6 +525,21 @@ struct EditorState {
     script_editor_buffer: String,
     script_build_status: String,
     export_passphrase: String,
+    job_system: JobSystem,
+    worker_threads: usize,
+    script_build_rx: Option<mpsc::Receiver<(LogLevel, String, String)>>,
+    export_rx: Option<mpsc::Receiver<(LogLevel, String)>>,
+    is_compiling_script: bool,
+    is_exporting_game: bool,
+    prefs_open: bool,
+    prefs_search: String,
+    prefs_index: prefs_store::PreferencesIndex,
+    prefs_general: prefs_general::GeneralPrefs,
+    prefs_graphics: prefs_graphics::GraphicsPrefs,
+    prefs_input: prefs_input::InputPrefs,
+    prefs_physics: prefs_physics::PhysicsPrefs,
+    prefs_audio: prefs_audio::AudioPrefs,
+    prefs_scripting: prefs_scripting::ScriptingPrefs,
 }
 
 impl EditorState {
@@ -620,15 +651,18 @@ pub extern "C" fn cairn_on_update(dt: f32) {
     }
 
     fn compile_rust_script(&mut self) {
+        if self.is_compiling_script {
+            return;
+        }
         self.save_rust_script();
         let root = self.project_root();
         let src = root.join(&self.script_editor_path);
         let out_dir = root.join("scripts").join("out");
-        let _ = std::fs::create_dir_all(&out_dir);
         let stem = src
             .file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or("cairn_script");
+            .unwrap_or("cairn_script")
+            .to_string();
         let ext = if cfg!(windows) {
             "dll"
         } else if cfg!(target_os = "macos") {
@@ -637,43 +671,56 @@ pub extern "C" fn cairn_on_update(dt: f32) {
             "so"
         };
         let out_file = out_dir.join(format!("{stem}.{ext}"));
-        let mut cmd = std::process::Command::new("rustc");
-        cmd.arg("--edition=2024")
-            .arg("--crate-type=cdylib")
-            .arg("-O")
-            .arg(&src)
-            .arg("-o")
-            .arg(&out_file);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        let output = cmd.output();
-        match output {
-            Ok(res) if res.status.success() => {
-                self.script_build_status = format!("OK -> {stem}.{ext}");
-                self.log(
+        let (tx, rx) = mpsc::channel();
+        self.script_build_rx = Some(rx);
+        self.is_compiling_script = true;
+        self.script_build_status = "Building...".to_string();
+        self.log(
+            LogLevel::Info,
+            format!("Compiling Rust script '{stem}' in background..."),
+        );
+        self.job_system.submit(move || {
+            let _ = std::fs::create_dir_all(&out_dir);
+            let mut cmd = std::process::Command::new("rustc");
+            cmd.arg("--edition=2024")
+                .arg("--crate-type=cdylib")
+                .arg("-O")
+                .arg(&src)
+                .arg("-o")
+                .arg(&out_file);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            }
+            let result = match cmd.output() {
+                Ok(res) if res.status.success() => (
                     LogLevel::Ok,
+                    format!("OK -> {stem}.{ext}"),
                     format!("Compiled Rust script -> {}", out_file.display()),
-                );
-            }
-            Ok(res) => {
-                let stderr = String::from_utf8_lossy(&res.stderr);
-                self.script_build_status = "Compile error".to_string();
-                self.log(
+                ),
+                Ok(res) => {
+                    let stderr = String::from_utf8_lossy(&res.stderr);
+                    (
+                        LogLevel::Warn,
+                        "Compile error".to_string(),
+                        format!("rustc error:\n{}", stderr.trim()),
+                    )
+                }
+                Err(err) => (
                     LogLevel::Warn,
-                    format!("rustc error:\n{}", stderr.trim()),
-                );
-            }
-            Err(err) => {
-                self.script_build_status = "rustc missing".to_string();
-                self.log(LogLevel::Warn, format!("Failed to run rustc: {err}"));
-            }
-        }
+                    "rustc missing".to_string(),
+                    format!("Failed to run rustc: {err}"),
+                ),
+            };
+            let _ = tx.send(result);
+        });
     }
 
     fn export_game_bundle(&mut self) {
+        if self.is_exporting_game {
+            return;
+        }
         let root = self.project_root();
         let export_dir = root.join("export");
         let pass = if self.export_passphrase.trim().is_empty() {
@@ -681,95 +728,106 @@ pub extern "C" fn cairn_on_update(dt: f32) {
         } else {
             self.export_passphrase.clone()
         };
+        let project_name = self
+            .project
+            .as_ref()
+            .and_then(|p| p.root_dir.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("CairnGame")
+            .to_string();
+        let scene = self.scene.clone();
+        let script_editor_path = self.script_editor_path.clone();
+        let script_editor_buffer = self.script_editor_buffer.clone();
 
-        let mut pak = CepakArchive::new();
-        for dir_name in ["textures", "shaders", "assets", "materials"] {
-            let dir = root.join(dir_name);
-            if let Ok(entries) = std::fs::read_dir(&dir) {
+        let (tx, rx) = mpsc::channel();
+        self.export_rx = Some(rx);
+        self.is_exporting_game = true;
+        self.log(
+            LogLevel::Info,
+            "Exporting game bundle (.cepak + .carin) in background...",
+        );
+
+        self.job_system.submit(move || {
+            let mut pak = CepakArchive::new();
+            for dir_name in ["textures", "shaders", "assets", "materials"] {
+                let dir = root.join(dir_name);
+                if let Ok(entries) = std::fs::read_dir(&dir) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.is_file()
+                            && let Ok(bytes) = std::fs::read(&path)
+                        {
+                            let name = path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("asset");
+                            pak.insert(format!("{dir_name}/{name}"), bytes);
+                        }
+                    }
+                }
+            }
+            // Always include the current active script buffer/metadata if archive is empty
+            if pak.assets.is_empty() {
+                pak.insert(
+                    "shaders/default.wgsl",
+                    b"// Cairn default shader bundle entry\n".to_vec(),
+                );
+            }
+
+            let mut bundle = CarinProjectBundle {
+                project_name,
+                engine_version: env!("CARGO_PKG_VERSION").to_string(),
+                asset_pak: "game_assets.cepak".to_string(),
+                ..Default::default()
+            };
+            match serde_json::to_string_pretty(&scene) {
+                Ok(json) => {
+                    bundle.scenes.insert(scene.name.clone(), json);
+                }
+                Err(err) => {
+                    let _ = tx.send((LogLevel::Warn, format!("Scene serialize failed: {err}")));
+                    return;
+                }
+            }
+            let scripts_dir = root.join("scripts");
+            if let Ok(entries) = std::fs::read_dir(&scripts_dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    if path.is_file()
-                        && let Ok(bytes) = std::fs::read(&path)
+                    if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                        && let Ok(code) = std::fs::read_to_string(&path)
                     {
                         let name = path
                             .file_name()
                             .and_then(|n| n.to_str())
-                            .unwrap_or("asset");
-                        pak.insert(format!("{dir_name}/{name}"), bytes);
+                            .unwrap_or("script.rs");
+                        bundle.scripts.insert(format!("scripts/{name}"), code);
                     }
                 }
             }
-        }
-        // Always include the current active script buffer/metadata if archive is empty
-        if pak.assets.is_empty() {
-            pak.insert(
-                "shaders/default.wgsl",
-                b"// Cairn default shader bundle entry\n".to_vec(),
-            );
-        }
+            if !script_editor_buffer.is_empty() && !script_editor_path.is_empty() {
+                bundle
+                    .scripts
+                    .insert(script_editor_path, script_editor_buffer);
+            }
 
-        let mut bundle = CarinProjectBundle {
-            project_name: self
-                .project
-                .as_ref()
-                .and_then(|p| p.root_dir.file_name())
-                .and_then(|n| n.to_str())
-                .unwrap_or("CairnGame")
-                .to_string(),
-            engine_version: env!("CARGO_PKG_VERSION").to_string(),
-            asset_pak: "game_assets.cepak".to_string(),
-            ..Default::default()
-        };
-        match serde_json::to_string_pretty(&self.scene) {
-            Ok(json) => {
-                bundle.scenes.insert(self.scene.name.clone(), json);
-            }
-            Err(err) => {
-                self.log(LogLevel::Warn, format!("Scene serialize failed: {err}"));
-                return;
-            }
-        }
-        let scripts_dir = root.join("scripts");
-        if let Ok(entries) = std::fs::read_dir(&scripts_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) == Some("rs")
-                    && let Ok(code) = std::fs::read_to_string(&path)
-                {
-                    let name = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("script.rs");
-                    bundle.scripts.insert(format!("scripts/{name}"), code);
-                }
-            }
-        }
-        if !self.script_editor_buffer.is_empty() && !self.script_editor_path.is_empty() {
-            bundle
-                .scripts
-                .insert(self.script_editor_path.clone(), self.script_editor_buffer.clone());
-        }
-
-        let pak_path = export_dir.join("game_assets.cepak");
-        let proj_path = export_dir.join("game_project.carin");
-        match (
-            pak.save_encrypted(&pak_path, &pass),
-            bundle.save_encrypted(&proj_path, &pass),
-        ) {
-            (Ok(pak_bytes), Ok(proj_bytes)) => {
-                self.log(
+            let pak_path = export_dir.join("game_assets.cepak");
+            let proj_path = export_dir.join("game_project.carin");
+            let result = match (
+                pak.save_encrypted(&pak_path, &pass),
+                bundle.save_encrypted(&proj_path, &pass),
+            ) {
+                (Ok(pak_bytes), Ok(proj_bytes)) => (
                     LogLevel::Ok,
                     format!(
                         "Exported double-AEAD (XChaCha20-Poly1305 + Miasma1024): {} ({pak_bytes} B) + {} ({proj_bytes} B)",
                         pak_path.display(),
                         proj_path.display()
                     ),
-                );
-            }
-            (Err(e), _) | (_, Err(e)) => {
-                self.log(LogLevel::Warn, format!("Export failed: {e}"));
-            }
-        }
+                ),
+                (Err(e), _) | (_, Err(e)) => (LogLevel::Warn, format!("Export failed: {e}")),
+            };
+            let _ = tx.send(result);
+        });
     }
 
     fn push_undo(&mut self) {
@@ -1005,6 +1063,9 @@ impl ApplicationHandler for CairnEditorApp {
             .or_else(|| scene.entities.first())
             .map(|e| e.id);
 
+        let worker_threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2);
         self.state = Some(EditorState {
             gpu,
             window,
@@ -1072,6 +1133,24 @@ impl ApplicationHandler for CairnEditorApp {
             script_editor_buffer: EditorState::default_rust_script_template(),
             script_build_status: "Ready".to_string(),
             export_passphrase: "cairn-export-key".to_string(),
+            job_system: JobSystem::new(worker_threads),
+            worker_threads,
+            script_build_rx: None,
+            export_rx: None,
+            is_compiling_script: false,
+            is_exporting_game: false,
+            prefs_open: false,
+            prefs_search: String::new(),
+            prefs_index: prefs_store::PreferencesIndex::load_json(
+                prefs_store::PreferencesIndex::default_path(),
+            )
+            .unwrap_or_default(),
+            prefs_general: prefs_general::GeneralPrefs::default(),
+            prefs_graphics: prefs_graphics::GraphicsPrefs::default(),
+            prefs_input: prefs_input::InputPrefs::default(),
+            prefs_physics: prefs_physics::PhysicsPrefs::default(),
+            prefs_audio: prefs_audio::AudioPrefs::default(),
+            prefs_scripting: prefs_scripting::ScriptingPrefs::default(),
         });
     }
 
@@ -1237,6 +1316,39 @@ fn render_frame(state: &mut EditorState) {
     }
     state.frame_times.push(frame_ms);
 
+    if let Some(rx) = &state.script_build_rx {
+        match rx.try_recv() {
+            Ok((level, status, message)) => {
+                state.script_build_status = status;
+                state.is_compiling_script = false;
+                state.script_build_rx = None;
+                state.log(level, message);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                state.script_build_status = "Build aborted".to_string();
+                state.is_compiling_script = false;
+                state.script_build_rx = None;
+                state.log(LogLevel::Warn, "Script build worker disconnected.");
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+    }
+    if let Some(rx) = &state.export_rx {
+        match rx.try_recv() {
+            Ok((level, message)) => {
+                state.is_exporting_game = false;
+                state.export_rx = None;
+                state.log(level, message);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                state.is_exporting_game = false;
+                state.export_rx = None;
+                state.log(LogLevel::Warn, "Export worker disconnected.");
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
     if state.is_playing {
         // Play Mode strictly follows the Main Camera entity transform (no built-in WASD/mouse flying).
         let main_cam = state
@@ -1302,6 +1414,9 @@ fn render_frame(state: &mut EditorState) {
         });
 
     let render_start = std::time::Instant::now();
+    state
+        .scene_renderer
+        .set_show_grid(!state.is_playing && state.prefs_graphics.show_infinite_grid);
     state.scene_renderer.render_to_view_with_mode(
         &state.gpu.device,
         &state.gpu.queue,
@@ -1518,6 +1633,15 @@ fn build_editor_ui(state: &mut EditorState) {
                 separator(ctx);
                 if menu_item(ctx, "Duplicate (Ctrl+D)", false) {
                     action_duplicate = true;
+                }
+                separator(ctx);
+                if menu_item(ctx, "Preferences...", false) {
+                    state.prefs_open = true;
+                    state.prefs_index.active_category = prefs_store::PrefsCategory::General;
+                }
+                if menu_item(ctx, "Project Settings...", false) {
+                    state.prefs_open = true;
+                    state.prefs_index.active_category = prefs_store::PrefsCategory::Project;
                 }
                 end_menu(ctx);
             }
@@ -1824,9 +1948,72 @@ fn build_editor_ui(state: &mut EditorState) {
                 state.center_tab = CenterTab::Game;
                 end_tab_item(ctx);
             }
+            if begin_tab_item(ctx, "Code") {
+                state.center_tab = CenterTab::Code;
+                end_tab_item(ctx);
+            }
             end_tab_bar(ctx);
         }
 
+        if state.center_tab == CenterTab::Code {
+            if button(ctx, "New Script") {
+                action_new_script = true;
+            }
+            ctx.same_line_ex(0.0, 6.0);
+            if button(ctx, "Save") {
+                action_save_script = true;
+            }
+            ctx.same_line_ex(0.0, 6.0);
+            let build_label = if state.is_compiling_script {
+                "Building..."
+            } else {
+                "Build .dll"
+            };
+            if button(ctx, build_label) && !state.is_compiling_script {
+                action_compile_script = true;
+            }
+            ctx.same_line_ex(0.0, 10.0);
+            let export_label = if state.is_exporting_game {
+                "Exporting..."
+            } else {
+                "Export .cepak+.carin"
+            };
+            if button(ctx, export_label) && !state.is_exporting_game {
+                action_export_game = true;
+            }
+            ctx.same_line_ex(0.0, 10.0);
+            text_disabled(ctx, &state.script_build_status);
+
+            ctx.set_next_item_width(260.0);
+            input_text_hint(
+                ctx,
+                "##script_path",
+                "scripts/MyScript.rs",
+                &mut state.script_editor_path,
+                160,
+            );
+            ctx.same_line_ex(0.0, 12.0);
+            text_disabled(ctx, "Key:");
+            ctx.same_line_ex(0.0, 4.0);
+            ctx.set_next_item_width(180.0);
+            input_text_hint(
+                ctx,
+                "##export_key",
+                "Encryption passphrase",
+                &mut state.export_passphrase,
+                128,
+            );
+
+            let avail = ctx.get_content_region_avail();
+            input_text_multiline(
+                ctx,
+                "##rust_code_editor",
+                &mut state.script_editor_buffer,
+                Vec2::new(avail.x.max(200.0), (avail.y - 4.0).max(120.0)),
+                65536,
+                InputTextFlags::NONE,
+            );
+        } else {
         if small_button(ctx, state.shading_mode.label()) {
             state.shading_mode = state.shading_mode.next();
         }
@@ -2500,6 +2687,7 @@ fn build_editor_ui(state: &mut EditorState) {
             let uv = GVec2::new((mouse.x - vp_pos.x) / vw, (mouse.y - vp_pos.y) / vh);
             let (origin, dir) = state.camera.screen_ray(uv, vw / vh);
             state.selected_entity_id = state.scene.pick_entity(origin, dir);
+        }
         }
     }
     ctx.end();
@@ -3391,60 +3579,22 @@ fn build_editor_ui(state: &mut EditorState) {
             }
             end_tab_item(ctx);
         }
-        if begin_tab_item(ctx, "Code") {
-            if button(ctx, "New Script") {
-                action_new_script = true;
-            }
-            ctx.same_line_ex(0.0, 6.0);
-            if button(ctx, "Save") {
-                action_save_script = true;
-            }
-            ctx.same_line_ex(0.0, 6.0);
-            if button(ctx, "Build .dll") {
-                action_compile_script = true;
-            }
-            ctx.same_line_ex(0.0, 10.0);
-            if button(ctx, "Export .cepak+.carin") {
-                action_export_game = true;
-            }
-            ctx.same_line_ex(0.0, 10.0);
-            text_disabled(ctx, &state.script_build_status);
-
-            ctx.set_next_item_width(240.0);
-            input_text_hint(
-                ctx,
-                "##script_path",
-                "scripts/MyScript.rs",
-                &mut state.script_editor_path,
-                160,
-            );
-            ctx.same_line_ex(0.0, 12.0);
-            text_disabled(ctx, "Key:");
-            ctx.same_line_ex(0.0, 4.0);
-            ctx.set_next_item_width(180.0);
-            input_text_hint(
-                ctx,
-                "##export_key",
-                "Encryption passphrase",
-                &mut state.export_passphrase,
-                128,
-            );
-
-            let avail = ctx.get_content_region_avail();
-            input_text_multiline(
-                ctx,
-                "##rust_code_editor",
-                &mut state.script_editor_buffer,
-                Vec2::new(avail.x.max(200.0), (avail.y - 4.0).max(80.0)),
-                65536,
-                InputTextFlags::NONE,
-            );
-            end_tab_item(ctx);
-        }
         if begin_tab_item(ctx, "Profiler") {
             let fps = state.time.fps();
             let ms = if fps > 0.1 { 1000.0 / fps } else { 0.0 };
             text(ctx, &format!("FPS: {fps:.1}  •  Frame: {ms:.2} ms"));
+            let async_status = if state.is_compiling_script || state.is_exporting_game {
+                "running"
+            } else {
+                "idle"
+            };
+            text_disabled(
+                ctx,
+                &format!(
+                    "Workers: {}  •  Async Jobs: {async_status}",
+                    state.worker_threads
+                ),
+            );
             plot_lines(
                 ctx,
                 "##frametimes",
@@ -3648,6 +3798,295 @@ fn build_editor_ui(state: &mut EditorState) {
         }
     }
 
+    // Unity-style Preferences / Project Settings top-level window
+    if state.prefs_open {
+        let ctx = &mut state.im_ctx;
+        let win_w = 680.0_f32.min(display.x - 40.0);
+        let win_h = 460.0_f32.min(display.y - 80.0);
+        ctx.set_next_window_pos(
+            Vec2::new((display.x - win_w) * 0.5, (display.y - win_h) * 0.5),
+            Cond::APPEARING,
+        );
+        ctx.set_next_window_size(Vec2::new(win_w, win_h), Cond::APPEARING);
+        let mut keep_open = true;
+        if ctx.begin_ex(
+            "Preferences & Project Settings",
+            Some(&mut keep_open),
+            WindowFlags::NO_COLLAPSE,
+        ) {
+            ctx.set_next_item_width(220.0);
+            input_text_hint(
+                ctx,
+                "##prefs_search",
+                "Search settings...",
+                &mut state.prefs_search,
+                64,
+            );
+            ctx.same_line_ex(0.0, 12.0);
+            if button(ctx, "Save") {
+                state.prefs_general.validate();
+                state.prefs_graphics.validate();
+                state.prefs_input.validate();
+                state.prefs_physics.validate();
+                state.prefs_audio.validate();
+                state.prefs_scripting.validate();
+                match state
+                    .prefs_index
+                    .save_json(prefs_store::PreferencesIndex::default_path())
+                {
+                    Ok(()) => state.console.push(ConsoleEntry {
+                        level: LogLevel::Ok,
+                        message: "Saved editor preferences.".to_string(),
+                    }),
+                    Err(err) => state.console.push(ConsoleEntry {
+                        level: LogLevel::Warn,
+                        message: format!("Prefs save error: {err}"),
+                    }),
+                }
+            }
+            ctx.same_line_ex(0.0, 8.0);
+            if button(ctx, "Reset Category") {
+                match state.prefs_index.active_category {
+                    prefs_store::PrefsCategory::General => state.prefs_general.reset_defaults(),
+                    prefs_store::PrefsCategory::Graphics => state.prefs_graphics.reset_defaults(),
+                    prefs_store::PrefsCategory::Input => state.prefs_input.reset_defaults(),
+                    prefs_store::PrefsCategory::Physics => state.prefs_physics.reset_defaults(),
+                    prefs_store::PrefsCategory::Audio => state.prefs_audio.reset_defaults(),
+                    prefs_store::PrefsCategory::Scripting => {
+                        state.prefs_scripting = prefs_scripting::ScriptingPrefs::default();
+                    }
+                    _ => {}
+                }
+                state.console.push(ConsoleEntry {
+                    level: LogLevel::Info,
+                    message: "Reset preferences category to defaults.".to_string(),
+                });
+            }
+            separator(ctx);
+
+            let cats = state.prefs_index.search_categories(&state.prefs_search);
+            for (i, cat) in cats.into_iter().enumerate() {
+                if i > 0 {
+                    ctx.same_line_ex(0.0, 4.0);
+                }
+                let active = state.prefs_index.active_category == cat;
+                let lbl = if active {
+                    format!("[{}]", cat.label())
+                } else {
+                    cat.label().to_string()
+                };
+                if small_button(ctx, &lbl) {
+                    state.prefs_index.active_category = cat;
+                }
+            }
+            separator(ctx);
+
+            text_disabled(ctx, state.prefs_index.active_category.description());
+            ctx.dummy(Vec2::new(0.0, 6.0));
+
+            match state.prefs_index.active_category {
+                prefs_store::PrefsCategory::General => {
+                    checkbox(ctx, "Auto Save Enabled", &mut state.prefs_general.auto_save_enabled);
+                    checkbox(ctx, "Reopen Last Scene", &mut state.prefs_general.reopen_last_scene);
+                    checkbox(ctx, "Confirm on Quit", &mut state.prefs_general.confirm_on_quit);
+                    checkbox(ctx, "Show Tooltips", &mut state.prefs_general.show_tooltips);
+                    checkbox(ctx, "Show Gizmo Icons", &mut state.prefs_general.show_gizmo_icons);
+                    checkbox(
+                        ctx,
+                        "Show Collab Cameras",
+                        &mut state.prefs_general.show_collab_cameras,
+                    );
+                    text_disabled(
+                        ctx,
+                        &format!(
+                            "Auto-Save: {}s  •  Undo Limit: {}  •  Locale: {}",
+                            state.prefs_general.auto_save_interval_secs,
+                            state.prefs_general.undo_history_limit,
+                            state.prefs_general.locale
+                        ),
+                    );
+                }
+                prefs_store::PrefsCategory::Graphics => {
+                    checkbox(
+                        ctx,
+                        "Show Infinite Editor Grid (hidden in Play Mode)",
+                        &mut state.prefs_graphics.show_infinite_grid,
+                    );
+                    slider_float(
+                        ctx,
+                        "Grid Opacity",
+                        &mut state.prefs_graphics.grid_opacity,
+                        0.05,
+                        1.0,
+                    );
+                    checkbox(
+                        ctx,
+                        "Contact Ambient Occlusion",
+                        &mut state.prefs_graphics.contact_ao_enabled,
+                    );
+                    checkbox(ctx, "VSync", &mut state.prefs_graphics.vsync);
+                    slider_float(ctx, "Exposure", &mut state.prefs_graphics.exposure, 0.2, 4.0);
+                    slider_float(
+                        ctx,
+                        "Field of View (deg)",
+                        &mut state.prefs_graphics.field_of_view_deg,
+                        25.0,
+                        110.0,
+                    );
+                    text_disabled(
+                        ctx,
+                        &format!(
+                            "Shadow Quality: {} ({} taps)  •  Mirror Bounces: {}",
+                            state.prefs_graphics.shadow_quality.label(),
+                            state.prefs_graphics.shadow_quality.tap_count(),
+                            state.prefs_graphics.mirror_bounces
+                        ),
+                    );
+                }
+                prefs_store::PrefsCategory::Input => {
+                    slider_float(ctx, "Fly Speed", &mut state.prefs_input.fly_speed, 1.0, 30.0);
+                    slider_float(
+                        ctx,
+                        "Boost Multiplier",
+                        &mut state.prefs_input.boost_multiplier,
+                        1.0,
+                        8.0,
+                    );
+                    slider_float(
+                        ctx,
+                        "Mouse Sensitivity",
+                        &mut state.prefs_input.mouse_sensitivity,
+                        0.1,
+                        5.0,
+                    );
+                    checkbox(ctx, "Invert Y Axis", &mut state.prefs_input.invert_y);
+                    checkbox(
+                        ctx,
+                        "Lock Cursor on RMB Look",
+                        &mut state.prefs_input.lock_cursor_on_rmb,
+                    );
+                    separator(ctx);
+                    for kb in &state.prefs_input.keybinds {
+                        text_disabled(ctx, &format!("{}  ->  {}", kb.action, kb.binding));
+                    }
+                }
+                prefs_store::PrefsCategory::Physics => {
+                    drag_float3(ctx, "Gravity", &mut state.prefs_physics.gravity, 0.1, -50.0, 50.0);
+                    slider_float(
+                        ctx,
+                        "Default Friction",
+                        &mut state.prefs_physics.default_friction,
+                        0.0,
+                        1.0,
+                    );
+                    slider_float(
+                        ctx,
+                        "Default Restitution",
+                        &mut state.prefs_physics.default_restitution,
+                        0.0,
+                        1.0,
+                    );
+                    text_disabled(
+                        ctx,
+                        &format!(
+                            "Fixed Timestep: {} Hz ({:.4}s)  •  Max Substeps: {}  •  Solver Iters: {}",
+                            state.prefs_physics.fixed_timestep_hz,
+                            state.prefs_physics.fixed_dt(),
+                            state.prefs_physics.max_substeps,
+                            state.prefs_physics.solver_iterations
+                        ),
+                    );
+                }
+                prefs_store::PrefsCategory::Audio => {
+                    checkbox(ctx, "Mute All Audio", &mut state.prefs_audio.muted);
+                    slider_float(
+                        ctx,
+                        "Master Volume",
+                        &mut state.prefs_audio.master_volume,
+                        0.0,
+                        2.0,
+                    );
+                    slider_float(
+                        ctx,
+                        "Music Volume",
+                        &mut state.prefs_audio.music_volume,
+                        0.0,
+                        2.0,
+                    );
+                    slider_float(ctx, "SFX Volume", &mut state.prefs_audio.sfx_volume, 0.0, 2.0);
+                    slider_float(
+                        ctx,
+                        "Voice Volume",
+                        &mut state.prefs_audio.voice_volume,
+                        0.0,
+                        2.0,
+                    );
+                    text_disabled(
+                        ctx,
+                        &format!(
+                            "Sample Rate: {} Hz  •  Buffer: {} frames (~{:.1} ms)  •  Max Voices: {}",
+                            state.prefs_audio.sample_rate,
+                            state.prefs_audio.buffer_frames,
+                            state.prefs_audio.estimated_latency_ms(),
+                            state.prefs_audio.max_voices
+                        ),
+                    );
+                }
+                prefs_store::PrefsCategory::Scripting => {
+                    checkbox(
+                        ctx,
+                        "Auto Build on Save",
+                        &mut state.prefs_scripting.auto_build_on_save,
+                    );
+                    checkbox(
+                        ctx,
+                        "Hot Reload Enabled",
+                        &mut state.prefs_scripting.hot_reload_enabled,
+                    );
+                    checkbox(
+                        ctx,
+                        "Async Background Compile",
+                        &mut state.prefs_scripting.async_compile,
+                    );
+                    checkbox(
+                        ctx,
+                        "Encrypt Exports (.cepak + .carin)",
+                        &mut state.prefs_scripting.encrypt_exports,
+                    );
+                    text_disabled(
+                        ctx,
+                        &format!(
+                            "Edition: {}  •  Opt: {}  •  Cipher: {}",
+                            state.prefs_scripting.rust_edition,
+                            state.prefs_scripting.opt_level.label(),
+                            state.prefs_scripting.cipher_suite_label
+                        ),
+                    );
+                }
+                prefs_store::PrefsCategory::Appearance => {
+                    text(ctx, "Theme & Editor Styling");
+                    text_disabled(ctx, "Active UI: rimgui 0.2.0 • Unity Dark Palette");
+                }
+                prefs_store::PrefsCategory::Project => {
+                    text(ctx, &format!("Scene: {}", state.scene.name));
+                    text_disabled(
+                        ctx,
+                        &format!(
+                            "Entities: {}  •  Worker Threads: {}  •  Async Export: Double-AEAD",
+                            state.scene.entities.len(),
+                            state.worker_threads
+                        ),
+                    );
+                    text_disabled(ctx, &format!("Export Key Policy: {}", state.prefs_scripting.cipher_suite_label));
+                }
+            }
+        }
+        ctx.end();
+        if !keep_open {
+            state.prefs_open = false;
+        }
+    }
+
     // Apply deferred actions
     if action_push_undo {
         state.push_undo();
@@ -3669,6 +4108,7 @@ fn build_editor_ui(state: &mut EditorState) {
     }
     if let Some(script_name) = action_load_script {
         state.load_rust_script(&script_name);
+        state.center_tab = CenterTab::Code;
     }
     if action_undo {
         state.undo();

@@ -830,6 +830,136 @@ pub fn open_container(
     xchacha20_poly1305_open(&master_key, &xnonce, aad, &inner_blob[..poly_start], &poly_tag)
 }
 
+/// Returns the default worker thread count for parallel archive sealing and opening.
+pub fn default_thread_count() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+}
+
+/// Encrypts each `(path, bytes)` entry concurrently across `threads` worker chunks using
+/// `std::thread::scope` and `seal_container(CEPAK_MAGIC, ...)`.
+///
+/// Each entry receives its own fresh random salt and nonces from the OS CSPRNG.
+/// The returned `Vec` preserves the exact input order.
+pub fn seal_entries_parallel(
+    entries: &[(String, Vec<u8>)],
+    passphrase: &str,
+    threads: usize,
+) -> Vec<(String, Vec<u8>)> {
+    if entries.is_empty() {
+        return Vec::new();
+    }
+
+    let worker_count = threads.max(1).min(entries.len());
+    if worker_count == 1 {
+        return entries
+            .iter()
+            .map(|(path, bytes)| {
+                let mut salt = [0u8; SALT_LEN];
+                os_random_bytes(&mut salt);
+                (
+                    path.clone(),
+                    seal_container(CEPAK_MAGIC, passphrase, salt, bytes),
+                )
+            })
+            .collect();
+    }
+
+    let chunk_size = entries.len().div_ceil(worker_count);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = entries
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|(path, bytes)| {
+                            let mut salt = [0u8; SALT_LEN];
+                            os_random_bytes(&mut salt);
+                            (
+                                path.clone(),
+                                seal_container(CEPAK_MAGIC, passphrase, salt, bytes),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+
+        let mut out = Vec::with_capacity(entries.len());
+        for handle in handles {
+            out.extend(handle.join().expect("seal worker thread panicked"));
+        }
+        out
+    })
+}
+
+/// Verifies and decrypts each `(path, container)` entry concurrently across `threads`
+/// worker chunks using `std::thread::scope` and `open_container(CEPAK_MAGIC, ...)`.
+///
+/// Preserves the exact input order on success and returns the first error encountered
+/// (in input order) if any entry fails verification or decryption.
+pub fn open_entries_parallel(
+    entries: &[(String, Vec<u8>)],
+    passphrase: &str,
+    threads: usize,
+) -> Result<Vec<(String, Vec<u8>)>, CepakError> {
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let worker_count = threads.max(1).min(entries.len());
+    if worker_count == 1 {
+        return entries
+            .iter()
+            .map(|(path, container)| {
+                let plaintext = open_container(CEPAK_MAGIC, passphrase, container)?;
+                Ok((path.clone(), plaintext))
+            })
+            .collect();
+    }
+
+    let chunk_size = entries.len().div_ceil(worker_count);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = entries
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|(path, container)| {
+                            let plaintext = open_container(CEPAK_MAGIC, passphrase, container)?;
+                            Ok((path.clone(), plaintext))
+                        })
+                        .collect::<Result<Vec<_>, CepakError>>()
+                })
+            })
+            .collect();
+
+        let mut out = Vec::with_capacity(entries.len());
+        let mut first_err: Option<CepakError> = None;
+        for handle in handles {
+            match handle.join().expect("open worker thread panicked") {
+                Ok(chunk_out) => {
+                    if first_err.is_none() {
+                        out.extend(chunk_out);
+                    }
+                }
+                Err(err) => {
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                }
+            }
+        }
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(out),
+        }
+    })
+}
+
 // ---------------------------------------------------------------------------
 // High-Level Encrypted Archives: `.cepak` (Assets) & `.carin` (Project+Scripts)
 // ---------------------------------------------------------------------------
@@ -1031,5 +1161,52 @@ mod tests {
         assert_ne!(s1, s2, "random salt+nonce must produce distinct ciphertexts");
         assert_eq!(CepakArchive::unpack_encrypted(&s1, "pass-123").unwrap(), pak);
         assert_eq!(CepakArchive::unpack_encrypted(&s2, "pass-123").unwrap(), pak);
+    }
+
+    #[test]
+    fn parallel_entries_roundtrip_order_and_tamper_rejection() {
+        assert!(default_thread_count() >= 1);
+
+        let entries: Vec<(String, Vec<u8>)> = (0..8)
+            .map(|i| {
+                (
+                    format!("assets/item_{i:02}.bin"),
+                    format!("payload-{i}-data").into_bytes(),
+                )
+            })
+            .collect();
+
+        let sealed = seal_entries_parallel(&entries, "parallel-pass", 4);
+        assert_eq!(sealed.len(), entries.len());
+
+        // Verify deterministic input order and unique container headers/ciphertexts
+        for (i, ((orig_path, _), (sealed_path, sealed_bytes))) in
+            entries.iter().zip(sealed.iter()).enumerate()
+        {
+            assert_eq!(sealed_path, orig_path);
+            assert_eq!(&sealed_bytes[..6], &CEPAK_MAGIC);
+            if i > 0 {
+                assert_ne!(sealed_bytes, &sealed[i - 1].1);
+            }
+        }
+
+        // Round-trip preserves exact order and bytes
+        let opened = open_entries_parallel(&sealed, "parallel-pass", 4).unwrap();
+        assert_eq!(opened, entries);
+
+        // Wrong passphrase fails
+        assert_eq!(
+            open_entries_parallel(&sealed, "wrong-pass", 4),
+            Err(CepakError::AuthenticationFailed)
+        );
+
+        // Tampering with a single entry causes rejection
+        let mut tampered = sealed.clone();
+        let mid = tampered[5].1.len() / 2;
+        tampered[5].1[mid] ^= 0x01;
+        assert_eq!(
+            open_entries_parallel(&tampered, "parallel-pass", 4),
+            Err(CepakError::AuthenticationFailed)
+        );
     }
 }

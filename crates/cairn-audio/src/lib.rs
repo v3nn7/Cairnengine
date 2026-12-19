@@ -521,6 +521,95 @@ impl AudioMixer {
             *sample = sanitize_sample(*sample).clamp(-1.0, 1.0);
         }
     }
+
+    /// Returns the default worker thread count for parallel mixing, falling back to `1`.
+    pub fn default_thread_count() -> usize {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+    }
+
+    /// Mixes all playing voices into an interleaved stereo `f32` buffer using up to `threads`
+    /// worker threads via [`std::thread::scope`].
+    ///
+    /// Falls back cleanly to [`Self::mix_interleaved_f32`] when `threads <= 1`,
+    /// `output.len() < 512`, or `self.voices.len() <= 1`. Otherwise, active (non-silent) voices
+    /// are split in voice order across worker threads into thread-local interleaved scratch
+    /// buffers, summed deterministically in voice order, sanitized for NaN/inf, and clamped to
+    /// `[-1.0, 1.0]`.
+    pub fn mix_interleaved_f32_parallel<F>(
+        &self,
+        output: &mut [f32],
+        threads: usize,
+        sample_fn: F,
+    ) where
+        F: Fn(&AudioVoice, usize) -> f32 + Sync,
+    {
+        if threads <= 1 || output.len() < 512 || self.voices.len() <= 1 || self.muted {
+            self.mix_interleaved_f32(output, sample_fn);
+            return;
+        }
+
+        let active: Vec<(&AudioVoice, StereoGain)> = self
+            .voices
+            .iter()
+            .filter_map(|voice| {
+                let gain = self.compute_spatial_gain(voice);
+                if gain.is_silent() {
+                    None
+                } else {
+                    Some((voice, gain))
+                }
+            })
+            .collect();
+
+        if active.len() <= 1 {
+            self.mix_interleaved_f32(output, sample_fn);
+            return;
+        }
+
+        let output_len = output.len();
+        let frame_count = output_len / 2;
+        let worker_count = threads.min(active.len());
+        let chunk_size = active.len().div_ceil(worker_count);
+        let sample_fn_ref = &sample_fn;
+
+        let partials: Vec<Vec<f32>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = active
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        let mut scratch = vec![0.0_f32; output_len];
+                        for &(voice, gain) in chunk {
+                            for frame_idx in 0..frame_count {
+                                let sample = sanitize_sample(sample_fn_ref(voice, frame_idx));
+                                let out_idx = frame_idx * 2;
+                                scratch[out_idx] += sample * gain.left;
+                                scratch[out_idx + 1] += sample * gain.right;
+                            }
+                        }
+                        scratch
+                    })
+                })
+                .collect();
+
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("audio mixer worker thread panicked"))
+                .collect()
+        });
+
+        output.fill(0.0);
+        for partial in &partials {
+            for (dst, &src) in output.iter_mut().zip(partial.iter()) {
+                *dst += src;
+            }
+        }
+
+        for sample in output.iter_mut() {
+            *sample = sanitize_sample(*sample).clamp(-1.0, 1.0);
+        }
+    }
 }
 
 impl Default for AudioMixer {
@@ -796,5 +885,174 @@ mod tests {
         // Non-finite input samples are sanitized to zero.
         mixer.mix_interleaved_f32(&mut buf, |_voice, _frame| f32::NAN);
         assert!(buf.iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn default_thread_count_is_positive() {
+        assert!(AudioMixer::default_thread_count() >= 1);
+    }
+
+    #[test]
+    fn parallel_mix_matches_single_threaded_across_buses_and_voices() {
+        let mut mixer = AudioMixer::default();
+        mixer.set_listener(AudioListener3D::new(
+            Vec3::new(1.0, 0.5, 2.0),
+            Vec3::new(0.0, 0.0, -1.0),
+            Vec3::Y,
+        ));
+        mixer.set_bus_volume(AudioBusId::Master, 0.9);
+        mixer.set_bus_volume(AudioBusId::Sfx, 0.7);
+        mixer.set_bus_volume(AudioBusId::Voice, 0.8);
+        mixer.set_bus_volume(AudioBusId::Ambient, 0.5);
+        mixer.set_bus_volume(AudioBusId::Music, 0.6);
+        mixer.set_bus_muted(AudioBusId::Music, true);
+
+        // Non-spatial ambient bed.
+        let mut ambient = AudioVoice::new(1, AudioBusId::Ambient);
+        ambient.spatial = false;
+        ambient.gain = 0.6;
+        ambient.pitch = 0.5;
+        mixer.play_voice(ambient);
+
+        // Spatial voice hard left on Sfx.
+        let mut left_sfx = AudioVoice::new(2, AudioBusId::Sfx);
+        left_sfx.position = Vec3::new(-3.0, 0.5, 2.0);
+        left_sfx.gain = 0.9;
+        left_sfx.min_distance = 2.0;
+        left_sfx.max_distance = 30.0;
+        left_sfx.pitch = 1.25;
+        mixer.play_voice(left_sfx);
+
+        // Spatial voice right-ahead on Voice.
+        let mut right_voice = AudioVoice::new(3, AudioBusId::Voice);
+        right_voice.position = Vec3::new(4.0, 0.5, -1.0);
+        right_voice.gain = 0.8;
+        right_voice.min_distance = 1.5;
+        right_voice.max_distance = 25.0;
+        right_voice.pitch = 0.9;
+        mixer.play_voice(right_voice);
+
+        // Voice on muted Music bus (must contribute nothing).
+        let mut muted_music = AudioVoice::new(4, AudioBusId::Music);
+        muted_music.spatial = false;
+        muted_music.gain = 1.0;
+        mixer.play_voice(muted_music);
+
+        // Spatial voice beyond max_distance (silent).
+        let mut far_sfx = AudioVoice::new(5, AudioBusId::Sfx);
+        far_sfx.position = Vec3::new(0.0, 0.0, -200.0);
+        far_sfx.min_distance = 1.0;
+        far_sfx.max_distance = 50.0;
+        mixer.play_voice(far_sfx);
+
+        // Non-playing voice (silent).
+        let mut paused = AudioVoice::new(6, AudioBusId::Master);
+        paused.spatial = false;
+        paused.gain = 1.0;
+        mixer.play_voice(paused);
+        if let Some(v) = mixer.voice_mut(6) {
+            v.playing = false;
+        }
+
+        // Additional active voices so 4 worker threads all receive work.
+        let mut center_master = AudioVoice::new(7, AudioBusId::Master);
+        center_master.position = Vec3::new(1.0, 0.5, -1.5);
+        center_master.gain = 0.45;
+        center_master.pitch = 1.5;
+        mixer.play_voice(center_master);
+
+        let mut right_sfx = AudioVoice::new(8, AudioBusId::Sfx);
+        right_sfx.position = Vec3::new(6.0, 0.5, 2.0);
+        right_sfx.gain = 0.7;
+        right_sfx.min_distance = 2.0;
+        right_sfx.max_distance = 40.0;
+        right_sfx.pitch = 2.0;
+        mixer.play_voice(right_sfx);
+
+        let synth = |voice: &AudioVoice, frame_idx: usize| -> f32 {
+            let phase = (frame_idx as f32) * 0.03 * voice.pitch + (voice.id as f32) * 0.7;
+            phase.sin() * 0.4 + (phase * 0.5).cos() * 0.1
+        };
+
+        let mut single = vec![0.0_f32; 1024];
+        let mut parallel = vec![0.0_f32; 1024];
+        mixer.mix_interleaved_f32(&mut single, synth);
+        mixer.mix_interleaved_f32_parallel(&mut parallel, 4, synth);
+
+        let mut has_nonzero = false;
+        let mut has_stereo_diff = false;
+        for frame in 0..(single.len() / 2) {
+            let l_idx = frame * 2;
+            let r_idx = l_idx + 1;
+            assert!(
+                approx_eq(single[l_idx], parallel[l_idx], 1e-5),
+                "left mismatch at frame {frame}: {} vs {}",
+                single[l_idx],
+                parallel[l_idx]
+            );
+            assert!(
+                approx_eq(single[r_idx], parallel[r_idx], 1e-5),
+                "right mismatch at frame {frame}: {} vs {}",
+                single[r_idx],
+                parallel[r_idx]
+            );
+            if single[l_idx].abs() > 1e-3 || single[r_idx].abs() > 1e-3 {
+                has_nonzero = true;
+            }
+            if (single[l_idx] - single[r_idx]).abs() > 1e-3 {
+                has_stereo_diff = true;
+            }
+        }
+        assert!(has_nonzero);
+        assert!(has_stereo_diff);
+
+        // Odd-length buffer >= 512 keeps trailing sample zeroed and matches single-threaded.
+        let mut odd_single = vec![0.5_f32; 515];
+        let mut odd_parallel = vec![0.5_f32; 515];
+        mixer.mix_interleaved_f32(&mut odd_single, synth);
+        mixer.mix_interleaved_f32_parallel(&mut odd_parallel, 4, synth);
+        for (idx, (&s, &p)) in odd_single.iter().zip(odd_parallel.iter()).enumerate() {
+            assert!(
+                approx_eq(s, p, 1e-5),
+                "odd buffer mismatch at {idx}: {s} vs {p}"
+            );
+        }
+        assert_eq!(odd_parallel[514], 0.0);
+
+        // Small buffer fallback and thread <= 1 fallback.
+        let mut small_single = vec![0.0_f32; 128];
+        let mut small_parallel = vec![0.0_f32; 128];
+        mixer.mix_interleaved_f32(&mut small_single, synth);
+        mixer.mix_interleaved_f32_parallel(&mut small_parallel, 4, synth);
+        assert_eq!(small_single, small_parallel);
+
+        let mut one_thread = vec![0.0_f32; 1024];
+        mixer.mix_interleaved_f32_parallel(&mut one_thread, 1, synth);
+        assert_eq!(single, one_thread);
+
+        let mut zero_thread = vec![0.0_f32; 1024];
+        mixer.mix_interleaved_f32_parallel(&mut zero_thread, 0, synth);
+        assert_eq!(single, zero_thread);
+
+        // Clamping and non-finite sanitization match in parallel mode.
+        let mut clamped = vec![0.0_f32; 512];
+        mixer.mix_interleaved_f32_parallel(&mut clamped, 4, |_v, _f| 2.0);
+        assert!(clamped.iter().all(|&s| s <= 1.0 && s >= -1.0));
+
+        let mut sanitized = vec![1.0_f32; 512];
+        mixer.mix_interleaved_f32_parallel(&mut sanitized, 4, |v, _f| {
+            if v.id % 2 == 0 {
+                f32::NAN
+            } else {
+                f32::INFINITY
+            }
+        });
+        assert!(sanitized.iter().all(|&s| s == 0.0));
+
+        // Global mute produces silence.
+        mixer.set_muted(true);
+        let mut muted_out = vec![0.5_f32; 512];
+        mixer.mix_interleaved_f32_parallel(&mut muted_out, 4, synth);
+        assert!(muted_out.iter().all(|&s| s == 0.0));
     }
 }

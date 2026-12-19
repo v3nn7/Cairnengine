@@ -54,7 +54,7 @@ pub struct CameraUniform {
     pub sun_color: [f32; 4],
     pub ambient_color: [f32; 4],
     pub sky_color: [f32; 4],
-    /// `[shading_mode, point_light_count, refl_box_count, 0.0]`
+    /// `[shading_mode, point_light_count, refl_box_count, show_grid]`
     pub debug_flags: [f32; 4],
     /// Up to 4 active point/spot lights: `[world_x, world_y, world_z, range]`.
     pub point_light_pos: [[f32; 4]; 4],
@@ -76,6 +76,16 @@ impl CameraUniform {
         scene: &Scene,
         aspect: f32,
         shading_mode: ShadingMode,
+    ) -> Self {
+        Self::from_camera_and_scene_with_options(camera, scene, aspect, shading_mode, true)
+    }
+
+    pub fn from_camera_and_scene_with_options(
+        camera: &FlyCamera,
+        scene: &Scene,
+        aspect: f32,
+        shading_mode: ShadingMode,
+        show_grid: bool,
     ) -> Self {
         let vp = camera.view_projection_matrix(aspect);
         let inv_vp = vp.inverse();
@@ -169,7 +179,7 @@ impl CameraUniform {
                 shading_mode.as_f32(),
                 light_count as f32,
                 refl_count as f32,
-                0.0,
+                if show_grid { 1.0 } else { 0.0 },
             ],
             point_light_pos,
             point_light_color,
