@@ -379,6 +379,7 @@ struct HubState {
     existing_project_path: String,
     update_state: UpdateCheckUiState,
     update_rx: Option<mpsc::Receiver<Result<UpdateStatus, String>>>,
+    folder_pick_rx: Option<mpsc::Receiver<(bool, Option<PathBuf>)>>,
     updates_model: HubUpdatesModel,
     status_message: String,
     toasts: ToastQueue,
@@ -873,7 +874,10 @@ impl HubState {
                         260,
                     );
                     ctx.same_line_ex(0.0, 8.0);
-                    if button(ctx, "Browse...##loc") {
+                    let picking = self.folder_pick_rx.is_some();
+                    if button(ctx, if picking { "Opening...##loc" } else { "Browse...##loc" })
+                        && !picking
+                    {
                         action_browse_parent = true;
                     }
 
@@ -938,7 +942,16 @@ impl HubState {
                         260,
                     );
                     ctx.same_line_ex(0.0, 8.0);
-                    if button(ctx, "Browse...##exist") {
+                    let picking = self.folder_pick_rx.is_some();
+                    if button(
+                        ctx,
+                        if picking {
+                            "Opening...##exist"
+                        } else {
+                            "Browse...##exist"
+                        },
+                    ) && !picking
+                    {
                         action_browse_existing = true;
                     }
                     ctx.dummy(Vec2::new(0.0, 6.0));
@@ -1256,27 +1269,31 @@ impl HubState {
             let _ = self.settings.save_to(HubSettings::default_path());
             self.notify(ToastLevel::Info, format!("Theme: {}", self.theme.label()));
         }
-        if action_browse_parent {
+        if action_browse_parent && self.folder_pick_rx.is_none() {
             let init = PathBuf::from(&self.new_project_parent);
-            let picked = pick_folder(
-                "Select Parent Folder for New Cairn Project",
-                if init.exists() { Some(&init) } else { None },
-            );
-            if let Some(dir) = picked {
-                self.new_project_parent = dir.display().to_string();
-                self.notify(ToastLevel::Ok, format!("Selected folder: {}", dir.display()));
-            }
+            let (tx, rx) = mpsc::channel();
+            self.folder_pick_rx = Some(rx);
+            std::thread::spawn(move || {
+                let picked = pick_folder(
+                    "Select Parent Folder for New Cairn Project",
+                    if init.exists() { Some(&init) } else { None },
+                );
+                let _ = tx.send((true, picked));
+            });
+            self.notify(ToastLevel::Info, "Opened folder picker...");
         }
-        if action_browse_existing {
+        if action_browse_existing && self.folder_pick_rx.is_none() {
             let init = PathBuf::from(&self.existing_project_path);
-            let picked = pick_folder(
-                "Select Existing Cairn Project Folder",
-                if init.exists() { Some(&init) } else { None },
-            );
-            if let Some(dir) = picked {
-                self.existing_project_path = dir.display().to_string();
-                self.notify(ToastLevel::Ok, format!("Selected project: {}", dir.display()));
-            }
+            let (tx, rx) = mpsc::channel();
+            self.folder_pick_rx = Some(rx);
+            std::thread::spawn(move || {
+                let picked = pick_folder(
+                    "Select Existing Cairn Project Folder",
+                    if init.exists() { Some(&init) } else { None },
+                );
+                let _ = tx.send((false, picked));
+            });
+            self.notify(ToastLevel::Info, "Opened folder picker...");
         }
         if let Some((preset, tpl)) = action_quick_create {
             let parent = PathBuf::from(&self.new_project_parent);
@@ -1534,6 +1551,7 @@ impl ApplicationHandler for CairnHubApp {
             existing_project_path: String::new(),
             update_state: UpdateCheckUiState::Idle,
             update_rx: None,
+            folder_pick_rx: None,
             updates_model: HubUpdatesModel::new(env!("CARGO_PKG_VERSION")),
             status_message: "Ready.".to_string(),
             toasts: ToastQueue::new(),
@@ -1566,6 +1584,22 @@ impl ApplicationHandler for CairnHubApp {
                 let dt = (now - state.last_frame).as_secs_f32().clamp(0.001, 0.1);
                 state.last_frame = now;
                 state.toasts.tick(dt);
+
+                if let Some(rx) = &state.folder_pick_rx
+                    && let Ok((is_parent, picked)) = rx.try_recv()
+                {
+                    if let Some(dir) = picked {
+                        let s = dir.display().to_string();
+                        if is_parent {
+                            state.new_project_parent = s.clone();
+                            state.notify(ToastLevel::Ok, format!("Selected folder: {s}"));
+                        } else {
+                            state.existing_project_path = s.clone();
+                            state.notify(ToastLevel::Ok, format!("Selected project: {s}"));
+                        }
+                    }
+                    state.folder_pick_rx = None;
+                }
 
                 if let Some(rx) = &state.update_rx
                     && let Ok(res) = rx.try_recv()
