@@ -12,7 +12,7 @@ use rimgui::engine::image_widgets::image;
 use rimgui::{
     Col, Cond, Context, MouseButton as ImMouseButton, Rect, StyleVar, Vec2, Vec4, WindowFlags,
     begin_menu, begin_menu_bar, begin_tab_bar, begin_tab_item, button, checkbox,
-    collapsing_header_ex, color_edit3, drag_float, drag_float3, end_menu, end_menu_bar,
+    collapsing_header_closable, collapsing_header_ex, color_edit3, drag_float, drag_float3, end_menu, end_menu_bar,
     end_tab_bar, end_tab_item, im_col32, input_text_hint, menu_item, plot_lines, selectable,
     separator, slider_float, small_button, text, text_colored, text_disabled,
 };
@@ -2271,12 +2271,12 @@ fn build_editor_ui(state: &mut EditorState) {
 
                     if ent.has_mesh_renderer {
                         separator(ctx);
-                        if collapsing_header_ex(ctx, "Mesh Renderer", true) {
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Mesh Renderer", &mut keep, true) {
                             text(ctx, &format!("Mesh: {:?}", ent.mesh));
-                            ctx.same_line();
-                            if small_button(ctx, "x##rm_mesh") {
-                                remove_mesh = true;
-                            }
+                        }
+                        if !keep {
+                            remove_mesh = true;
                         }
                         if collapsing_header_ex(ctx, "PBR Material Properties", true) {
                             if color_edit3(ctx, "Albedo", &mut ent.color) {
@@ -2320,46 +2320,50 @@ fn build_editor_ui(state: &mut EditorState) {
 
                     if let Some(rb) = &mut ent.rigidbody {
                         separator(ctx);
-                        if collapsing_header_ex(ctx, "Rigidbody", true) {
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Rigidbody", &mut keep, true) {
                             drag_float(ctx, "Mass", &mut rb.mass, 0.1, 0.01, 1000.0);
                             drag_float(ctx, "Drag", &mut rb.drag, 0.05, 0.0, 100.0);
                             checkbox(ctx, "Use Gravity", &mut rb.use_gravity);
                             checkbox(ctx, "Is Kinematic", &mut rb.is_kinematic);
-                            if small_button(ctx, "x Remove Rigidbody") {
-                                remove_rb = true;
-                            }
+                        }
+                        if !keep {
+                            remove_rb = true;
                         }
                     }
 
                     if let Some(col) = &mut ent.box_collider {
                         separator(ctx);
-                        if collapsing_header_ex(ctx, "Box Collider", true) {
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Box Collider", &mut keep, true) {
                             let mut sz = [col.size.x, col.size.y, col.size.z];
                             if drag_float3(ctx, "Size", &mut sz, 0.05, 0.05, 100.0) {
                                 col.size = Vec3::from_array(sz);
                             }
                             checkbox(ctx, "Is Trigger", &mut col.is_trigger);
-                            if small_button(ctx, "x Remove Collider") {
-                                remove_col = true;
-                            }
+                        }
+                        if !keep {
+                            remove_col = true;
                         }
                     }
 
                     if let Some(lgt) = &mut ent.light {
                         separator(ctx);
-                        if collapsing_header_ex(ctx, "Light", true) {
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Light", &mut keep, true) {
                             color_edit3(ctx, "Color", &mut lgt.color);
                             slider_float(ctx, "Intensity", &mut lgt.intensity, 0.0, 10.0);
                             drag_float(ctx, "Range", &mut lgt.range, 0.5, 0.1, 200.0);
-                            if small_button(ctx, "x Remove Light") {
-                                remove_light = true;
-                            }
+                        }
+                        if !keep {
+                            remove_light = true;
                         }
                     }
 
                     if let Some(cam) = &mut ent.camera_component {
                         separator(ctx);
-                        if collapsing_header_ex(ctx, "Camera", true) {
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Camera", &mut keep, true) {
                             slider_float(ctx, "FOV", &mut cam.fov_deg, 15.0, 120.0);
                             checkbox(ctx, "Main Camera", &mut cam.is_main);
                             if small_button(ctx, "Align With View") {
@@ -2369,42 +2373,50 @@ fn build_editor_ui(state: &mut EditorState) {
                             if small_button(ctx, "Preview View") {
                                 preview_cam = true;
                             }
-                            if small_button(ctx, "x Remove Camera") {
-                                remove_cam = true;
-                            }
+                        }
+                        if !keep {
+                            remove_cam = true;
                         }
                     }
 
                     if let Some(sc) = &mut ent.script {
                         separator(ctx);
-                        if collapsing_header_ex(ctx, "Script", true) {
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Script", &mut keep, true) {
                             checkbox(ctx, "Enabled##sc", &mut sc.enabled);
                             input_text_hint(ctx, "##scname", "Script name", &mut sc.name, 64);
-                            if small_button(ctx, "x Remove Script") {
-                                remove_script = true;
-                            }
+                        }
+                        if !keep {
+                            remove_script = true;
                         }
                     }
 
                     if let Some(au) = &mut ent.audio_source {
                         separator(ctx);
-                        if collapsing_header_ex(ctx, "Audio Source", true) {
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Audio Source", &mut keep, true) {
                             input_text_hint(ctx, "##auclip", "Clip path", &mut au.clip, 128);
                             slider_float(ctx, "Volume", &mut au.volume, 0.0, 1.0);
                             checkbox(ctx, "Loop", &mut au.looping);
-                            if small_button(ctx, "x Remove Audio") {
-                                remove_audio = true;
-                            }
+                        }
+                        if !keep {
+                            remove_audio = true;
                         }
                     }
 
                     for (idx, comp_name) in ent.extra_components.iter().enumerate() {
                         separator(ctx);
-                        if collapsing_header_ex(ctx, &format!("{comp_name}##extra_{idx}"), false) {
+                        let mut keep = true;
+                        if collapsing_header_closable(
+                            ctx,
+                            &format!("{comp_name}##extra_{idx}"),
+                            &mut keep,
+                            false,
+                        ) {
                             text_disabled(ctx, &format!("Component: {comp_name}"));
-                            if small_button(ctx, &format!("x Remove##rm_extra_{idx}")) {
-                                remove_extra = Some(idx);
-                            }
+                        }
+                        if !keep {
+                            remove_extra = Some(idx);
                         }
                     }
 
