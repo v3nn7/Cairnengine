@@ -696,7 +696,7 @@ impl ApplicationHandler for CairnEditorApp {
                 state.right_mouse_down = btn_state == ElementState::Pressed;
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if state.viewport_hovered && state.center_tab == CenterTab::Scene {
+                if !state.is_playing && state.viewport_hovered && state.center_tab == CenterTab::Scene {
                     let dy = match delta {
                         winit::event::MouseScrollDelta::LineDelta(_, y) => y * 24.0,
                         winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32,
@@ -1234,7 +1234,9 @@ fn build_editor_ui(state: &mut EditorState) {
     if ctx.begin_ex("Viewport", None, panel_flags | WindowFlags::NO_SCROLLBAR) {
         if begin_tab_bar(ctx, "##center_tabs") {
             if begin_tab_item(ctx, "# Scene") {
-                state.center_tab = CenterTab::Scene;
+                if !state.is_playing {
+                    state.center_tab = CenterTab::Scene;
+                }
                 end_tab_item(ctx);
             }
             if begin_tab_item(ctx, "Game") {
