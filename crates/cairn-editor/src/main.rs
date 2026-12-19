@@ -1866,27 +1866,52 @@ fn build_editor_ui(state: &mut EditorState) {
                         );
                         state.gizmo_last_mouse = mouse;
                         if state.active_tool == TransformTool::Rotate {
-                            let rx = mouse.x - p0.x;
-                            let ry = mouse.y - p0.y;
-                            let rlen = (rx * rx + ry * ry).sqrt().max(8.0);
-                            let tang_x = -ry / rlen;
-                            let tang_y = rx / rlen;
-                            let axis_dir_w = axes[ax].0;
-                            let to_cam = (state.camera.position - origin_w).normalize_or_zero();
-                            // Flip rotation sign when viewing the axis from behind so ring follows mouse naturally
-                            let sign = if axis_dir_w.dot(to_cam) >= 0.0 { -1.0 } else { 1.0 };
-                            let deg = (delta_px.x * tang_x + delta_px.y * tang_y) * 0.75 * sign;
-                            let local_ax = local_axes[ax].0;
-                            if let Some(ent) =
-                                state.scene.entities.iter_mut().find(|e| e.id == sel_id)
-                            {
-                                let next_q = (ent_rot_q
-                                    * glam::Quat::from_axis_angle(local_ax, deg.to_radians()))
-                                .normalize();
-                                let (y, x, z) = next_q.to_euler(glam::EulerRot::YXZ);
-                                ent.rotation_deg =
-                                    Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees());
-                                state.dirty = true;
+                            let axis_dir_w = axes[ax].0.normalize_or_zero();
+                            let prev_m = Vec2::new(mouse.x - delta_px.x, mouse.y - delta_px.y);
+                            let uv_prev =
+                                GVec2::new((prev_m.x - vp_pos.x) / vw, (prev_m.y - vp_pos.y) / vh);
+                            let uv_curr =
+                                GVec2::new((mouse.x - vp_pos.x) / vw, (mouse.y - vp_pos.y) / vh);
+                            let (ro_p, rd_p) = state.camera.screen_ray(uv_prev, vw / vh);
+                            let (ro_c, rd_c) = state.camera.screen_ray(uv_curr, vw / vh);
+                            let denom_p = rd_p.dot(axis_dir_w);
+                            let denom_c = rd_c.dot(axis_dir_w);
+                            let angle_rad = if denom_p.abs() > 0.12 && denom_c.abs() > 0.12 {
+                                // Exact ray-plane intersection: 1:1 cursor-locked rotation (zero flipping!)
+                                let tp = (origin_w - ro_p).dot(axis_dir_w) / denom_p;
+                                let tc = (origin_w - ro_c).dot(axis_dir_w) / denom_c;
+                                if tp > 0.01 && tc > 0.01 {
+                                    let vp = ((ro_p + rd_p * tp) - origin_w).normalize_or_zero();
+                                    let vc = ((ro_c + rd_c * tc) - origin_w).normalize_or_zero();
+                                    let sin_a = vp.cross(vc).dot(axis_dir_w);
+                                    let cos_a = vp.dot(vc).clamp(-1.0, 1.0);
+                                    sin_a.atan2(cos_a)
+                                } else {
+                                    0.0
+                                }
+                            } else {
+                                // Edge-on ring fallback: consistent screen-space drag perpendicular to axis
+                                let right_c = state.camera.right();
+                                let up_c = state.camera.up();
+                                let drag_w = right_c * delta_px.x - up_c * delta_px.y;
+                                let to_cam = (state.camera.position - origin_w).normalize_or_zero();
+                                let slide_dir = to_cam.cross(axis_dir_w).normalize_or_zero();
+                                (drag_w.dot(slide_dir) * 0.008).clamp(-0.35, 0.35)
+                            };
+                            let angle_rad = angle_rad.clamp(-0.5, 0.5);
+                            if angle_rad.abs() > 1e-5 {
+                                let local_ax = local_axes[ax].0;
+                                if let Some(ent) =
+                                    state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+                                {
+                                    let next_q = (ent_rot_q
+                                        * glam::Quat::from_axis_angle(local_ax, angle_rad))
+                                    .normalize();
+                                    let (y, x, z) = next_q.to_euler(glam::EulerRot::YXZ);
+                                    ent.rotation_deg =
+                                        Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees());
+                                    state.dirty = true;
+                                }
                             }
                         } else {
                             let dir_w = axes[ax].0;
