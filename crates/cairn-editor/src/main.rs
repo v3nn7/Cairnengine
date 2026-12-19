@@ -1718,43 +1718,111 @@ fn build_editor_ui(state: &mut EditorState) {
                 let origin_w = state.scene.world_position(sel_id);
                 let dist = (origin_w - state.camera.position).length().max(0.5);
                 let axis_len = (dist * 0.16).clamp(0.18, 2.2);
+                let ent_scale = state
+                    .scene
+                    .entities
+                    .iter()
+                    .find(|e| e.id == sel_id)
+                    .map(|e| e.scale)
+                    .unwrap_or(Vec3::ONE);
+                let ent_rot_q = glam::Quat::from_euler(
+                    glam::EulerRot::YXZ,
+                    ent_rot.y.to_radians(),
+                    ent_rot.x.to_radians(),
+                    ent_rot.z.to_radians(),
+                );
 
                 if let Some(p0) = project(origin_w) {
-                    let axes = [
+                    let local_axes = [
                         (Vec3::X, im_col32(235, 76, 76, 255)),
                         (Vec3::Y, im_col32(82, 214, 102, 255)),
                         (Vec3::Z, im_col32(76, 152, 245, 255)),
                     ];
+                    let axes: [(Vec3, u32); 3] = match state.active_tool {
+                        TransformTool::Rotate | TransformTool::Scale => [
+                            (ent_rot_q * local_axes[0].0, local_axes[0].1),
+                            (ent_rot_q * local_axes[1].0, local_axes[1].1),
+                            (ent_rot_q * local_axes[2].0, local_axes[2].1),
+                        ],
+                        _ => local_axes,
+                    };
                     let mut hovered_axis: Option<usize> = None;
-                    for (idx, (dir_w, base_col)) in axes.iter().enumerate() {
-                        if let Some(p1) = project(origin_w + *dir_w * axis_len) {
-                            let d = seg_dist(mouse, p0, p1);
-                            if d < 12.0 && hovered_axis.is_none() {
+
+                    if state.active_tool == TransformTool::Rotate {
+                        // Draw 3 true 3D orthogonal rotation rings oriented with the entity
+                        let ring_r = axis_len * 0.92;
+                        let segs = 36usize;
+                        let ring_basis = [
+                            (axes[1].0, axes[2].0, axes[0].1), // X-rot ring (YZ plane)
+                            (axes[0].0, axes[2].0, axes[1].1), // Y-rot ring (XZ plane)
+                            (axes[0].0, axes[1].0, axes[2].1), // Z-rot ring (XY plane)
+                        ];
+                        for (idx, (u, v, base_col)) in ring_basis.iter().enumerate() {
+                            let active = state.active_gizmo_axis == Some(idx);
+                            let mut ring_hovered = false;
+                            let mut pts: Vec<Option<Vec2>> = Vec::with_capacity(segs + 1);
+                            for s in 0..=segs {
+                                let a = (s as f32 / segs as f32) * std::f32::consts::TAU;
+                                let p_w = origin_w + (*u * a.cos() + *v * a.sin()) * ring_r;
+                                pts.push(project(p_w));
+                            }
+                            for s in 0..segs {
+                                if let (Some(pa), Some(pb)) = (pts[s], pts[s + 1])
+                                    && seg_dist(mouse, pa, pb) < 9.0
+                                {
+                                    ring_hovered = true;
+                                }
+                            }
+                            if ring_hovered && hovered_axis.is_none() {
                                 hovered_axis = Some(idx);
                             }
-                            let active = state.active_gizmo_axis == Some(idx);
                             let is_hov = hovered_axis == Some(idx) && state.active_gizmo_axis.is_none();
                             let col = if active || is_hov {
                                 im_col32(252, 224, 92, 255)
                             } else {
                                 *base_col
                             };
+                            let thick = if active || is_hov { 3.5 } else { 2.2 };
                             let dl = ctx.current_draw_list_mut();
-                            dl.add_line(p0, p1, col, if active || is_hov { 4.0 } else { 3.0 });
-                            match state.active_tool {
-                                TransformTool::Scale => {
+                            for s in 0..segs {
+                                if let (Some(pa), Some(pb)) = (pts[s], pts[s + 1]) {
+                                    dl.add_line(pa, pb, col, thick);
+                                }
+                            }
+                        }
+                    } else {
+                        let scale_base = ent_scale.max_element().max(0.5);
+                        for (idx, (dir_w, base_col)) in axes.iter().enumerate() {
+                            let len_w = if state.active_tool == TransformTool::Scale {
+                                let s_comp = [ent_scale.x, ent_scale.y, ent_scale.z][idx];
+                                axis_len * (s_comp / scale_base).clamp(0.55, 1.85)
+                            } else {
+                                axis_len
+                            };
+                            if let Some(p1) = project(origin_w + *dir_w * len_w) {
+                                let d = seg_dist(mouse, p0, p1);
+                                if d < 12.0 && hovered_axis.is_none() {
+                                    hovered_axis = Some(idx);
+                                }
+                                let active = state.active_gizmo_axis == Some(idx);
+                                let is_hov =
+                                    hovered_axis == Some(idx) && state.active_gizmo_axis.is_none();
+                                let col = if active || is_hov {
+                                    im_col32(252, 224, 92, 255)
+                                } else {
+                                    *base_col
+                                };
+                                let dl = ctx.current_draw_list_mut();
+                                dl.add_line(p0, p1, col, if active || is_hov { 4.0 } else { 3.0 });
+                                if state.active_tool == TransformTool::Scale {
                                     dl.add_rect_filled_ex(
-                                        Vec2::new(p1.x - 5.0, p1.y - 5.0),
-                                        Vec2::new(p1.x + 5.0, p1.y + 5.0),
+                                        Vec2::new(p1.x - 5.5, p1.y - 5.5),
+                                        Vec2::new(p1.x + 5.5, p1.y + 5.5),
                                         col,
-                                        1.0,
+                                        1.5,
                                         rimgui::DrawFlags::NONE,
                                     );
-                                }
-                                TransformTool::Rotate => {
-                                    dl.add_circle_filled(p1, 5.5, col);
-                                }
-                                _ => {
+                                } else {
                                     let vx = p1.x - p0.x;
                                     let vy = p1.y - p0.y;
                                     let len = (vx * vx + vy * vy).sqrt().max(1.0);
@@ -1773,9 +1841,9 @@ fn build_editor_ui(state: &mut EditorState) {
 
                     // Center pivot dot
                     ctx.current_draw_list_mut()
-                        .add_circle_filled(p0, 5.0, im_col32(242, 242, 242, 255));
+                        .add_circle_filled(p0, 4.5, im_col32(242, 242, 242, 255));
 
-                    // Start drag if user clicked on a gizmo axis
+                    // Start drag if user clicked on a gizmo axis/ring
                     if state.viewport_hovered
                         && state.dragging_asset.is_none()
                         && ctx.io.mouse_clicked[ImMouseButton::Left as usize]
@@ -1787,7 +1855,7 @@ fn build_editor_ui(state: &mut EditorState) {
                         action_push_undo = true;
                     }
 
-                    // Apply active drag along selected world axis
+                    // Apply active drag along selected axis/ring
                     if let Some(ax) = state.active_gizmo_axis
                         && ctx.io.mouse_down[ImMouseButton::Left as usize]
                     {
@@ -1797,30 +1865,47 @@ fn build_editor_ui(state: &mut EditorState) {
                             mouse.y - state.gizmo_last_mouse.y,
                         );
                         state.gizmo_last_mouse = mouse;
-                        let dir_w = axes[ax].0;
-                        if let Some(p1) = project(origin_w + dir_w * axis_len) {
-                            let screen_vec = Vec2::new(p1.x - p0.x, p1.y - p0.y);
-                            let slen_sq = screen_vec.x * screen_vec.x + screen_vec.y * screen_vec.y;
-                            if slen_sq > 4.0 {
-                                let proj_t = (delta_px.x * screen_vec.x + delta_px.y * screen_vec.y)
-                                    / slen_sq;
-                                let delta_w = proj_t * axis_len;
-                                if let Some(ent) =
-                                    state.scene.entities.iter_mut().find(|e| e.id == sel_id)
-                                {
-                                    match state.active_tool {
-                                        TransformTool::Move | TransformTool::View => {
-                                            ent.position += dir_w * delta_w;
+                        if state.active_tool == TransformTool::Rotate {
+                            let rx = mouse.x - p0.x;
+                            let ry = mouse.y - p0.y;
+                            let rlen = (rx * rx + ry * ry).sqrt().max(8.0);
+                            let tang_x = -ry / rlen;
+                            let tang_y = rx / rlen;
+                            let deg = (delta_px.x * tang_x + delta_px.y * tang_y) * 0.65;
+                            let local_ax = local_axes[ax].0;
+                            if let Some(ent) =
+                                state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+                            {
+                                ent.rotation_deg += local_ax * deg;
+                                state.dirty = true;
+                            }
+                        } else {
+                            let dir_w = axes[ax].0;
+                            let local_ax = local_axes[ax].0;
+                            if let Some(p1) = project(origin_w + dir_w * axis_len) {
+                                let screen_vec = Vec2::new(p1.x - p0.x, p1.y - p0.y);
+                                let slen_sq =
+                                    screen_vec.x * screen_vec.x + screen_vec.y * screen_vec.y;
+                                if slen_sq > 4.0 {
+                                    let proj_t = (delta_px.x * screen_vec.x
+                                        + delta_px.y * screen_vec.y)
+                                        / slen_sq;
+                                    let delta_w = proj_t * axis_len;
+                                    if let Some(ent) =
+                                        state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+                                    {
+                                        match state.active_tool {
+                                            TransformTool::Move | TransformTool::View => {
+                                                ent.position += dir_w * delta_w;
+                                            }
+                                            TransformTool::Scale => {
+                                                let next = ent.scale + local_ax * delta_w;
+                                                ent.scale = next.max(Vec3::splat(0.05));
+                                            }
+                                            TransformTool::Rotate => {}
                                         }
-                                        TransformTool::Rotate => {
-                                            ent.rotation_deg += dir_w * (delta_w * 45.0);
-                                        }
-                                        TransformTool::Scale => {
-                                            let next = ent.scale + dir_w * delta_w;
-                                            ent.scale = next.max(Vec3::splat(0.05));
-                                        }
+                                        state.dirty = true;
                                     }
-                                    state.dirty = true;
                                 }
                             }
                         }
