@@ -348,6 +348,7 @@ struct EditorState {
     play_camera_backup: Option<FlyCamera>,
     play_velocity_y: f32,
     play_grounded: bool,
+    #[allow(dead_code)]
     grid_snap: bool,
     shading_mode: ShadingMode,
     center_tab: CenterTab,
@@ -1149,7 +1150,7 @@ fn build_editor_ui(state: &mut EditorState) {
         }
 
         // Clean Unity 6 centered transport bar (Play | Pause | Step)
-        ctx.same_line_ex((display.x * 0.5) - 66.0, 0.0);
+        ctx.set_cursor_pos(Vec2::new((display.x * 0.5) - 66.0, 4.0));
         if small_button(ctx, if state.is_playing { "Stop" } else { "Play" }) {
             action_toggle_play = true;
         }
@@ -1579,18 +1580,154 @@ fn build_editor_ui(state: &mut EditorState) {
                 ]
             };
             let filter_l = state.asset_filter.to_lowercase();
+            let card_w = 104.0_f32;
+            let card_h = 88.0_f32;
+            let spacing = 10.0_f32;
+            let start_x = ctx.get_cursor_screen_pos().x;
+            let row_w = ctx.get_content_region_avail().x.max(card_w);
+            let cols = ((row_w + spacing) / (card_w + spacing)).floor().max(1.0) as usize;
+            let mut drawn = 0usize;
             for (kind, name) in entries {
                 if !filter_l.is_empty() && !name.to_lowercase().contains(&filter_l) {
                     continue;
                 }
-                let icon = match kind {
-                    0 => "[DIR]",
-                    1 => "[SCN]",
-                    2 => "[MAT]",
-                    4 => "[RS] ",
-                    _ => "[SHD]",
+                if drawn > 0 && !drawn.is_multiple_of(cols) {
+                    ctx.same_line_ex(0.0, spacing);
+                }
+                let pos = ctx.get_cursor_screen_pos();
+                let card_max = Vec2::new(pos.x + card_w, pos.y + card_h);
+                let clicked = rimgui::invisible_button(
+                    ctx,
+                    &format!("##asset_{drawn}_{name}"),
+                    Vec2::new(card_w, card_h),
+                    rimgui::ButtonFlags::NONE,
+                );
+                let hovered = Rect::from_coords(pos.x, pos.y, card_max.x, card_max.y)
+                    .contains(ctx.io.mouse_pos);
+
+                let bg = if hovered {
+                    im_col32(68, 72, 80, 255)
+                } else {
+                    im_col32(44, 44, 44, 255)
                 };
-                if small_button(ctx, &format!("{icon} {name}"))
+                let border = if hovered {
+                    im_col32(75, 138, 200, 255)
+                } else {
+                    im_col32(62, 62, 62, 255)
+                };
+                let dl = ctx.current_draw_list_mut();
+                dl.add_rect_filled_ex(pos, card_max, bg, 6.0, rimgui::DrawFlags::NONE);
+                dl.add_rect_ex(pos, card_max, border, 6.0, rimgui::DrawFlags::NONE, 1.0);
+
+                // Vector icon centered in upper half of card
+                let cx = pos.x + card_w * 0.5;
+                let cy = pos.y + 34.0;
+                match kind {
+                    0 => {
+                        // Folder silhouette (Unity gray-amber)
+                        let fc = im_col32(184, 188, 194, 255);
+                        let fc_tab = im_col32(150, 154, 160, 255);
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cx - 20.0, cy - 16.0),
+                            Vec2::new(cx - 3.0, cy - 9.0),
+                            fc_tab,
+                            2.0,
+                            rimgui::DrawFlags::NONE,
+                        );
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cx - 20.0, cy - 11.0),
+                            Vec2::new(cx + 20.0, cy + 16.0),
+                            fc,
+                            3.0,
+                            rimgui::DrawFlags::NONE,
+                        );
+                    }
+                    1 => {
+                        // Scene cube badge (Unity blue)
+                        let top = im_col32(96, 172, 240, 255);
+                        let side = im_col32(54, 118, 186, 255);
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cx - 15.0, cy - 15.0),
+                            Vec2::new(cx + 15.0, cy + 15.0),
+                            side,
+                            4.0,
+                            rimgui::DrawFlags::NONE,
+                        );
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cx - 11.0, cy - 11.0),
+                            Vec2::new(cx + 11.0, cy - 1.0),
+                            top,
+                            2.0,
+                            rimgui::DrawFlags::NONE,
+                        );
+                    }
+                    2 => {
+                        // PBR Material sphere (warm amber with highlight)
+                        dl.add_circle_filled(Vec2::new(cx, cy), 17.0, im_col32(214, 140, 74, 255));
+                        dl.add_circle_filled(
+                            Vec2::new(cx - 5.0, cy - 6.0),
+                            5.0,
+                            im_col32(252, 224, 185, 220),
+                        );
+                    }
+                    4 => {
+                        // Rust script page (mint-cyan)
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cx - 13.0, cy - 16.0),
+                            Vec2::new(cx + 13.0, cy + 16.0),
+                            im_col32(226, 232, 238, 255),
+                            3.0,
+                            rimgui::DrawFlags::NONE,
+                        );
+                        dl.add_line(
+                            Vec2::new(cx - 8.0, cy - 7.0),
+                            Vec2::new(cx + 8.0, cy - 7.0),
+                            im_col32(46, 178, 152, 255),
+                            2.2,
+                        );
+                        dl.add_line(
+                            Vec2::new(cx - 8.0, cy),
+                            Vec2::new(cx + 6.0, cy),
+                            im_col32(46, 178, 152, 255),
+                            2.2,
+                        );
+                        dl.add_line(
+                            Vec2::new(cx - 8.0, cy + 7.0),
+                            Vec2::new(cx + 3.0, cy + 7.0),
+                            im_col32(110, 128, 146, 255),
+                            2.0,
+                        );
+                    }
+                    _ => {
+                        // Shader page (violet)
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cx - 13.0, cy - 16.0),
+                            Vec2::new(cx + 13.0, cy + 16.0),
+                            im_col32(158, 126, 224, 255),
+                            3.0,
+                            rimgui::DrawFlags::NONE,
+                        );
+                    }
+                }
+
+                // Centered truncated label under icon
+                let short = if name.len() > 13 {
+                    format!("{}...", &name[..10])
+                } else {
+                    name.clone()
+                };
+                let tx = pos.x + ((card_w - short.len() as f32 * 6.5) * 0.5).max(5.0);
+                let ty = pos.y + card_h - 22.0;
+                let atlas = ctx.fonts.clone();
+                ctx.current_draw_list_mut().add_text_with_atlas(
+                    &atlas,
+                    Vec2::new(tx, ty),
+                    im_col32(226, 226, 226, 255),
+                    &short,
+                );
+                let _ = start_x;
+
+                if clicked
                     && kind == 4
                     && let Some(sel_id) = state.selected_entity_id
                     && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id)
@@ -1601,6 +1738,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     });
                     action_push_undo = true;
                 }
+                drawn += 1;
             }
             end_tab_item(ctx);
         }
