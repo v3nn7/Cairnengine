@@ -844,3 +844,44 @@ pub fn hit_test_gizmo_axis(pointer: Pos2, segments: &[(Pos2, Pos2); 3]) -> Optio
     }
     best.map(|(_, i)| i)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{hit_test_gizmo_axis, hit_test_gizmo_icon, project_world_point};
+    use cairn_core::FlyCamera;
+    use egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn hit_test_gizmo_icon_handles_hit_miss_and_behind_camera() {
+        let vp = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+        let cam = FlyCamera::default();
+        let target = cam.position + cam.forward() * 5.0;
+        let aspect = vp.width() / vp.height();
+        let projected =
+            project_world_point(cam.view_projection_matrix(aspect), target, vp).unwrap();
+
+        let hit = hit_test_gizmo_icon(vp, &cam, target, projected, 18.0);
+        assert!(hit.is_some() && hit.unwrap() < 0.01);
+
+        let near_hit = hit_test_gizmo_icon(vp, &cam, target, projected + vec2(10.0, 0.0), 18.0);
+        assert!(near_hit.is_some());
+
+        let miss = hit_test_gizmo_icon(vp, &cam, target, projected + vec2(40.0, 0.0), 18.0);
+        assert!(miss.is_none());
+
+        let behind = cam.position - cam.forward() * 5.0;
+        assert!(hit_test_gizmo_icon(vp, &cam, behind, projected, 100.0).is_none());
+    }
+
+    #[test]
+    fn hit_test_gizmo_axis_picks_closest_segment() {
+        let segs = [
+            (pos2(100.0, 100.0), pos2(200.0, 100.0)),
+            (pos2(100.0, 100.0), pos2(100.0, 0.0)),
+            (pos2(100.0, 100.0), pos2(40.0, 160.0)),
+        ];
+        assert_eq!(hit_test_gizmo_axis(pos2(150.0, 103.0), &segs), Some(0));
+        assert_eq!(hit_test_gizmo_axis(pos2(98.0, 40.0), &segs), Some(1));
+        assert_eq!(hit_test_gizmo_axis(pos2(300.0, 300.0), &segs), None);
+    }
+}

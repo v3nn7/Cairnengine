@@ -1,8 +1,9 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 93
+- **Iterations completed:** 94
 - **Key wins:**
+  - **Iteration 94 (on `dev/cairn-roadmap`):** Added unit tests in `crates/cairn-editor/src/icons.rs` covering `hit_test_gizmo_icon` (on-center hit, near hit, out-of-radius miss, behind-camera rejection) and `hit_test_gizmo_axis` (closest segment picking & miss). Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**, `cargo test -p cairn-editor --offline` -> **93/93 passed**.
   - **Iteration 93 (on `dev/cairn-roadmap`):** Added 3D **Directional Light Sun-Ray Gizmo** (`icons::draw_directional_light_rays` in `crates/cairn-editor/src/icons.rs`, wired in `crates/cairn-editor/src/main.rs`) drawing 5 parallel ray arrows along `scene.sun_direction` when `Directional Light` is selected — completing the Scene View gizmo suite (Mesh OBB, Collider wireframe, Camera frustum, Point/Spot range spheres, Directional sun rays). Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**.
   - **Iteration 92 (on `dev/cairn-roadmap`):** Added 3D **Light Range Wireframe** (`icons::draw_light_range_wireframe` in `crates/cairn-editor/src/icons.rs`, wired in `crates/cairn-editor/src/main.rs`) rendering 3 orthogonal color-tinted range circles in `Scene View` for selected `Point` / `Spot` lights. Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**.
   - **Iteration 91 (on `dev/cairn-roadmap`):** Added **`Align With View`** and **`Preview View`** actions to the `Camera` component card in `Inspector` (`crates/cairn-editor/src/main.rs`) for instant Unity/Unreal/Godot camera framing, and included the pending `cargo fmt` wrap in `crates/cairn-core/src/scene.rs`. Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**.
