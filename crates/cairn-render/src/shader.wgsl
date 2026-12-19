@@ -118,26 +118,24 @@ fn eval_sky_env(
     ground_bounce: vec3<f32>,
     roughness: f32,
 ) -> vec3<f32> {
-    let sky_t = pow(clamp(rd.y * 1.15, 0.0, 1.0), 0.72);
-    let deep_zenith = zenith_col * vec3<f32>(0.68, 0.88, 1.25) + vec3<f32>(0.02, 0.09, 0.24);
-    let crisp_horizon = horizon_col * 1.18 + vec3<f32>(0.10, 0.12, 0.15);
-    let horizon_band = exp(-abs(rd.y) * mix(26.0, 4.0, roughness));
-    let upper_env = mix(crisp_horizon, deep_zenith, sky_t);
+    let sky_t = pow(clamp(rd.y * 1.25, 0.0, 1.0), 0.72);
+    let deep_zenith = zenith_col * vec3<f32>(0.65, 0.88, 1.32) + vec3<f32>(0.02, 0.10, 0.28);
+    let upper_env = mix(horizon_col, deep_zenith, sky_t);
     // Subtle soft analytical sky wisps so smooth mirror tops never look like flat plastic
     let cloud_u = rd.x / max(rd.y + 0.18, 0.18);
     let cloud_v = rd.z / max(rd.y + 0.18, 0.18);
     let cloud_w = sin(cloud_u * 1.3 + cloud_v * 0.7) * sin(cloud_v * 1.5 - cloud_u * 0.5);
-    let clouds = smoothstep(0.25, 0.85, cloud_w) * smoothstep(0.05, 0.32, rd.y) * (1.0 - roughness * 0.85);
+    let clouds = smoothstep(0.25, 0.85, cloud_w) * smoothstep(0.06, 0.36, rd.y) * (1.0 - roughness * 0.85);
     let refl_sun_cos = max(dot(rd, sun_l), 0.0);
     let sun_disc = smoothstep(0.9985, 0.9996, refl_sun_cos) * mix(10.0, 0.8, roughness);
     let sun_sharp = pow(refl_sun_cos, mix(640.0, 14.0, roughness)) * mix(5.2, 0.35, roughness);
     let sun_halo = pow(refl_sun_cos, mix(36.0, 4.0, roughness)) * 0.42;
     let env_sharp = select(
-        mix(crisp_horizon * 0.88, ground_bounce, clamp(-rd.y * 2.8, 0.0, 1.0)),
-        upper_env + vec3<f32>(0.22, 0.24, 0.28) * clouds,
+        mix(horizon_col, ground_bounce, clamp(-rd.y * 2.6, 0.0, 1.0)),
+        upper_env + vec3<f32>(0.18, 0.20, 0.24) * clouds,
         rd.y >= 0.0,
-    ) + crisp_horizon * horizon_band * 0.32 + camera.sun_color.rgb * (sun_disc + sun_sharp + sun_halo);
-    let env_blur = mix(ground_bounce, (deep_zenith + crisp_horizon) * 0.5, 0.5 + 0.5 * rd.y);
+    ) + camera.sun_color.rgb * (sun_disc + sun_sharp + sun_halo);
+    let env_blur = mix(ground_bounce, (deep_zenith + horizon_col) * 0.5, 0.5 + 0.5 * rd.y);
     return mix(env_sharp, env_blur, roughness * roughness);
 }
 
@@ -269,8 +267,8 @@ fn trace_scene_reflection_single(
             let minor_hit = smoothstep(aa, 0.0, min(g_minor.x, g_minor.y));
             let major_hit = smoothstep(aa * 0.75, 0.0, min(g_major.x, g_major.y));
             let radial = clamp(1.0 - dist_r / 20.0, 0.0, 1.0);
-            gcol = mix(gcol, vec3<f32>(0.58, 0.62, 0.68), minor_hit * 0.34 * radial);
-            gcol = mix(gcol, vec3<f32>(0.72, 0.54, 0.34), major_hit * 0.48 * radial);
+            gcol = mix(gcol, vec3<f32>(0.62, 0.66, 0.72), minor_hit * 0.26 * radial);
+            gcol = mix(gcol, vec3<f32>(0.68, 0.60, 0.50), major_hit * 0.30 * radial);
             let ao_center = exp(-dot(gp.xz, gp.xz) * 0.32) * 0.45;
             let mono_d = gp.xz - vec2<f32>(-3.2, -2.0);
             let ao_mono = exp(-dot(mono_d, mono_d) * 0.85) * 0.38;
@@ -279,7 +277,8 @@ fn trace_scene_reflection_single(
             let g_lit = gcol * (camera.sun_color.rgb * max(sun_l.y, 0.0) * sh + camera.ambient_color.rgb + sky_fill * 0.55)
                 + eval_local_lights_simple(gp, vec3<f32>(0.0, 1.0, 0.0), gcol);
             let g_fade = smoothstep(8.5, 22.0, dist_r);
-            return vec4<f32>(mix(g_lit, horizon_col, g_fade), -1.0);
+            let sky_match = eval_sky_env(rd, sun_l, horizon_col, zenith_col, ground_bounce, 0.05);
+            return vec4<f32>(mix(g_lit, sky_match, g_fade), -1.0);
         }
     }
 
