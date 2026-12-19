@@ -26,7 +26,7 @@ use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorGrabMode, Window, WindowId};
 
 const TEX_ID_FONTS: u64 = 1;
 const TEX_ID_VIEWPORT: u64 = 3;
@@ -780,13 +780,27 @@ impl ApplicationHandler for CairnEditorApp {
                 state.pressed_keys.clear();
                 state.modifiers = ModifiersState::empty();
                 state.right_mouse_down = false;
+                let _ = state.window.set_cursor_grab(CursorGrabMode::None);
+                state.window.set_cursor_visible(true);
             }
             WindowEvent::MouseInput {
                 state: btn_state,
                 button: MouseButton::Right,
                 ..
             } => {
-                state.right_mouse_down = btn_state == ElementState::Pressed;
+                let pressed = btn_state == ElementState::Pressed;
+                if pressed && !state.is_playing && state.viewport_hovered {
+                    state.right_mouse_down = true;
+                    let _ = state
+                        .window
+                        .set_cursor_grab(CursorGrabMode::Locked)
+                        .or_else(|_| state.window.set_cursor_grab(CursorGrabMode::Confined));
+                    state.window.set_cursor_visible(false);
+                } else if !pressed && state.right_mouse_down {
+                    state.right_mouse_down = false;
+                    let _ = state.window.set_cursor_grab(CursorGrabMode::None);
+                    state.window.set_cursor_visible(true);
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 if !state.is_playing && state.viewport_hovered && state.center_tab == CenterTab::Scene {
@@ -907,7 +921,7 @@ fn render_frame(state: &mut EditorState) {
             state.camera.fov_y_radians = cam_comp.fov_deg.clamp(15.0, 120.0).to_radians();
             state.camera.is_2d = false;
         }
-    } else if state.right_mouse_down && state.viewport_hovered {
+    } else if state.right_mouse_down {
         let cam_input = CameraInput {
             forward: state.pressed_keys.contains(&KeyCode::KeyW),
             backward: state.pressed_keys.contains(&KeyCode::KeyS),
