@@ -1136,6 +1136,9 @@ fn build_editor_ui(state: &mut EditorState) {
     let mut action_frame_scene = false;
     let mut action_focus_selected = false;
     let mut action_add_component: Option<&'static str> = None;
+    let mut action_delete_selected = false;
+    let mut action_reset_transform = false;
+    let mut action_snap_ground = false;
     let mut action_clear_console = false;
     let mut action_push_undo = false;
     let mut vp_screen_rect: Option<Rect> = None;
@@ -1254,6 +1257,7 @@ fn build_editor_ui(state: &mut EditorState) {
         | WindowFlags::NO_BRING_TO_FRONT_ON_FOCUS;
 
     // 3. Top-Left Panel: Hierarchy
+    let hierarchy_rect = Rect::from_coords(0.0, bar_h, left_w, bar_h + main_h);
     ctx.set_next_window_pos(Vec2::new(0.0, bar_h), Cond::ALWAYS);
     ctx.set_next_window_size(Vec2::new(left_w, main_h), Cond::ALWAYS);
     if ctx.begin_ex("Hierarchy", None, panel_flags) {
@@ -1284,10 +1288,57 @@ fn build_editor_ui(state: &mut EditorState) {
                 };
                 let label = format!("{indent}{tag}{}##ent_{id}", ent.name);
                 let selected = state.selected_entity_id == Some(id);
+                let row_y0 = ctx.get_cursor_screen_pos().y;
                 if selectable(ctx, &label, selected) {
                     state.selected_entity_id = Some(id);
                 }
+                let row_y1 = row_y0 + 20.0;
+                if ctx.io.mouse_clicked[ImMouseButton::Right as usize]
+                    && ctx.io.mouse_pos.x >= hierarchy_rect.min.x
+                    && ctx.io.mouse_pos.x <= hierarchy_rect.max.x
+                    && ctx.io.mouse_pos.y >= row_y0
+                    && ctx.io.mouse_pos.y <= row_y1
+                {
+                    state.selected_entity_id = Some(id);
+                    ctx.open_popup("##hierarchy_ctx");
+                }
             }
+        }
+        if ctx.io.mouse_clicked[ImMouseButton::Right as usize]
+            && hierarchy_rect.contains(ctx.io.mouse_pos)
+            && !ctx.is_popup_open("##hierarchy_ctx")
+        {
+            ctx.open_popup("##hierarchy_ctx");
+        }
+        if ctx.begin_popup("##hierarchy_ctx") {
+            if menu_item(ctx, "Create Empty", false) {
+                action_add_empty = true;
+            }
+            if menu_item(ctx, "3D Object -> Cube", false) {
+                action_add_cube = true;
+            }
+            if menu_item(ctx, "Light -> Point Light", false) {
+                action_add_light = true;
+            }
+            if menu_item(ctx, "Camera", false) {
+                action_add_camera = true;
+            }
+            if menu_item(ctx, "Procedural Cairn", false) {
+                action_spawn_cairn = true;
+            }
+            if state.selected_entity_id.is_some() {
+                separator(ctx);
+                if menu_item(ctx, "Duplicate (Ctrl+D)", false) {
+                    action_duplicate = true;
+                }
+                if menu_item(ctx, "Focus (F)", false) {
+                    action_focus_selected = true;
+                }
+                if menu_item(ctx, "Delete (Del)", false) {
+                    action_delete_selected = true;
+                }
+            }
+            ctx.end_popup();
         }
     }
     ctx.end();
@@ -2258,6 +2309,46 @@ fn build_editor_ui(state: &mut EditorState) {
             } else {
                 text_disabled(ctx, "Select a GameObject in Hierarchy.");
             }
+            if ctx.io.mouse_clicked[ImMouseButton::Right as usize]
+                && inspector_rect.contains(ctx.io.mouse_pos)
+            {
+                ctx.open_popup("##inspector_ctx");
+            }
+            if ctx.begin_popup("##inspector_ctx") {
+                if state.selected_entity_id.is_some() {
+                    if menu_item(ctx, "Reset Transform", false) {
+                        action_reset_transform = true;
+                    }
+                    if menu_item(ctx, "Snap to Ground", false) {
+                        action_snap_ground = true;
+                    }
+                    if menu_item(ctx, "Duplicate (Ctrl+D)", false) {
+                        action_duplicate = true;
+                    }
+                    separator(ctx);
+                    for (lbl, key) in [
+                        ("Add Mesh Renderer", "mesh"),
+                        ("Add Rigidbody", "rigidbody"),
+                        ("Add Box Collider", "collider"),
+                        ("Add Light", "light"),
+                        ("Add Camera", "camera"),
+                        ("Add Script", "script"),
+                        ("Add Audio Source", "audio"),
+                    ] {
+                        if menu_item(ctx, lbl, false) {
+                            action_add_component = Some(key);
+                        }
+                    }
+                } else {
+                    if menu_item(ctx, "Create Empty", false) {
+                        action_add_empty = true;
+                    }
+                    if menu_item(ctx, "Create Cube", false) {
+                        action_add_cube = true;
+                    }
+                }
+                ctx.end_popup();
+            }
             end_tab_item(ctx);
         }
         if begin_tab_item(ctx, "Lighting") {
@@ -2712,6 +2803,33 @@ fn build_editor_ui(state: &mut EditorState) {
     }
     if action_duplicate {
         state.duplicate_selected();
+    }
+    if action_delete_selected
+        && let Some(sel_id) = state.selected_entity_id
+    {
+        state.push_undo();
+        let removed = state.scene.delete_entity_recursive(sel_id);
+        state.selected_entity_id = state.scene.entities.first().map(|e| e.id);
+        state.log(
+            LogLevel::Info,
+            format!("Deleted GameObject id={sel_id} ({removed} total)."),
+        );
+    }
+    if action_reset_transform
+        && let Some(sel_id) = state.selected_entity_id
+        && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+    {
+        ent.position = Vec3::ZERO;
+        ent.rotation_deg = Vec3::ZERO;
+        ent.scale = Vec3::ONE;
+        state.push_undo();
+    }
+    if action_snap_ground
+        && let Some(sel_id) = state.selected_entity_id
+        && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+    {
+        ent.position.y = ent.scale.y * 0.5;
+        state.push_undo();
     }
     if action_clear_console {
         state.console.clear();
