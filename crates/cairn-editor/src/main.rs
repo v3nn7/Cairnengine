@@ -924,6 +924,78 @@ fn render_frame(state: &mut EditorState) {
         .prepare_render(&state.im_ctx, &state.window);
     let draw_data = state.im_ctx.render();
 
+    if state.screenshot_frames == 2
+        && let Some(path) = &state.screenshot_path
+    {
+        let w = state.gpu.surface_config.width.max(1);
+        let h = state.gpu.surface_config.height.max(1);
+        let shot_tex = state.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Cairn Screenshot Target"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: state.gpu.surface_config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let shot_view = shot_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Cairn RimGui Screenshot Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &shot_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.067,
+                            g: 0.078,
+                            b: 0.098,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            state.im_renderer.render(
+                &state.gpu.device,
+                &state.gpu.queue,
+                &mut pass,
+                &draw_data,
+                w,
+                h,
+            );
+        }
+        state.gpu.queue.submit(std::iter::once(encoder.finish()));
+        let mut bytes =
+            readback_texture_rgba(&state.gpu.device, &state.gpu.queue, &shot_tex, w, h);
+        if matches!(
+            state.gpu.surface_config.format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+        ) {
+            for px in bytes.as_chunks_mut::<4>().0 {
+                px.swap(0, 2);
+            }
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Some(img) = image::RgbaImage::from_raw(w, h, bytes) {
+            let _ = img.save(path);
+            log::info!("Saved screenshot to {}", path.display());
+        }
+        return;
+    }
+
     let Some(surface) = state.gpu.surface.as_ref() else {
         return;
     };
@@ -969,23 +1041,6 @@ fn render_frame(state: &mut EditorState) {
     }
 
     state.gpu.queue.submit(std::iter::once(encoder.finish()));
-
-    if state.screenshot_frames == 2
-        && let Some(path) = &state.screenshot_path
-    {
-        let w = state.gpu.surface_config.width;
-        let h = state.gpu.surface_config.height;
-        let bytes =
-            readback_texture_rgba(&state.gpu.device, &state.gpu.queue, &output.texture, w, h);
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Some(img) = image::RgbaImage::from_raw(w, h, bytes) {
-            let _ = img.save(path);
-            log::info!("Saved screenshot to {}", path.display());
-        }
-    }
-
     state.gpu.queue.present(output);
 }
 
