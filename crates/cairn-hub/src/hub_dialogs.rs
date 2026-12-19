@@ -8,6 +8,7 @@
 //! - **macOS**: `osascript` invoking `choose folder`.
 
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::process::Command;
 
 const DEFAULT_PROJECTS_FOLDER_NAME: &str = "CairnProjects";
@@ -143,25 +144,82 @@ pub(crate) fn build_powershell_folder_script(title: &str, initial_dir: Option<&P
 }
 
 #[cfg(target_os = "windows")]
-fn pick_folder_windows(title: &str, initial_dir: Option<&Path>) -> Option<PathBuf> {
-    use std::os::windows::process::CommandExt;
+fn pick_folder_windows(title: &str, _initial_dir: Option<&Path>) -> Option<PathBuf> {
+    use std::ffi::{OsString, c_void};
+    use std::os::windows::ffi::OsStringExt;
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    #[repr(C)]
+    struct BrowseInfoW {
+        hwnd_owner: *mut c_void,
+        pidl_root: *const c_void,
+        psz_display_name: *mut u16,
+        lpsz_title: *const u16,
+        ul_flags: u32,
+        lpfn: Option<extern "system" fn(*mut c_void, u32, isize, isize) -> i32>,
+        l_param: isize,
+        i_image: i32,
+    }
 
-    let script = build_powershell_folder_script(title, initial_dir);
-    let mut cmd = Command::new("powershell.exe");
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-STA",
-        "-Command",
-        &script,
-    ]);
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    const BIF_RETURNONLYFSDIRS: u32 = 0x0000_0001;
+    const BIF_NEWDIALOGSTYLE: u32 = 0x0000_0040;
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
 
-    parse_dialog_output(cmd.output())
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHBrowseForFolderW(lpbi: *mut BrowseInfoW) -> *mut c_void;
+        fn SHGetPathFromIDListW(pidl: *const c_void, psz_path: *mut u16) -> i32;
+    }
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
+        fn CoUninitialize();
+        fn CoTaskMemFree(pv: *mut c_void);
+    }
+
+    let mut title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut display_buf = [0u16; 260];
+    let mut path_buf = [0u16; 260];
+
+    unsafe {
+        let hr = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED);
+        let should_uninit = hr >= 0;
+
+        let mut bi = BrowseInfoW {
+            hwnd_owner: std::ptr::null_mut(),
+            pidl_root: std::ptr::null(),
+            psz_display_name: display_buf.as_mut_ptr(),
+            lpsz_title: title_w.as_mut_ptr(),
+            ul_flags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
+            lpfn: None,
+            l_param: 0,
+            i_image: 0,
+        };
+        let pidl = SHBrowseForFolderW(&mut bi);
+        let result = if !pidl.is_null() {
+            let ok = SHGetPathFromIDListW(pidl, path_buf.as_mut_ptr());
+            CoTaskMemFree(pidl);
+            if ok != 0 {
+                let len = path_buf
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(path_buf.len());
+                if len > 0 {
+                    Some(PathBuf::from(OsString::from_wide(&path_buf[..len])))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if should_uninit {
+            CoUninitialize();
+        }
+        result
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]
