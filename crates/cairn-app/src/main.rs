@@ -1,5 +1,7 @@
 use anyhow::Result;
-use cairn_core::{CameraInput, FlyCamera, ProjectManifest, Scene, Time};
+use cairn_core::{
+    CameraInput, CarinProjectBundle, CepakArchive, FlyCamera, ProjectManifest, Scene, Time,
+};
 use cairn_render::{DepthTexture, GpuContext, SceneRenderer, render_headless_frame_to_png};
 use glam::Vec2;
 use std::collections::HashSet;
@@ -14,6 +16,9 @@ use winit::window::{Window, WindowId};
 struct CliArgs {
     project: Option<PathBuf>,
     scene: Option<PathBuf>,
+    carin: Option<PathBuf>,
+    cepak: Option<PathBuf>,
+    key: Option<String>,
     screenshot: Option<PathBuf>,
 }
 
@@ -24,6 +29,9 @@ where
     let mut out = CliArgs {
         project: None,
         scene: None,
+        carin: None,
+        cepak: None,
+        key: None,
         screenshot: None,
     };
     let mut iter = args.into_iter();
@@ -36,6 +44,18 @@ where
             out.scene = iter.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--scene=") {
             out.scene = Some(PathBuf::from(rest));
+        } else if arg == "--carin" {
+            out.carin = iter.next().map(PathBuf::from);
+        } else if let Some(rest) = arg.strip_prefix("--carin=") {
+            out.carin = Some(PathBuf::from(rest));
+        } else if arg == "--cepak" {
+            out.cepak = iter.next().map(PathBuf::from);
+        } else if let Some(rest) = arg.strip_prefix("--cepak=") {
+            out.cepak = Some(PathBuf::from(rest));
+        } else if arg == "--key" {
+            out.key = iter.next();
+        } else if let Some(rest) = arg.strip_prefix("--key=") {
+            out.key = Some(rest.to_string());
         } else if arg == "--screenshot" {
             out.screenshot = iter.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--screenshot=") {
@@ -46,6 +66,52 @@ where
 }
 
 fn load_scene_from_args(args: &CliArgs) -> (String, Scene) {
+    let key = args.key.as_deref().unwrap_or("cairn-export-key");
+
+    if let Some(cepak_path) = &args.cepak {
+        match CepakArchive::load_encrypted(cepak_path, key) {
+            Ok(pak) => {
+                log::info!(
+                    "Verified & decrypted .cepak '{}' ({} assets).",
+                    cepak_path.display(),
+                    pak.assets.len()
+                );
+            }
+            Err(err) => {
+                log::error!("Failed to open .cepak '{}': {err}", cepak_path.display());
+            }
+        }
+    }
+
+    if let Some(carin_path) = &args.carin {
+        match CarinProjectBundle::load_encrypted(carin_path, key) {
+            Ok(bundle) => {
+                log::info!(
+                    "Verified & decrypted .carin '{}' ({} scenes, {} Rust scripts).",
+                    bundle.project_name,
+                    bundle.scenes.len(),
+                    bundle.scripts.len()
+                );
+                if let Some((scene_name, scene_json)) = bundle.scenes.iter().next() {
+                    match serde_json::from_str::<Scene>(scene_json) {
+                        Ok(scene) => {
+                            return (
+                                format!("Cairn Player — {} ({scene_name})", bundle.project_name),
+                                scene,
+                            );
+                        }
+                        Err(err) => {
+                            log::warn!("Failed to parse scene '{scene_name}' from .carin: {err}");
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                log::error!("Failed to open .carin '{}': {err}", carin_path.display());
+            }
+        }
+    }
+
     if let Some(scene_path) = &args.scene {
         match Scene::load(scene_path) {
             Ok(scene) => {
@@ -340,5 +406,19 @@ mod tests {
             Some(PathBuf::from("/tmp/custom.cairn_scene.json"))
         );
         assert_eq!(args.screenshot, Some(PathBuf::from("/tmp/shot.png")));
+    }
+
+    #[test]
+    fn cli_parses_encrypted_carin_cepak_and_key_flags() {
+        let args = parse_cli_args_from([
+            "--carin".to_string(),
+            "/tmp/game_project.carin".to_string(),
+            "--cepak=/tmp/game_assets.cepak".to_string(),
+            "--key".to_string(),
+            "my-secret-key".to_string(),
+        ]);
+        assert_eq!(args.carin, Some(PathBuf::from("/tmp/game_project.carin")));
+        assert_eq!(args.cepak, Some(PathBuf::from("/tmp/game_assets.cepak")));
+        assert_eq!(args.key.as_deref(), Some("my-secret-key"));
     }
 }

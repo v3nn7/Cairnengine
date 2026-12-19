@@ -401,6 +401,7 @@ dependencies = [
  "env_logger",
  "glam",
  "log",
+ "serde_json",
  "wgpu",
  "winit",
 ]

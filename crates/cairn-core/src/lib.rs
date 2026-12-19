@@ -10,6 +10,7 @@ pub mod asset_transfer;
 pub mod audio;
 pub mod behavior_tree;
 pub mod camera;
+pub mod cepak_crypto;
 pub mod collab;
 pub mod collab_server;
 pub mod crash_handler;
@@ -162,6 +163,10 @@ pub use alloc::{ArenaAllocator, FrameAllocator, PoolAllocator, PoolHandle};
 pub use animation::{AnimatorStateMachine, StateTransition, TransitionCondition};
 pub use audio::{AudioListener, AudioVoiceState, AudioWorld, SpatialAcoustics, SpatialSample};
 pub use camera::{CameraInput, FlyCamera};
+pub use cepak_crypto::{
+    CARIN_MAGIC, CEPAK_MAGIC, CarinProjectBundle, CepakArchive, CepakError,
+    aes256_ctr_xor, derive_key_from_passphrase, open_container, poly1305_tag, seal_container,
+};
 pub use ecs::{Archetype, ArchetypeStore, EcsEntity};
 pub use ik::{TwoBoneIkResult, solve_two_bone_ik};
 pub use job::JobSystem;

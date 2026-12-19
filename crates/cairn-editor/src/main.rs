@@ -1,8 +1,8 @@
 use anyhow::Result;
 use cairn_core::{
-    AudioSourceComponent, BoxColliderComponent, CameraComponent, CameraInput, FlyCamera,
-    LightComponent, MeshKind, PhysicsWorld, Profiler, ProjectManifest, RigidbodyComponent, Scene,
-    ScriptComponent, Time, Timeline,
+    AudioSourceComponent, BoxColliderComponent, CameraComponent, CameraInput, CarinProjectBundle,
+    CepakArchive, FlyCamera, LightComponent, MeshKind, PhysicsWorld, Profiler, ProjectManifest,
+    RigidbodyComponent, Scene, ScriptComponent, Time, Timeline,
 };
 use cairn_render::{
     GpuContext, OffscreenTarget, SceneRenderer, ShadingMode, readback_texture_rgba,
@@ -10,11 +10,12 @@ use cairn_render::{
 use glam::{Vec2 as GVec2, Vec3};
 use rimgui::engine::image_widgets::image;
 use rimgui::{
-    Col, Cond, Context, MouseButton as ImMouseButton, Rect, StyleVar, Vec2, Vec4, WindowFlags,
-    begin_menu, begin_menu_bar, begin_tab_bar, begin_tab_item, button, checkbox,
-    collapsing_header_closable, collapsing_header_ex, color_edit3, drag_float, drag_float3, end_menu, end_menu_bar,
-    end_tab_bar, end_tab_item, im_col32, input_text_hint, menu_item, plot_lines, selectable,
-    separator, slider_float, small_button, text, text_colored, text_disabled,
+    Col, Cond, Context, InputTextFlags, MouseButton as ImMouseButton, Rect, StyleVar, Vec2, Vec4,
+    WindowFlags, begin_menu, begin_menu_bar, begin_tab_bar, begin_tab_item, button, checkbox,
+    collapsing_header_closable, collapsing_header_ex, color_edit3, drag_float, drag_float3,
+    end_menu, end_menu_bar, end_tab_bar, end_tab_item, im_col32, input_text_hint,
+    input_text_multiline, menu_item, plot_lines, selectable, separator, slider_float, small_button,
+    text, text_colored, text_disabled,
 };
 use rimgui_ttf::{FontRequest, POLISH_CHARS, build_multi_font_atlas};
 use rimgui_wgpu::Renderer as ImRenderer;
@@ -482,6 +483,10 @@ struct EditorState {
     mouse_delta: GVec2,
     screenshot_path: Option<PathBuf>,
     screenshot_frames: u32,
+    script_editor_path: String,
+    script_editor_buffer: String,
+    script_build_status: String,
+    export_passphrase: String,
 }
 
 impl EditorState {
@@ -492,6 +497,251 @@ impl EditorState {
         });
         if self.console.len() > 200 {
             self.console.remove(0);
+        }
+    }
+
+    fn default_rust_script_template() -> String {
+        r#"// Cairn Engine Rust Script (C-ABI hot-reloadable cdylib)
+// Build with `Build .dll` in the Code tab or:
+//   rustc --crate-type=cdylib scripts/PlayerController.rs
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cairn_on_start() {
+    // Called once when Play Mode starts
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cairn_on_update(dt: f32) {
+    let _ = dt;
+    // Called every frame with delta time in seconds
+}
+"#
+        .to_string()
+    }
+
+    fn project_root(&self) -> PathBuf {
+        self.project
+            .as_ref()
+            .map(|p| p.root_dir.clone())
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    fn new_rust_script(&mut self) {
+        let root = self.project_root();
+        let scripts_dir = root.join("scripts");
+        let _ = std::fs::create_dir_all(&scripts_dir);
+        let mut idx = 1usize;
+        let rel = loop {
+            let candidate = format!("scripts/Script{idx}.rs");
+            if !root.join(&candidate).exists() {
+                break candidate;
+            }
+            idx += 1;
+        };
+        let template = Self::default_rust_script_template();
+        if let Err(err) = std::fs::write(root.join(&rel), &template) {
+            self.log(LogLevel::Warn, format!("Failed to create {rel}: {err}"));
+            return;
+        }
+        self.script_editor_path = rel.clone();
+        self.script_editor_buffer = template;
+        self.script_build_status = "Created".to_string();
+        self.log(LogLevel::Ok, format!("Created Rust script '{rel}'."));
+    }
+
+    fn load_rust_script(&mut self, name_or_rel: &str) {
+        let root = self.project_root();
+        let rel = if name_or_rel.contains('/') || name_or_rel.contains('\\') {
+            name_or_rel.replace('\\', "/")
+        } else {
+            let direct = root.join(name_or_rel);
+            if direct.exists() {
+                name_or_rel.to_string()
+            } else {
+                format!("scripts/{name_or_rel}")
+            }
+        };
+        let full = root.join(&rel);
+        if let Ok(content) = std::fs::read_to_string(&full) {
+            self.script_editor_path = rel.clone();
+            self.script_editor_buffer = content;
+            self.script_build_status = "Loaded".to_string();
+            self.log(LogLevel::Info, format!("Loaded script '{rel}' into Code tab."));
+        } else {
+            self.script_editor_path = rel.clone();
+            if self.script_editor_buffer.is_empty() {
+                self.script_editor_buffer = Self::default_rust_script_template();
+            }
+            self.script_build_status = "Unsaved".to_string();
+        }
+    }
+
+    fn save_rust_script(&mut self) {
+        if self.script_editor_path.trim().is_empty() {
+            self.script_editor_path = "scripts/PlayerController.rs".to_string();
+        }
+        let full = self.project_root().join(&self.script_editor_path);
+        if let Some(parent) = full.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::write(&full, &self.script_editor_buffer) {
+            Ok(()) => {
+                self.script_build_status = "Saved".to_string();
+                let p = self.script_editor_path.clone();
+                self.log(LogLevel::Ok, format!("Saved script '{p}'."));
+            }
+            Err(err) => {
+                self.script_build_status = "Save error".to_string();
+                self.log(LogLevel::Warn, format!("Failed to save script: {err}"));
+            }
+        }
+    }
+
+    fn compile_rust_script(&mut self) {
+        self.save_rust_script();
+        let root = self.project_root();
+        let src = root.join(&self.script_editor_path);
+        let out_dir = root.join("scripts").join("out");
+        let _ = std::fs::create_dir_all(&out_dir);
+        let stem = src
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("cairn_script");
+        let ext = if cfg!(windows) {
+            "dll"
+        } else if cfg!(target_os = "macos") {
+            "dylib"
+        } else {
+            "so"
+        };
+        let out_file = out_dir.join(format!("{stem}.{ext}"));
+        let output = std::process::Command::new("rustc")
+            .arg("--edition=2024")
+            .arg("--crate-type=cdylib")
+            .arg("-O")
+            .arg(&src)
+            .arg("-o")
+            .arg(&out_file)
+            .output();
+        match output {
+            Ok(res) if res.status.success() => {
+                self.script_build_status = format!("OK -> {stem}.{ext}");
+                self.log(
+                    LogLevel::Ok,
+                    format!("Compiled Rust script -> {}", out_file.display()),
+                );
+            }
+            Ok(res) => {
+                let stderr = String::from_utf8_lossy(&res.stderr);
+                self.script_build_status = "Compile error".to_string();
+                self.log(
+                    LogLevel::Warn,
+                    format!("rustc error:\n{}", stderr.trim()),
+                );
+            }
+            Err(err) => {
+                self.script_build_status = "rustc missing".to_string();
+                self.log(LogLevel::Warn, format!("Failed to run rustc: {err}"));
+            }
+        }
+    }
+
+    fn export_game_bundle(&mut self) {
+        let root = self.project_root();
+        let export_dir = root.join("export");
+        let pass = if self.export_passphrase.trim().is_empty() {
+            "cairn-export-key".to_string()
+        } else {
+            self.export_passphrase.clone()
+        };
+
+        let mut pak = CepakArchive::new();
+        for dir_name in ["textures", "shaders", "assets", "materials"] {
+            let dir = root.join(dir_name);
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file()
+                        && let Ok(bytes) = std::fs::read(&path)
+                    {
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("asset");
+                        pak.insert(format!("{dir_name}/{name}"), bytes);
+                    }
+                }
+            }
+        }
+        // Always include the current active script buffer/metadata if archive is empty
+        if pak.assets.is_empty() {
+            pak.insert(
+                "shaders/default.wgsl",
+                b"// Cairn default shader bundle entry\n".to_vec(),
+            );
+        }
+
+        let mut bundle = CarinProjectBundle {
+            project_name: self
+                .project
+                .as_ref()
+                .and_then(|p| p.root_dir.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or("CairnGame")
+                .to_string(),
+            engine_version: env!("CARGO_PKG_VERSION").to_string(),
+            asset_pak: "game_assets.cepak".to_string(),
+            ..Default::default()
+        };
+        match serde_json::to_string_pretty(&self.scene) {
+            Ok(json) => {
+                bundle.scenes.insert(self.scene.name.clone(), json);
+            }
+            Err(err) => {
+                self.log(LogLevel::Warn, format!("Scene serialize failed: {err}"));
+                return;
+            }
+        }
+        let scripts_dir = root.join("scripts");
+        if let Ok(entries) = std::fs::read_dir(&scripts_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                    && let Ok(code) = std::fs::read_to_string(&path)
+                {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("script.rs");
+                    bundle.scripts.insert(format!("scripts/{name}"), code);
+                }
+            }
+        }
+        if !self.script_editor_buffer.is_empty() && !self.script_editor_path.is_empty() {
+            bundle
+                .scripts
+                .insert(self.script_editor_path.clone(), self.script_editor_buffer.clone());
+        }
+
+        let pak_path = export_dir.join("game_assets.cepak");
+        let proj_path = export_dir.join("game_project.carin");
+        match (
+            pak.save_encrypted(&pak_path, &pass),
+            bundle.save_encrypted(&proj_path, &pass),
+        ) {
+            (Ok(pak_bytes), Ok(proj_bytes)) => {
+                self.log(
+                    LogLevel::Ok,
+                    format!(
+                        "Exported encrypted AES-256-CTR+Poly1305: {} ({pak_bytes} B) + {} ({proj_bytes} B)",
+                        pak_path.display(),
+                        proj_path.display()
+                    ),
+                );
+            }
+            (Err(e), _) | (_, Err(e)) => {
+                self.log(LogLevel::Warn, format!("Export failed: {e}"));
+            }
         }
     }
 
@@ -772,6 +1022,10 @@ impl ApplicationHandler for CairnEditorApp {
             mouse_delta: GVec2::ZERO,
             screenshot_path: self.screenshot_arg.clone(),
             screenshot_frames: 0,
+            script_editor_path: "scripts/PlayerController.rs".to_string(),
+            script_editor_buffer: EditorState::default_rust_script_template(),
+            script_build_status: "Ready".to_string(),
+            export_passphrase: "cairn-export-key".to_string(),
         });
     }
 
@@ -1155,6 +1409,11 @@ fn build_editor_ui(state: &mut EditorState) {
     let ctx = &mut state.im_ctx;
 
     let mut action_save = false;
+    let mut action_export_game = false;
+    let mut action_new_script = false;
+    let mut action_save_script = false;
+    let mut action_compile_script = false;
+    let mut action_load_script: Option<String> = None;
     let mut action_undo = false;
     let mut action_redo = false;
     let mut action_duplicate = false;
@@ -1194,6 +1453,9 @@ fn build_editor_ui(state: &mut EditorState) {
             if begin_menu(ctx, "File") {
                 if menu_item(ctx, "Save Scene (Ctrl+S)", false) {
                     action_save = true;
+                }
+                if menu_item(ctx, "Export Game (.cepak + .carin)", false) {
+                    action_export_game = true;
                 }
                 if menu_item(ctx, "New Demo Scene", false) {
                     action_reset_scene = true;
@@ -3075,9 +3337,62 @@ fn build_editor_ui(state: &mut EditorState) {
                     im_col32(226, 226, 226, 255),
                     &short,
                 );
-                let _ = (start_x, clicked);
+                if clicked && kind == 4 {
+                    action_load_script = Some(name.clone());
+                }
+                let _ = start_x;
                 drawn += 1;
             }
+            end_tab_item(ctx);
+        }
+        if begin_tab_item(ctx, "Code") {
+            if button(ctx, "New Script") {
+                action_new_script = true;
+            }
+            ctx.same_line_ex(0.0, 6.0);
+            if button(ctx, "Save") {
+                action_save_script = true;
+            }
+            ctx.same_line_ex(0.0, 6.0);
+            if button(ctx, "Build .dll") {
+                action_compile_script = true;
+            }
+            ctx.same_line_ex(0.0, 10.0);
+            if button(ctx, "Export .cepak+.carin") {
+                action_export_game = true;
+            }
+            ctx.same_line_ex(0.0, 10.0);
+            text_disabled(ctx, &state.script_build_status);
+
+            ctx.set_next_item_width(240.0);
+            input_text_hint(
+                ctx,
+                "##script_path",
+                "scripts/MyScript.rs",
+                &mut state.script_editor_path,
+                160,
+            );
+            ctx.same_line_ex(0.0, 12.0);
+            text_disabled(ctx, "Key:");
+            ctx.same_line_ex(0.0, 4.0);
+            ctx.set_next_item_width(180.0);
+            input_text_hint(
+                ctx,
+                "##export_key",
+                "Encryption passphrase",
+                &mut state.export_passphrase,
+                128,
+            );
+
+            let avail = ctx.get_content_region_avail();
+            input_text_multiline(
+                ctx,
+                "##rust_code_editor",
+                &mut state.script_editor_buffer,
+                Vec2::new(avail.x.max(200.0), (avail.y - 4.0).max(80.0)),
+                65536,
+                InputTextFlags::NONE,
+            );
             end_tab_item(ctx);
         }
         if begin_tab_item(ctx, "Profiler") {
@@ -3293,6 +3608,21 @@ fn build_editor_ui(state: &mut EditorState) {
     }
     if action_save {
         state.save_scene();
+    }
+    if action_export_game {
+        state.export_game_bundle();
+    }
+    if action_new_script {
+        state.new_rust_script();
+    }
+    if action_save_script {
+        state.save_rust_script();
+    }
+    if action_compile_script {
+        state.compile_rust_script();
+    }
+    if let Some(script_name) = action_load_script {
+        state.load_rust_script(&script_name);
     }
     if action_undo {
         state.undo();
