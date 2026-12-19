@@ -1,54 +1,112 @@
-#[allow(dead_code)]
-mod discord_presence;
-#[allow(dead_code)]
-mod editor_installer;
-#[allow(dead_code)]
-mod game_exporter;
-#[allow(dead_code)]
-mod hub_update;
-#[allow(dead_code)]
-mod registry;
-#[allow(dead_code)]
-mod signature;
-#[allow(dead_code)]
-mod zip_extractor;
-#[allow(dead_code)]
-mod crash_report;
-#[allow(dead_code)]
-mod download_queue;
-#[allow(dead_code)]
-mod plugin_manifest;
-#[allow(dead_code)]
-mod project_tags;
-#[allow(dead_code)]
-mod telemetry;
-#[allow(dead_code)]
-mod template_gallery;
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 #[allow(dead_code)]
 mod asset_store_index;
 #[allow(dead_code)]
 mod changelog_parser;
 #[allow(dead_code)]
+mod crash_report;
+#[allow(dead_code)]
+mod discord_presence;
+#[allow(dead_code)]
 mod doctor;
+#[allow(dead_code)]
+mod download_queue;
+#[allow(dead_code)]
+mod editor_installer;
+#[allow(dead_code)]
+mod game_exporter;
+#[allow(dead_code)]
+mod hub_archive_inspector;
+#[allow(dead_code)]
+mod hub_collab;
+#[allow(dead_code)]
+mod hub_dialogs;
+#[allow(dead_code)]
+mod hub_dll_doctor;
+#[allow(dead_code)]
+mod hub_git;
+#[allow(dead_code)]
+mod hub_icons;
+#[allow(dead_code)]
+mod hub_layout;
+#[allow(dead_code)]
+mod hub_notifications;
+#[allow(dead_code)]
+mod hub_projects_meta;
+#[allow(dead_code)]
+mod hub_search;
+#[allow(dead_code)]
+mod hub_settings;
+#[allow(dead_code)]
+mod hub_templates;
+#[allow(dead_code)]
+mod hub_theme;
+#[allow(dead_code)]
+mod hub_update;
+#[allow(dead_code)]
+mod hub_updates_model;
+#[allow(dead_code)]
+mod hub_versions;
+#[allow(dead_code)]
+mod plugin_manifest;
+#[allow(dead_code)]
+mod project_tags;
+#[allow(dead_code)]
+mod registry;
 #[allow(dead_code)]
 mod shortcut_registry;
 #[allow(dead_code)]
+mod signature;
+#[allow(dead_code)]
+mod telemetry;
+#[allow(dead_code)]
+mod template_gallery;
+#[allow(dead_code)]
 mod workspace_launcher;
+#[allow(dead_code)]
+mod zip_extractor;
 
 use anyhow::Result;
 use cairn_core::{
     DEFAULT_UPDATE_MANIFEST_URL, ProjectManifest, ProjectTemplate, UpdateStatus, check_for_updates,
 };
-use cairn_render::{GpuContext, OffscreenTarget, readback_texture_rgba};
+use cairn_render::{GpuContext, readback_texture_rgba};
+use hub_collab::{CollabBookmark, CollabSessionStore, build_editor_collab_args, validate_server_addr};
+use hub_dialogs::{default_user_projects_dir, pick_folder};
+use hub_dll_doctor::{DllHealthReport, scan_dlls};
+use hub_git::inspect_repo;
+use hub_icons::{
+    draw_cairn_logo, draw_collab_icon, draw_folder_icon, draw_status_dot, draw_update_icon,
+    draw_versions_icon,
+};
+use hub_layout::{compute_hub_layout, truncate_middle};
+use hub_notifications::{ToastLevel, ToastQueue};
+use hub_projects_meta::{ProjectMeta, ProjectMetaStore};
+use hub_search::fuzzy_score;
+use hub_settings::HubSettings;
+use hub_templates::all_templates;
+use hub_theme::{HubThemePreset, apply_hub_theme, palette};
+use hub_updates_model::{HubUpdatesModel, format_changelog_lines};
+use hub_versions::{InstallsCatalog, ReleaseChannel};
+use rimgui::{
+    Col, Cond, Context, DrawFlags, Rect, StyleVar, Vec2, WindowFlags, button, checkbox,
+    im_col32, input_text_hint, separator, small_button, text, text_colored, text_disabled,
+};
+use rimgui_ttf::{FontRequest, POLISH_CHARS, build_multi_font_atlas};
+use rimgui_wgpu::Renderer as ImRenderer;
+use rimgui_winit::WinitPlatform;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
+
+const TEX_ID_FONTS: u64 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RecentProject {
@@ -66,6 +124,8 @@ struct HubCatalog {
 enum HubNav {
     Projects,
     Create,
+    Installs,
+    Collab,
     Updates,
 }
 
@@ -84,6 +144,14 @@ fn catalog_file_path() -> PathBuf {
             .join("cairn-engine")
             .join("hub_projects.json");
     }
+    #[cfg(windows)]
+    if let Ok(appdata) = std::env::var("APPDATA")
+        && !appdata.is_empty()
+    {
+        return PathBuf::from(appdata)
+            .join("cairn-engine")
+            .join("hub_projects.json");
+    }
     if let Ok(home) = std::env::var("HOME")
         && !home.is_empty()
     {
@@ -96,12 +164,18 @@ fn catalog_file_path() -> PathBuf {
 }
 
 fn default_projects_root() -> PathBuf {
-    if let Ok(home) = std::env::var("HOME")
-        && !home.is_empty()
-    {
-        return PathBuf::from(home).join("CairnProjects");
-    }
-    PathBuf::from("./projects")
+    default_user_projects_dir()
+}
+
+fn current_epoch_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn project_meta_path() -> PathBuf {
+    catalog_file_path().with_file_name("hub_projects_meta.json")
 }
 
 impl HubCatalog {
@@ -127,7 +201,7 @@ impl HubCatalog {
     }
 }
 
-fn spawn_binary(bin_name: &str, project_dir: Option<&Path>) -> Result<()> {
+fn spawn_binary_with_args(bin_name: &str, extra_args: &[String]) -> Result<()> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()));
@@ -147,11 +221,42 @@ fn spawn_binary(bin_name: &str, project_dir: Option<&Path>) -> Result<()> {
         c
     };
 
-    if let Some(dir) = project_dir {
-        cmd.arg("--project").arg(dir);
+    cmd.args(extra_args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     cmd.spawn()?;
     Ok(())
+}
+
+fn spawn_binary(bin_name: &str, project_dir: Option<&Path>) -> Result<()> {
+    let mut args = Vec::new();
+    if let Some(dir) = project_dir {
+        args.push("--project".to_string());
+        args.push(dir.display().to_string());
+    }
+    spawn_binary_with_args(bin_name, &args)
+}
+
+fn open_folder_in_explorer(dir: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer")
+            .arg(dir)
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(dir).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    }
 }
 
 fn unique_project_dir(parent: &Path, base_name: &str) -> (String, PathBuf) {
@@ -167,20 +272,6 @@ fn unique_project_dir(parent: &Path, base_name: &str) -> (String, PathBuf) {
         }
     }
     (base_name.to_string(), candidate)
-}
-
-fn project_initials(name: &str) -> String {
-    let mut chars = name
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .filter_map(|s| s.chars().next());
-    let first = chars.next().unwrap_or('C');
-    let second = chars.next().or_else(|| name.chars().nth(1)).unwrap_or('E');
-    format!(
-        "{}{}",
-        first.to_ascii_uppercase(),
-        second.to_ascii_uppercase()
-    )
 }
 
 struct HubCliArgs {
@@ -236,116 +327,1127 @@ where
     out
 }
 
-const U_BG_DEEP: egui::Color32 = egui::Color32::from_rgb(20, 22, 27);
-const U_BG_SIDE: egui::Color32 = egui::Color32::from_rgb(24, 27, 34);
-const U_BG_PANEL: egui::Color32 = egui::Color32::from_rgb(31, 35, 43);
-const U_BG_CARD: egui::Color32 = egui::Color32::from_rgb(38, 43, 53);
-const U_BG_INPUT: egui::Color32 = egui::Color32::from_rgb(23, 26, 32);
-const U_BG_WIDGET: egui::Color32 = egui::Color32::from_rgb(46, 52, 64);
-const U_BG_HOVER: egui::Color32 = egui::Color32::from_rgb(58, 66, 82);
-const U_BORDER: egui::Color32 = egui::Color32::from_rgb(46, 52, 64);
-const U_BLUE: egui::Color32 = egui::Color32::from_rgb(47, 116, 192);
-const U_BLUE_BRIGHT: egui::Color32 = egui::Color32::from_rgb(90, 162, 240);
-const U_TEXT: egui::Color32 = egui::Color32::from_rgb(228, 232, 240);
-const U_MUTED: egui::Color32 = egui::Color32::from_rgb(139, 148, 166);
-
-fn apply_cairn_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-
-    visuals.window_fill = U_BG_PANEL;
-    visuals.panel_fill = U_BG_PANEL;
-    visuals.faint_bg_color = U_BG_INPUT;
-    visuals.extreme_bg_color = U_BG_DEEP;
-    visuals.override_text_color = Some(U_TEXT);
-    visuals.selection.bg_fill = U_BLUE;
-    visuals.selection.stroke = egui::Stroke::new(1.0, U_BLUE_BRIGHT);
-
-    visuals.widgets.noninteractive.bg_fill = U_BG_PANEL;
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, U_BORDER);
-    visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(4);
-
-    visuals.widgets.inactive.bg_fill = U_BG_WIDGET;
-    visuals.widgets.inactive.weak_bg_fill = U_BG_INPUT;
-    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, U_BORDER);
-    visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(4);
-
-    visuals.widgets.hovered.bg_fill = U_BG_HOVER;
-    visuals.widgets.hovered.weak_bg_fill = U_BG_WIDGET;
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, U_BLUE_BRIGHT);
-    visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(4);
-
-    visuals.widgets.active.bg_fill = U_BLUE;
-    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, U_BLUE_BRIGHT);
-    visuals.widgets.active.corner_radius = egui::CornerRadius::same(4);
-
-    ctx.set_visuals(visuals);
-    ctx.style_mut_of(egui::Theme::Dark, |style| {
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        style.spacing.button_padding = egui::vec2(10.0, 5.0);
-        style.spacing.window_margin = egui::Margin::same(10);
-    });
-
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "inter".to_owned(),
-        egui::FontData::from_static(include_bytes!("../../../assets/Inter-Medium.ttf")).into(),
-    );
-    fonts
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default()
-        .insert(0, "inter".to_owned());
-    ctx.set_fonts(fonts);
-}
-
-fn draw_cairn_logo(painter: &egui::Painter, rect: egui::Rect) {
-    let cx = rect.center().x;
-    let pts = vec![
-        egui::pos2(cx, rect.top() + 2.0),
-        egui::pos2(rect.right() - 2.0, rect.bottom() - 2.0),
-        egui::pos2(rect.left() + 2.0, rect.bottom() - 2.0),
-    ];
-    painter.add(egui::Shape::convex_polygon(
-        pts,
-        U_BLUE_BRIGHT,
-        egui::Stroke::NONE,
-    ));
+fn load_hub_font(ctx: &mut Context, renderer: &mut ImRenderer, gpu: &GpuContext) {
+    let bytes = include_bytes!("../../../assets/Inter-Medium.ttf");
+    let reqs = [FontRequest {
+        name: "inter_14",
+        bytes,
+        px_size: 14.0,
+        extra_chars: POLISH_CHARS,
+    }];
+    if let Some(multi) = build_multi_font_atlas(TEX_ID_FONTS, &reqs)
+        && let Some(font) = multi.fonts.into_iter().next()
+    {
+        ctx.fonts = font;
+        renderer.register_texture_rgba8_filtered(
+            &gpu.device,
+            &gpu.queue,
+            TEX_ID_FONTS,
+            multi.texture.width,
+            multi.texture.height,
+            &multi.texture.rgba8,
+            true,
+        );
+    }
 }
 
 struct HubState {
-    egui_renderer: egui_wgpu::Renderer,
     gpu: GpuContext,
     window: Arc<Window>,
-    egui_ctx: egui::Context,
-    egui_winit: egui_winit::State,
+    im_renderer: ImRenderer,
+    im_platform: WinitPlatform,
+    im_ctx: Context,
+    theme: HubThemePreset,
+    settings: HubSettings,
     catalog: HubCatalog,
-    editor_registry: registry::EditorRegistry,
+    meta: ProjectMetaStore,
+    installs: InstallsCatalog,
+    install_channel_filter: Option<ReleaseChannel>,
+    dll_report: DllHealthReport,
+    collab_store: CollabSessionStore,
+    collab_addr: String,
+    collab_room: String,
+    collab_name: String,
+    collab_label: String,
     nav: HubNav,
     search_query: String,
     new_project_name: String,
     new_project_parent: String,
+    new_project_git_remote: String,
+    new_project_auto_git: bool,
+    new_project_template: ProjectTemplate,
     existing_project_path: String,
-    update_manifest_url: String,
     update_state: UpdateCheckUiState,
     update_rx: Option<mpsc::Receiver<Result<UpdateStatus, String>>>,
+    updates_model: HubUpdatesModel,
     status_message: String,
+    toasts: ToastQueue,
+    last_frame: Instant,
     screenshot_path: Option<PathBuf>,
     screenshot_frames: u32,
 }
 
 impl HubState {
+    fn notify(&mut self, level: ToastLevel, msg: impl Into<String>) {
+        let s = msg.into();
+        self.status_message = s.clone();
+        self.toasts.push(level, s, 4.0);
+    }
+
     fn trigger_update_check(&mut self) {
-        let url = self.update_manifest_url.trim().to_string();
+        let url = DEFAULT_UPDATE_MANIFEST_URL.to_string();
         let current = env!("CARGO_PKG_VERSION").to_string();
         let (tx, rx) = mpsc::channel();
         self.update_state = UpdateCheckUiState::Checking;
         self.update_rx = Some(rx);
-        self.status_message = format!("Checking updates at {url}...");
+        self.notify(ToastLevel::Info, "Checking for updates...");
 
         std::thread::spawn(move || {
             let res = check_for_updates(&current, &url).map_err(|e| format!("{e:#}"));
             let _ = tx.send(res);
         });
+    }
+
+    fn create_and_register_project(
+        &mut self,
+        dir: &Path,
+        name: &str,
+        template: ProjectTemplate,
+        auto_git: bool,
+        remote_url: Option<&str>,
+    ) -> Result<()> {
+        if auto_git {
+            ProjectManifest::create_project_dir_with_git(dir, name, template, remote_url)?;
+        } else {
+            ProjectManifest::create_project_dir_with_template(dir, name, template)?;
+        }
+        self.catalog.add_or_update(RecentProject {
+            name: name.to_string(),
+            path: dir.to_path_buf(),
+            engine_version: env!("CARGO_PKG_VERSION").to_string(),
+        });
+        let _ = self.catalog.save();
+        let info = inspect_repo(dir);
+        let mut entry = ProjectMeta::new(dir.to_path_buf());
+        entry.last_opened_epoch = current_epoch_secs();
+        entry.git_branch = if info.initialized {
+            Some(info.branch)
+        } else {
+            None
+        };
+        self.meta.upsert(entry);
+        let _ = self.meta.save(project_meta_path());
+        Ok(())
+    }
+
+    fn render_ui(&mut self) {
+        let display = self.im_ctx.io.display_size;
+        let layout = compute_hub_layout(display.x, display.y);
+        let pal = palette(self.theme);
+        let ctx = &mut self.im_ctx;
+
+        let mut action_open_editor: Option<PathBuf> = None;
+        let mut action_open_sandbox = false;
+        let mut action_run_app: Option<PathBuf> = None;
+        let mut action_remove_idx: Option<usize> = None;
+        let mut action_toggle_pin: Option<PathBuf> = None;
+        let mut action_quick_create: Option<(&'static str, ProjectTemplate)> = None;
+        let mut action_create_project = false;
+        let mut action_add_existing = false;
+        let mut action_browse_parent = false;
+        let mut action_browse_existing = false;
+        let mut action_check_updates = false;
+        let mut action_cycle_theme = false;
+        let mut action_join_collab = false;
+        let mut action_join_bookmark: Option<CollabBookmark> = None;
+        let mut action_remove_bookmark: Option<String> = None;
+        let mut action_open_folder: Option<PathBuf> = None;
+        let mut action_set_default_install: Option<String> = None;
+        let mut action_rescan_dlls = false;
+
+        let panel_flags = WindowFlags::NO_TITLE_BAR
+            | WindowFlags::NO_RESIZE
+            | WindowFlags::NO_MOVE
+            | WindowFlags::NO_COLLAPSE
+            | WindowFlags::NO_BRING_TO_FRONT_ON_FOCUS;
+
+        // 1. Left Navigation Sidebar
+        ctx.set_next_window_pos(Vec2::new(0.0, 0.0), Cond::ALWAYS);
+        ctx.set_next_window_size(
+            Vec2::new(layout.sidebar_w, display.y - layout.status_h),
+            Cond::ALWAYS,
+        );
+        ctx.push_style_color(Col::WindowBg, pal.bg_sidebar);
+        ctx.push_style_var_vec2(StyleVar::WindowPadding, Vec2::new(14.0, 16.0));
+        if ctx.begin_ex("##hub_sidebar", None, panel_flags | WindowFlags::NO_SCROLLBAR) {
+            let cur = ctx.get_cursor_screen_pos();
+            draw_cairn_logo(
+                ctx.current_draw_list_mut(),
+                Vec2::new(cur.x + 14.0, cur.y + 13.0),
+                13.0,
+                pal.col32_accent,
+            );
+            ctx.set_cursor_screen_pos(Vec2::new(cur.x + 34.0, cur.y + 4.0));
+            text_colored(ctx, pal.col32_text, "CAIRN HUB");
+            ctx.dummy(Vec2::new(0.0, 16.0));
+
+            let nav_items: [(HubNav, &str, u8); 5] = [
+                (HubNav::Projects, "Projects", 0),
+                (HubNav::Create, "New Project", 1),
+                (HubNav::Installs, "Installs", 2),
+                (HubNav::Collab, "Join Collab", 3),
+                (HubNav::Updates, "Updates", 4),
+            ];
+            let btn_w = (layout.sidebar_w - 28.0).max(100.0);
+            for (item, label, icon_id) in nav_items {
+                let active = self.nav == item;
+                let p = ctx.get_cursor_screen_pos();
+                let clicked = rimgui::invisible_button(
+                    ctx,
+                    &format!("##nav_{label}"),
+                    Vec2::new(btn_w, 36.0),
+                    rimgui::ButtonFlags::NONE,
+                );
+                let hovered = Rect::from_coords(p.x, p.y, p.x + btn_w, p.y + 36.0)
+                    .contains(ctx.io.mouse_pos);
+                let dl = ctx.current_draw_list_mut();
+                if active {
+                    dl.add_rect_filled_ex(
+                        p,
+                        Vec2::new(p.x + btn_w, p.y + 36.0),
+                        pal.col32_accent_glow,
+                        6.0,
+                        DrawFlags::NONE,
+                    );
+                    dl.add_rect_filled_ex(
+                        Vec2::new(p.x, p.y + 7.0),
+                        Vec2::new(p.x + 3.0, p.y + 29.0),
+                        pal.col32_accent,
+                        2.0,
+                        DrawFlags::NONE,
+                    );
+                } else if hovered {
+                    dl.add_rect_filled_ex(
+                        p,
+                        Vec2::new(p.x + btn_w, p.y + 36.0),
+                        pal.col32_bg_card,
+                        6.0,
+                        DrawFlags::NONE,
+                    );
+                }
+                let ic = if active {
+                    pal.col32_accent
+                } else {
+                    pal.col32_text_muted
+                };
+                let ic_pos = Vec2::new(p.x + 20.0, p.y + 18.0);
+                match icon_id {
+                    0 => draw_folder_icon(dl, ic_pos, 15.0, ic),
+                    1 => draw_cairn_logo(dl, ic_pos, 8.0, ic),
+                    2 => draw_versions_icon(dl, ic_pos, 15.0, ic),
+                    3 => draw_collab_icon(dl, ic_pos, 15.0, ic),
+                    _ => draw_update_icon(dl, ic_pos, 15.0, ic),
+                }
+                let atlas = ctx.fonts.clone();
+                let tc = if active {
+                    pal.col32_text
+                } else {
+                    pal.col32_text_muted
+                };
+                ctx.current_draw_list_mut().add_text_with_atlas(
+                    &atlas,
+                    Vec2::new(p.x + 38.0, p.y + 10.0),
+                    tc,
+                    label,
+                );
+                if clicked {
+                    self.nav = item;
+                }
+                ctx.dummy(Vec2::new(0.0, 2.0));
+            }
+
+            // Bottom pinned theme & version info
+            let bottom_y = (display.y - layout.status_h - 86.0).max(260.0);
+            ctx.set_cursor_screen_pos(Vec2::new(14.0, bottom_y));
+            if button(ctx, &format!("Theme: {}", self.theme.label())) {
+                action_cycle_theme = true;
+            }
+            ctx.set_cursor_screen_pos(Vec2::new(14.0, bottom_y + 34.0));
+            text_disabled(
+                ctx,
+                &format!("Engine v{}  •  rimgui 0.2", env!("CARGO_PKG_VERSION")),
+            );
+            ctx.set_cursor_screen_pos(Vec2::new(14.0, bottom_y + 54.0));
+            text_disabled(
+                ctx,
+                &format!(
+                    "{} DLLs • {}",
+                    self.dll_report.items.len(),
+                    if self.dll_report.missing_count() == 0 {
+                        "OK"
+                    } else {
+                        "Missing"
+                    }
+                ),
+            );
+        }
+        ctx.end();
+        ctx.pop_style_var(1);
+        ctx.pop_style_color(1);
+
+        // 2. Main Content Panel
+        ctx.set_next_window_pos(Vec2::new(layout.content_x, 0.0), Cond::ALWAYS);
+        ctx.set_next_window_size(Vec2::new(layout.content_w, layout.content_h), Cond::ALWAYS);
+        ctx.push_style_color(Col::WindowBg, pal.bg_panel);
+        ctx.push_style_var_vec2(StyleVar::WindowPadding, Vec2::new(22.0, 18.0));
+        if ctx.begin_ex("##hub_content", None, panel_flags) {
+            match self.nav {
+                HubNav::Projects => {
+                    text_colored(ctx, pal.col32_text, "Projects");
+                    ctx.same_line_ex(0.0, 18.0);
+                    ctx.set_next_item_width(240.0);
+                    input_text_hint(
+                        ctx,
+                        "##proj_search",
+                        "Search projects...",
+                        &mut self.search_query,
+                        64,
+                    );
+                    ctx.same_line_ex(0.0, 10.0);
+                    if button(ctx, "+ New Project") {
+                        self.nav = HubNav::Create;
+                    }
+                    ctx.same_line_ex(0.0, 8.0);
+                    if button(ctx, "Join Collab") {
+                        self.nav = HubNav::Collab;
+                    }
+
+                    ctx.dummy(Vec2::new(0.0, 8.0));
+
+                    // Hero banner
+                    let bp = ctx.get_cursor_screen_pos();
+                    let bw = (layout.content_w - 44.0).max(320.0);
+                    let bh = 86.0_f32;
+                    let dl = ctx.current_draw_list_mut();
+                    dl.add_rect_filled_ex(
+                        bp,
+                        Vec2::new(bp.x + bw, bp.y + bh),
+                        pal.col32_bg_card,
+                        8.0,
+                        DrawFlags::NONE,
+                    );
+                    dl.add_rect_ex(
+                        bp,
+                        Vec2::new(bp.x + bw, bp.y + bh),
+                        pal.col32_border,
+                        8.0,
+                        DrawFlags::NONE,
+                        1.0,
+                    );
+                    dl.add_rect_filled_ex(
+                        Vec2::new(bp.x + 12.0, bp.y + 16.0),
+                        Vec2::new(bp.x + 16.0, bp.y + bh - 16.0),
+                        pal.col32_accent,
+                        2.0,
+                        DrawFlags::NONE,
+                    );
+                    draw_cairn_logo(dl, Vec2::new(bp.x + 48.0, bp.y + 43.0), 19.0, pal.col32_accent);
+                    ctx.set_cursor_screen_pos(Vec2::new(bp.x + 82.0, bp.y + 16.0));
+                    text_colored(
+                        ctx,
+                        pal.col32_text,
+                        &format!(
+                            "Cairn Engine v{}  ·  Studio Workspace",
+                            env!("CARGO_PKG_VERSION")
+                        ),
+                    );
+                    ctx.set_cursor_screen_pos(Vec2::new(bp.x + 82.0, bp.y + 38.0));
+                    text_disabled(
+                        ctx,
+                        "Rust 2024  •  wgpu 30  •  rimgui 0.2  •  7 Native DLLs  •  Double-AEAD Export",
+                    );
+                    ctx.set_cursor_screen_pos(Vec2::new(bp.x + bw - 178.0, bp.y + 29.0));
+                    if button(ctx, "Open Sandbox Editor") {
+                        action_open_sandbox = true;
+                    }
+                    ctx.set_cursor_screen_pos(Vec2::new(bp.x, bp.y + bh + 14.0));
+
+                    // Starter Templates Grid (6 templates from hub_templates.rs)
+                    text_disabled(ctx, "STARTER TEMPLATES");
+                    ctx.dummy(Vec2::new(0.0, 4.0));
+                    let cols = layout.template_cols.clamp(1, 3);
+                    let gap = 10.0_f32;
+                    let card_w = ((bw - gap * (cols as f32 - 1.0)) / cols as f32).max(180.0);
+                    let card_h = 74.0_f32;
+                    let tpls = all_templates();
+                    for (idx, tpl) in tpls.iter().enumerate() {
+                        if idx % cols != 0 {
+                            ctx.same_line_ex(0.0, gap);
+                        }
+                        let cp = ctx.get_cursor_screen_pos();
+                        let atlas = ctx.fonts.clone();
+                        let dl = ctx.current_draw_list_mut();
+                        dl.add_rect_filled_ex(
+                            cp,
+                            Vec2::new(cp.x + card_w, cp.y + card_h),
+                            pal.col32_bg_card,
+                            6.0,
+                            DrawFlags::NONE,
+                        );
+                        dl.add_rect_ex(
+                            cp,
+                            Vec2::new(cp.x + card_w, cp.y + card_h),
+                            pal.col32_border,
+                            6.0,
+                            DrawFlags::NONE,
+                            1.0,
+                        );
+                        let accent = im_col32(
+                            tpl.accent_rgb[0],
+                            tpl.accent_rgb[1],
+                            tpl.accent_rgb[2],
+                            255,
+                        );
+                        dl.add_rect_filled_ex(
+                            Vec2::new(cp.x, cp.y + 8.0),
+                            Vec2::new(cp.x + 4.0, cp.y + card_h - 8.0),
+                            accent,
+                            2.0,
+                            DrawFlags::NONE,
+                        );
+                        dl.add_text_with_atlas(
+                            &atlas,
+                            Vec2::new(cp.x + 14.0, cp.y + 12.0),
+                            pal.col32_text,
+                            tpl.title,
+                        );
+                        dl.add_text_with_atlas(
+                            &atlas,
+                            Vec2::new(cp.x + 14.0, cp.y + 31.0),
+                            pal.col32_text_muted,
+                            &truncate_middle(tpl.subtitle, 28),
+                        );
+                        ctx.set_cursor_screen_pos(Vec2::new(cp.x + 14.0, cp.y + 49.0));
+                        let pt = if tpl.is_empty_world {
+                            ProjectTemplate::Empty3DWorld
+                        } else {
+                            ProjectTemplate::Cairn3DDemo
+                        };
+                        if small_button(ctx, &format!("Launch##tpl_{idx}")) {
+                            action_quick_create = Some((tpl.preset_name, pt));
+                        }
+                        ctx.same_line_ex(0.0, 6.0);
+                        if small_button(ctx, &format!("Use##tpl_{idx}")) {
+                            self.new_project_name = tpl.preset_name.to_string();
+                            self.new_project_template = pt;
+                            self.nav = HubNav::Create;
+                        }
+                        ctx.set_cursor_screen_pos(Vec2::new(cp.x + card_w, cp.y));
+                        ctx.dummy(Vec2::new(0.0, card_h + 6.0));
+                        if (idx + 1) % cols != 0 && idx + 1 < tpls.len() {
+                            ctx.set_cursor_screen_pos(Vec2::new(cp.x, cp.y));
+                        }
+                    }
+
+                    ctx.dummy(Vec2::new(0.0, 8.0));
+                    text_disabled(ctx, "RECENT PROJECTS");
+                    ctx.dummy(Vec2::new(0.0, 4.0));
+
+                    if self.catalog.projects.is_empty() {
+                        text_disabled(
+                            ctx,
+                            "No projects yet. Click '+ New Project' or launch a template above.",
+                        );
+                    } else {
+                        let q = self.search_query.trim().to_string();
+                        for (idx, proj) in self.catalog.projects.iter().enumerate() {
+                            if !q.is_empty() && fuzzy_score(&q, &proj.name).is_none() {
+                                continue;
+                            }
+                            let is_missing = !proj.path.exists();
+                            let has_git = proj.path.join(".git").exists();
+                            let is_pinned = self.meta.is_pinned(&proj.path);
+
+                            let rp = ctx.get_cursor_screen_pos();
+                            let rh = 56.0_f32;
+                            let dl = ctx.current_draw_list_mut();
+                            dl.add_rect_filled_ex(
+                                rp,
+                                Vec2::new(rp.x + bw, rp.y + rh),
+                                pal.col32_bg_card,
+                                6.0,
+                                DrawFlags::NONE,
+                            );
+                            dl.add_rect_ex(
+                                rp,
+                                Vec2::new(rp.x + bw, rp.y + rh),
+                                if is_pinned {
+                                    pal.col32_accent
+                                } else {
+                                    pal.col32_border
+                                },
+                                6.0,
+                                DrawFlags::NONE,
+                                1.0,
+                            );
+                            ctx.set_cursor_screen_pos(Vec2::new(rp.x + 14.0, rp.y + 9.0));
+                            let mut title_line = proj.name.clone();
+                            if is_pinned {
+                                title_line.push_str("  [PIN]");
+                            }
+                            if has_git {
+                                title_line.push_str("  [GIT]");
+                            }
+                            if is_missing {
+                                title_line.push_str("  [MISSING]");
+                            }
+                            text_colored(
+                                ctx,
+                                if is_missing {
+                                    pal.col32_error
+                                } else {
+                                    pal.col32_text
+                                },
+                                &title_line,
+                            );
+                            ctx.set_cursor_screen_pos(Vec2::new(rp.x + 14.0, rp.y + 30.0));
+                            text_disabled(
+                                ctx,
+                                &format!(
+                                    "v{}  •  {}",
+                                    proj.engine_version,
+                                    truncate_middle(&proj.path.display().to_string(), 62)
+                                ),
+                            );
+
+                            ctx.set_cursor_screen_pos(Vec2::new(rp.x + bw - 256.0, rp.y + 16.0));
+                            if small_button(ctx, &format!("Pin##p_{idx}")) {
+                                action_toggle_pin = Some(proj.path.clone());
+                            }
+                            ctx.same_line_ex(0.0, 6.0);
+                            if small_button(ctx, &format!("Open##p_{idx}")) {
+                                action_open_editor = Some(proj.path.clone());
+                            }
+                            ctx.same_line_ex(0.0, 6.0);
+                            if small_button(ctx, &format!("Run##p_{idx}")) {
+                                action_run_app = Some(proj.path.clone());
+                            }
+                            ctx.same_line_ex(0.0, 6.0);
+                            if small_button(ctx, &format!("Folder##p_{idx}")) {
+                                action_open_folder = Some(proj.path.clone());
+                            }
+                            ctx.same_line_ex(0.0, 6.0);
+                            if small_button(ctx, &format!("X##p_{idx}")) {
+                                action_remove_idx = Some(idx);
+                            }
+                            ctx.set_cursor_screen_pos(Vec2::new(rp.x, rp.y + rh + 8.0));
+                        }
+                    }
+                }
+                HubNav::Create => {
+                    text_colored(ctx, pal.col32_text, "Create or Open Project");
+                    ctx.dummy(Vec2::new(0.0, 8.0));
+
+                    text(ctx, "New 3D Project");
+                    separator(ctx);
+                    ctx.dummy(Vec2::new(0.0, 4.0));
+
+                    text_disabled(ctx, "Project Name");
+                    ctx.set_next_item_width(420.0);
+                    input_text_hint(
+                        ctx,
+                        "##new_name",
+                        "MyCairnProject",
+                        &mut self.new_project_name,
+                        64,
+                    );
+
+                    ctx.dummy(Vec2::new(0.0, 6.0));
+                    text_disabled(ctx, "Location");
+                    ctx.set_next_item_width(420.0);
+                    input_text_hint(
+                        ctx,
+                        "##new_parent",
+                        "C:\\Users\\...\\CairnProjects",
+                        &mut self.new_project_parent,
+                        260,
+                    );
+                    ctx.same_line_ex(0.0, 8.0);
+                    if button(ctx, "Browse...##loc") {
+                        action_browse_parent = true;
+                    }
+
+                    ctx.dummy(Vec2::new(0.0, 6.0));
+                    text_disabled(ctx, "Template");
+                    if button(
+                        ctx,
+                        if self.new_project_template == ProjectTemplate::Cairn3DDemo {
+                            "[3D Cairn Demo]"
+                        } else {
+                            "3D Cairn Demo"
+                        },
+                    ) {
+                        self.new_project_template = ProjectTemplate::Cairn3DDemo;
+                    }
+                    ctx.same_line_ex(0.0, 8.0);
+                    if button(
+                        ctx,
+                        if self.new_project_template == ProjectTemplate::Empty3DWorld {
+                            "[Empty 3D World]"
+                        } else {
+                            "Empty 3D World"
+                        },
+                    ) {
+                        self.new_project_template = ProjectTemplate::Empty3DWorld;
+                    }
+
+                    ctx.dummy(Vec2::new(0.0, 8.0));
+                    checkbox(
+                        ctx,
+                        "Initialize Git repository (.git + .gitignore) automatically",
+                        &mut self.new_project_auto_git,
+                    );
+                    if self.new_project_auto_git {
+                        text_disabled(ctx, "Optional Git Remote URL (origin)");
+                        ctx.set_next_item_width(420.0);
+                        input_text_hint(
+                            ctx,
+                            "##git_remote",
+                            "https://github.com/user/my-game.git",
+                            &mut self.new_project_git_remote,
+                            240,
+                        );
+                    }
+
+                    ctx.dummy(Vec2::new(0.0, 10.0));
+                    if button(ctx, "Create & Open Project") {
+                        action_create_project = true;
+                    }
+
+                    ctx.dummy(Vec2::new(0.0, 22.0));
+                    text(ctx, "Open Existing Project");
+                    separator(ctx);
+                    ctx.dummy(Vec2::new(0.0, 4.0));
+                    text_disabled(ctx, "Path to project folder or project.cairn");
+                    ctx.set_next_item_width(420.0);
+                    input_text_hint(
+                        ctx,
+                        "##existing_path",
+                        "C:\\path\\to\\project",
+                        &mut self.existing_project_path,
+                        260,
+                    );
+                    ctx.same_line_ex(0.0, 8.0);
+                    if button(ctx, "Browse...##exist") {
+                        action_browse_existing = true;
+                    }
+                    ctx.dummy(Vec2::new(0.0, 6.0));
+                    if button(ctx, "Add & Open Project") {
+                        action_add_existing = true;
+                    }
+                }
+                HubNav::Installs => {
+                    text_colored(ctx, pal.col32_text, "Installed Engine Versions");
+                    ctx.same_line_ex(0.0, 16.0);
+                    if small_button(ctx, "All") {
+                        self.install_channel_filter = None;
+                    }
+                    ctx.same_line_ex(0.0, 6.0);
+                    if small_button(ctx, "Stable") {
+                        self.install_channel_filter = Some(ReleaseChannel::Stable);
+                    }
+                    ctx.same_line_ex(0.0, 6.0);
+                    if small_button(ctx, "Beta") {
+                        self.install_channel_filter = Some(ReleaseChannel::Beta);
+                    }
+                    ctx.same_line_ex(0.0, 6.0);
+                    if small_button(ctx, "Nightly") {
+                        self.install_channel_filter = Some(ReleaseChannel::Nightly);
+                    }
+                    ctx.dummy(Vec2::new(0.0, 6.0));
+                    text_disabled(ctx, &self.installs.format_summary());
+                    separator(ctx);
+                    ctx.dummy(Vec2::new(0.0, 6.0));
+
+                    let bw = (layout.content_w - 44.0).max(320.0);
+                    let list: Vec<_> = match self.install_channel_filter {
+                        Some(ch) => self.installs.filtered_by_channel(ch),
+                        None => self.installs.installs.iter().collect(),
+                    };
+                    if list.is_empty() {
+                        text_disabled(ctx, "No engine builds found for selected channel.");
+                    } else {
+                        for (idx, inst) in list.iter().enumerate() {
+                            let rp = ctx.get_cursor_screen_pos();
+                            let rh = 62.0_f32;
+                            let dl = ctx.current_draw_list_mut();
+                            dl.add_rect_filled_ex(
+                                rp,
+                                Vec2::new(rp.x + bw, rp.y + rh),
+                                pal.col32_bg_card,
+                                6.0,
+                                DrawFlags::NONE,
+                            );
+                            dl.add_rect_ex(
+                                rp,
+                                Vec2::new(rp.x + bw, rp.y + rh),
+                                if inst.is_default {
+                                    pal.col32_accent
+                                } else {
+                                    pal.col32_border
+                                },
+                                6.0,
+                                DrawFlags::NONE,
+                                1.0,
+                            );
+                            ctx.set_cursor_screen_pos(Vec2::new(rp.x + 14.0, rp.y + 10.0));
+                            text_colored(
+                                ctx,
+                                pal.col32_text,
+                                &format!(
+                                    "Cairn Engine {}  [{}]{}",
+                                    inst.version,
+                                    inst.channel.label(),
+                                    if inst.is_default { "  • DEFAULT" } else { "" }
+                                ),
+                            );
+                            ctx.set_cursor_screen_pos(Vec2::new(rp.x + 14.0, rp.y + 33.0));
+                            text_disabled(
+                                ctx,
+                                &format!(
+                                    "{} MB  •  {} DLLs  •  {}",
+                                    inst.size_mb,
+                                    inst.dll_count,
+                                    truncate_middle(&inst.path.display().to_string(), 54)
+                                ),
+                            );
+                            ctx.set_cursor_screen_pos(Vec2::new(rp.x + bw - 230.0, rp.y + 20.0));
+                            if small_button(ctx, &format!("Default##inst_{idx}")) {
+                                action_set_default_install = Some(inst.version.clone());
+                            }
+                            ctx.same_line_ex(0.0, 6.0);
+                            if small_button(ctx, &format!("Editor##inst_{idx}")) {
+                                action_open_sandbox = true;
+                            }
+                            ctx.same_line_ex(0.0, 6.0);
+                            if small_button(ctx, &format!("Folder##inst_{idx}")) {
+                                action_open_folder = Some(inst.path.clone());
+                            }
+                            ctx.set_cursor_screen_pos(Vec2::new(rp.x, rp.y + rh + 8.0));
+                        }
+                    }
+
+                    ctx.dummy(Vec2::new(0.0, 14.0));
+                    text(ctx, "Runtime DLL Health Check");
+                    ctx.same_line_ex(0.0, 12.0);
+                    if small_button(ctx, "Rescan") {
+                        action_rescan_dlls = true;
+                    }
+                    separator(ctx);
+                    text_disabled(ctx, &self.dll_report.summary_line());
+                    for item in &self.dll_report.items {
+                        let col = if item.present {
+                            pal.col32_success
+                        } else {
+                            pal.col32_error
+                        };
+                        text_colored(
+                            ctx,
+                            col,
+                            &format!(
+                                "{}  {}  ({:.1} MB)",
+                                if item.present { "[OK]" } else { "[MISSING]" },
+                                item.name,
+                                item.size_bytes as f64 / (1024.0 * 1024.0)
+                            ),
+                        );
+                    }
+                }
+                HubNav::Collab => {
+                    text_colored(ctx, pal.col32_text, "Join Collab Project");
+                    ctx.dummy(Vec2::new(0.0, 4.0));
+                    text_disabled(
+                        ctx,
+                        "Connect to a teammate's live Cairn Editor session and collaborate in real time.",
+                    );
+                    separator(ctx);
+                    ctx.dummy(Vec2::new(0.0, 8.0));
+
+                    text_disabled(ctx, "Server Address (host:port)");
+                    ctx.set_next_item_width(360.0);
+                    input_text_hint(
+                        ctx,
+                        "##collab_addr",
+                        "127.0.0.1:7777",
+                        &mut self.collab_addr,
+                        128,
+                    );
+
+                    ctx.dummy(Vec2::new(0.0, 6.0));
+                    text_disabled(ctx, "Room / Project ID");
+                    ctx.set_next_item_width(360.0);
+                    input_text_hint(
+                        ctx,
+                        "##collab_room",
+                        "my-game-room",
+                        &mut self.collab_room,
+                        64,
+                    );
+
+                    ctx.dummy(Vec2::new(0.0, 6.0));
+                    text_disabled(ctx, "Display Name");
+                    ctx.set_next_item_width(360.0);
+                    input_text_hint(
+                        ctx,
+                        "##collab_name",
+                        "Developer",
+                        &mut self.collab_name,
+                        48,
+                    );
+
+                    ctx.dummy(Vec2::new(0.0, 6.0));
+                    text_disabled(ctx, "Bookmark Label (optional)");
+                    ctx.set_next_item_width(360.0);
+                    input_text_hint(
+                        ctx,
+                        "##collab_label",
+                        "Team Server",
+                        &mut self.collab_label,
+                        48,
+                    );
+
+                    ctx.dummy(Vec2::new(0.0, 10.0));
+                    if button(ctx, "Join Collab Session") {
+                        action_join_collab = true;
+                    }
+
+                    ctx.dummy(Vec2::new(0.0, 20.0));
+                    text(ctx, "Saved Sessions");
+                    separator(ctx);
+                    if self.collab_store.bookmarks.is_empty() {
+                        text_disabled(ctx, "No saved collab sessions yet.");
+                    } else {
+                        for (idx, bm) in self.collab_store.bookmarks.iter().enumerate() {
+                            text(
+                                ctx,
+                                &format!(
+                                    "{}  •  {}  (room: {})",
+                                    bm.label, bm.server_addr, bm.room_id
+                                ),
+                            );
+                            ctx.same_line_ex(0.0, 10.0);
+                            if small_button(ctx, &format!("Join##bm_{idx}")) {
+                                action_join_bookmark = Some(bm.clone());
+                            }
+                            ctx.same_line_ex(0.0, 6.0);
+                            if small_button(ctx, &format!("Remove##bm_{idx}")) {
+                                action_remove_bookmark = Some(bm.label.clone());
+                            }
+                        }
+                    }
+                }
+                HubNav::Updates => {
+                    text_colored(ctx, pal.col32_text, "Engine Updates");
+                    separator(ctx);
+                    ctx.dummy(Vec2::new(0.0, 8.0));
+
+                    text(
+                        ctx,
+                        &format!("Installed Version: Cairn Engine v{}", env!("CARGO_PKG_VERSION")),
+                    );
+                    ctx.dummy(Vec2::new(0.0, 6.0));
+                    text_disabled(ctx, "Official Update Source (read-only)");
+                    text_colored(ctx, pal.col32_text_muted, DEFAULT_UPDATE_MANIFEST_URL);
+                    ctx.dummy(Vec2::new(0.0, 4.0));
+                    text_disabled(
+                        ctx,
+                        &format!("Channel: {}", self.updates_model.channel().name),
+                    );
+                    ctx.dummy(Vec2::new(0.0, 10.0));
+
+                    let checking = matches!(self.update_state, UpdateCheckUiState::Checking);
+                    if checking {
+                        text_disabled(ctx, "Checking for updates...");
+                    } else if button(ctx, "Check for Updates") {
+                        action_check_updates = true;
+                    }
+
+                    ctx.dummy(Vec2::new(0.0, 12.0));
+                    match &self.update_state {
+                        UpdateCheckUiState::Idle => {
+                            text_disabled(ctx, "Click 'Check for Updates' to check GitHub Releases.");
+                        }
+                        UpdateCheckUiState::Checking => {}
+                        UpdateCheckUiState::Result(Ok(UpdateStatus::UpToDate { current })) => {
+                            text_colored(
+                                ctx,
+                                pal.col32_success,
+                                &format!("You are up to date (v{current})."),
+                            );
+                        }
+                        UpdateCheckUiState::Result(Ok(UpdateStatus::UpdateAvailable {
+                            latest,
+                            notes,
+                            ..
+                        })) => {
+                            text_colored(
+                                ctx,
+                                pal.col32_accent,
+                                &format!("Update available: v{latest}!"),
+                            );
+                            for line in format_changelog_lines(notes) {
+                                text_disabled(ctx, &format!("• {line}"));
+                            }
+                        }
+                        UpdateCheckUiState::Result(Err(err)) => {
+                            text_colored(
+                                ctx,
+                                pal.col32_warning,
+                                &format!("Update check failed: {err}"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        ctx.end();
+        ctx.pop_style_var(1);
+        ctx.pop_style_color(1);
+
+        // 3. Bottom Status Bar
+        ctx.set_next_window_pos(Vec2::new(0.0, display.y - layout.status_h), Cond::ALWAYS);
+        ctx.set_next_window_size(Vec2::new(display.x, layout.status_h), Cond::ALWAYS);
+        ctx.push_style_color(Col::WindowBg, pal.bg_sidebar);
+        ctx.push_style_var_vec2(StyleVar::WindowPadding, Vec2::new(14.0, 5.0));
+        if ctx.begin_ex("##hub_status", None, panel_flags | WindowFlags::NO_SCROLLBAR) {
+            let cur = ctx.get_cursor_screen_pos();
+            let dot_col = if self.dll_report.missing_count() == 0 {
+                im_col32(72, 198, 120, 255)
+            } else {
+                im_col32(236, 112, 92, 255)
+            };
+            draw_status_dot(
+                ctx.current_draw_list_mut(),
+                Vec2::new(cur.x + 6.0, cur.y + 8.0),
+                4.0,
+                dot_col,
+            );
+            ctx.set_cursor_screen_pos(Vec2::new(cur.x + 18.0, cur.y + 1.0));
+            let msg = if let Some(t) = self.toasts.latest() {
+                t.message.as_str()
+            } else {
+                self.status_message.as_str()
+            };
+            text_disabled(ctx, msg);
+        }
+        ctx.end();
+        ctx.pop_style_var(1);
+        ctx.pop_style_color(1);
+
+        // Apply deferred actions
+        if action_cycle_theme {
+            self.theme = self.theme.next();
+            apply_hub_theme(&mut self.im_ctx, self.theme);
+            self.settings.theme_index = match self.theme {
+                HubThemePreset::Obsidian => 0,
+                HubThemePreset::Midnight => 1,
+                HubThemePreset::Espresso => 2,
+            };
+            let _ = self.settings.save_to(HubSettings::default_path());
+            self.notify(ToastLevel::Info, format!("Theme: {}", self.theme.label()));
+        }
+        if action_browse_parent {
+            let init = PathBuf::from(&self.new_project_parent);
+            let picked = pick_folder(
+                "Select Parent Folder for New Cairn Project",
+                if init.exists() { Some(&init) } else { None },
+            );
+            if let Some(dir) = picked {
+                self.new_project_parent = dir.display().to_string();
+                self.notify(ToastLevel::Ok, format!("Selected folder: {}", dir.display()));
+            }
+        }
+        if action_browse_existing {
+            let init = PathBuf::from(&self.existing_project_path);
+            let picked = pick_folder(
+                "Select Existing Cairn Project Folder",
+                if init.exists() { Some(&init) } else { None },
+            );
+            if let Some(dir) = picked {
+                self.existing_project_path = dir.display().to_string();
+                self.notify(ToastLevel::Ok, format!("Selected project: {}", dir.display()));
+            }
+        }
+        if let Some((preset, tpl)) = action_quick_create {
+            let parent = PathBuf::from(&self.new_project_parent);
+            let (name, dir) = unique_project_dir(&parent, preset);
+            match self.create_and_register_project(&dir, &name, tpl, true, None) {
+                Ok(()) => {
+                    self.notify(ToastLevel::Ok, format!("Created '{name}' (.git initialized)."));
+                    if let Err(err) = spawn_binary("cairn-editor", Some(&dir)) {
+                        self.notify(ToastLevel::Error, format!("Launch failed: {err}"));
+                    }
+                }
+                Err(err) => self.notify(ToastLevel::Error, format!("Create failed: {err}")),
+            }
+        }
+        if action_create_project {
+            let raw_name = self.new_project_name.trim().to_string();
+            let parent = PathBuf::from(self.new_project_parent.trim());
+            if raw_name.is_empty() {
+                self.notify(ToastLevel::Warn, "Please enter a project name.");
+            } else {
+                let dir = parent.join(&raw_name);
+                let remote = if self.new_project_git_remote.trim().is_empty() {
+                    None
+                } else {
+                    Some(self.new_project_git_remote.trim().to_string())
+                };
+                match self.create_and_register_project(
+                    &dir,
+                    &raw_name,
+                    self.new_project_template,
+                    self.new_project_auto_git,
+                    remote.as_deref(),
+                ) {
+                    Ok(()) => {
+                        self.notify(
+                            ToastLevel::Ok,
+                            format!(
+                                "Created '{raw_name}'{}.",
+                                if self.new_project_auto_git {
+                                    " with .git + .gitignore"
+                                } else {
+                                    ""
+                                }
+                            ),
+                        );
+                        self.nav = HubNav::Projects;
+                        if let Err(err) = spawn_binary("cairn-editor", Some(&dir)) {
+                            self.notify(ToastLevel::Error, format!("Launch failed: {err}"));
+                        }
+                    }
+                    Err(err) => self.notify(ToastLevel::Error, format!("Create failed: {err}")),
+                }
+            }
+        }
+        if action_add_existing {
+            let p = PathBuf::from(self.existing_project_path.trim());
+            match ProjectManifest::load(&p) {
+                Ok(manifest) => {
+                    let root = if p.is_dir() {
+                        p
+                    } else {
+                        p.parent().unwrap_or(&p).to_path_buf()
+                    };
+                    self.catalog.add_or_update(RecentProject {
+                        name: manifest.name.clone(),
+                        path: root.clone(),
+                        engine_version: manifest.engine_version,
+                    });
+                    let _ = self.catalog.save();
+                    self.nav = HubNav::Projects;
+                    self.notify(ToastLevel::Ok, format!("Added '{}'.", manifest.name));
+                    let _ = spawn_binary("cairn-editor", Some(&root));
+                }
+                Err(err) => self.notify(ToastLevel::Error, format!("Invalid project: {err}")),
+            }
+        }
+        if action_open_sandbox {
+            if let Err(err) = spawn_binary("cairn-editor", None) {
+                self.notify(ToastLevel::Error, format!("Launch failed: {err}"));
+            } else {
+                self.notify(ToastLevel::Ok, "Opened Cairn Editor (sandbox).");
+            }
+        }
+        if let Some(dir) = action_open_editor {
+            if let Err(err) = spawn_binary("cairn-editor", Some(&dir)) {
+                self.notify(ToastLevel::Error, format!("Launch failed: {err}"));
+            } else {
+                self.notify(ToastLevel::Ok, format!("Opened {}", dir.display()));
+            }
+        }
+        if let Some(dir) = action_run_app {
+            if let Err(err) = spawn_binary("cairn-app", Some(&dir)) {
+                self.notify(ToastLevel::Error, format!("Player failed: {err}"));
+            } else {
+                self.notify(ToastLevel::Ok, "Launched Cairn Runtime player.");
+            }
+        }
+        if let Some(dir) = action_open_folder {
+            open_folder_in_explorer(&dir);
+        }
+        if let Some(idx) = action_remove_idx
+            && idx < self.catalog.projects.len()
+        {
+            let removed = self.catalog.projects.remove(idx);
+            let _ = self.catalog.save();
+            self.notify(ToastLevel::Info, format!("Removed '{}' from list.", removed.name));
+        }
+        if let Some(path) = action_toggle_pin {
+            self.meta.toggle_pin(&path);
+            self.meta.sort_pinned_first();
+            let _ = self.meta.save(project_meta_path());
+        }
+        if let Some(version) = action_set_default_install {
+            let _ = self.installs.set_default(&version);
+            self.notify(ToastLevel::Ok, format!("Default engine set to v{version}."));
+        }
+        if action_rescan_dlls {
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                .unwrap_or_else(|| PathBuf::from("."));
+            self.dll_report = scan_dlls(&exe_dir);
+            self.notify(ToastLevel::Info, self.dll_report.summary_line());
+        }
+        if action_check_updates {
+            self.trigger_update_check();
+        }
+        if action_join_collab {
+            match validate_server_addr(&self.collab_addr) {
+                Ok(_) => {
+                    let room = self.collab_room.trim().to_string();
+                    let name = self.collab_name.trim().to_string();
+                    let label = if self.collab_label.trim().is_empty() {
+                        format!("{} ({})", self.collab_addr.trim(), room)
+                    } else {
+                        self.collab_label.trim().to_string()
+                    };
+                    let bm = CollabBookmark::new(
+                        label,
+                        self.collab_addr.trim().to_string(),
+                        room.clone(),
+                        name.clone(),
+                        current_epoch_secs(),
+                    );
+                    let args = build_editor_collab_args(&bm.server_addr, &bm.room_id, &bm.display_name);
+                    self.collab_store.add_or_update(bm);
+                    let _ = self.collab_store.save(&CollabSessionStore::default_path());
+                    self.settings.collab_display_name = name;
+                    let _ = self.settings.save_to(HubSettings::default_path());
+                    match spawn_binary_with_args("cairn-editor", &args) {
+                        Ok(()) => self.notify(
+                            ToastLevel::Ok,
+                            format!("Joining Collab {}...", self.collab_addr.trim()),
+                        ),
+                        Err(err) => self.notify(ToastLevel::Error, format!("Join failed: {err}")),
+                    }
+                }
+                Err(err) => self.notify(ToastLevel::Warn, err),
+            }
+        }
+        if let Some(bm) = action_join_bookmark {
+            let args = bm.to_editor_args();
+            match spawn_binary_with_args("cairn-editor", &args) {
+                Ok(()) => self.notify(ToastLevel::Ok, format!("Joining '{}'...", bm.label)),
+                Err(err) => self.notify(ToastLevel::Error, format!("Join failed: {err}")),
+            }
+        }
+        if let Some(label) = action_remove_bookmark {
+            self.collab_store.remove(&label);
+            let _ = self.collab_store.save(&CollabSessionStore::default_path());
+        }
     }
 }
 
@@ -359,56 +1461,83 @@ impl ApplicationHandler for CairnHubApp {
         if self.state.is_some() {
             return;
         }
-
         let attrs = Window::default_attributes()
-            .with_title("Cairn Hub — Project & Update Manager")
-            .with_inner_size(winit::dpi::LogicalSize::new(1040.0, 660.0));
+            .with_title("Cairn Hub — Project & Collab Manager")
+            .with_inner_size(winit::dpi::LogicalSize::new(1080.0, 680.0));
         let window = Arc::new(event_loop.create_window(attrs).expect("create hub window"));
         let gpu = GpuContext::new(window.clone()).expect("init GPU context");
 
-        let egui_ctx = egui::Context::default();
-        apply_cairn_theme(&egui_ctx);
-        let egui_winit = egui_winit::State::new(
-            egui_ctx.clone(),
-            egui::ViewportId::ROOT,
-            &window,
-            Some(window.scale_factor() as f32),
-            None,
-            None,
-        );
-        let egui_renderer = egui_wgpu::Renderer::new(
-            &gpu.device,
-            if self.screenshot_arg.is_some() {
-                wgpu::TextureFormat::Rgba8Unorm
-            } else {
-                gpu.surface_format()
-            },
-            egui_wgpu::RendererOptions::default(),
-        );
+        let settings = HubSettings::load_from(HubSettings::default_path()).unwrap_or_default();
+        let theme = match settings.theme_index {
+            1 => HubThemePreset::Midnight,
+            2 => HubThemePreset::Espresso,
+            _ => HubThemePreset::Obsidian,
+        };
+
+        let mut im_ctx = Context::new();
+        apply_hub_theme(&mut im_ctx, theme);
+        let mut im_platform = WinitPlatform::new();
+        im_platform.attach_window(&mut im_ctx, &window);
+        let mut im_renderer = ImRenderer::new(&gpu.device, &gpu.queue, gpu.surface_config.format);
+        load_hub_font(&mut im_ctx, &mut im_renderer, &gpu);
 
         let catalog = HubCatalog::load();
-        let default_parent = default_projects_root().display().to_string();
+        let meta = ProjectMetaStore::load(project_meta_path()).unwrap_or_default();
+        let mut installs = InstallsCatalog::new();
+        if let Ok(cur) = InstallsCatalog::detect_current_install() {
+            let _ = installs.add_install(cur);
+        }
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let dll_report = scan_dlls(&exe_dir);
+        let collab_store =
+            CollabSessionStore::load(&CollabSessionStore::default_path()).unwrap_or_default();
 
-        let editor_registry =
-            registry::EditorRegistry::load(&registry::EditorRegistry::default_path())
-                .unwrap_or_default();
+        let default_parent = if settings.default_projects_dir.is_empty() {
+            default_projects_root().display().to_string()
+        } else {
+            settings.default_projects_dir.clone()
+        };
+        let collab_name = if settings.collab_display_name.is_empty() {
+            "Developer".to_string()
+        } else {
+            settings.collab_display_name.clone()
+        };
+
         self.state = Some(HubState {
-            egui_renderer,
             gpu,
             window,
-            egui_ctx,
-            egui_winit,
+            im_renderer,
+            im_platform,
+            im_ctx,
+            theme,
+            settings,
             catalog,
-            editor_registry,
+            meta,
+            installs,
+            install_channel_filter: None,
+            dll_report,
+            collab_store,
+            collab_addr: "127.0.0.1:7777".to_string(),
+            collab_room: "default".to_string(),
+            collab_name,
+            collab_label: String::new(),
             nav: HubNav::Projects,
             search_query: String::new(),
             new_project_name: "MyCairnProject".to_string(),
             new_project_parent: default_parent,
+            new_project_git_remote: String::new(),
+            new_project_auto_git: true,
+            new_project_template: ProjectTemplate::Cairn3DDemo,
             existing_project_path: String::new(),
-            update_manifest_url: DEFAULT_UPDATE_MANIFEST_URL.to_string(),
             update_state: UpdateCheckUiState::Idle,
             update_rx: None,
+            updates_model: HubUpdatesModel::new(env!("CARGO_PKG_VERSION")),
             status_message: "Ready.".to_string(),
+            toasts: ToastQueue::new(),
+            last_frame: Instant::now(),
             screenshot_path: self.screenshot_arg.clone(),
             screenshot_frames: 0,
         });
@@ -423,11 +1552,9 @@ impl ApplicationHandler for CairnHubApp {
         let Some(state) = &mut self.state else {
             return;
         };
-
-        let response = state.egui_winit.on_window_event(&state.window, &event);
-        if response.repaint {
-            state.window.request_redraw();
-        }
+        state
+            .im_platform
+            .handle_window_event(&mut state.im_ctx, &event);
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
@@ -435,822 +1562,36 @@ impl ApplicationHandler for CairnHubApp {
                 state.gpu.resize(size.width, size.height);
             }
             WindowEvent::RedrawRequested => {
+                let now = Instant::now();
+                let dt = (now - state.last_frame).as_secs_f32().clamp(0.001, 0.1);
+                state.last_frame = now;
+                state.toasts.tick(dt);
+
                 if let Some(rx) = &state.update_rx
                     && let Ok(res) = rx.try_recv()
                 {
-                    state.status_message = match &res {
+                    let msg = match &res {
                         Ok(UpdateStatus::UpToDate { current }) => {
-                            format!("Cairn Engine v{current} is up to date.")
+                            (ToastLevel::Ok, format!("Cairn Engine v{current} is up to date."))
                         }
                         Ok(UpdateStatus::UpdateAvailable { latest, .. }) => {
-                            format!("Update available: v{latest}!")
+                            (ToastLevel::Info, format!("Update available: v{latest}!"))
                         }
-                        Err(err) => format!("Update check failed: {err}"),
+                        Err(err) => (ToastLevel::Warn, format!("Update check failed: {err}")),
                     };
+                    state.notify(msg.0, msg.1);
                     state.update_state = UpdateCheckUiState::Result(res);
                     state.update_rx = None;
                 }
 
-                let raw_input = state.egui_winit.take_egui_input(&state.window);
-                let mut open_in_editor: Option<PathBuf> = None;
-                let mut open_sandbox_editor = false;
-                let mut quick_create_template: Option<(&'static str, cairn_core::ProjectTemplate)> =
-                    None;
-                let mut run_app: Option<PathBuf> = None;
-                let mut remove_idx: Option<usize> = None;
-                let mut create_clicked = false;
-                let mut add_existing_clicked = false;
-                let mut check_updates_clicked = false;
-
-                let full_output = state.egui_ctx.run_ui(raw_input, |ui| {
-                    // Left Navigation Rail
-                    egui::Panel::left("hub_nav")
-                        .default_size(210.0)
-                        .resizable(false)
-                        .frame(
-                            egui::Frame::new()
-                                .fill(U_BG_SIDE)
-                                .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                .inner_margin(egui::Margin::same(12)),
-                        )
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let (logo_r, _) = ui
-                                    .allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
-                                draw_cairn_logo(ui.painter(), logo_r);
-                                ui.label(egui::RichText::new("CAIRN HUB").strong().size(16.0));
-                            });
-                            ui.add_space(16.0);
-
-                            for (nav_item, label) in [
-                                (HubNav::Projects, "Projects"),
-                                (HubNav::Create, "New Project"),
-                                (HubNav::Updates, "Updates"),
-                            ] {
-                                let active = state.nav == nav_item;
-                                let btn = egui::Button::new(
-                                    egui::RichText::new(label)
-                                        .size(13.5)
-                                        .strong()
-                                        .color(if active { egui::Color32::WHITE } else { U_MUTED }),
-                                )
-                                .fill(if active { U_BLUE } else { egui::Color32::TRANSPARENT })
-                                .stroke(egui::Stroke::NONE)
-                                .corner_radius(6.0)
-                                .min_size(egui::vec2(ui.available_width(), 34.0));
-                                if ui.add(btn).clicked() {
-                                    state.nav = nav_item;
-                                }
-                                ui.add_space(3.0);
-                            }
-
-                            ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                                if ui.button("Check for Updates").clicked() {
-                                    state.nav = HubNav::Updates;
-                                    check_updates_clicked = true;
-                                }
-                                ui.add_space(4.0);
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "Engine v{}",
-                                        env!("CARGO_PKG_VERSION")
-                                    ))
-                                    .color(U_MUTED)
-                                    .small(),
-                                );
-                            });
-                        });
-
-                    // Bottom Status Bar
-                    egui::Panel::bottom("hub_status")
-                        .frame(
-                            egui::Frame::new()
-                                .fill(U_BG_DEEP)
-                                .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                .inner_margin(egui::Margin::symmetric(14, 6)),
-                        )
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let (dot_r, _) = ui.allocate_exact_size(
-                                    egui::vec2(8.0, 8.0),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter().circle_filled(
-                                    dot_r.center(),
-                                    3.5,
-                                    egui::Color32::from_rgb(72, 187, 120),
-                                );
-                                ui.label(
-                                    egui::RichText::new(&state.status_message)
-                                        .color(U_MUTED)
-                                        .size(11.5),
-                                );
-                            });
-                        });
-
-                    // Main Content
-                    egui::CentralPanel::default()
-                        .frame(
-                            egui::Frame::new()
-                                .fill(U_BG_PANEL)
-                                .inner_margin(egui::Margin::same(20)),
-                        )
-                        .show(ui, |ui| match state.nav {
-                            HubNav::Projects => {
-                                ui.horizontal(|ui| {
-                                    ui.heading("Projects");
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        egui::RichText::new("+ New Project")
-                                                            .color(egui::Color32::WHITE)
-                                                            .strong(),
-                                                    )
-                                                    .fill(U_BLUE),
-                                                )
-                                                .clicked()
-                                            {
-                                                state.nav = HubNav::Create;
-                                            }
-                                            ui.add(
-                                                egui::TextEdit::singleline(&mut state.search_query)
-                                                    .hint_text("Filter projects...")
-                                                    .desired_width(220.0),
-                                            );
-                                        },
-                                    );
-                                });
-                                ui.add_space(10.0);
-
-                                // Studio Hero Banner
-                                egui::Frame::new()
-                                    .fill(egui::Color32::from_rgb(28, 38, 56))
-                                    .stroke(egui::Stroke::new(
-                                        1.0,
-                                        egui::Color32::from_rgb(56, 86, 128),
-                                    ))
-                                    .corner_radius(10.0)
-                                    .inner_margin(egui::Margin::same(18))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            let (accent_r, _) = ui.allocate_exact_size(
-                                                egui::vec2(4.0, 48.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            ui.painter().rect_filled(accent_r, 2.0, U_BLUE_BRIGHT);
-                                            ui.add_space(8.0);
-                                            let (hero_logo_r, _) = ui.allocate_exact_size(
-                                                egui::vec2(38.0, 38.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            draw_cairn_logo(ui.painter(), hero_logo_r);
-                                            ui.add_space(12.0);
-                                            ui.vertical(|ui| {
-                                                ui.label(
-                                                    egui::RichText::new(format!(
-                                                        "Cairn Engine {}  ·  Studio Workspace",
-                                                        env!("CARGO_PKG_VERSION")
-                                                    ))
-                                                    .strong()
-                                                    .size(15.5)
-                                                    .color(egui::Color32::WHITE),
-                                                );
-                                                ui.label(
-                                                    egui::RichText::new(
-                                                        "Modular Rust 3D/2D engine with PBR viewport & live inspector.",
-                                                    )
-                                                    .color(U_MUTED)
-                                                    .size(12.0),
-                                                );
-                                                ui.add_space(5.0);
-                                                ui.horizontal(|ui| {
-                                                    for badge in ["Rust 2024", "wgpu 30", "MCP Ready"] {
-                                                        egui::Frame::new()
-                                                            .fill(egui::Color32::from_rgb(38, 52, 74))
-                                                            .stroke(egui::Stroke::new(
-                                                                1.0,
-                                                                egui::Color32::from_rgb(66, 98, 142),
-                                                            ))
-                                                            .corner_radius(4.0)
-                                                            .inner_margin(egui::Margin::symmetric(6, 2))
-                                                            .show(ui, |ui| {
-                                                                ui.label(
-                                                                    egui::RichText::new(badge)
-                                                                        .color(U_BLUE_BRIGHT)
-                                                                        .size(10.5)
-                                                                        .strong(),
-                                                                );
-                                                            });
-                                                    }
-                                                });
-                                            });
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    if ui
-                                                        .add(
-                                                            egui::Button::new(
-                                                                egui::RichText::new(
-                                                                    "Open Sandbox Editor",
-                                                                )
-                                                                .color(egui::Color32::WHITE)
-                                                                .strong(),
-                                                            )
-                                                            .fill(U_BLUE),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        open_sandbox_editor = true;
-                                                    }
-                                                },
-                                            );
-                                        });
-                                    });
-                                ui.add_space(12.0);
-
-                                // Starter Templates
-                                ui.label(
-                                    egui::RichText::new("STARTER TEMPLATES")
-                                        .color(U_MUTED)
-                                        .strong()
-                                        .size(11.0),
-                                );
-                                ui.add_space(6.0);
-                                ui.columns(2, |cols| {
-                                    for (col_idx, (title, desc, preset_name, badge_color, tpl)) in [
-                                        (
-                                            "3D Cairn Demo",
-                                            "Monoliths, studio grid & PBR sky.",
-                                            "Cairn3DDemo",
-                                            U_BLUE,
-                                            cairn_core::ProjectTemplate::Cairn3DDemo,
-                                        ),
-                                        (
-                                            "Empty 3D World",
-                                            "Minimal clean 3D scene manifest.",
-                                            "Empty3DWorld",
-                                            egui::Color32::from_rgb(56, 118, 92),
-                                            cairn_core::ProjectTemplate::Empty3DWorld,
-                                        ),
-                                    ]
-                                    .into_iter()
-                                    .enumerate()
-                                    {
-                                        egui::Frame::new()
-                                            .fill(U_BG_CARD)
-                                            .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                            .corner_radius(8.0)
-                                            .inner_margin(egui::Margin::same(14))
-                                            .show(&mut cols[col_idx], |ui| {
-                                            ui.horizontal(|ui| {
-                                                let (badge_rect, _) = ui.allocate_exact_size(
-                                                    egui::vec2(8.0, 32.0),
-                                                    egui::Sense::hover(),
-                                                );
-                                                ui.painter().rect_filled(badge_rect, 3.0, badge_color);
-                                                ui.vertical(|ui| {
-                                                    ui.label(egui::RichText::new(title).strong().size(13.0));
-                                                    ui.label(
-                                                        egui::RichText::new(desc)
-                                                            .color(U_MUTED)
-                                                            .size(11.5),
-                                                    );
-                                                });
-                                                ui.with_layout(
-                                                    egui::Layout::right_to_left(egui::Align::Center),
-                                                    |ui| {
-                                                        if ui
-                                                            .add(
-                                                                egui::Button::new(
-                                                                    egui::RichText::new("Launch")
-                                                                        .color(egui::Color32::WHITE),
-                                                                )
-                                                                .fill(U_BLUE),
-                                                            )
-                                                            .on_hover_text("Create project from template & open in Cairn Editor")
-                                                            .clicked()
-                                                        {
-                                                            quick_create_template = Some((preset_name, tpl));
-                                                        }
-                                                        if ui.button("Use").clicked() {
-                                                            state.new_project_name =
-                                                                preset_name.to_string();
-                                                            state.nav = HubNav::Create;
-                                                        }
-                                                    },
-                                                );
-                                            });
-                                        });
-                                    }
-                                });
-                                ui.add_space(12.0);
-                                ui.label(
-                                    egui::RichText::new("RECENT PROJECTS")
-                                        .color(U_MUTED)
-                                        .strong()
-                                        .size(11.0),
-                                );
-                                ui.add_space(6.0);
-
-                                let filter = state.search_query.to_lowercase();
-                                if state.catalog.projects.is_empty() {
-                                    egui::Frame::new()
-                                        .fill(U_BG_CARD)
-                                        .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                        .corner_radius(6.0)
-                                        .inner_margin(egui::Margin::same(24))
-                                        .show(ui, |ui| {
-                                            ui.vertical_centered(|ui| {
-                                                ui.label(
-                                                    egui::RichText::new("No projects yet")
-                                                        .strong()
-                                                        .size(15.0),
-                                                );
-                                                ui.add_space(4.0);
-                                                ui.label(
-                                                    egui::RichText::new(
-                                                        "Create a new Cairn 3D project or add an existing project.cairn folder.",
-                                                    )
-                                                    .color(U_MUTED),
-                                                );
-                                                ui.add_space(12.0);
-                                                if ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            egui::RichText::new("Create First Project")
-                                                                .color(egui::Color32::WHITE),
-                                                        )
-                                                        .fill(U_BLUE),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    state.nav = HubNav::Create;
-                                                }
-                                            });
-                                        });
-                                } else {
-                                    egui::ScrollArea::vertical().show(ui, |ui| {
-                                        for (idx, proj) in state.catalog.projects.iter().enumerate() {
-                                            if !filter.is_empty()
-                                                && !proj.name.to_lowercase().contains(&filter)
-                                            {
-                                                continue;
-                                            }
-                                            egui::Frame::new()
-                                                .fill(U_BG_CARD)
-                                                .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                                .corner_radius(6.0)
-                                                .inner_margin(egui::Margin::same(14))
-                                                .show(ui, |ui| {
-                                                    ui.horizontal(|ui| {
-                                                        let (badge_rect, _) = ui
-                                                            .allocate_exact_size(
-                                                                egui::vec2(38.0, 38.0),
-                                                                egui::Sense::hover(),
-                                                            );
-                                                        ui.painter().rect_filled(
-                                                            badge_rect,
-                                                            6.0,
-                                                            U_BLUE,
-                                                        );
-                                                        ui.painter().text(
-                                                            badge_rect.center(),
-                                                            egui::Align2::CENTER_CENTER,
-                                                            project_initials(&proj.name),
-                                                            egui::FontId::proportional(14.0),
-                                                            egui::Color32::WHITE,
-                                                        );
-                                                        ui.add_space(8.0);
-                                                        ui.vertical(|ui| {
-                                                            ui.label(
-                                                                egui::RichText::new(&proj.name)
-                                                                    .strong()
-                                                                    .size(14.5),
-                                                            );
-                                                            ui.label(
-                                                                egui::RichText::new(
-                                                                    proj.path.display().to_string(),
-                                                                )
-                                                                .color(U_MUTED)
-                                                                .size(11.5),
-                                                            );
-                                                            ui.label(
-                                                                egui::RichText::new(format!(
-                                                                    "Engine v{}",
-                                                                    proj.engine_version
-                                                                ))
-                                                                .color(U_BLUE_BRIGHT)
-                                                                .size(11.0),
-                                                            );
-                                                        });
-                                                        ui.with_layout(
-                                                            egui::Layout::right_to_left(
-                                                                egui::Align::Center,
-                                                            ),
-                                                            |ui| {
-                                                                if ui.button("Remove").clicked() {
-                                                                    remove_idx = Some(idx);
-                                                                }
-                                                                if ui.button("Run App").clicked() {
-                                                                    run_app = Some(proj.path.clone());
-                                                                }
-                                                                if ui
-                                                                    .add(
-                                                                        egui::Button::new(
-                                                                            egui::RichText::new(
-                                                                                "Open in Editor",
-                                                                            )
-                                                                            .color(egui::Color32::WHITE),
-                                                                        )
-                                                                        .fill(U_BLUE),
-                                                                    )
-                                                                    .clicked()
-                                                                {
-                                                                    open_in_editor =
-                                                                        Some(proj.path.clone());
-                                                                }
-                                                            },
-                                                        );
-                                                    });
-                                                });
-                                            ui.add_space(6.0);
-                                        }
-                                    });
-                                }
-                            }
-                            HubNav::Create => {
-                                ui.heading("Create or Add Project");
-                                ui.add_space(12.0);
-                                egui::Frame::new()
-                                    .fill(U_BG_CARD)
-                                    .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                    .corner_radius(6.0)
-                                    .inner_margin(egui::Margin::same(16))
-                                    .show(ui, |ui| {
-                                        ui.label(egui::RichText::new("New 3D Project").strong());
-                                        ui.add_space(6.0);
-                                        ui.label("Project Name");
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut state.new_project_name)
-                                                .desired_width(420.0),
-                                        );
-                                        ui.add_space(4.0);
-                                        ui.label("Location");
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut state.new_project_parent)
-                                                .desired_width(420.0),
-                                        );
-                                        ui.add_space(10.0);
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    egui::RichText::new("Create Project")
-                                                        .color(egui::Color32::WHITE)
-                                                        .strong(),
-                                                )
-                                                .fill(U_BLUE),
-                                            )
-                                            .clicked()
-                                        {
-                                            create_clicked = true;
-                                        }
-                                    });
-
-                                ui.add_space(14.0);
-                                egui::Frame::new()
-                                    .fill(U_BG_CARD)
-                                    .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                    .corner_radius(6.0)
-                                    .inner_margin(egui::Margin::same(16))
-                                    .show(ui, |ui| {
-                                        ui.label(egui::RichText::new("Open Existing Project").strong());
-                                        ui.add_space(6.0);
-                                        ui.label("Path to project folder or project.cairn");
-                                        ui.add(
-                                            egui::TextEdit::singleline(
-                                                &mut state.existing_project_path,
-                                            )
-                                            .desired_width(420.0),
-                                        );
-                                        ui.add_space(8.0);
-                                        if ui.button("Add to Hub").clicked() {
-                                            add_existing_clicked = true;
-                                        }
-                                    });
-                            }
-                            HubNav::Updates => {
-                                ui.heading("Engine Updates");
-                                ui.add_space(12.0);
-                                egui::Frame::new()
-                                    .fill(U_BG_CARD)
-                                    .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                    .corner_radius(6.0)
-                                    .inner_margin(egui::Margin::same(16))
-                                    .show(ui, |ui| {
-                                        ui.label(format!(
-                                            "Installed Version: Cairn Engine v{}",
-                                            env!("CARGO_PKG_VERSION")
-                                        ));
-                                        ui.add_space(6.0);
-                                        ui.label("Update Manifest URL (GitHub Pages / Cloudflare R2)");
-                                        ui.add(
-                                            egui::TextEdit::singleline(
-                                                &mut state.update_manifest_url,
-                                            )
-                                            .desired_width(f32::INFINITY),
-                                        );
-                                        ui.add_space(10.0);
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    egui::RichText::new("Check for Updates")
-                                                        .color(egui::Color32::WHITE)
-                                                        .strong(),
-                                                )
-                                                .fill(U_BLUE),
-                                            )
-                                            .clicked()
-                                        {
-                                            check_updates_clicked = true;
-                                        }
-
-                                        ui.add_space(12.0);
-                                        ui.separator();
-                                        ui.add_space(8.0);
-                                        match &state.update_state {
-                                            UpdateCheckUiState::Idle => {
-                                                ui.label(
-                                                    egui::RichText::new(
-                                                        "Click 'Check for Updates' to query the release manifest.",
-                                                    )
-                                                    .color(U_MUTED),
-                                                );
-                                            }
-                                            UpdateCheckUiState::Checking => {
-                                                ui.horizontal(|ui| {
-                                                    ui.spinner();
-                                                    ui.label("Checking for updates...");
-                                                });
-                                            }
-                                            UpdateCheckUiState::Result(Ok(
-                                                UpdateStatus::UpToDate { current },
-                                            )) => {
-                                                ui.colored_label(
-                                                    egui::Color32::from_rgb(107, 224, 143),
-                                                    format!("You are up to date (v{current})."),
-                                                );
-                                            }
-                                            UpdateCheckUiState::Result(Ok(
-                                                UpdateStatus::UpdateAvailable {
-                                                    latest,
-                                                    notes,
-                                                    download_url,
-                                                    ..
-                                                },
-                                            )) => {
-                                                ui.colored_label(
-                                                    egui::Color32::from_rgb(240, 190, 80),
-                                                    format!("New version available: v{latest}"),
-                                                );
-                                                ui.label(notes);
-                                                ui.add_space(6.0);
-                                                ui.hyperlink_to(
-                                                    "Download Release Archive",
-                                                    download_url,
-                                                );
-                                            }
-                                            UpdateCheckUiState::Result(Err(err)) => {
-                                                ui.colored_label(
-                                                    egui::Color32::from_rgb(235, 105, 105),
-                                                    format!("Update check failed: {err}"),
-                                                );
-                                            }
-                                        }
-                                    });
-                                ui.add_space(12.0);
-                                egui::Frame::new()
-                                    .fill(U_BG_CARD)
-                                    .stroke(egui::Stroke::new(1.0, U_BORDER))
-                                    .corner_radius(6.0)
-                                    .inner_margin(egui::Margin::same(16))
-                                    .show(ui, |ui| {
-                                        ui.label(
-                                            egui::RichText::new("Installed Editor Versions")
-                                                .strong()
-                                                .size(13.0),
-                                        );
-                                        ui.add_space(6.0);
-                                        if state.editor_registry.installs.is_empty() {
-                                            ui.label(
-                                                egui::RichText::new(format!(
-                                                    "No external installs registered — using workspace build v{}.",
-                                                    env!("CARGO_PKG_VERSION")
-                                                ))
-                                                .color(U_MUTED),
-                                            );
-                                        } else {
-                                            let default_ver =
-                                                state.editor_registry.default_version.as_deref();
-                                            for install in &state.editor_registry.installs {
-                                                let is_default =
-                                                    default_ver == Some(install.version.as_str());
-                                                ui.horizontal(|ui| {
-                                                    ui.label(
-                                                        egui::RichText::new(format!(
-                                                            "v{}",
-                                                            install.version
-                                                        ))
-                                                        .strong()
-                                                        .color(U_BLUE_BRIGHT),
-                                                    );
-                                                    if is_default {
-                                                        ui.label(
-                                                            egui::RichText::new("[default]")
-                                                                .color(egui::Color32::from_rgb(
-                                                                    107, 224, 143,
-                                                                ))
-                                                                .size(11.0),
-                                                        );
-                                                    }
-                                                    ui.label(
-                                                        egui::RichText::new(
-                                                            install.path.display().to_string(),
-                                                        )
-                                                        .color(U_MUTED)
-                                                        .size(11.0),
-                                                    );
-                                                });
-                                            }
-                                        }
-                                    });
-                            }
-                        });
-                });
-
-                if check_updates_clicked {
-                    state.trigger_update_check();
-                }
-
-                if create_clicked {
-                    let name = state.new_project_name.trim().to_string();
-                    if name.is_empty() {
-                        state.status_message = "Project name cannot be empty.".to_string();
-                    } else {
-                        let project_dir =
-                            PathBuf::from(state.new_project_parent.trim()).join(&name);
-                        match ProjectManifest::create_project_dir(&project_dir, &name) {
-                            Ok(_) => {
-                                state.catalog.add_or_update(RecentProject {
-                                    name: name.clone(),
-                                    path: project_dir.clone(),
-                                    engine_version: env!("CARGO_PKG_VERSION").to_string(),
-                                });
-                                let _ = state.catalog.save();
-                                state.nav = HubNav::Projects;
-                                state.status_message = format!(
-                                    "Created project '{}' at {}",
-                                    name,
-                                    project_dir.display()
-                                );
-                            }
-                            Err(err) => {
-                                state.status_message = format!("Failed to create project: {err:#}");
-                            }
-                        }
-                    }
-                }
-
-                if add_existing_clicked {
-                    let raw_path = PathBuf::from(state.existing_project_path.trim());
-                    match ProjectManifest::load(&raw_path) {
-                        Ok(manifest) => {
-                            let root = if raw_path.is_dir() {
-                                raw_path
-                            } else {
-                                raw_path.parent().unwrap_or(&raw_path).to_path_buf()
-                            };
-                            state.catalog.add_or_update(RecentProject {
-                                name: manifest.name.clone(),
-                                path: root,
-                                engine_version: manifest.engine_version,
-                            });
-                            let _ = state.catalog.save();
-                            state.nav = HubNav::Projects;
-                            state.status_message = format!("Added '{}' to Hub.", manifest.name);
-                        }
-                        Err(err) => {
-                            state.status_message = format!("Invalid project: {err:#}");
-                        }
-                    }
-                }
-
-                if let Some(idx) = remove_idx
-                    && idx < state.catalog.projects.len()
-                {
-                    let removed = state.catalog.projects.remove(idx);
-                    let _ = state.catalog.save();
-                    state.status_message = format!("Removed '{}' from recent list.", removed.name);
-                }
-
-                if let Some((base_name, template)) = quick_create_template {
-                    let parent = PathBuf::from(state.new_project_parent.trim());
-                    let (name, project_dir) = unique_project_dir(&parent, base_name);
-                    match ProjectManifest::create_project_dir_with_template(
-                        &project_dir,
-                        &name,
-                        template,
-                    ) {
-                        Ok(_) => {
-                            state.catalog.add_or_update(RecentProject {
-                                name: name.clone(),
-                                path: project_dir.clone(),
-                                engine_version: env!("CARGO_PKG_VERSION").to_string(),
-                            });
-                            let _ = state.catalog.save();
-                            match spawn_binary("cairn-editor", Some(&project_dir)) {
-                                Ok(()) => {
-                                    state.status_message = format!(
-                                        "Created & opened '{name}' at {}",
-                                        project_dir.display()
-                                    );
-                                }
-                                Err(err) => {
-                                    state.status_message =
-                                        format!("Created '{name}', failed to launch Editor: {err}");
-                                }
-                            }
-                        }
-                        Err(err) => {
-                            state.status_message = format!("Failed to create template: {err:#}");
-                        }
-                    }
-                }
-
-                if open_sandbox_editor {
-                    match spawn_binary("cairn-editor", None) {
-                        Ok(()) => {
-                            state.status_message = "Opened Sandbox in Cairn Editor.".to_string();
-                        }
-                        Err(err) => {
-                            state.status_message = format!("Failed to launch Cairn Editor: {err}");
-                        }
-                    }
-                }
-
-                if let Some(path) = open_in_editor {
-                    match spawn_binary("cairn-editor", Some(&path)) {
-                        Ok(()) => {
-                            state.status_message =
-                                format!("Opened '{}' in Cairn Editor.", path.display());
-                        }
-                        Err(err) => {
-                            state.status_message = format!("Failed to launch Cairn Editor: {err}");
-                        }
-                    }
-                }
-
-                if let Some(path) = run_app {
-                    match spawn_binary("cairn-app", Some(&path)) {
-                        Ok(()) => {
-                            state.status_message =
-                                format!("Launched '{}' in Cairn Runtime.", path.display());
-                        }
-                        Err(err) => {
-                            state.status_message = format!("Failed to launch Cairn Runtime: {err}");
-                        }
-                    }
-                }
-
+                state.im_ctx.io.delta_time = dt;
                 state
-                    .egui_winit
-                    .handle_platform_output(&state.window, full_output.platform_output);
-
-                let tris = state
-                    .egui_ctx
-                    .tessellate(full_output.shapes, full_output.pixels_per_point);
-
-                let mut textures_delta = full_output.textures_delta;
-                for (id, deltas) in &textures_delta.set {
-                    for delta in deltas {
-                        state.egui_renderer.update_texture(
-                            &state.gpu.device,
-                            &state.gpu.queue,
-                            *id,
-                            delta,
-                        );
-                    }
-                }
-
-                let screen_desc = egui_wgpu::ScreenDescriptor {
-                    size_in_pixels: [
-                        state.gpu.surface_config.width,
-                        state.gpu.surface_config.height,
-                    ],
-                    pixels_per_point: full_output.pixels_per_point,
-                };
+                    .im_platform
+                    .prepare_frame(&mut state.im_ctx, &state.window);
+                state.im_ctx.new_frame();
+                state.render_ui();
+                state.im_ctx.render();
+                let draw_data = state.im_ctx.get_draw_data();
 
                 let mut encoder =
                     state
@@ -1260,28 +1601,30 @@ impl ApplicationHandler for CairnHubApp {
                             label: Some("Cairn Hub Encoder"),
                         });
 
-                state.egui_renderer.update_buffers(
-                    &state.gpu.device,
-                    &state.gpu.queue,
-                    &mut encoder,
-                    &tris,
-                    &screen_desc,
-                );
-
                 if let Some(shot_path) = state.screenshot_path.clone() {
                     let w = state.gpu.surface_config.width.max(1);
                     let h = state.gpu.surface_config.height.max(1);
-                    let shot_target = OffscreenTarget::new(
-                        &state.gpu.device,
-                        w,
-                        h,
-                        wgpu::TextureFormat::Rgba8Unorm,
-                    );
+                    let shot_tex = state.gpu.device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("Hub Screenshot"),
+                        size: wgpu::Extent3d {
+                            width: w,
+                            height: h,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: state.gpu.surface_config.format,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::COPY_SRC,
+                        view_formats: &[],
+                    });
+                    let shot_view = shot_tex.create_view(&wgpu::TextureViewDescriptor::default());
                     {
-                        let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("Cairn Hub Screenshot Pass"),
+                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("Hub Screenshot Pass"),
                             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: &shot_target.view,
+                                view: &shot_view,
                                 depth_slice: None,
                                 resolve_target: None,
                                 ops: wgpu::Operations {
@@ -1290,51 +1633,52 @@ impl ApplicationHandler for CairnHubApp {
                                 },
                             })],
                             depth_stencil_attachment: None,
-                            occlusion_query_set: None,
                             timestamp_writes: None,
+                            occlusion_query_set: None,
                             multiview_mask: None,
                         });
-                        let mut pass = pass.forget_lifetime();
-                        state.egui_renderer.render(&mut pass, &tris, &screen_desc);
-                    }
-                    state.gpu.queue.submit(Some(encoder.finish()));
-
-                    for id in &textures_delta.free {
-                        state.egui_renderer.free_texture(id);
-                    }
-                    textures_delta.clear();
-
-                    state.screenshot_frames += 1;
-                    if state.screenshot_frames >= 2 {
-                        let rgba = readback_texture_rgba(
+                        state.im_renderer.render(
                             &state.gpu.device,
                             &state.gpu.queue,
-                            &shot_target.texture,
+                            &mut pass,
+                            &draw_data,
                             w,
                             h,
                         );
+                    }
+                    state.gpu.queue.submit(Some(encoder.finish()));
+                    state.screenshot_frames += 1;
+                    if state.screenshot_frames >= 2 {
+                        let mut bytes = readback_texture_rgba(
+                            &state.gpu.device,
+                            &state.gpu.queue,
+                            &shot_tex,
+                            w,
+                            h,
+                        );
+                        if matches!(
+                            state.gpu.surface_config.format,
+                            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+                        ) {
+                            for px in bytes.as_chunks_mut::<4>().0 {
+                                px.swap(0, 2);
+                            }
+                        }
                         if let Some(parent) = shot_path.parent() {
                             let _ = std::fs::create_dir_all(parent);
                         }
-                        if let Err(err) =
-                            image::save_buffer(&shot_path, &rgba, w, h, image::ColorType::Rgba8)
-                        {
-                            log::error!("Failed to save screenshot: {err}");
-                        } else {
-                            log::info!("Saved screenshot to {}", shot_path.display());
+                        if let Some(img) = image::RgbaImage::from_raw(w, h, bytes) {
+                            let _ = img.save(&shot_path);
                         }
                         event_loop.exit();
                     }
                     return;
                 }
 
-                let frame = match state
-                    .gpu
-                    .surface
-                    .as_ref()
-                    .expect("windowed surface")
-                    .get_current_texture()
-                {
+                let Some(surface) = state.gpu.surface.as_ref() else {
+                    return;
+                };
+                let frame = match surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
                     wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
@@ -1343,46 +1687,49 @@ impl ApplicationHandler for CairnHubApp {
                         return;
                     }
                     wgpu::CurrentSurfaceTexture::Timeout
-                    | wgpu::CurrentSurfaceTexture::Occluded => {
-                        return;
-                    }
+                    | wgpu::CurrentSurfaceTexture::Occluded => return,
                     other => {
                         log::error!("Surface error: {other:?}");
                         event_loop.exit();
                         return;
                     }
                 };
-
-                let surface_view = frame
+                let view = frame
                     .texture
                     .create_view(&wgpu::TextureViewDescriptor::default());
-
+                let w = state.gpu.surface_config.width.max(1);
+                let h = state.gpu.surface_config.height.max(1);
                 {
-                    let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Cairn Hub Egui Pass"),
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("Cairn Hub RimGui Pass"),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &surface_view,
+                            view: &view,
                             depth_slice: None,
                             resolve_target: None,
                             ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                load: wgpu::LoadOp::Clear(wgpu::Color {
+                                    r: 0.08,
+                                    g: 0.09,
+                                    b: 0.11,
+                                    a: 1.0,
+                                }),
                                 store: wgpu::StoreOp::Store,
                             },
                         })],
                         depth_stencil_attachment: None,
-                        occlusion_query_set: None,
                         timestamp_writes: None,
+                        occlusion_query_set: None,
                         multiview_mask: None,
                     });
-                    let mut pass = pass.forget_lifetime();
-                    state.egui_renderer.render(&mut pass, &tris, &screen_desc);
+                    state.im_renderer.render(
+                        &state.gpu.device,
+                        &state.gpu.queue,
+                        &mut pass,
+                        &draw_data,
+                        w,
+                        h,
+                    );
                 }
-
-                for id in &textures_delta.free {
-                    state.egui_renderer.free_texture(id);
-                }
-                textures_delta.clear();
-
                 state.gpu.queue.submit(Some(encoder.finish()));
                 state.gpu.queue.present(frame);
             }

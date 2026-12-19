@@ -183,7 +183,10 @@ pub use pak::PakArchive;
 pub use physics::PhysicsWorld;
 pub use prefab::{Prefab, ScenePatch, ScenePatchOp};
 pub use profiler::{Profiler, ScopeSample};
-pub use project::{PROJECT_MANIFEST_FILENAME, ProjectManifest, ProjectTemplate};
+pub use project::{
+    PROJECT_MANIFEST_FILENAME, ProjectManifest, ProjectTemplate, init_project_git_repo,
+    set_project_git_remote,
+};
 pub use runtime::{InputActions, Localization, SaveData};
 pub use scene::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent, LightKind,

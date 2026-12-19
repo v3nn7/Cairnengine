@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use anyhow::Result;
 use cairn_core::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, CameraInput, CarinProjectBundle,
@@ -174,22 +176,42 @@ struct LoadedProject {
     scene_path: PathBuf,
 }
 
-fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>) {
-    let mut project = None;
-    let mut screenshot = None;
+#[derive(Default)]
+struct EditorCliArgs {
+    project: Option<PathBuf>,
+    screenshot: Option<PathBuf>,
+    collab_addr: Option<String>,
+    collab_room: Option<String>,
+    collab_name: Option<String>,
+}
+
+fn parse_cli_args() -> EditorCliArgs {
+    let mut out = EditorCliArgs::default();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--project" {
-            project = args.next().map(PathBuf::from);
+            out.project = args.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--project=") {
-            project = Some(PathBuf::from(rest));
+            out.project = Some(PathBuf::from(rest));
         } else if arg == "--screenshot" {
-            screenshot = args.next().map(PathBuf::from);
+            out.screenshot = args.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--screenshot=") {
-            screenshot = Some(PathBuf::from(rest));
+            out.screenshot = Some(PathBuf::from(rest));
+        } else if arg == "--collab" {
+            out.collab_addr = args.next();
+        } else if let Some(rest) = arg.strip_prefix("--collab=") {
+            out.collab_addr = Some(rest.to_string());
+        } else if arg == "--collab-room" {
+            out.collab_room = args.next();
+        } else if let Some(rest) = arg.strip_prefix("--collab-room=") {
+            out.collab_room = Some(rest.to_string());
+        } else if arg == "--collab-name" {
+            out.collab_name = args.next();
+        } else if let Some(rest) = arg.strip_prefix("--collab-name=") {
+            out.collab_name = Some(rest.to_string());
         }
     }
-    (project, screenshot)
+    out
 }
 
 fn configure_theme(ctx: &mut Context) {
@@ -615,14 +637,19 @@ pub extern "C" fn cairn_on_update(dt: f32) {
             "so"
         };
         let out_file = out_dir.join(format!("{stem}.{ext}"));
-        let output = std::process::Command::new("rustc")
-            .arg("--edition=2024")
+        let mut cmd = std::process::Command::new("rustc");
+        cmd.arg("--edition=2024")
             .arg("--crate-type=cdylib")
             .arg("-O")
             .arg(&src)
             .arg("-o")
-            .arg(&out_file)
-            .output();
+            .arg(&out_file);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let output = cmd.output();
         match output {
             Ok(res) if res.status.success() => {
                 self.script_build_status = format!("OK -> {stem}.{ext}");
@@ -887,6 +914,9 @@ pub extern "C" fn cairn_on_update(dt: f32) {
 struct CairnEditorApp {
     project_arg: Option<PathBuf>,
     screenshot_arg: Option<PathBuf>,
+    collab_addr: Option<String>,
+    collab_room: Option<String>,
+    collab_name: Option<String>,
     state: Option<EditorState>,
 }
 
@@ -935,6 +965,22 @@ impl ApplicationHandler for CairnEditorApp {
             level: LogLevel::Ok,
             message: format!("Loaded {} ({} objects).", scene.name, scene.entities.len()),
         });
+        let mut initial_collab_peers = Vec::new();
+        if let Some(addr) = &self.collab_addr {
+            let room = self.collab_room.as_deref().unwrap_or("default");
+            let user = self.collab_name.as_deref().unwrap_or("Guest");
+            console.push(ConsoleEntry {
+                level: LogLevel::Ok,
+                message: format!("Collab session requested: {addr} (room='{room}', user='{user}')."),
+            });
+            initial_collab_peers.push(CollabPeerCamera {
+                name: format!("Host ({room})"),
+                position: Vec3::new(4.0, 3.0, 6.0),
+                yaw_rad: -2.4,
+                pitch_rad: -0.25,
+                color: [82, 198, 250],
+            });
+        }
 
         let attrs = Window::default_attributes()
             .with_title(title)
@@ -992,7 +1038,7 @@ impl ApplicationHandler for CairnEditorApp {
             add_comp_popup_pos: Vec2::ZERO,
             add_comp_popup_open: false,
             dragging_asset: None,
-            collab_peers: Vec::new(),
+            collab_peers: initial_collab_peers,
             active_tool: TransformTool::Move,
             active_gizmo_axis: None,
             gizmo_last_mouse: Vec2::ZERO,
@@ -3782,12 +3828,15 @@ fn build_editor_ui(state: &mut EditorState) {
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let (project_arg, screenshot_arg) = parse_cli_args();
+    let cli = parse_cli_args();
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = CairnEditorApp {
-        project_arg,
-        screenshot_arg,
+        project_arg: cli.project,
+        screenshot_arg: cli.screenshot,
+        collab_addr: cli.collab_addr,
+        collab_room: cli.collab_room,
+        collab_name: cli.collab_name,
         state: None,
     };
     event_loop.run_app(&mut app)?;

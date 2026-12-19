@@ -1,0 +1,15 @@
+[package]
+name = "cairn-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["dylib"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+miasma1024 = "0.1.1"
