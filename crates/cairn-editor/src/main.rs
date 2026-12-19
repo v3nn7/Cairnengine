@@ -797,7 +797,7 @@ fn render_frame(state: &mut EditorState) {
     }
     state.frame_times.push(frame_ms);
 
-    let play_controls = state.is_playing && !state.is_paused && state.center_tab == CenterTab::Game;
+    let play_controls = state.is_playing && !state.is_paused;
     if play_controls {
         if state.viewport_hovered {
             state.camera.yaw += state.mouse_delta.x * 0.003;
@@ -855,7 +855,7 @@ fn render_frame(state: &mut EditorState) {
             &mut state.play_grounded,
             &state.scene,
         );
-    } else if state.right_mouse_down && state.viewport_hovered {
+    } else if !state.is_playing && state.right_mouse_down && state.viewport_hovered {
         let cam_input = CameraInput {
             forward: state.pressed_keys.contains(&KeyCode::KeyW),
             backward: state.pressed_keys.contains(&KeyCode::KeyS),
