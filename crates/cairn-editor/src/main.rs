@@ -343,6 +343,8 @@ struct EditorState {
     asset_filter: String,
     dragging_asset: Option<(u8, String)>,
     active_tool: TransformTool,
+    active_gizmo_axis: Option<usize>,
+    gizmo_last_mouse: Vec2,
     is_playing: bool,
     is_paused: bool,
     play_scene_backup: Option<Scene>,
@@ -616,6 +618,8 @@ impl ApplicationHandler for CairnEditorApp {
             asset_filter: String::new(),
             dragging_asset: None,
             active_tool: TransformTool::Move,
+            active_gizmo_axis: None,
+            gizmo_last_mouse: Vec2::ZERO,
             is_playing: false,
             is_paused: false,
             play_scene_backup: None,
@@ -1248,6 +1252,18 @@ fn build_editor_ui(state: &mut EditorState) {
             state.camera.is_2d = !state.camera.is_2d;
         }
         ctx.same_line();
+        if small_button(ctx, if state.active_tool == TransformTool::Move { "[Move]" } else { "Move" }) {
+            state.active_tool = TransformTool::Move;
+        }
+        ctx.same_line();
+        if small_button(ctx, if state.active_tool == TransformTool::Rotate { "[Rot]" } else { "Rot" }) {
+            state.active_tool = TransformTool::Rotate;
+        }
+        ctx.same_line();
+        if small_button(ctx, if state.active_tool == TransformTool::Scale { "[Scale]" } else { "Scale" }) {
+            state.active_tool = TransformTool::Scale;
+        }
+        ctx.same_line();
         if state.is_playing {
             text_colored(
                 ctx,
@@ -1282,7 +1298,184 @@ fn build_editor_ui(state: &mut EditorState) {
             );
         }
 
+        let mut gizmo_consumed_click = false;
+
+        // 3D Transform Gizmo + Unity-style Orientation Triad (Scene View)
+        if !state.is_playing {
+            let vp_mat = state.camera.view_projection_matrix(vw / vh);
+            let project = |p: Vec3| -> Option<Vec2> {
+                let clip = vp_mat * glam::Vec4::new(p.x, p.y, p.z, 1.0);
+                if clip.w <= 0.05 {
+                    return None;
+                }
+                let ndc = glam::Vec3::new(clip.x, clip.y, clip.z) / clip.w;
+                let sx = vp_pos.x + (ndc.x * 0.5 + 0.5) * vw;
+                let sy = vp_pos.y + (0.5 - ndc.y * 0.5) * vh;
+                Some(Vec2::new(sx, sy))
+            };
+            let seg_dist = |p: Vec2, a: Vec2, b: Vec2| -> f32 {
+                let ab = Vec2::new(b.x - a.x, b.y - a.y);
+                let ap = Vec2::new(p.x - a.x, p.y - a.y);
+                let denom = ab.x * ab.x + ab.y * ab.y;
+                if denom < 1e-4 {
+                    return (ap.x * ap.x + ap.y * ap.y).sqrt();
+                }
+                let t = ((ap.x * ab.x + ap.y * ab.y) / denom).clamp(0.0, 1.0);
+                let dx = p.x - (a.x + ab.x * t);
+                let dy = p.y - (a.y + ab.y * t);
+                (dx * dx + dy * dy).sqrt()
+            };
+
+            // Stop active gizmo drag when mouse is released
+            if !ctx.io.mouse_down[ImMouseButton::Left as usize] {
+                state.active_gizmo_axis = None;
+            }
+
+            // Camera/Light badges & selected entity gizmo
+            if let Some(sel_id) = state.selected_entity_id {
+                let origin_w = state.scene.world_position(sel_id);
+                let dist = (origin_w - state.camera.position).length().max(1.5);
+                let axis_len = (dist * 0.19).clamp(0.65, 3.0);
+
+                if let Some(p0) = project(origin_w) {
+                    let axes = [
+                        (Vec3::X, im_col32(235, 76, 76, 255)),
+                        (Vec3::Y, im_col32(82, 214, 102, 255)),
+                        (Vec3::Z, im_col32(76, 152, 245, 255)),
+                    ];
+                    let mut hovered_axis: Option<usize> = None;
+                    for (idx, (dir_w, base_col)) in axes.iter().enumerate() {
+                        if let Some(p1) = project(origin_w + *dir_w * axis_len) {
+                            let d = seg_dist(mouse, p0, p1);
+                            if d < 12.0 && hovered_axis.is_none() {
+                                hovered_axis = Some(idx);
+                            }
+                            let active = state.active_gizmo_axis == Some(idx);
+                            let is_hov = hovered_axis == Some(idx) && state.active_gizmo_axis.is_none();
+                            let col = if active || is_hov {
+                                im_col32(252, 224, 92, 255)
+                            } else {
+                                *base_col
+                            };
+                            let dl = ctx.current_draw_list_mut();
+                            dl.add_line(p0, p1, col, if active || is_hov { 4.0 } else { 3.0 });
+                            match state.active_tool {
+                                TransformTool::Scale => {
+                                    dl.add_rect_filled_ex(
+                                        Vec2::new(p1.x - 5.0, p1.y - 5.0),
+                                        Vec2::new(p1.x + 5.0, p1.y + 5.0),
+                                        col,
+                                        1.0,
+                                        rimgui::DrawFlags::NONE,
+                                    );
+                                }
+                                TransformTool::Rotate => {
+                                    dl.add_circle_filled(p1, 5.5, col);
+                                }
+                                _ => {
+                                    let vx = p1.x - p0.x;
+                                    let vy = p1.y - p0.y;
+                                    let len = (vx * vx + vy * vy).sqrt().max(1.0);
+                                    let ux = vx / len;
+                                    let uy = vy / len;
+                                    let tip = Vec2::new(p1.x + ux * 8.0, p1.y + uy * 8.0);
+                                    let left = Vec2::new(p1.x - uy * 5.0, p1.y + ux * 5.0);
+                                    let right = Vec2::new(p1.x + uy * 5.0, p1.y - ux * 5.0);
+                                    dl.add_line(left, tip, col, 2.5);
+                                    dl.add_line(right, tip, col, 2.5);
+                                    dl.add_circle_filled(p1, 4.5, col);
+                                }
+                            }
+                        }
+                    }
+
+                    // Center pivot dot
+                    ctx.current_draw_list_mut()
+                        .add_circle_filled(p0, 5.0, im_col32(242, 242, 242, 255));
+
+                    // Start drag if user clicked on a gizmo axis
+                    if state.viewport_hovered
+                        && state.dragging_asset.is_none()
+                        && ctx.io.mouse_clicked[ImMouseButton::Left as usize]
+                        && let Some(ax) = hovered_axis
+                    {
+                        state.active_gizmo_axis = Some(ax);
+                        state.gizmo_last_mouse = mouse;
+                        gizmo_consumed_click = true;
+                        action_push_undo = true;
+                    }
+
+                    // Apply active drag along selected world axis
+                    if let Some(ax) = state.active_gizmo_axis
+                        && ctx.io.mouse_down[ImMouseButton::Left as usize]
+                    {
+                        gizmo_consumed_click = true;
+                        let delta_px = Vec2::new(
+                            mouse.x - state.gizmo_last_mouse.x,
+                            mouse.y - state.gizmo_last_mouse.y,
+                        );
+                        state.gizmo_last_mouse = mouse;
+                        let dir_w = axes[ax].0;
+                        if let Some(p1) = project(origin_w + dir_w * axis_len) {
+                            let screen_vec = Vec2::new(p1.x - p0.x, p1.y - p0.y);
+                            let slen_sq = screen_vec.x * screen_vec.x + screen_vec.y * screen_vec.y;
+                            if slen_sq > 4.0 {
+                                let proj_t = (delta_px.x * screen_vec.x + delta_px.y * screen_vec.y)
+                                    / slen_sq;
+                                let delta_w = proj_t * axis_len;
+                                if let Some(ent) =
+                                    state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+                                {
+                                    match state.active_tool {
+                                        TransformTool::Move | TransformTool::View => {
+                                            ent.position += dir_w * delta_w;
+                                        }
+                                        TransformTool::Rotate => {
+                                            ent.rotation_deg += dir_w * (delta_w * 45.0);
+                                        }
+                                        TransformTool::Scale => {
+                                            let next = ent.scale + dir_w * delta_w;
+                                            ent.scale = next.max(Vec3::splat(0.05));
+                                        }
+                                    }
+                                    state.dirty = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Corner Unity-style Orientation Triad (top-right of Viewport)
+            let triad_c = Vec2::new(vp_pos.x + vw - 44.0, vp_pos.y + 44.0);
+            let triad_len = 24.0_f32;
+            let right_c = state.camera.right();
+            let up_c = state.camera.up();
+            let dl = ctx.current_draw_list_mut();
+            dl.add_circle_filled(triad_c, 30.0, im_col32(28, 28, 28, 165));
+            for (axis, col, label) in [
+                (Vec3::X, im_col32(235, 76, 76, 255), "X"),
+                (Vec3::Y, im_col32(82, 214, 102, 255), "Y"),
+                (Vec3::Z, im_col32(76, 152, 245, 255), "Z"),
+            ] {
+                let px = axis.dot(right_c);
+                let py = -axis.dot(up_c);
+                let end = Vec2::new(triad_c.x + px * triad_len, triad_c.y + py * triad_len);
+                let dl = ctx.current_draw_list_mut();
+                dl.add_line(triad_c, end, col, 2.2);
+                dl.add_circle_filled(end, 6.0, col);
+                let atlas = ctx.fonts.clone();
+                ctx.current_draw_list_mut().add_text_with_atlas(
+                    &atlas,
+                    Vec2::new(end.x - 3.5, end.y - 7.0),
+                    im_col32(18, 18, 18, 255),
+                    label,
+                );
+            }
+        }
+
         if state.viewport_hovered
+            && !gizmo_consumed_click
             && state.dragging_asset.is_none()
             && !state.is_playing
             && ctx.io.mouse_clicked[ImMouseButton::Left as usize]
