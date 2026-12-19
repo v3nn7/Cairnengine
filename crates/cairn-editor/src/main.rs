@@ -160,6 +160,14 @@ enum CenterTab {
     Game,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DockPanel {
+    Hierarchy,
+    Viewport,
+    Inspector,
+    Project,
+}
+
 struct LoadedProject {
     root_dir: PathBuf,
     scene_path: PathBuf,
@@ -433,6 +441,8 @@ struct EditorState {
     split_right_frac: f32,
     split_bottom_frac: f32,
     active_splitter: Option<u8>,
+    panel_slots: [DockPanel; 4],
+    dragging_panel_slot: Option<usize>,
     reset_layout: bool,
     component_search: String,
     add_comp_popup_pos: Vec2,
@@ -720,6 +730,13 @@ impl ApplicationHandler for CairnEditorApp {
             split_right_frac: 0.23,
             split_bottom_frac: 0.26,
             active_splitter: None,
+            panel_slots: [
+                DockPanel::Hierarchy,
+                DockPanel::Viewport,
+                DockPanel::Inspector,
+                DockPanel::Project,
+            ],
+            dragging_panel_slot: None,
             reset_layout: true,
             component_search: String::new(),
             add_comp_popup_pos: Vec2::ZERO,
@@ -1268,6 +1285,12 @@ fn build_editor_ui(state: &mut EditorState) {
         state.split_left_frac = 0.18;
         state.split_right_frac = 0.23;
         state.split_bottom_frac = 0.26;
+        state.panel_slots = [
+            DockPanel::Hierarchy,
+            DockPanel::Viewport,
+            DockPanel::Inspector,
+            DockPanel::Project,
+        ];
         state.reset_layout = false;
     }
     if !ctx.io.mouse_down[ImMouseButton::Left as usize] {
@@ -1335,11 +1358,61 @@ fn build_editor_ui(state: &mut EditorState) {
         | WindowFlags::NO_COLLAPSE
         | WindowFlags::NO_BRING_TO_FRONT_ON_FOCUS;
     let layout_cond = Cond::ALWAYS;
+    let slot_rects = [
+        Rect::from_coords(0.0, bar_h, left_w, bar_h + main_h), // 0: Left
+        Rect::from_coords(left_w, bar_h, left_w + center_w, bar_h + main_h), // 1: Center
+        Rect::from_coords(left_w + center_w, bar_h, display.x, bar_h + content_h), // 2: Right
+        Rect::from_coords(0.0, bar_h + main_h, bottom_w, bar_h + main_h + bottom_h), // 3: Bottom
+    ];
+    // Drag any panel title bar (top 22px) onto another slot to swap docked positions!
+    if state.active_splitter.is_none() && state.dragging_asset.is_none() {
+        if ctx.io.mouse_clicked[ImMouseButton::Left as usize] {
+            for (idx, sr) in slot_rects.iter().enumerate() {
+                let title_bar = Rect::from_coords(sr.min.x, sr.min.y, sr.max.x, sr.min.y + 22.0);
+                if title_bar.contains(mpos) {
+                    state.dragging_panel_slot = Some(idx);
+                    break;
+                }
+            }
+        }
+        if let Some(src_idx) = state.dragging_panel_slot
+            && !ctx.io.mouse_down[ImMouseButton::Left as usize]
+        {
+            state.dragging_panel_slot = None;
+            for (dst_idx, sr) in slot_rects.iter().enumerate() {
+                if dst_idx != src_idx && sr.contains(mpos) {
+                    state.panel_slots.swap(src_idx, dst_idx);
+                    let src_name = format!("{:?}", state.panel_slots[dst_idx]);
+                    let dst_name = format!("{:?}", state.panel_slots[src_idx]);
+                    state.console.push(ConsoleEntry {
+                        level: LogLevel::Info,
+                        message: format!("Swapped panels: {src_name} <-> {dst_name}."),
+                    });
+                    break;
+                }
+            }
+        }
+    }
+    let rect_for = |panel: DockPanel| -> Rect {
+        let idx = state
+            .panel_slots
+            .iter()
+            .position(|&p| p == panel)
+            .unwrap_or(0);
+        slot_rects[idx]
+    };
+    let h_rect = rect_for(DockPanel::Hierarchy);
+    let v_rect = rect_for(DockPanel::Viewport);
+    let i_rect = rect_for(DockPanel::Inspector);
+    let p_rect = rect_for(DockPanel::Project);
 
-    // 3. Top-Left Panel: Hierarchy
-    let hierarchy_rect = Rect::from_coords(0.0, bar_h, left_w, bar_h + main_h);
-    ctx.set_next_window_pos(Vec2::new(0.0, bar_h), layout_cond);
-    ctx.set_next_window_size(Vec2::new(left_w, main_h), layout_cond);
+    // 3. Panel: Hierarchy
+    let hierarchy_rect = h_rect;
+    ctx.set_next_window_pos(h_rect.min, layout_cond);
+    ctx.set_next_window_size(
+        Vec2::new(h_rect.max.x - h_rect.min.x, h_rect.max.y - h_rect.min.y),
+        layout_cond,
+    );
     if ctx.begin_ex("Hierarchy", None, panel_flags) {
         input_text_hint(
             ctx,
@@ -1423,9 +1496,12 @@ fn build_editor_ui(state: &mut EditorState) {
     }
     ctx.end();
 
-    // 4. Center Panel: 3D Scene / Game Viewport
-    ctx.set_next_window_pos(Vec2::new(left_w, bar_h), layout_cond);
-    ctx.set_next_window_size(Vec2::new(center_w, main_h), layout_cond);
+    // 4. Panel: 3D Scene / Game Viewport
+    ctx.set_next_window_pos(v_rect.min, layout_cond);
+    ctx.set_next_window_size(
+        Vec2::new(v_rect.max.x - v_rect.min.x, v_rect.max.y - v_rect.min.y),
+        layout_cond,
+    );
     ctx.push_style_var_vec2(StyleVar::WindowPadding, Vec2::new(4.0, 4.0));
     state.viewport_hovered = false;
     if ctx.begin_ex("Viewport", None, panel_flags | WindowFlags::NO_SCROLLBAR) {
@@ -2121,15 +2197,13 @@ fn build_editor_ui(state: &mut EditorState) {
     ctx.end();
     ctx.pop_style_var(1);
 
-    // 5. Right Panel (Full Height like Godot): Inspector / Lighting
-    let inspector_rect = Rect::from_coords(
-        left_w + center_w,
-        bar_h,
-        display.x,
-        bar_h + content_h,
+    // 5. Panel: Inspector / Lighting
+    let inspector_rect = i_rect;
+    ctx.set_next_window_pos(i_rect.min, layout_cond);
+    ctx.set_next_window_size(
+        Vec2::new(i_rect.max.x - i_rect.min.x, i_rect.max.y - i_rect.min.y),
+        layout_cond,
     );
-    ctx.set_next_window_pos(Vec2::new(left_w + center_w, bar_h), layout_cond);
-    ctx.set_next_window_size(Vec2::new(right_w, content_h), layout_cond);
     if ctx.begin_ex("Inspector", None, panel_flags) && begin_tab_bar(ctx, "##right_tabs") {
         if state.dragging_asset.is_some() && inspector_rect.contains(ctx.io.mouse_pos) {
             ctx.current_draw_list_mut().add_rect_ex(
@@ -2579,9 +2653,12 @@ fn build_editor_ui(state: &mut EditorState) {
         }
     }
 
-    // 6. Bottom Panel (Unity 6 style): Project | Console spanning Hierarchy + Viewport
-    ctx.set_next_window_pos(Vec2::new(0.0, bar_h + main_h), layout_cond);
-    ctx.set_next_window_size(Vec2::new(bottom_w, bottom_h), layout_cond);
+    // 6. Panel: Project | Console
+    ctx.set_next_window_pos(p_rect.min, layout_cond);
+    ctx.set_next_window_size(
+        Vec2::new(p_rect.max.x - p_rect.min.x, p_rect.max.y - p_rect.min.y),
+        layout_cond,
+    );
     state.reset_layout = false;
     if ctx.begin_ex("Project", None, panel_flags) && begin_tab_bar(ctx, "##bottom_tabs") {
         if begin_tab_item(ctx, "Project") {
