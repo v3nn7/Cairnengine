@@ -118,19 +118,26 @@ fn eval_sky_env(
     ground_bounce: vec3<f32>,
     roughness: f32,
 ) -> vec3<f32> {
-    let sky_t = clamp(rd.y * 1.4, 0.0, 1.0);
-    let horizon_band = exp(-abs(rd.y) * mix(18.0, 3.2, roughness));
-    let upper_env = mix(horizon_col * 1.28, zenith_col, sky_t);
+    let sky_t = pow(clamp(rd.y * 1.15, 0.0, 1.0), 0.72);
+    let deep_zenith = zenith_col * vec3<f32>(0.68, 0.88, 1.25) + vec3<f32>(0.02, 0.09, 0.24);
+    let crisp_horizon = horizon_col * 1.18 + vec3<f32>(0.10, 0.12, 0.15);
+    let horizon_band = exp(-abs(rd.y) * mix(26.0, 4.0, roughness));
+    let upper_env = mix(crisp_horizon, deep_zenith, sky_t);
+    // Subtle soft analytical sky wisps so smooth mirror tops never look like flat plastic
+    let cloud_u = rd.x / max(rd.y + 0.18, 0.18);
+    let cloud_v = rd.z / max(rd.y + 0.18, 0.18);
+    let cloud_w = sin(cloud_u * 1.3 + cloud_v * 0.7) * sin(cloud_v * 1.5 - cloud_u * 0.5);
+    let clouds = smoothstep(0.25, 0.85, cloud_w) * smoothstep(0.05, 0.32, rd.y) * (1.0 - roughness * 0.85);
     let refl_sun_cos = max(dot(rd, sun_l), 0.0);
     let sun_disc = smoothstep(0.9985, 0.9996, refl_sun_cos) * mix(10.0, 0.8, roughness);
     let sun_sharp = pow(refl_sun_cos, mix(640.0, 14.0, roughness)) * mix(5.2, 0.35, roughness);
     let sun_halo = pow(refl_sun_cos, mix(36.0, 4.0, roughness)) * 0.42;
     let env_sharp = select(
-        mix(horizon_col * 0.96, ground_bounce, clamp(-rd.y * 3.0, 0.0, 1.0)),
-        upper_env,
+        mix(crisp_horizon * 0.88, ground_bounce, clamp(-rd.y * 2.8, 0.0, 1.0)),
+        upper_env + vec3<f32>(0.22, 0.24, 0.28) * clouds,
         rd.y >= 0.0,
-    ) + horizon_col * horizon_band * 0.48 + camera.sun_color.rgb * (sun_disc + sun_sharp + sun_halo);
-    let env_blur = mix(ground_bounce, (zenith_col + horizon_col) * 0.52, 0.5 + 0.5 * rd.y);
+    ) + crisp_horizon * horizon_band * 0.32 + camera.sun_color.rgb * (sun_disc + sun_sharp + sun_halo);
+    let env_blur = mix(ground_bounce, (deep_zenith + crisp_horizon) * 0.5, 0.5 + 0.5 * rd.y);
     return mix(env_sharp, env_blur, roughness * roughness);
 }
 
@@ -217,13 +224,16 @@ fn trace_scene_reflection_single(
         let ro_l = (inv_m * vec4<f32>(ro, 1.0)).xyz;
         let rd_l = (inv_m * vec4<f32>(rd, 0.0)).xyz;
         let hit_tt = intersect_unit_box(ro_l, rd_l);
-        if (hit_tt.y > hit_tt.x && hit_tt.x > 0.015 && hit_tt.x < best_t) {
-            best_t = hit_tt.x;
-            best_idx = i;
+        if (hit_tt.y > hit_tt.x && hit_tt.x > 0.005 && hit_tt.x < best_t) {
             let p_l = ro_l + rd_l * hit_tt.x;
-            hit_p = ro + rd * hit_tt.x;
-            hit_n = box_hit_normal(p_l, inv_m);
-            hit = true;
+            let n_cand = box_hit_normal(p_l, inv_m);
+            if (dot(rd, n_cand) < 0.0) {
+                best_t = hit_tt.x;
+                best_idx = i;
+                hit_p = ro + rd * hit_tt.x;
+                hit_n = n_cand;
+                hit = true;
+            }
         }
     }
 
@@ -231,38 +241,44 @@ fn trace_scene_reflection_single(
         let albedo = camera.refl_box_color[best_idx].rgb;
         let box_rough = clamp(camera.refl_box_color[best_idx].a, 0.04, 1.0);
         let box_ndotl = max(dot(hit_n, sun_l), 0.0);
-        let sh = trace_box_shadow(hit_p + hit_n * 0.03, sun_l, best_idx);
+        let sh = trace_box_shadow(hit_p + hit_n * 0.015, sun_l, best_idx);
         let hv = normalize(sun_l - rd);
         let spec = pow(max(dot(hit_n, hv), 0.0), mix(128.0, 8.0, box_rough)) * (1.0 - box_rough) * 0.85 * sh;
-        let base_lit = albedo * (camera.sun_color.rgb * box_ndotl * sh + camera.ambient_color.rgb + sky_fill * 0.55)
+        let hemi_b = 0.5 * hit_n.y + 0.5;
+        let box_sky = mix(vec3<f32>(0.06, 0.075, 0.10), horizon_col + vec3<f32>(0.12, 0.16, 0.24), hemi_b);
+        let base_lit = albedo * (camera.sun_color.rgb * box_ndotl * sh + camera.ambient_color.rgb + box_sky * 0.55)
             + eval_local_lights_simple(hit_p, hit_n, albedo)
             + camera.sun_color.rgb * spec;
         let env_2 = eval_sky_env(reflect(rd, hit_n), sun_l, horizon_col, zenith_col, ground_bounce, box_rough);
         let sheen = pow(1.0 - max(dot(hit_n, -rd), 0.0), 4.0) * (1.0 - box_rough) * 0.45;
-        let dist_fog = clamp((best_t - 10.0) / 42.0, 0.0, 1.0);
+        let dist_fog = clamp((best_t - 12.0) / 46.0, 0.0, 1.0);
         hit_col = mix(mix(base_lit, env_2, sheen), horizon_col, dist_fog * dist_fog);
         return vec4<f32>(hit_col, f32(best_idx) + 1.0);
     }
 
-    // Intersect analytical ground plane (y = 0.0) with distance-aware crisp grid lines & cast shadows
+    // Intersect analytical ground plane (y = -0.05 to match default scene plane) with crisp AA grid matching fs_main
     if (rd.y < -0.001) {
-        let tg = -ro.y / rd.y;
-        if (tg > 0.02 && tg < best_t) {
+        let tg = (-0.05 - ro.y) / rd.y;
+        if (tg > 0.01 && tg < best_t) {
             let gp = ro + rd * tg;
             let dist_r = length(gp.xz);
-            var gcol = vec3<f32>(0.18, 0.21, 0.26);
-            let aa = clamp(tg * 0.008, 0.014, 0.08);
+            var gcol = vec3<f32>(0.42, 0.45, 0.50);
+            let aa = clamp(tg * 0.006, 0.008, 0.055);
             let g_minor = abs(fract(gp.xz - 0.5) - 0.5);
             let g_major = abs(fract(gp.xz * 0.2 - 0.5) - 0.5);
             let minor_hit = smoothstep(aa, 0.0, min(g_minor.x, g_minor.y));
-            let major_hit = smoothstep(aa * 0.65, 0.0, min(g_major.x, g_major.y));
-            let radial = clamp(1.0 - dist_r / 22.0, 0.0, 1.0);
-            gcol = mix(gcol, vec3<f32>(0.42, 0.48, 0.58), minor_hit * 0.45 * radial);
-            gcol = mix(gcol, vec3<f32>(0.76, 0.56, 0.34), major_hit * 0.68 * radial);
+            let major_hit = smoothstep(aa * 0.75, 0.0, min(g_major.x, g_major.y));
+            let radial = clamp(1.0 - dist_r / 20.0, 0.0, 1.0);
+            gcol = mix(gcol, vec3<f32>(0.58, 0.62, 0.68), minor_hit * 0.34 * radial);
+            gcol = mix(gcol, vec3<f32>(0.72, 0.54, 0.34), major_hit * 0.48 * radial);
+            let ao_center = exp(-dot(gp.xz, gp.xz) * 0.32) * 0.45;
+            let mono_d = gp.xz - vec2<f32>(-3.2, -2.0);
+            let ao_mono = exp(-dot(mono_d, mono_d) * 0.85) * 0.38;
+            gcol *= (1.0 - clamp(ao_center + ao_mono, 0.0, 0.6));
             let sh = trace_box_shadow(gp + vec3<f32>(0.0, 0.04, 0.0), sun_l, -1);
-            let g_lit = gcol * (camera.sun_color.rgb * max(sun_l.y, 0.0) * sh + camera.ambient_color.rgb + sky_fill * 0.42)
+            let g_lit = gcol * (camera.sun_color.rgb * max(sun_l.y, 0.0) * sh + camera.ambient_color.rgb + sky_fill * 0.55)
                 + eval_local_lights_simple(gp, vec3<f32>(0.0, 1.0, 0.0), gcol);
-            let g_fade = smoothstep(9.0, 23.0, dist_r);
+            let g_fade = smoothstep(8.5, 22.0, dist_r);
             return vec4<f32>(mix(g_lit, horizon_col, g_fade), -1.0);
         }
     }
@@ -425,7 +441,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Real-time raytraced reflections of scene blocks & ground plane (2-bounce for mirror-to-mirror + shadows + point lights)
     if ((metallic > 0.05 || ndotv < 0.65) && roughness < 0.75) {
         let rt_refl = trace_scene_reflection(
-            in.world_pos + n * 0.035,
+            in.world_pos + n * 0.008,
             refl,
             l,
             horizon_col,
