@@ -429,6 +429,7 @@ struct EditorState {
     collapsed_entities: HashSet<u64>,
     hierarchy_filter: String,
     asset_filter: String,
+    reset_layout: bool,
     component_search: String,
     add_comp_popup_pos: Vec2,
     add_comp_popup_open: bool,
@@ -711,6 +712,7 @@ impl ApplicationHandler for CairnEditorApp {
             collapsed_entities: HashSet::new(),
             hierarchy_filter: String::new(),
             asset_filter: String::new(),
+            reset_layout: true,
             component_search: String::new(),
             add_comp_popup_pos: Vec2::ZERO,
             add_comp_popup_open: false,
@@ -1227,6 +1229,10 @@ fn build_editor_ui(state: &mut EditorState) {
                 if menu_item(ctx, "Frame Scene (Home)", false) {
                     action_frame_scene = true;
                 }
+                separator(ctx);
+                if menu_item(ctx, "Reset Layout", false) {
+                    state.reset_layout = true;
+                }
                 end_menu(ctx);
             }
             end_menu_bar(ctx);
@@ -1258,15 +1264,17 @@ fn build_editor_ui(state: &mut EditorState) {
     let center_w = (display.x - left_w - right_w).max(220.0);
     let bottom_w = (display.x - right_w).max(420.0);
 
-    let panel_flags = WindowFlags::NO_RESIZE
-        | WindowFlags::NO_MOVE
-        | WindowFlags::NO_COLLAPSE
-        | WindowFlags::NO_BRING_TO_FRONT_ON_FOCUS;
+    let panel_flags = WindowFlags::NONE;
+    let layout_cond = if state.reset_layout {
+        Cond::ALWAYS
+    } else {
+        Cond::FIRST_USE_EVER
+    };
 
     // 3. Top-Left Panel: Hierarchy
     let hierarchy_rect = Rect::from_coords(0.0, bar_h, left_w, bar_h + main_h);
-    ctx.set_next_window_pos(Vec2::new(0.0, bar_h), Cond::ALWAYS);
-    ctx.set_next_window_size(Vec2::new(left_w, main_h), Cond::ALWAYS);
+    ctx.set_next_window_pos(Vec2::new(0.0, bar_h), layout_cond);
+    ctx.set_next_window_size(Vec2::new(left_w, main_h), layout_cond);
     if ctx.begin_ex("Hierarchy", None, panel_flags) {
         input_text_hint(
             ctx,
@@ -1351,8 +1359,8 @@ fn build_editor_ui(state: &mut EditorState) {
     ctx.end();
 
     // 4. Center Panel: 3D Scene / Game Viewport
-    ctx.set_next_window_pos(Vec2::new(left_w, bar_h), Cond::ALWAYS);
-    ctx.set_next_window_size(Vec2::new(center_w, main_h), Cond::ALWAYS);
+    ctx.set_next_window_pos(Vec2::new(left_w, bar_h), layout_cond);
+    ctx.set_next_window_size(Vec2::new(center_w, main_h), layout_cond);
     ctx.push_style_var_vec2(StyleVar::WindowPadding, Vec2::new(4.0, 4.0));
     state.viewport_hovered = false;
     if ctx.begin_ex("Viewport", None, panel_flags | WindowFlags::NO_SCROLLBAR) {
@@ -2055,8 +2063,8 @@ fn build_editor_ui(state: &mut EditorState) {
         display.x,
         bar_h + content_h,
     );
-    ctx.set_next_window_pos(Vec2::new(left_w + center_w, bar_h), Cond::ALWAYS);
-    ctx.set_next_window_size(Vec2::new(right_w, content_h), Cond::ALWAYS);
+    ctx.set_next_window_pos(Vec2::new(left_w + center_w, bar_h), layout_cond);
+    ctx.set_next_window_size(Vec2::new(right_w, content_h), layout_cond);
     if ctx.begin_ex("Inspector", None, panel_flags) && begin_tab_bar(ctx, "##right_tabs") {
         if state.dragging_asset.is_some() && inspector_rect.contains(ctx.io.mouse_pos) {
             ctx.current_draw_list_mut().add_rect_ex(
@@ -2250,34 +2258,6 @@ fn build_editor_ui(state: &mut EditorState) {
                         }
                     }
 
-                    if remove_mesh {
-                        ent.has_mesh_renderer = false;
-                        action_push_undo = true;
-                    }
-                    if remove_rb {
-                        ent.rigidbody = None;
-                        action_push_undo = true;
-                    }
-                    if remove_col {
-                        ent.box_collider = None;
-                        action_push_undo = true;
-                    }
-                    if remove_light {
-                        ent.light = None;
-                        action_push_undo = true;
-                    }
-                    if remove_cam {
-                        ent.camera_component = None;
-                        action_push_undo = true;
-                    }
-                    if remove_script {
-                        ent.script = None;
-                        action_push_undo = true;
-                    }
-                    if remove_audio {
-                        ent.audio_source = None;
-                        action_push_undo = true;
-                    }
                     if align_cam {
                         ent.position = state.camera.position;
                         ent.rotation_deg.y = state.camera.yaw.to_degrees();
@@ -2313,6 +2293,41 @@ fn build_editor_ui(state: &mut EditorState) {
                             just_opened_add_comp = true;
                         }
                     }
+                }
+                if remove_mesh || remove_rb || remove_col || remove_light || remove_cam || remove_script || remove_audio {
+                    state.undo_stack.push(state.scene.clone());
+                    if state.undo_stack.len() > 50 {
+                        state.undo_stack.remove(0);
+                    }
+                    state.redo_stack.clear();
+                    if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id) {
+                        if remove_mesh {
+                            ent.has_mesh_renderer = false;
+                        }
+                        if remove_rb {
+                            ent.rigidbody = None;
+                        }
+                        if remove_col {
+                            ent.box_collider = None;
+                        }
+                        if remove_light {
+                            ent.light = None;
+                        }
+                        if remove_cam {
+                            ent.camera_component = None;
+                        }
+                        if remove_script {
+                            ent.script = None;
+                        }
+                        if remove_audio {
+                            ent.audio_source = None;
+                        }
+                    }
+                    state.dirty = true;
+                    state.console.push(ConsoleEntry {
+                        level: LogLevel::Info,
+                        message: "Removed component.".to_string(),
+                    });
                 }
             } else {
                 text_disabled(ctx, "Select a GameObject in Hierarchy.");
@@ -2500,8 +2515,9 @@ fn build_editor_ui(state: &mut EditorState) {
     }
 
     // 6. Bottom Panel (Unity 6 style): Project | Console spanning Hierarchy + Viewport
-    ctx.set_next_window_pos(Vec2::new(0.0, bar_h + main_h), Cond::ALWAYS);
-    ctx.set_next_window_size(Vec2::new(bottom_w, bottom_h), Cond::ALWAYS);
+    ctx.set_next_window_pos(Vec2::new(0.0, bar_h + main_h), layout_cond);
+    ctx.set_next_window_size(Vec2::new(bottom_w, bottom_h), layout_cond);
+    state.reset_layout = false;
     if ctx.begin_ex("Project", None, panel_flags) && begin_tab_bar(ctx, "##bottom_tabs") {
         if begin_tab_item(ctx, "Project") {
             input_text_hint(
