@@ -429,6 +429,10 @@ struct EditorState {
     collapsed_entities: HashSet<u64>,
     hierarchy_filter: String,
     asset_filter: String,
+    split_left_frac: f32,
+    split_right_frac: f32,
+    split_bottom_frac: f32,
+    active_splitter: Option<u8>,
     reset_layout: bool,
     component_search: String,
     add_comp_popup_pos: Vec2,
@@ -712,6 +716,10 @@ impl ApplicationHandler for CairnEditorApp {
             collapsed_entities: HashSet::new(),
             hierarchy_filter: String::new(),
             asset_filter: String::new(),
+            split_left_frac: 0.18,
+            split_right_frac: 0.23,
+            split_bottom_frac: 0.26,
+            active_splitter: None,
             reset_layout: true,
             component_search: String::new(),
             add_comp_popup_pos: Vec2::ZERO,
@@ -1255,21 +1263,78 @@ fn build_editor_ui(state: &mut EditorState) {
     ctx.end();
     ctx.pop_style_var(1);
 
-    // 2. Unity 6 layout: Top-Left Hierarchy | Center Scene/Game | Right full-height Inspector | Bottom Project/Console
-    let left_w = (display.x * 0.18).clamp(200.0, 300.0);
-    let right_w = (display.x * 0.23).clamp(260.0, 360.0);
+    // 2. Unity 6 docked layout with 3 live draggable splitters
+    if state.reset_layout {
+        state.split_left_frac = 0.18;
+        state.split_right_frac = 0.23;
+        state.split_bottom_frac = 0.26;
+        state.reset_layout = false;
+    }
+    if !ctx.io.mouse_down[ImMouseButton::Left as usize] {
+        state.active_splitter = None;
+    }
     let content_h = (display.y - bar_h).max(300.0);
-    let bottom_h = (content_h * 0.26).clamp(150.0, 260.0);
-    let main_h = (content_h - bottom_h).max(200.0);
+    let left_w_cur = (display.x * state.split_left_frac).clamp(180.0, (display.x * 0.38).max(180.0));
+    let right_w_cur =
+        (display.x * state.split_right_frac).clamp(240.0, (display.x * 0.40).max(240.0));
+    let bottom_h_cur =
+        (content_h * state.split_bottom_frac).clamp(130.0, (content_h * 0.48).max(130.0));
+    let main_h_cur = (content_h - bottom_h_cur).max(180.0);
+    let split_thick = 5.0_f32;
+    let mpos = ctx.io.mouse_pos;
+    let left_split_rect = Rect::from_coords(
+        left_w_cur - split_thick * 0.5,
+        bar_h,
+        left_w_cur + split_thick * 0.5,
+        bar_h + main_h_cur,
+    );
+    let right_split_rect = Rect::from_coords(
+        display.x - right_w_cur - split_thick * 0.5,
+        bar_h,
+        display.x - right_w_cur + split_thick * 0.5,
+        bar_h + content_h,
+    );
+    let bottom_split_rect = Rect::from_coords(
+        0.0,
+        bar_h + main_h_cur - split_thick * 0.5,
+        display.x - right_w_cur,
+        bar_h + main_h_cur + split_thick * 0.5,
+    );
+    if ctx.io.mouse_clicked[ImMouseButton::Left as usize] {
+        if left_split_rect.contains(mpos) {
+            state.active_splitter = Some(0);
+        } else if right_split_rect.contains(mpos) {
+            state.active_splitter = Some(1);
+        } else if bottom_split_rect.contains(mpos) {
+            state.active_splitter = Some(2);
+        }
+    }
+    if let Some(sp) = state.active_splitter {
+        match sp {
+            0 => state.split_left_frac = (mpos.x / display.x.max(1.0)).clamp(0.12, 0.36),
+            1 => {
+                state.split_right_frac =
+                    ((display.x - mpos.x) / display.x.max(1.0)).clamp(0.16, 0.38);
+            }
+            _ => {
+                state.split_bottom_frac =
+                    ((bar_h + content_h - mpos.y) / content_h.max(1.0)).clamp(0.15, 0.46);
+            }
+        }
+    }
+    let left_w = (display.x * state.split_left_frac).clamp(180.0, (display.x * 0.38).max(180.0));
+    let right_w = (display.x * state.split_right_frac).clamp(240.0, (display.x * 0.40).max(240.0));
+    let bottom_h =
+        (content_h * state.split_bottom_frac).clamp(130.0, (content_h * 0.48).max(130.0));
+    let main_h = (content_h - bottom_h).max(180.0);
     let center_w = (display.x - left_w - right_w).max(220.0);
     let bottom_w = (display.x - right_w).max(420.0);
 
-    let panel_flags = WindowFlags::NONE;
-    let layout_cond = if state.reset_layout {
-        Cond::ALWAYS
-    } else {
-        Cond::FIRST_USE_EVER
-    };
+    let panel_flags = WindowFlags::NO_RESIZE
+        | WindowFlags::NO_MOVE
+        | WindowFlags::NO_COLLAPSE
+        | WindowFlags::NO_BRING_TO_FRONT_ON_FOCUS;
+    let layout_cond = Cond::ALWAYS;
 
     // 3. Top-Left Panel: Hierarchy
     let hierarchy_rect = Rect::from_coords(0.0, bar_h, left_w, bar_h + main_h);
