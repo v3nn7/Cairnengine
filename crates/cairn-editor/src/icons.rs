@@ -564,6 +564,64 @@ pub fn draw_light_range_wireframe(
     }
 }
 
+/// Draws parallel sun-ray direction arrows in Scene View for a selected Directional Light.
+pub fn draw_directional_light_rays(
+    p: &egui::Painter,
+    viewport_rect: Rect,
+    camera: &FlyCamera,
+    world_pos: glam::Vec3,
+    sun_dir: glam::Vec3,
+    light_color: [f32; 3],
+) {
+    let dir = sun_dir.normalize_or_zero();
+    if dir.length_squared() < 1e-4 {
+        return;
+    }
+    let up_ref = if dir.y.abs() > 0.9 {
+        glam::Vec3::X
+    } else {
+        glam::Vec3::Y
+    };
+    let right = dir.cross(up_ref).normalize_or_zero();
+    let up = right.cross(dir).normalize_or_zero();
+
+    let aspect = (viewport_rect.width() / viewport_rect.height().max(1.0)).max(0.01);
+    let mvp = camera.view_projection_matrix(aspect);
+    let clipped = p.with_clip_rect(viewport_rect);
+    let col = Color32::from_rgba_unmultiplied(
+        (light_color[0].clamp(0.0, 1.0) * 255.0) as u8,
+        (light_color[1].clamp(0.0, 1.0) * 255.0) as u8,
+        (light_color[2].clamp(0.0, 1.0) * 255.0) as u8,
+        215,
+    );
+    let stroke = Stroke::new(1.3, col);
+
+    for (ox, oy) in [
+        (0.0_f32, 0.0_f32),
+        (0.35, 0.0),
+        (-0.35, 0.0),
+        (0.0, 0.35),
+        (0.0, -0.35),
+    ] {
+        let start = world_pos + right * ox + up * oy;
+        let end = start + dir * 2.2;
+        if let (Some(a), Some(b)) = (
+            project_world_point(mvp, start, viewport_rect),
+            project_world_point(mvp, end, viewport_rect),
+        ) {
+            clipped.line_segment([a, b], stroke);
+            let seg = b - a;
+            let len = seg.length();
+            if len > 6.0 {
+                let d = seg / len;
+                let n = egui::vec2(-d.y, d.x);
+                clipped.line_segment([b, b - d * 6.0 + n * 3.0], stroke);
+                clipped.line_segment([b, b - d * 6.0 - n * 3.0], stroke);
+            }
+        }
+    }
+}
+
 fn project_world_point(mvp: glam::Mat4, world: glam::Vec3, viewport_rect: Rect) -> Option<Pos2> {
     let clip = mvp * glam::Vec4::new(world.x, world.y, world.z, 1.0);
     if clip.w <= 0.001 {
