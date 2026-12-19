@@ -1,4 +1,5 @@
 mod icons;
+mod panels;
 
 use anyhow::Result;
 use cairn_core::{CameraInput, FlyCamera, ProjectManifest, Scene, Time};
@@ -38,6 +39,9 @@ enum TransformTool {
 enum CenterTab {
     Scene,
     Game,
+    Graph,
+    Code,
+    Ui,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,17 +49,24 @@ enum BottomTab {
     Project,
     Mcp,
     Profiler,
+    Timeline,
+    Landscape,
+    Tilemap,
+    Collab,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RightTab {
     Inspector,
+    Material,
     Lighting,
+    Settings,
 }
 
-fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>) {
+fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>, Option<BottomTab>) {
     let mut project = None;
     let mut screenshot = None;
+    let mut bottom_tab = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--project" {
@@ -66,9 +77,46 @@ fn parse_cli_args() -> (Option<PathBuf>, Option<PathBuf>) {
             screenshot = args.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--screenshot=") {
             screenshot = Some(PathBuf::from(rest));
+        } else if arg == "--bottom-tab" {
+            bottom_tab = args.next().as_deref().and_then(parse_bottom_tab);
+        } else if let Some(rest) = arg.strip_prefix("--bottom-tab=") {
+            bottom_tab = parse_bottom_tab(rest);
         }
     }
-    (project, screenshot)
+    (project, screenshot, bottom_tab)
+}
+
+fn parse_bottom_tab(s: &str) -> Option<BottomTab> {
+    match s.to_ascii_lowercase().as_str() {
+        "project" | "assets" | "asset-browser" => Some(BottomTab::Project),
+        "mcp" => Some(BottomTab::Mcp),
+        "profiler" => Some(BottomTab::Profiler),
+        "timeline" => Some(BottomTab::Timeline),
+        "landscape" => Some(BottomTab::Landscape),
+        "tilemap" => Some(BottomTab::Tilemap),
+        "collab" => Some(BottomTab::Collab),
+        _ => None,
+    }
+}
+
+fn add_position_keyframe(
+    timeline: &mut cairn_core::Timeline,
+    entity_id: u64,
+    time: f32,
+    position: glam::Vec3,
+) {
+    if let Some(track) = timeline
+        .position_tracks
+        .iter_mut()
+        .find(|t| t.entity_id == entity_id)
+    {
+        track.add_keyframe(time, position);
+    } else {
+        let mut track =
+            cairn_core::Vec3Track::new(entity_id, cairn_core::InterpolationMode::SmoothStep);
+        track.add_keyframe(time, position);
+        timeline.position_tracks.push(track);
+    }
 }
 
 // Cairn Graphite Dark Theme palette (inspired by reference design)
@@ -209,13 +257,19 @@ struct EditorState {
     selected_entity_id: Option<u64>,
     collapsed_entities: HashSet<u64>,
     dragging_entity_id: Option<u64>,
+    dragging_asset: Option<(u8, String)>,
     renaming_entity_id: Option<u64>,
     rename_buffer: String,
     hierarchy_filter: String,
     asset_filter: String,
+    selected_asset: Option<panels::asset_inspector::InspectedAsset>,
     active_tool: TransformTool,
     is_playing: bool,
     is_paused: bool,
+    play_scene_backup: Option<Scene>,
+    play_camera_backup: Option<FlyCamera>,
+    play_velocity_y: f32,
+    play_grounded: bool,
     show_gizmos: bool,
     grid_snap: bool,
     shading_mode: cairn_render::ShadingMode,
@@ -223,8 +277,6 @@ struct EditorState {
     center_tab: CenterTab,
     bottom_tab: BottomTab,
     right_tab: RightTab,
-    sun_azimuth_deg: f32,
-    sun_elevation_deg: f32,
     active_gizmo_axis: Option<usize>,
     hovered_gizmo_axis: Option<usize>,
     undo_stack: Vec<Scene>,
@@ -232,7 +284,23 @@ struct EditorState {
     dirty: bool,
     console: Vec<ConsoleEntry>,
     time: Time,
+    physics: cairn_core::PhysicsWorld,
+    profiler: cairn_core::Profiler,
+    timeline: cairn_core::Timeline,
+    landscape: cairn_core::Landscape,
+    game_ui: cairn_core::game_ui::GameUi,
+    quick_open: panels::quick_open::QuickOpenState,
+    graph_editor: panels::graph_editor::GraphEditorState,
+    code_editor: panels::code_editor::CodeEditorState,
+    landscape_editor: panels::landscape_editor::LandscapeEditorState,
+    tilemap_palette: panels::tilemap_palette::TilemapPaletteState,
+    collab_ui: panels::collab_panel::CollabUiState,
+    lighting_panel: panels::lighting_panel::LightingPanelState,
+    profiler_panel: panels::profiler_panel::ProfilerPanelState,
+    editor_settings: panels::settings_panel::EditorSettings,
+    ui_editor: panels::ui_editor::UiEditorState,
     pressed_keys: HashSet<KeyCode>,
+    modifiers: winit::keyboard::ModifiersState,
     right_mouse_down: bool,
     mouse_delta: Vec2,
     screenshot_path: Option<PathBuf>,
@@ -248,6 +316,67 @@ impl EditorState {
         if self.console.len() > 200 {
             self.console.remove(0);
         }
+    }
+
+    fn enter_play_mode(&mut self) {
+        if self.is_playing {
+            return;
+        }
+        self.play_scene_backup = Some(self.scene.clone());
+        self.play_camera_backup = Some(self.camera.clone());
+        self.is_playing = true;
+        self.is_paused = false;
+        self.play_velocity_y = 0.0;
+        self.play_grounded = true;
+        self.center_tab = CenterTab::Game;
+
+        let main_cam = self
+            .scene
+            .entities
+            .iter()
+            .filter(|e| e.visible && e.camera_component.is_some())
+            .max_by_key(|e| e.camera_component.as_ref().is_some_and(|c| c.is_main));
+        if let Some(ent) = main_cam
+            && let Some(cam_comp) = &ent.camera_component
+        {
+            let mut pos = self.scene.world_position(ent.id);
+            pos.y = pos.y.max(1.7);
+            self.camera.position = pos;
+            self.camera.yaw = ent.rotation_deg.y.to_radians();
+            self.camera.pitch = ent.rotation_deg.x.to_radians();
+            self.camera.fov_y_radians = cam_comp.fov_deg.clamp(25.0, 110.0).to_radians();
+            self.camera.is_2d = false;
+            self.log(
+                LogLevel::Ok,
+                format!("Entered Play Mode via camera '{}'. (Esc to Stop)", ent.name),
+            );
+        } else {
+            self.camera.position.y = 1.7;
+            self.camera.is_2d = false;
+            self.log(
+                LogLevel::Ok,
+                "Entered Play Mode (grounded FPS). WASD: Walk, Space: Jump, Shift: Sprint, Mouse: Look, Esc: Stop.",
+            );
+        }
+    }
+
+    fn exit_play_mode(&mut self) {
+        if !self.is_playing {
+            return;
+        }
+        self.is_playing = false;
+        self.is_paused = false;
+        if let Some(scene_bak) = self.play_scene_backup.take() {
+            self.scene = scene_bak;
+        }
+        if let Some(cam_bak) = self.play_camera_backup.take() {
+            self.camera = cam_bak;
+        }
+        self.center_tab = CenterTab::Scene;
+        self.log(
+            LogLevel::Info,
+            "Stopped Play Mode (scene & camera restored).",
+        );
     }
 
     fn push_undo(&mut self) {
@@ -403,6 +532,7 @@ impl EditorState {
 struct CairnEditorApp {
     project_arg: Option<PathBuf>,
     screenshot_arg: Option<PathBuf>,
+    bottom_tab_arg: Option<BottomTab>,
     state: Option<EditorState>,
 }
 
@@ -412,16 +542,10 @@ impl ApplicationHandler for CairnEditorApp {
             return;
         }
 
-        let mut console = vec![
-            ConsoleEntry {
-                level: LogLevel::Info,
-                message: "Cairn Engine 0.1.0 initialized (wgpu 30 + egui).".to_string(),
-            },
-            ConsoleEntry {
-                level: LogLevel::Ok,
-                message: "Loaded Main Scene (5 GameObjects, 1 Directional Light).".to_string(),
-            },
-        ];
+        let mut console = vec![ConsoleEntry {
+            level: LogLevel::Info,
+            message: "Cairn Engine 0.1.0 initialized (wgpu 30 + egui).".to_string(),
+        }];
 
         let (project, scene, title) = if let Some(path) = &self.project_arg {
             match ProjectManifest::load(path) {
@@ -479,6 +603,10 @@ impl ApplicationHandler for CairnEditorApp {
                 "Cairn Editor — Main Scene — Vulkan".to_string(),
             )
         };
+        console.push(ConsoleEntry {
+            level: LogLevel::Ok,
+            message: format!("Loaded {} ({} objects).", scene.name, scene.entities.len()),
+        });
 
         let attrs = Window::default_attributes()
             .with_title(title)
@@ -542,22 +670,26 @@ impl ApplicationHandler for CairnEditorApp {
             selected_entity_id,
             collapsed_entities: HashSet::new(),
             dragging_entity_id: None,
+            dragging_asset: None,
             renaming_entity_id: None,
             rename_buffer: String::new(),
             hierarchy_filter: String::new(),
             asset_filter: String::new(),
+            selected_asset: None,
             active_tool: TransformTool::Move,
             is_playing: false,
             is_paused: false,
+            play_scene_backup: None,
+            play_camera_backup: None,
+            play_velocity_y: 0.0,
+            play_grounded: true,
             show_gizmos: true,
             grid_snap: false,
             shading_mode: cairn_render::ShadingMode::Shaded,
             gizmo_drag_accum: 0.0,
             center_tab: CenterTab::Scene,
-            bottom_tab: BottomTab::Project,
+            bottom_tab: self.bottom_tab_arg.unwrap_or(BottomTab::Project),
             right_tab: RightTab::Inspector,
-            sun_azimuth_deg: 215.0,
-            sun_elevation_deg: 58.0,
             active_gizmo_axis: None,
             hovered_gizmo_axis: None,
             undo_stack: Vec::new(),
@@ -565,7 +697,23 @@ impl ApplicationHandler for CairnEditorApp {
             dirty: false,
             console,
             time: Time::new(),
+            physics: cairn_core::PhysicsWorld::new(),
+            profiler: cairn_core::Profiler::new(),
+            timeline: cairn_core::Timeline::default(),
+            landscape: cairn_core::Landscape::new(32, 32, 1.0),
+            game_ui: cairn_core::game_ui::GameUi::default(),
+            quick_open: panels::quick_open::QuickOpenState::default(),
+            graph_editor: panels::graph_editor::GraphEditorState::default(),
+            code_editor: panels::code_editor::CodeEditorState::default(),
+            landscape_editor: panels::landscape_editor::LandscapeEditorState::default(),
+            tilemap_palette: panels::tilemap_palette::TilemapPaletteState::default(),
+            collab_ui: panels::collab_panel::CollabUiState::default(),
+            lighting_panel: panels::lighting_panel::LightingPanelState::default(),
+            profiler_panel: panels::profiler_panel::ProfilerPanelState::default(),
+            editor_settings: panels::settings_panel::EditorSettings::default(),
+            ui_editor: panels::ui_editor::UiEditorState::default(),
             pressed_keys: HashSet::new(),
+            modifiers: winit::keyboard::ModifiersState::empty(),
             right_mouse_down: false,
             mouse_delta: Vec2::ZERO,
             screenshot_path: self.screenshot_arg.clone(),
@@ -615,13 +763,27 @@ impl ApplicationHandler for CairnEditorApp {
             } => {
                 state.right_mouse_down = btn_state == ElementState::Pressed;
             }
+            WindowEvent::ModifiersChanged(new_mods) => {
+                state.modifiers = new_mods.state();
+            }
+            WindowEvent::Focused(false) => {
+                state.pressed_keys.clear();
+                state.modifiers = winit::keyboard::ModifiersState::empty();
+                state.right_mouse_down = false;
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match event.state {
                         ElementState::Pressed => {
-                            let ctrl = state.pressed_keys.contains(&KeyCode::ControlLeft)
+                            let ctrl = state.modifiers.control_key()
+                                || state.pressed_keys.contains(&KeyCode::ControlLeft)
                                 || state.pressed_keys.contains(&KeyCode::ControlRight);
-                            if ctrl && code == KeyCode::KeyZ {
+                            let shift = state.modifiers.shift_key()
+                                || state.pressed_keys.contains(&KeyCode::ShiftLeft)
+                                || state.pressed_keys.contains(&KeyCode::ShiftRight);
+                            if ctrl && shift && code == KeyCode::KeyZ {
+                                state.redo();
+                            } else if ctrl && code == KeyCode::KeyZ {
                                 state.undo();
                             } else if ctrl && code == KeyCode::KeyY {
                                 state.redo();
@@ -629,7 +791,11 @@ impl ApplicationHandler for CairnEditorApp {
                                 state.duplicate_selected();
                             } else if ctrl && code == KeyCode::KeyS {
                                 state.save_scene();
-                            } else if !state.right_mouse_down
+                            } else if state.is_playing && code == KeyCode::Escape {
+                                state.exit_play_mode();
+                            } else if !ctrl
+                                && !state.is_playing
+                                && !state.right_mouse_down
                                 && !state.egui_ctx.egui_wants_keyboard_input()
                             {
                                 match code {
@@ -665,8 +831,69 @@ impl ApplicationHandler for CairnEditorApp {
             }
             WindowEvent::RedrawRequested => {
                 let dt = state.time.tick();
+                state.profiler_panel.push_frame_ms(dt * 1000.0);
 
-                if state.right_mouse_down && state.viewport_hovered {
+                let play_controls =
+                    state.is_playing && !state.is_paused && state.center_tab == CenterTab::Game;
+                if play_controls {
+                    // Grounded FPS player controller (no flying — XZ walk + gravity + Space jump)
+                    if state.viewport_hovered {
+                        state.camera.yaw -= state.mouse_delta.x * 0.003;
+                        state.camera.pitch =
+                            (state.camera.pitch - state.mouse_delta.y * 0.003).clamp(-1.45, 1.45);
+                    }
+                    let mut fwd = state.camera.forward();
+                    fwd.y = 0.0;
+                    let fwd = fwd.normalize_or_zero();
+                    let right = fwd.cross(glam::Vec3::Y).normalize_or_zero();
+                    let mut move_dir = glam::Vec3::ZERO;
+                    if state.pressed_keys.contains(&KeyCode::KeyW)
+                        || state.pressed_keys.contains(&KeyCode::ArrowUp)
+                    {
+                        move_dir += fwd;
+                    }
+                    if state.pressed_keys.contains(&KeyCode::KeyS)
+                        || state.pressed_keys.contains(&KeyCode::ArrowDown)
+                    {
+                        move_dir -= fwd;
+                    }
+                    if state.pressed_keys.contains(&KeyCode::KeyD)
+                        || state.pressed_keys.contains(&KeyCode::ArrowRight)
+                    {
+                        move_dir += right;
+                    }
+                    if state.pressed_keys.contains(&KeyCode::KeyA)
+                        || state.pressed_keys.contains(&KeyCode::ArrowLeft)
+                    {
+                        move_dir -= right;
+                    }
+                    if move_dir.length_squared() > 0.0 {
+                        let speed = if state.pressed_keys.contains(&KeyCode::ShiftLeft) {
+                            8.5
+                        } else {
+                            4.5
+                        };
+                        state.camera.position += move_dir.normalize() * speed * dt;
+                    }
+                    const EYE_HEIGHT: f32 = 1.7;
+                    const GRAVITY: f32 = 18.0;
+                    const JUMP_VELOCITY: f32 = 6.5;
+                    let prev_y = state.camera.position.y;
+                    if state.play_grounded && state.pressed_keys.contains(&KeyCode::Space) {
+                        state.play_velocity_y = JUMP_VELOCITY;
+                        state.play_grounded = false;
+                    }
+                    state.play_velocity_y -= GRAVITY * dt;
+                    state.camera.position.y += state.play_velocity_y * dt;
+                    state.camera.position = resolve_player_collision(
+                        state.camera.position,
+                        prev_y,
+                        EYE_HEIGHT,
+                        &mut state.play_velocity_y,
+                        &mut state.play_grounded,
+                        &state.scene,
+                    );
+                } else if state.right_mouse_down && state.viewport_hovered {
                     let cam_input = CameraInput {
                         forward: state.pressed_keys.contains(&KeyCode::KeyW),
                         backward: state.pressed_keys.contains(&KeyCode::KeyS),
@@ -704,6 +931,17 @@ impl ApplicationHandler for CairnEditorApp {
                             label: Some("Cairn Editor Encoder"),
                         });
 
+                if state.is_playing && !state.is_paused {
+                    let phys_start = std::time::Instant::now();
+                    state.physics.step(&mut state.scene, dt);
+                    state.profiler.record("Physics", phys_start.elapsed());
+                }
+                if state.timeline.playing {
+                    state.timeline.advance(dt);
+                    state.timeline.apply_to_scene(&mut state.scene);
+                }
+
+                let render_start = std::time::Instant::now();
                 state.scene_renderer.render_to_view_with_mode(
                     &state.gpu.device,
                     &state.gpu.queue,
@@ -716,6 +954,9 @@ impl ApplicationHandler for CairnEditorApp {
                     &state.scene,
                     state.shading_mode,
                 );
+                state
+                    .profiler
+                    .record("RenderEncode", render_start.elapsed());
 
                 let raw_input = state.egui_winit.take_egui_input(&state.window);
                 let mut action_save = false;
@@ -729,14 +970,21 @@ impl ApplicationHandler for CairnEditorApp {
                 )> = None;
                 let mut action_add_light: Option<Option<u64>> = None;
                 let mut action_add_camera: Option<Option<u64>> = None;
+                let mut action_add_component: Option<&'static str> = None;
                 let mut action_delete_entity: Option<u64> = None;
                 let mut action_duplicate_entity: Option<u64> = None;
                 let mut action_focus_entity: Option<u64> = None;
                 let mut action_reparent: Option<(u64, Option<u64>)> = None;
                 let mut action_rename_entity: Option<u64> = None;
+                let mut inspector_panel_rect: Option<egui::Rect> = None;
+                let mut viewport_panel_rect: Option<egui::Rect> = None;
+                let mut dropped_asset_on_scene: Option<(u8, String, egui::Pos2)> = None;
+                let mut dropped_asset_on_inspector: Option<(u8, String)> = None;
                 let mut action_delete_selected = false;
                 let mut action_run = false;
+                let mut action_toggle_play = false;
                 let mut action_clear_console = false;
+                let mut action_timeline_log: Option<String> = None;
                 let mut action_step = false;
                 let mut action_undo = false;
                 let mut action_redo = false;
@@ -847,13 +1095,21 @@ impl ApplicationHandler for CairnEditorApp {
                                         }
                                     });
                                     ui.menu_button("Component", |ui| {
-                                        let _ = ui.button("Rendering -> Mesh Renderer");
-                                        let _ = ui.button("Physics -> Rigidbody");
-                                        let _ = ui.button("Physics -> Box Collider");
-                                        let _ = ui.button("Rendering -> Light");
-                                        let _ = ui.button("Rendering -> Camera");
-                                        let _ = ui.button("Scripts -> Script");
-                                        let _ = ui.button("Audio -> Audio Source");
+                                        let has_sel = state.selected_entity_id.is_some();
+                                        for (label, key) in [
+                                            ("Rendering -> Mesh Renderer", "mesh"),
+                                            ("Physics -> Rigidbody", "rigidbody"),
+                                            ("Physics -> Box Collider", "collider"),
+                                            ("Rendering -> Light", "light"),
+                                            ("Rendering -> Camera", "camera"),
+                                            ("Scripts -> Script", "script"),
+                                            ("Audio -> Audio Source", "audio"),
+                                        ] {
+                                            if ui.add_enabled(has_sel, egui::Button::new(label)).clicked() {
+                                                action_add_component = Some(key);
+                                                ui.close();
+                                            }
+                                        }
                                     });
                                     ui.menu_button("Tools", |ui| {
                                         if ui.button("Scene Stats").clicked() {
@@ -872,6 +1128,10 @@ impl ApplicationHandler for CairnEditorApp {
                                         }
                                         if ui.button("Profiler").clicked() {
                                             state.bottom_tab = BottomTab::Profiler;
+                                            ui.close();
+                                        }
+                                        if ui.button("Timeline").clicked() {
+                                            state.bottom_tab = BottomTab::Timeline;
                                             ui.close();
                                         }
                                     });
@@ -935,11 +1195,13 @@ impl ApplicationHandler for CairnEditorApp {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 3.0;
                                         let sz = egui::vec2(28.0, 22.0);
-                                        if icons::icon_button(ui, sz, state.is_playing, U_BLUE, U_BG_WIDGET, "Play", icons::draw_play).clicked() {
-                                            state.is_playing = !state.is_playing;
-                                            if state.is_playing {
-                                                action_run = true;
-                                            }
+                                        let play_tip = if state.is_playing {
+                                            "Stop Play Mode (Esc)"
+                                        } else {
+                                            "Play in Editor (Game View)"
+                                        };
+                                        if icons::icon_button(ui, sz, state.is_playing, U_BLUE, U_BG_WIDGET, play_tip, icons::draw_play).clicked() {
+                                            action_toggle_play = true;
                                         }
                                         if icons::icon_button(ui, sz, state.is_paused, U_BLUE, U_BG_WIDGET, "Pause", icons::draw_pause).clicked() {
                                             state.is_paused = !state.is_paused;
@@ -1382,7 +1644,7 @@ impl ApplicationHandler for CairnEditorApp {
                         });
 
                     // 4. Right Panel: Inspector / Lighting
-                    egui::Panel::right("inspector")
+                    let inspector_resp = egui::Panel::right("inspector")
                         .default_size(330.0)
                         .resizable(true)
                         .frame(egui::Frame::new().fill(U_BG_PANEL).stroke(egui::Stroke::new(1.0, U_BORDER)))
@@ -1391,13 +1653,16 @@ impl ApplicationHandler for CairnEditorApp {
                                 ui,
                                 &[
                                     ("Inspector", state.right_tab == RightTab::Inspector),
+                                    ("Material", state.right_tab == RightTab::Material),
                                     ("Lighting", state.right_tab == RightTab::Lighting),
+                                    ("Settings", state.right_tab == RightTab::Settings),
                                 ],
                             ) {
-                                state.right_tab = if tab_idx == 0 {
-                                    RightTab::Inspector
-                                } else {
-                                    RightTab::Lighting
+                                state.right_tab = match tab_idx {
+                                    0 => RightTab::Inspector,
+                                    1 => RightTab::Material,
+                                    2 => RightTab::Lighting,
+                                    _ => RightTab::Settings,
                                 };
                             }
 
@@ -1780,6 +2045,31 @@ impl ApplicationHandler for CairnEditorApp {
                                                                     ui.checkbox(&mut cam.is_main, "");
                                                                     ui.end_row();
                                                                 });
+                                                                ui.add_space(6.0);
+                                                                ui.horizontal(|ui| {
+                                                                    if ui
+                                                                        .button("Align With View")
+                                                                        .on_hover_text("Copy current Scene View camera transform onto this Camera")
+                                                                        .clicked()
+                                                                    {
+                                                                        entity.position = state.camera.position;
+                                                                        entity.rotation_deg.y = state.camera.yaw.to_degrees();
+                                                                        entity.rotation_deg.x = state.camera.pitch.to_degrees();
+                                                                        cam.fov_deg = state.camera.fov_y_radians.to_degrees().clamp(15.0, 120.0);
+                                                                        action_push_undo = true;
+                                                                    }
+                                                                    if ui
+                                                                        .button("Preview View")
+                                                                        .on_hover_text("Move Scene View camera to preview through this Camera")
+                                                                        .clicked()
+                                                                    {
+                                                                        state.camera.position = entity.position;
+                                                                        state.camera.yaw = entity.rotation_deg.y.to_radians();
+                                                                        state.camera.pitch = entity.rotation_deg.x.to_radians();
+                                                                        state.camera.fov_y_radians = cam.fov_deg.clamp(15.0, 120.0).to_radians();
+                                                                        state.camera.is_2d = false;
+                                                                    }
+                                                                });
                                                             });
                                                     }
                                                     if remove_cam {
@@ -1907,74 +2197,39 @@ impl ApplicationHandler for CairnEditorApp {
                                                 ui.label("Select a GameObject in the Hierarchy.");
                                             }
                                         }
-                                        RightTab::Lighting => {
-                                            egui::CollapsingHeader::new(
-                                                egui::RichText::new("Environment").strong().size(12.5),
-                                            )
-                                            .default_open(true)
-                                            .show(ui, |ui| {
-                                                ui.horizontal(|ui| {
-                                                    ui.label("Sun Color");
-                                                    ui.color_edit_button_rgb(&mut state.scene.sun_color);
-                                                });
-                                                ui.horizontal(|ui| {
-                                                    ui.label("Ambient Color");
-                                                    ui.color_edit_button_rgb(&mut state.scene.ambient_color);
-                                                });
-                                                ui.horizontal(|ui| {
-                                                    ui.label("Sky / Fog Color");
-                                                    ui.color_edit_button_rgb(&mut state.scene.sky_color);
-                                                });
-                                                ui.add_space(4.0);
-                                                let mut dir_changed = false;
-                                                ui.horizontal(|ui| {
-                                                    ui.label("Sun Azimuth");
-                                                    if ui.add(egui::Slider::new(&mut state.sun_azimuth_deg, 0.0..=360.0)).changed() {
-                                                        dir_changed = true;
-                                                    }
-                                                });
-                                                ui.horizontal(|ui| {
-                                                    ui.label("Sun Elevation");
-                                                    if ui.add(egui::Slider::new(&mut state.sun_elevation_deg, 5.0..=89.0)).changed() {
-                                                        dir_changed = true;
-                                                    }
-                                                });
-                                                if dir_changed {
-                                                    let az = state.sun_azimuth_deg.to_radians();
-                                                    let el = state.sun_elevation_deg.to_radians();
-                                                    state.scene.sun_direction = glam::Vec3::new(
-                                                        el.cos() * az.cos(),
-                                                        -el.sin(),
-                                                        el.cos() * az.sin(),
-                                                    )
-                                                    .normalize();
+                                        RightTab::Material => {
+                                            if let Some(sel_id) = state.selected_entity_id
+                                                && let Some(ent) = state
+                                                    .scene
+                                                    .entities
+                                                    .iter_mut()
+                                                    .find(|e| e.id == sel_id)
+                                            {
+                                                if panels::material_editor::show_material_editor(ui, ent) {
+                                                    action_push_undo = true;
                                                 }
-                                                ui.add_space(4.0);
-                                                ui.horizontal(|ui| {
-                                                    ui.label(egui::RichText::new("Presets").color(U_MUTED).size(11.5));
-                                                    for (label, az, el, sun_c, amb_c, sky_c) in [
-                                                        ("Noon", 215.0_f32, 68.0_f32, [1.0, 0.98, 0.94], [0.16, 0.19, 0.24], [0.10, 0.14, 0.20]),
-                                                        ("Golden Hour", 255.0_f32, 16.0_f32, [1.0, 0.72, 0.42], [0.18, 0.14, 0.18], [0.16, 0.10, 0.11]),
-                                                        ("Twilight", 300.0_f32, 10.0_f32, [0.58, 0.68, 0.95], [0.10, 0.12, 0.19], [0.04, 0.05, 0.09]),
-                                                    ] {
-                                                        if ui.small_button(label).clicked() {
-                                                            state.sun_azimuth_deg = az;
-                                                            state.sun_elevation_deg = el;
-                                                            let ar = az.to_radians();
-                                                            let er = el.to_radians();
-                                                            state.scene.sun_direction = glam::Vec3::new(
-                                                                er.cos() * ar.cos(),
-                                                                -er.sin(),
-                                                                er.cos() * ar.sin(),
-                                                            )
-                                                            .normalize();
-                                                            state.scene.sun_color = sun_c;
-                                                            state.scene.ambient_color = amb_c;
-                                                            state.scene.sky_color = sky_c;
-                                                        }
-                                                    }
-                                                });
-                                            });
+                                            } else {
+                                                ui.label(
+                                                    egui::RichText::new("Select an entity to edit its PBR material.")
+                                                        .color(U_MUTED)
+                                                        .size(11.5),
+                                                );
+                                            }
+                                        }
+                                        RightTab::Settings => {
+                                            if panels::settings_panel::show_settings_panel(
+                                                ui,
+                                                &mut state.editor_settings,
+                                            ) {
+                                                state.dirty = true;
+                                            }
+                                        }
+                                        RightTab::Lighting => {
+                                            panels::lighting_panel::show_lighting_panel(
+                                                ui,
+                                                &mut state.lighting_panel,
+                                                &mut state.scene,
+                                            );
                                             ui.separator();
                                             egui::CollapsingHeader::new(
                                                 egui::RichText::new("Scene Camera").strong().size(12.5),
@@ -1993,28 +2248,37 @@ impl ApplicationHandler for CairnEditorApp {
                                     });
                             });
                         });
+                    inspector_panel_rect = Some(inspector_resp.response.rect);
 
-                    // 5. Split Bottom Dock: Asset Browser / MCP / Profiler (Left) | Console (Right)
+                    // 5. Split Bottom Dock: Asset Browser / MCP / Profiler / Timeline (Left) | Console (Right)
                     egui::Panel::bottom("bottom_dock")
                         .default_size(190.0)
                         .resizable(true)
                         .frame(egui::Frame::new().fill(U_BG_PANEL).stroke(egui::Stroke::new(1.0, U_BORDER)))
                         .show(ui, |ui| {
                             ui.columns(2, |cols| {
-                                // Left half: Asset Browser / MCP Server / Profiler
+                                // Left half: Asset Browser / MCP Server / Profiler / Timeline
                                 let left_ui = &mut cols[0];
                                 if let Some(tab_idx) = unity_tab_bar(
                                     left_ui,
                                     &[
-                                        ("Asset Browser", state.bottom_tab == BottomTab::Project),
-                                        ("MCP Server", state.bottom_tab == BottomTab::Mcp),
+                                        ("Assets", state.bottom_tab == BottomTab::Project),
+                                        ("MCP", state.bottom_tab == BottomTab::Mcp),
                                         ("Profiler", state.bottom_tab == BottomTab::Profiler),
+                                        ("Timeline", state.bottom_tab == BottomTab::Timeline),
+                                        ("Terrain", state.bottom_tab == BottomTab::Landscape),
+                                        ("Tilemap", state.bottom_tab == BottomTab::Tilemap),
+                                        ("Collab", state.bottom_tab == BottomTab::Collab),
                                     ],
                                 ) {
                                     state.bottom_tab = match tab_idx {
                                         0 => BottomTab::Project,
                                         1 => BottomTab::Mcp,
-                                        _ => BottomTab::Profiler,
+                                        2 => BottomTab::Profiler,
+                                        3 => BottomTab::Timeline,
+                                        4 => BottomTab::Landscape,
+                                        5 => BottomTab::Tilemap,
+                                        _ => BottomTab::Collab,
                                     };
                                 }
                                 match state.bottom_tab {
@@ -2050,6 +2314,7 @@ impl ApplicationHandler for CairnEditorApp {
                                                         (1u8, "MainScene.cairn".to_string()),
                                                         (2u8, "DefaultLit.mat".to_string()),
                                                         (3u8, "shader.wgsl".to_string()),
+                                                        (4u8, "PlayerController.rs".to_string()),
                                                     ]
                                                 };
                                                 egui::ScrollArea::vertical()
@@ -2061,9 +2326,16 @@ impl ApplicationHandler for CairnEditorApp {
                                                                 if !filter_l.is_empty() && !name.to_lowercase().contains(&filter_l) {
                                                                     continue;
                                                                 }
-                                                                egui::Frame::new()
-                                                                    .fill(U_BG_INPUT)
-                                                                    .stroke(egui::Stroke::new(1.0, U_BORDER))
+                                                                let is_selected = state
+                                                                    .selected_asset
+                                                                    .as_ref()
+                                                                    .is_some_and(|a| a.path.ends_with(&name));
+                                                                let card_resp = egui::Frame::new()
+                                                                    .fill(if is_selected { U_SEL_ROW } else { U_BG_INPUT })
+                                                                    .stroke(egui::Stroke::new(
+                                                                        1.0,
+                                                                        if is_selected { U_BLUE_BRIGHT } else { U_BORDER },
+                                                                    ))
                                                                     .corner_radius(6.0)
                                                                     .inner_margin(egui::Margin::symmetric(4, 6))
                                                                     .show(ui, |ui| {
@@ -2074,19 +2346,56 @@ impl ApplicationHandler for CairnEditorApp {
                                                                                 0 => icons::draw_folder_icon(ui.painter(), thumb_r, egui::Color32::from_rgb(180, 190, 205)),
                                                                                 1 => icons::draw_cube_icon(ui.painter(), thumb_r, U_BLUE_BRIGHT),
                                                                                 2 => icons::draw_material_sphere(ui.painter(), thumb_r, egui::Color32::from_rgb(220, 150, 82)),
+                                                                                4 => icons::draw_shader_icon(ui.painter(), thumb_r, egui::Color32::from_rgb(76, 209, 178)),
                                                                                 _ => icons::draw_shader_icon(ui.painter(), thumb_r, egui::Color32::from_rgb(166, 128, 224)),
                                                                             }
                                                                             ui.add_space(3.0);
                                                                             ui.add(
                                                                                 egui::Label::new(
-                                                                                    egui::RichText::new(name).size(9.5).color(U_TEXT),
+                                                                                    egui::RichText::new(&name).size(9.5).color(U_TEXT),
                                                                                 )
                                                                                 .truncate(),
                                                                             );
                                                                         });
-                                                                    });
+                                                                    })
+                                                                    .response
+                                                                    .interact(egui::Sense::click_and_drag());
+                                                                if card_resp.drag_started() && kind != 0 {
+                                                                    state.dragging_asset = Some((kind, name.clone()));
+                                                                }
+                                                                if card_resp.clicked() {
+                                                                    let kind_label = match kind {
+                                                                        0 => "Folder",
+                                                                        1 => "Scene",
+                                                                        2 => "Material",
+                                                                        4 => "Script",
+                                                                        _ => "Shader",
+                                                                    };
+                                                                    let full_path = if let Some(proj) = &state.project {
+                                                                        proj.root_dir.join(name.trim_end_matches('/'))
+                                                                    } else {
+                                                                        PathBuf::from(name.trim_end_matches('/'))
+                                                                    };
+                                                                    let byte_size = std::fs::metadata(&full_path)
+                                                                        .map(|m| m.len())
+                                                                        .unwrap_or(0);
+                                                                    state.selected_asset = Some(
+                                                                        panels::asset_inspector::InspectedAsset::new(
+                                                                            format!("{asset_label}/{name}"),
+                                                                            kind_label,
+                                                                            byte_size,
+                                                                        ),
+                                                                    );
+                                                                }
                                                             }
                                                         });
+                                                        if state.selected_asset.is_some() {
+                                                            ui.add_space(6.0);
+                                                            panels::asset_inspector::show_asset_inspector(
+                                                                ui,
+                                                                state.selected_asset.as_ref(),
+                                                            );
+                                                        }
                                                     });
                                             });
                                     }
@@ -2103,16 +2412,265 @@ impl ApplicationHandler for CairnEditorApp {
                                             });
                                     }
                                     BottomTab::Profiler => {
-                                        egui::Frame::new()
-                                            .inner_margin(egui::Margin::same(10))
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("bottom_profiler_scroll")
                                             .show(left_ui, |ui| {
-                                                let fps = state.time.fps();
-                                                let frame_ms = if fps > 0.1 { 1000.0 / fps } else { 0.0 };
-                                                ui.label(egui::RichText::new("Frame Profiler").strong().size(12.0));
+                                                egui::Frame::new()
+                                                    .inner_margin(egui::Margin::same(8))
+                                                    .show(ui, |ui| {
+                                                        panels::profiler_panel::show_profiler_panel(
+                                                            ui,
+                                                            &mut state.profiler_panel,
+                                                            &state.profiler,
+                                                        );
+                                                    });
+                                            });
+                                    }
+                                    BottomTab::Landscape => {
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("bottom_landscape_scroll")
+                                            .show(left_ui, |ui| {
+                                                egui::Frame::new()
+                                                    .inner_margin(egui::Margin::same(8))
+                                                    .show(ui, |ui| {
+                                                        panels::landscape_editor::show_landscape_editor(
+                                                            ui,
+                                                            &mut state.landscape_editor,
+                                                            &mut state.landscape,
+                                                        );
+                                                    });
+                                            });
+                                    }
+                                    BottomTab::Tilemap => {
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("bottom_tilemap_scroll")
+                                            .show(left_ui, |ui| {
+                                                egui::Frame::new()
+                                                    .inner_margin(egui::Margin::same(8))
+                                                    .show(ui, |ui| {
+                                                        panels::tilemap_palette::show_tilemap_palette(
+                                                            ui,
+                                                            &mut state.tilemap_palette,
+                                                        );
+                                                    });
+                                            });
+                                    }
+                                    BottomTab::Collab => {
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("bottom_collab_scroll")
+                                            .show(left_ui, |ui| {
+                                                egui::Frame::new()
+                                                    .inner_margin(egui::Margin::same(8))
+                                                    .show(ui, |ui| {
+                                                        panels::collab_panel::show_collab_panel(
+                                                            ui,
+                                                            &mut state.collab_ui,
+                                                        );
+                                                    });
+                                            });
+                                    }
+                                    BottomTab::Timeline => {
+                                        egui::Frame::new()
+                                            .inner_margin(egui::Margin::symmetric(10, 8))
+                                            .show(left_ui, |ui| {
+                                                let track_count = state.timeline.position_tracks.len();
+                                                let key_count: usize = state
+                                                    .timeline
+                                                    .position_tracks
+                                                    .iter()
+                                                    .map(|t| t.keyframes.len())
+                                                    .sum();
+                                                ui.horizontal(|ui| {
+                                                    ui.label(egui::RichText::new("Timeline").strong().size(12.0));
+                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(format!(
+                                                                "Tracks: {track_count}  •  Keys: {key_count}"
+                                                            ))
+                                                            .color(U_MUTED)
+                                                            .size(11.0),
+                                                        );
+                                                    });
+                                                });
                                                 ui.add_space(4.0);
-                                                ui.label(egui::RichText::new(format!("FPS: {fps:.1}  •  Frame Time: {frame_ms:.2} ms")).size(11.5));
-                                                ui.label(egui::RichText::new(format!("Entities: {}  •  Viewport: {}x{}", state.scene.entities.len(), state.offscreen.width, state.offscreen.height)).color(U_MUTED).size(11.5));
-                                                ui.label(egui::RichText::new("Shadow Map: 2048x2048 Depth32Float").color(U_MUTED).size(11.5));
+                                                let mut log_kf: Option<String> = None;
+                                                ui.horizontal(|ui| {
+                                                    let play_label = if state.timeline.playing {
+                                                        "Pause"
+                                                    } else {
+                                                        "Play"
+                                                    };
+                                                    let play_btn = egui::Button::new(
+                                                        egui::RichText::new(play_label)
+                                                            .color(U_TEXT)
+                                                            .size(11.0),
+                                                    )
+                                                    .fill(if state.timeline.playing {
+                                                        U_BLUE
+                                                    } else {
+                                                        U_BG_WIDGET
+                                                    })
+                                                    .stroke(egui::Stroke::new(
+                                                        1.0,
+                                                        if state.timeline.playing {
+                                                            U_BLUE_BRIGHT
+                                                        } else {
+                                                            U_BORDER
+                                                        },
+                                                    ));
+                                                    if ui.add(play_btn).clicked() {
+                                                        state.timeline.playing = !state.timeline.playing;
+                                                    }
+                                                    ui.checkbox(
+                                                        &mut state.timeline.looping,
+                                                        egui::RichText::new("Loop").size(11.0),
+                                                    );
+                                                    ui.separator();
+                                                    let selected_ent = state.selected_entity_id.and_then(|id| {
+                                                        state.scene.entities.iter().find(|e| e.id == id)
+                                                    });
+                                                    let can_key = selected_ent.is_some();
+                                                    let kf_btn = egui::Button::new(
+                                                        egui::RichText::new("+ Add Keyframe")
+                                                            .color(if can_key { U_TEXT } else { U_MUTED })
+                                                            .size(11.0),
+                                                    );
+                                                    if ui.add_enabled(can_key, kf_btn).clicked()
+                                                        && let Some(ent) = selected_ent
+                                                    {
+                                                        let t = state.timeline.current_time;
+                                                        let eid = ent.id;
+                                                        let ename = ent.name.clone();
+                                                        let pos = ent.position;
+                                                        add_position_keyframe(&mut state.timeline, eid, t, pos);
+                                                        log_kf = Some(format!(
+                                                            "Added keyframe for '{ename}' at t={t:.2}s ({:.2}, {:.2}, {:.2}).",
+                                                            pos.x, pos.y, pos.z
+                                                        ));
+                                                    }
+                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                        ui.add(
+                                                            egui::DragValue::new(&mut state.timeline.duration)
+                                                                .range(0.1..=600.0)
+                                                                .speed(0.1)
+                                                                .suffix("s"),
+                                                        );
+                                                        ui.label(
+                                                            egui::RichText::new("Dur")
+                                                                .color(U_MUTED)
+                                                                .size(10.5),
+                                                        );
+                                                    });
+                                                });
+                                                if let Some(msg) = log_kf {
+                                                    action_timeline_log = Some(msg);
+                                                }
+                                                let max_t = state.timeline.duration.max(0.1);
+                                                state.timeline.current_time =
+                                                    state.timeline.current_time.clamp(0.0, max_t);
+                                                ui.add_space(4.0);
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().slider_width =
+                                                        (ui.available_width() - 88.0).max(80.0);
+                                                    let scrub = ui.add(
+                                                        egui::Slider::new(
+                                                            &mut state.timeline.current_time,
+                                                            0.0..=max_t,
+                                                        )
+                                                        .suffix("s")
+                                                        .max_decimals(2),
+                                                    );
+                                                    if scrub.changed() {
+                                                        state.timeline.apply_to_scene(&mut state.scene);
+                                                    }
+                                                });
+                                                ui.add_space(6.0);
+                                                egui::Frame::new()
+                                                    .fill(U_BG_INPUT)
+                                                    .stroke(egui::Stroke::new(1.0, U_BORDER))
+                                                    .corner_radius(3.0)
+                                                    .inner_margin(egui::Margin::symmetric(8, 6))
+                                                    .show(ui, |ui| {
+                                                        let bar_w = ui.available_width().max(60.0);
+                                                        let bar_h = 44.0;
+                                                        let (rect, _) = ui.allocate_exact_size(
+                                                            egui::vec2(bar_w, bar_h),
+                                                            egui::Sense::hover(),
+                                                        );
+                                                        let p = ui.painter();
+                                                        let playhead_x = rect.left()
+                                                            + (state.timeline.current_time / max_t)
+                                                                .clamp(0.0, 1.0)
+                                                                * rect.width();
+                                                        // Subtle vertical grid ticks
+                                                        for step in 0..=4 {
+                                                            let x = rect.left()
+                                                                + (step as f32 / 4.0) * rect.width();
+                                                            p.line_segment(
+                                                                [
+                                                                    egui::pos2(x, rect.top()),
+                                                                    egui::pos2(x, rect.bottom()),
+                                                                ],
+                                                                egui::Stroke::new(1.0, U_BORDER),
+                                                            );
+                                                        }
+                                                        if state.timeline.position_tracks.is_empty() {
+                                                            p.text(
+                                                                rect.center(),
+                                                                egui::Align2::CENTER_CENTER,
+                                                                "Select an entity and click + Add Keyframe",
+                                                                egui::FontId::proportional(11.0),
+                                                                U_MUTED,
+                                                            );
+                                                        } else {
+                                                            let row_h = (rect.height()
+                                                                / state.timeline.position_tracks.len() as f32)
+                                                                .clamp(8.0, 16.0);
+                                                            for (idx, track) in state
+                                                                .timeline
+                                                                .position_tracks
+                                                                .iter()
+                                                                .enumerate()
+                                                            {
+                                                                let y = rect.top()
+                                                                    + row_h * (idx as f32 + 0.5);
+                                                                if y > rect.bottom() {
+                                                                    break;
+                                                                }
+                                                                p.line_segment(
+                                                                    [
+                                                                        egui::pos2(rect.left(), y),
+                                                                        egui::pos2(rect.right(), y),
+                                                                    ],
+                                                                    egui::Stroke::new(1.0, U_SUB_BORDER),
+                                                                );
+                                                                for kf in &track.keyframes {
+                                                                    let kx = rect.left()
+                                                                        + (kf.time / max_t)
+                                                                            .clamp(0.0, 1.0)
+                                                                            * rect.width();
+                                                                    let r = 3.5;
+                                                                    p.add(egui::Shape::convex_polygon(
+                                                                        vec![
+                                                                            egui::pos2(kx, y - r),
+                                                                            egui::pos2(kx + r, y),
+                                                                            egui::pos2(kx, y + r),
+                                                                            egui::pos2(kx - r, y),
+                                                                        ],
+                                                                        U_GREEN_OK,
+                                                                        egui::Stroke::new(1.0, U_BG_DEEP),
+                                                                    ));
+                                                                }
+                                                            }
+                                                        }
+                                                        p.line_segment(
+                                                            [
+                                                                egui::pos2(playhead_x, rect.top()),
+                                                                egui::pos2(playhead_x, rect.bottom()),
+                                                            ],
+                                                            egui::Stroke::new(1.5, U_BLUE_BRIGHT),
+                                                        );
+                                                    });
                                             });
                                     }
                                 }
@@ -2179,13 +2737,50 @@ impl ApplicationHandler for CairnEditorApp {
                                 &[
                                     ("# Scene", state.center_tab == CenterTab::Scene),
                                     ("Game", state.center_tab == CenterTab::Game),
+                                    ("Graph", state.center_tab == CenterTab::Graph),
+                                    ("Code", state.center_tab == CenterTab::Code),
+                                    ("UI", state.center_tab == CenterTab::Ui),
                                 ],
                             ) {
-                                state.center_tab = if tab_idx == 0 {
-                                    CenterTab::Scene
-                                } else {
-                                    CenterTab::Game
+                                state.center_tab = match tab_idx {
+                                    0 => CenterTab::Scene,
+                                    1 => CenterTab::Game,
+                                    2 => CenterTab::Graph,
+                                    3 => CenterTab::Code,
+                                    _ => CenterTab::Ui,
                                 };
+                            }
+
+                            if matches!(
+                                state.center_tab,
+                                CenterTab::Graph | CenterTab::Code | CenterTab::Ui
+                            ) {
+                                state.viewport_hovered = false;
+                                egui::Frame::new()
+                                    .inner_margin(egui::Margin::same(8))
+                                    .show(ui, |ui| match state.center_tab {
+                                        CenterTab::Graph => {
+                                            panels::graph_editor::show_graph_editor(
+                                                ui,
+                                                &mut state.graph_editor,
+                                            );
+                                        }
+                                        CenterTab::Code => {
+                                            panels::code_editor::show_code_editor(
+                                                ui,
+                                                &mut state.code_editor,
+                                            );
+                                        }
+                                        CenterTab::Ui => {
+                                            panels::ui_editor::show_ui_editor_panel(
+                                                ui,
+                                                &mut state.game_ui,
+                                                &mut state.ui_editor,
+                                            );
+                                        }
+                                        _ => {}
+                                    });
+                                return;
                             }
 
                             // Scene View sub-toolbar (Shaded | 2D | Lighting | Gizmos)
@@ -2321,6 +2916,7 @@ impl ApplicationHandler for CairnEditorApp {
                             let img = egui::Image::new((state.viewport_tex_id, avail))
                                 .sense(egui::Sense::click_and_drag());
                             let resp = ui.add(img);
+                            viewport_panel_rect = Some(resp.rect);
                             state.viewport_hovered = resp.hovered();
                             if state.viewport_hovered && state.center_tab == CenterTab::Scene {
                                 viewport_scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
@@ -2343,6 +2939,27 @@ impl ApplicationHandler for CairnEditorApp {
                                             light.color,
                                             is_sel,
                                         );
+                                        if is_sel {
+                                            if light.kind == cairn_core::LightKind::Directional {
+                                                icons::draw_directional_light_rays(
+                                                    ui.painter(),
+                                                    resp.rect,
+                                                    &state.camera,
+                                                    wp,
+                                                    state.scene.sun_direction,
+                                                    light.color,
+                                                );
+                                            } else {
+                                                icons::draw_light_range_wireframe(
+                                                    ui.painter(),
+                                                    resp.rect,
+                                                    &state.camera,
+                                                    wp,
+                                                    light.range,
+                                                    light.color,
+                                                );
+                                            }
+                                        }
                                     }
                                     if ent.camera_component.is_some() {
                                         let wp = state.scene.world_position(ent.id);
@@ -2353,6 +2970,16 @@ impl ApplicationHandler for CairnEditorApp {
                                             wp,
                                             is_sel,
                                         );
+                                        if is_sel && let Some(cam_c) = &ent.camera_component {
+                                            icons::draw_camera_frustum(
+                                                ui.painter(),
+                                                resp.rect,
+                                                &state.camera,
+                                                wp,
+                                                ent.rotation_deg,
+                                                cam_c.fov_deg,
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -2491,14 +3118,44 @@ impl ApplicationHandler for CairnEditorApp {
 
                             if resp.clicked() && state.hovered_gizmo_axis.is_none()
                                 && let Some(pos) = resp.interact_pointer_pos() {
-                                    let uv = Vec2::new(
-                                        (pos.x - resp.rect.left()) / resp.rect.width().max(1.0),
-                                        (pos.y - resp.rect.top()) / resp.rect.height().max(1.0),
-                                    );
-                                    let aspect =
-                                        (resp.rect.width() / resp.rect.height().max(1.0)).max(0.01);
-                                    let (origin, dir) = state.camera.screen_ray(uv, aspect);
-                                    picked_entity_id = Some(state.scene.pick_entity(origin, dir));
+                                    let icon_hit = if state.show_gizmos {
+                                        state
+                                            .scene
+                                            .entities
+                                            .iter()
+                                            .filter(|e| {
+                                                state.scene.is_effectively_visible(e.id)
+                                                    && (e.light.is_some()
+                                                        || e.camera_component.is_some())
+                                            })
+                                            .filter_map(|e| {
+                                                let wp = state.scene.world_position(e.id);
+                                                icons::hit_test_gizmo_icon(
+                                                    resp.rect,
+                                                    &state.camera,
+                                                    wp,
+                                                    pos,
+                                                    18.0,
+                                                )
+                                                .map(|d| (e.id, d))
+                                            })
+                                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                                            .map(|(id, _)| id)
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(id) = icon_hit {
+                                        picked_entity_id = Some(Some(id));
+                                    } else {
+                                        let uv = Vec2::new(
+                                            (pos.x - resp.rect.left()) / resp.rect.width().max(1.0),
+                                            (pos.y - resp.rect.top()) / resp.rect.height().max(1.0),
+                                        );
+                                        let aspect = (resp.rect.width() / resp.rect.height().max(1.0))
+                                            .max(0.01);
+                                        let (origin, dir) = state.camera.screen_ray(uv, aspect);
+                                        picked_entity_id = Some(state.scene.pick_entity(origin, dir));
+                                    }
                                 }
 
                             if state.center_tab == CenterTab::Scene {
@@ -2541,20 +3198,181 @@ impl ApplicationHandler for CairnEditorApp {
                                     U_TEXT,
                                 );
                             } else {
-                                ui.painter().text(
-                                    egui::pos2(resp.rect.left() + 12.0, resp.rect.top() + 12.0),
-                                    egui::Align2::LEFT_TOP,
+                                if state.is_playing {
+                                    // Subtle crosshair in center of Game View during Play Mode
+                                    let c = resp.rect.center();
+                                    let ch_col = egui::Color32::from_rgba_unmultiplied(240, 245, 255, 190);
+                                    ui.painter().circle_filled(c, 2.5, ch_col);
+                                    ui.painter().circle_stroke(c, 7.0, egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(76, 158, 245, 150)));
+                                }
+                                let hud_text = if state.is_playing {
+                                    format!(
+                                        "● PLAYING  •  WASD: Walk  •  Space: Jump  •  Shift: Sprint  •  Mouse: Look  •  Esc: Stop  •  FOV {:.0}°",
+                                        state.camera.fov_y_radians.to_degrees()
+                                    )
+                                } else {
                                     format!(
                                         "GAME VIEW  •  {}x{}  •  FOV {:.0}°",
                                         state.offscreen.width,
                                         state.offscreen.height,
                                         state.camera.fov_y_radians.to_degrees()
+                                    )
+                                };
+                                let pill_w = (hud_text.len() as f32 * 6.0 + 22.0).clamp(200.0, resp.rect.width() - 24.0);
+                                let pill_rect = egui::Rect::from_min_size(
+                                    egui::pos2(resp.rect.left() + 10.0, resp.rect.top() + 10.0),
+                                    egui::vec2(pill_w, 22.0),
+                                );
+                                ui.painter().rect_filled(
+                                    pill_rect,
+                                    5.0,
+                                    egui::Color32::from_rgba_unmultiplied(20, 24, 30, 200),
+                                );
+                                ui.painter().rect_stroke(
+                                    pill_rect,
+                                    5.0,
+                                    egui::Stroke::new(
+                                        1.0,
+                                        if state.is_playing { U_GREEN_OK } else { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28) },
                                     ),
-                                    egui::FontId::proportional(11.5),
-                                    egui::Color32::from_rgba_unmultiplied(220, 220, 220, 180),
+                                    egui::StrokeKind::Inside,
+                                );
+                                ui.painter().text(
+                                    egui::pos2(pill_rect.left() + 10.0, pill_rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    hud_text,
+                                    egui::FontId::proportional(11.0),
+                                    if state.is_playing { U_GREEN_OK } else { egui::Color32::from_rgba_unmultiplied(220, 220, 220, 200) },
                                 );
                             }
                         });
+
+                    // Drag-and-drop overlay & release handling for Asset Browser -> Scene / Inspector
+                    if let Some((drag_kind, drag_name)) = state.dragging_asset.clone() {
+                        let ptr_pos = ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()));
+                        let any_down = ui.input(|i| i.pointer.any_down());
+
+                        if let Some(pos) = ptr_pos {
+                            let over_inspector = inspector_panel_rect
+                                .is_some_and(|r| r.contains(pos))
+                                && state.right_tab == RightTab::Inspector;
+                            let over_viewport = viewport_panel_rect
+                                .is_some_and(|r| r.contains(pos))
+                                && state.center_tab == CenterTab::Scene;
+
+                            let fg = ui.ctx().layer_painter(egui::LayerId::new(
+                                egui::Order::Foreground,
+                                egui::Id::unique("asset_drag_overlay"),
+                            ));
+
+                            if over_inspector && let Some(r) = inspector_panel_rect {
+                                fg.rect_stroke(
+                                    r.shrink(2.0),
+                                    4.0,
+                                    egui::Stroke::new(2.0, egui::Color32::from_rgb(76, 209, 178)),
+                                    egui::StrokeKind::Inside,
+                                );
+                                if !any_down {
+                                    dropped_asset_on_inspector = Some((drag_kind, drag_name.clone()));
+                                }
+                            } else if over_viewport && let Some(r) = viewport_panel_rect {
+                                fg.rect_stroke(
+                                    r.shrink(2.0),
+                                    4.0,
+                                    egui::Stroke::new(2.0, U_BLUE_BRIGHT),
+                                    egui::StrokeKind::Inside,
+                                );
+                                if !any_down {
+                                    dropped_asset_on_scene = Some((drag_kind, drag_name.clone(), pos));
+                                }
+                            }
+
+                            let badge_label = if over_inspector {
+                                format!("Attach to Inspector: {drag_name}")
+                            } else if over_viewport {
+                                format!("Drop into Scene: {drag_name}")
+                            } else {
+                                drag_name.clone()
+                            };
+                            let badge_pos = pos + egui::vec2(14.0, 12.0);
+                            let badge_w = (badge_label.len() as f32 * 6.5 + 20.0).clamp(100.0, 280.0);
+                            let badge_rect = egui::Rect::from_min_size(badge_pos, egui::vec2(badge_w, 22.0));
+                            fg.rect_filled(badge_rect, 5.0, U_BG_PANEL);
+                            fg.rect_stroke(
+                                badge_rect,
+                                5.0,
+                                egui::Stroke::new(1.0, if drag_kind == 4 { egui::Color32::from_rgb(76, 209, 178) } else { U_BLUE_BRIGHT }),
+                                egui::StrokeKind::Inside,
+                            );
+                            fg.text(
+                                egui::pos2(badge_rect.left() + 10.0, badge_rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                badge_label,
+                                egui::FontId::proportional(11.0),
+                                U_TEXT,
+                            );
+                        }
+
+                        if !any_down {
+                            state.dragging_asset = None;
+                        }
+                    }
+
+                    // Quick Open (Ctrl+P) command & entity palette
+                    let mut qo_items = vec![
+                        panels::quick_open::QuickOpenItem::new("cmd:save", "Save Scene", "Command", "Ctrl+S"),
+                        panels::quick_open::QuickOpenItem::new("cmd:add_cube", "Add Cube", "Command", "Create primitive"),
+                        panels::quick_open::QuickOpenItem::new("cmd:frame", "Frame Scene", "Command", "Home"),
+                        panels::quick_open::QuickOpenItem::new("tab:scene", "Switch to Scene View", "Tab", "Center"),
+                        panels::quick_open::QuickOpenItem::new("tab:graph", "Switch to Graph Editor", "Tab", "Visual Scripting"),
+                        panels::quick_open::QuickOpenItem::new("tab:code", "Switch to Code Editor", "Tab", "Rust Script"),
+                        panels::quick_open::QuickOpenItem::new("tab:ui", "Switch to UI Editor", "Tab", "Game UI"),
+                        panels::quick_open::QuickOpenItem::new("tab:material", "Open Material Editor", "Tab", "Inspector"),
+                        panels::quick_open::QuickOpenItem::new("tab:lighting", "Open Lighting Panel", "Tab", "Inspector"),
+                        panels::quick_open::QuickOpenItem::new("tab:settings", "Open Editor Settings", "Tab", "Inspector"),
+                        panels::quick_open::QuickOpenItem::new("tab:terrain", "Open Landscape Editor", "Tab", "Bottom"),
+                        panels::quick_open::QuickOpenItem::new("tab:tilemap", "Open Tilemap Palette", "Tab", "Bottom"),
+                        panels::quick_open::QuickOpenItem::new("tab:collab", "Open Collab Panel", "Tab", "Bottom"),
+                        panels::quick_open::QuickOpenItem::new("tab:profiler", "Open Frame Profiler", "Tab", "Bottom"),
+                    ];
+                    for ent in &state.scene.entities {
+                        qo_items.push(panels::quick_open::QuickOpenItem::new(
+                            format!("ent:{}", ent.id),
+                            ent.name.clone(),
+                            "Entity",
+                            format!("id={}", ent.id),
+                        ));
+                    }
+                    if let Some(picked) = panels::quick_open::show_quick_open(
+                        ui.ctx(),
+                        &mut state.quick_open,
+                        &qo_items,
+                    ) {
+                        if let Some(id_str) = picked.strip_prefix("ent:") {
+                            if let Ok(id) = id_str.parse::<u64>() {
+                                state.selected_entity_id = Some(id);
+                                state.center_tab = CenterTab::Scene;
+                            }
+                        } else {
+                            match picked.as_str() {
+                                "cmd:save" => action_save = true,
+                                "cmd:add_cube" => action_add_cube = true,
+                                "cmd:frame" => action_frame_scene = true,
+                                "tab:scene" => state.center_tab = CenterTab::Scene,
+                                "tab:graph" => state.center_tab = CenterTab::Graph,
+                                "tab:code" => state.center_tab = CenterTab::Code,
+                                "tab:ui" => state.center_tab = CenterTab::Ui,
+                                "tab:material" => state.right_tab = RightTab::Material,
+                                "tab:lighting" => state.right_tab = RightTab::Lighting,
+                                "tab:settings" => state.right_tab = RightTab::Settings,
+                                "tab:terrain" => state.bottom_tab = BottomTab::Landscape,
+                                "tab:tilemap" => state.bottom_tab = BottomTab::Tilemap,
+                                "tab:collab" => state.bottom_tab = BottomTab::Collab,
+                                "tab:profiler" => state.bottom_tab = BottomTab::Profiler,
+                                _ => {}
+                            }
+                        }
+                    }
                 });
 
                 if action_push_undo {
@@ -2605,8 +3423,180 @@ impl ApplicationHandler for CairnEditorApp {
                         .map(|e| e.id);
                     state.log(LogLevel::Info, "Reset scene to Default Demo Scene.");
                 }
+                if let Some(comp_key) = action_add_component
+                    && let Some(sel_id) = state.selected_entity_id
+                {
+                    state.push_undo();
+                    let attached_name = state
+                        .scene
+                        .entities
+                        .iter_mut()
+                        .find(|e| e.id == sel_id)
+                        .map(|ent| {
+                            match comp_key {
+                                "mesh" => ent.has_mesh_renderer = true,
+                                "rigidbody" => {
+                                    ent.rigidbody.get_or_insert_with(
+                                        cairn_core::RigidbodyComponent::default,
+                                    );
+                                }
+                                "collider" => {
+                                    ent.box_collider.get_or_insert_with(
+                                        cairn_core::BoxColliderComponent::default,
+                                    );
+                                }
+                                "light" => {
+                                    ent.light
+                                        .get_or_insert_with(cairn_core::LightComponent::default);
+                                }
+                                "camera" => {
+                                    ent.camera_component
+                                        .get_or_insert_with(cairn_core::CameraComponent::default);
+                                }
+                                "script" => {
+                                    ent.script
+                                        .get_or_insert_with(cairn_core::ScriptComponent::default);
+                                }
+                                "audio" => {
+                                    ent.audio_source.get_or_insert_with(
+                                        cairn_core::AudioSourceComponent::default,
+                                    );
+                                }
+                                _ => {}
+                            }
+                            ent.name.clone()
+                        });
+                    if let Some(ent_name) = attached_name {
+                        state.log(
+                            LogLevel::Ok,
+                            format!("Added component '{comp_key}' to '{ent_name}'."),
+                        );
+                    }
+                }
                 if action_save {
                     state.save_scene();
+                }
+                if let Some((kind, name)) = dropped_asset_on_inspector {
+                    if let Some(sel_id) = state.selected_entity_id {
+                        let stem = asset_stem_name(&name);
+                        match kind {
+                            4 => {
+                                state.push_undo();
+                                if let Some(ent) =
+                                    state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+                                {
+                                    ent.script = Some(cairn_core::ScriptComponent {
+                                        name: stem.clone(),
+                                        enabled: true,
+                                    });
+                                    let ent_name = ent.name.clone();
+                                    state.log(
+                                        LogLevel::Ok,
+                                        format!("Attached script '{stem}' to '{ent_name}'."),
+                                    );
+                                }
+                            }
+                            2 => {
+                                state.push_undo();
+                                if let Some(ent) =
+                                    state.scene.entities.iter_mut().find(|e| e.id == sel_id)
+                                {
+                                    ent.roughness = 0.45;
+                                    ent.metallic = 0.35;
+                                    ent.ao = 0.95;
+                                    let ent_name = ent.name.clone();
+                                    state.log(
+                                        LogLevel::Ok,
+                                        format!("Applied material '{name}' to '{ent_name}'."),
+                                    );
+                                }
+                            }
+                            _ => {
+                                state.log(
+                                    LogLevel::Info,
+                                    format!("Asset '{name}' dropped on Inspector (select a Script or Material to attach)."),
+                                );
+                            }
+                        }
+                    } else {
+                        state.log(
+                            LogLevel::Warn,
+                            format!("Select a GameObject before dropping '{name}' onto Inspector."),
+                        );
+                    }
+                }
+                if let Some((kind, name, drop_pos)) = dropped_asset_on_scene
+                    && let Some(vr) = viewport_panel_rect
+                {
+                    let uv_x = ((drop_pos.x - vr.left()) / vr.width().max(1.0)).clamp(0.0, 1.0);
+                    let uv_y = ((drop_pos.y - vr.top()) / vr.height().max(1.0)).clamp(0.0, 1.0);
+                    let aspect = vr.width() / vr.height().max(1.0);
+                    let (origin, dir) = state.camera.screen_ray(Vec2::new(uv_x, uv_y), aspect);
+                    let hit_id = state.scene.pick_entity(origin, dir);
+                    let stem = asset_stem_name(&name);
+
+                    if kind == 4 {
+                        if let Some(id) = hit_id {
+                            state.push_undo();
+                            state.selected_entity_id = Some(id);
+                            if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == id)
+                            {
+                                ent.script = Some(cairn_core::ScriptComponent {
+                                    name: stem.clone(),
+                                    enabled: true,
+                                });
+                                let ent_name = ent.name.clone();
+                                state.log(
+                                    LogLevel::Ok,
+                                    format!("Attached script '{stem}' to '{ent_name}'."),
+                                );
+                            }
+                        } else {
+                            state.log(
+                                LogLevel::Warn,
+                                format!(
+                                    "Drop script '{name}' directly onto an entity or the Inspector."
+                                ),
+                            );
+                        }
+                    } else if kind == 2 {
+                        if let Some(id) = hit_id {
+                            state.push_undo();
+                            state.selected_entity_id = Some(id);
+                            if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == id)
+                            {
+                                ent.roughness = 0.45;
+                                ent.metallic = 0.35;
+                                ent.ao = 0.95;
+                                let ent_name = ent.name.clone();
+                                state.log(
+                                    LogLevel::Ok,
+                                    format!("Applied material '{name}' to '{ent_name}'."),
+                                );
+                            }
+                        } else {
+                            state.log(
+                                LogLevel::Warn,
+                                format!(
+                                    "Drop material '{name}' directly onto an entity in Scene View."
+                                ),
+                            );
+                        }
+                    } else {
+                        let spawn_pos = if dir.y.abs() > 0.001 && (-origin.y / dir.y) > 0.0 {
+                            let t = (-origin.y / dir.y).clamp(1.0, 24.0);
+                            origin + dir * t + glam::Vec3::new(0.0, 0.5, 0.0)
+                        } else {
+                            origin + dir * 6.0
+                        };
+                        state.push_undo();
+                        let id = state.scene.add_cube(stem.clone(), spawn_pos);
+                        state.selected_entity_id = Some(id);
+                        state.log(
+                            LogLevel::Ok,
+                            format!("Spawned '{stem}' [id={id}] from Asset Browser."),
+                        );
+                    }
                 }
                 if action_add_cube {
                     state.push_undo();
@@ -2752,14 +3742,27 @@ impl ApplicationHandler for CairnEditorApp {
                         format!("Deleted GameObject id={sel_id} ({removed} total)."),
                     );
                 }
+                if action_toggle_play {
+                    if state.is_playing {
+                        state.exit_play_mode();
+                    } else {
+                        state.enter_play_mode();
+                    }
+                }
                 if action_run {
                     state.launch_standalone();
                 }
                 if action_clear_console {
                     state.console.clear();
                 }
+                if let Some(msg) = action_timeline_log {
+                    state.log(LogLevel::Info, msg);
+                }
                 if action_step {
-                    state.log(LogLevel::Info, "Stepped 1 frame.");
+                    let phys_start = std::time::Instant::now();
+                    state.physics.step(&mut state.scene, 1.0 / 60.0);
+                    state.profiler.record("Physics", phys_start.elapsed());
+                    state.log(LogLevel::Info, "Stepped 1 frame (physics dt=1/60s).");
                 }
                 if action_frame_scene {
                     state.frame_scene();
@@ -2788,7 +3791,7 @@ impl ApplicationHandler for CairnEditorApp {
                 if action_help_controls {
                     state.log(
                         LogLevel::Info,
-                        "Controls: Right-Drag+WASD/Q/E fly | Alt+Left-Drag orbit | Middle-Drag pan | Scroll zoom | F focus | Home frame | Q/W/E/R tools | Ctrl+Z/Y/D/S | Del delete",
+                        "Controls: Right-Drag+WASD/Q/E fly | Alt+Left-Drag orbit | Middle-Drag pan | Scroll zoom | F focus | Home frame | Q/W/E/R tools | Ctrl+Z/Shift+Z/Y/D/S/P | Play: WASD+Space+Shift+Esc | Del delete",
                     );
                 }
                 if viewport_scroll_y.abs() > 0.0 {
@@ -2838,7 +3841,7 @@ impl ApplicationHandler for CairnEditorApp {
                     let snap_active = state.grid_snap || ctrl_snap_held;
                     match state.active_tool {
                         TransformTool::Rotate => {
-                            let step = snap_active.then_some(15.0);
+                            let step = snap_active.then_some(state.editor_settings.rotate_snap_deg);
                             match axis {
                                 0 => {
                                     ent.rotation_deg.x = apply_snapped_delta(
@@ -2867,7 +3870,7 @@ impl ApplicationHandler for CairnEditorApp {
                             }
                         }
                         TransformTool::Scale => {
-                            let step = snap_active.then_some(0.25);
+                            let step = snap_active.then_some(state.editor_settings.scale_snap);
                             match axis {
                                 0 => {
                                     ent.scale.x = apply_snapped_delta(
@@ -2899,7 +3902,7 @@ impl ApplicationHandler for CairnEditorApp {
                             }
                         }
                         _ => {
-                            let step = snap_active.then_some(0.5);
+                            let step = snap_active.then_some(state.editor_settings.move_snap);
                             match axis {
                                 0 => {
                                     ent.position.x = apply_snapped_delta(
@@ -3147,6 +4150,86 @@ fn build_hierarchy_rows(
     rows
 }
 
+fn resolve_player_collision(
+    mut pos: glam::Vec3,
+    prev_y: f32,
+    eye_height: f32,
+    vel_y: &mut f32,
+    grounded: &mut bool,
+    scene: &Scene,
+) -> glam::Vec3 {
+    const HALF_W: f32 = 0.32;
+    const STEP_SNAP: f32 = 0.2;
+    let prev_feet = prev_y - eye_height;
+    let mut support_y = 0.0_f32;
+
+    for ent in &scene.entities {
+        if !ent.has_mesh_renderer
+            || ent.mesh != cairn_core::MeshKind::Cube
+            || !scene.is_effectively_visible(ent.id)
+        {
+            continue;
+        }
+        let center = scene.world_position(ent.id);
+        let half = ent.scale.abs() * 0.5;
+        let min_x = center.x - half.x;
+        let max_x = center.x + half.x;
+        let min_z = center.z - half.z;
+        let max_z = center.z + half.z;
+        let box_bot = center.y - half.y;
+        let box_top = center.y + half.y;
+
+        let overlap_x = (pos.x + HALF_W > min_x) && (pos.x - HALF_W < max_x);
+        let overlap_z = (pos.z + HALF_W > min_z) && (pos.z - HALF_W < max_z);
+        if !overlap_x || !overlap_z {
+            continue;
+        }
+
+        if prev_feet >= box_top - STEP_SNAP && *vel_y <= 0.0 {
+            support_y = support_y.max(box_top);
+            continue;
+        }
+
+        let feet = pos.y - eye_height;
+        let head = pos.y + 0.1;
+        if head > box_bot && feet < box_top {
+            let push_left = (pos.x + HALF_W) - min_x;
+            let push_right = max_x - (pos.x - HALF_W);
+            let push_back = (pos.z + HALF_W) - min_z;
+            let push_front = max_z - (pos.z - HALF_W);
+            let min_push = push_left.min(push_right).min(push_back).min(push_front);
+            if (min_push - push_left).abs() < 1e-4 {
+                pos.x -= push_left;
+            } else if (min_push - push_right).abs() < 1e-4 {
+                pos.x += push_right;
+            } else if (min_push - push_back).abs() < 1e-4 {
+                pos.z -= push_back;
+            } else {
+                pos.z += push_front;
+            }
+        }
+    }
+
+    if pos.y - eye_height <= support_y {
+        pos.y = support_y + eye_height;
+        *vel_y = 0.0;
+        *grounded = true;
+    } else {
+        *grounded = false;
+    }
+    pos
+}
+
+fn asset_stem_name(name: &str) -> String {
+    let clean = name.trim_end_matches('/');
+    std::path::Path::new(clean)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(clean)
+        .to_string()
+}
+
 fn classify_asset_kind(name: &str, is_dir: bool) -> u8 {
     if is_dir {
         return 0;
@@ -3160,6 +4243,12 @@ fn classify_asset_kind(name: &str, is_dir: bool) -> u8 {
         1
     } else if lower.ends_with(".mat") {
         2
+    } else if lower.ends_with(".rs")
+        || lower.ends_with(".wasm")
+        || lower.ends_with(".dll")
+        || lower.ends_with(".so")
+    {
+        4
     } else {
         3
     }
@@ -3222,13 +4311,14 @@ fn apply_snapped_delta(current: f32, accum: &mut f32, delta: f32, step: Option<f
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let (project_arg, screenshot_arg) = parse_cli_args();
+    let (project_arg, screenshot_arg, bottom_tab_arg) = parse_cli_args();
 
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = CairnEditorApp {
         project_arg,
         screenshot_arg,
+        bottom_tab_arg,
         state: None,
     };
     event_loop.run_app(&mut app)?;
@@ -3238,7 +4328,8 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_entity_rename, apply_snapped_delta, build_hierarchy_rows, classify_asset_kind,
+        add_position_keyframe, apply_entity_rename, apply_snapped_delta, asset_stem_name,
+        build_hierarchy_rows, classify_asset_kind, resolve_player_collision,
     };
     use cairn_core::{MeshKind, Scene};
     use std::collections::HashSet;
@@ -3265,12 +4356,47 @@ mod tests {
     }
 
     #[test]
+    fn player_collision_pushes_out_of_wall_and_lands_on_cube() {
+        let scene = Scene::default_demo();
+        // Cairn Base is at (0, 0.45, 0) with scale (2.2, 0.9, 2.2) -> top at y=0.9, x/z in [-1.1, 1.1]
+        let mut vel_y = 0.0;
+        let mut grounded = false;
+        let pushed = resolve_player_collision(
+            glam::Vec3::new(1.25, 1.7, 0.0),
+            1.7,
+            1.7,
+            &mut vel_y,
+            &mut grounded,
+            &scene,
+        );
+        assert!(pushed.x >= 1.1 + 0.31);
+        assert!(grounded);
+
+        // Landing cleanly on top of Cairn Base (top = 0.9 -> eye_y = 2.6)
+        let mut fall_v = -2.0;
+        let mut on_ground = false;
+        let landed = resolve_player_collision(
+            glam::Vec3::new(0.0, 2.55, 0.0),
+            2.75,
+            1.7,
+            &mut fall_v,
+            &mut on_ground,
+            &scene,
+        );
+        assert!((landed.y - 2.6).abs() < 1e-4);
+        assert!(on_ground);
+        assert_eq!(fall_v, 0.0);
+    }
+
+    #[test]
     fn classify_asset_kind_maps_extensions() {
         assert_eq!(classify_asset_kind("scenes", true), 0);
         assert_eq!(classify_asset_kind("MainScene.cairn", false), 1);
         assert_eq!(classify_asset_kind("model.glb", false), 1);
         assert_eq!(classify_asset_kind("DefaultLit.mat", false), 2);
         assert_eq!(classify_asset_kind("shader.wgsl", false), 3);
+        assert_eq!(classify_asset_kind("PlayerController.rs", false), 4);
+        assert_eq!(asset_stem_name("PlayerController.rs"), "PlayerController");
     }
 
     #[test]
@@ -3301,5 +4427,19 @@ mod tests {
         pos = apply_snapped_delta(pos, &mut accum, 0.2, Some(0.5));
         assert!((pos - 0.5).abs() < 1e-6);
         assert!((accum - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn add_position_keyframe_creates_and_appends_track() {
+        let mut tl = cairn_core::Timeline::default();
+        add_position_keyframe(&mut tl, 7, 0.0, glam::Vec3::new(1.0, 2.0, 3.0));
+        add_position_keyframe(&mut tl, 7, 2.0, glam::Vec3::new(4.0, 5.0, 6.0));
+        add_position_keyframe(&mut tl, 9, 1.0, glam::Vec3::ZERO);
+
+        assert_eq!(tl.position_tracks.len(), 2);
+        assert_eq!(tl.position_tracks[0].entity_id, 7);
+        assert_eq!(tl.position_tracks[0].keyframes.len(), 2);
+        assert_eq!(tl.position_tracks[1].entity_id, 9);
+        assert_eq!(tl.position_tracks[1].keyframes.len(), 1);
     }
 }

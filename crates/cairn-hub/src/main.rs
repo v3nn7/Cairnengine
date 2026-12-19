@@ -1,3 +1,18 @@
+#[allow(dead_code)]
+mod discord_presence;
+#[allow(dead_code)]
+mod editor_installer;
+#[allow(dead_code)]
+mod game_exporter;
+#[allow(dead_code)]
+mod hub_update;
+#[allow(dead_code)]
+mod registry;
+#[allow(dead_code)]
+mod signature;
+#[allow(dead_code)]
+mod zip_extractor;
+
 use anyhow::Result;
 use cairn_core::{
     DEFAULT_UPDATE_MANIFEST_URL, ProjectManifest, ProjectTemplate, UpdateStatus, check_for_updates,
@@ -282,6 +297,7 @@ struct HubState {
     egui_ctx: egui::Context,
     egui_winit: egui_winit::State,
     catalog: HubCatalog,
+    editor_registry: registry::EditorRegistry,
     nav: HubNav,
     search_query: String,
     new_project_name: String,
@@ -351,6 +367,9 @@ impl ApplicationHandler for CairnHubApp {
         let catalog = HubCatalog::load();
         let default_parent = default_projects_root().display().to_string();
 
+        let editor_registry =
+            registry::EditorRegistry::load(&registry::EditorRegistry::default_path())
+                .unwrap_or_default();
         self.state = Some(HubState {
             egui_renderer,
             gpu,
@@ -358,6 +377,7 @@ impl ApplicationHandler for CairnHubApp {
             egui_ctx,
             egui_winit,
             catalog,
+            editor_registry,
             nav: HubNav::Projects,
             search_query: String::new(),
             new_project_name: "MyCairnProject".to_string(),
@@ -985,6 +1005,62 @@ impl ApplicationHandler for CairnHubApp {
                                                     egui::Color32::from_rgb(235, 105, 105),
                                                     format!("Update check failed: {err}"),
                                                 );
+                                            }
+                                        }
+                                    });
+                                ui.add_space(12.0);
+                                egui::Frame::new()
+                                    .fill(U_BG_CARD)
+                                    .stroke(egui::Stroke::new(1.0, U_BORDER))
+                                    .corner_radius(6.0)
+                                    .inner_margin(egui::Margin::same(16))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            egui::RichText::new("Installed Editor Versions")
+                                                .strong()
+                                                .size(13.0),
+                                        );
+                                        ui.add_space(6.0);
+                                        if state.editor_registry.installs.is_empty() {
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "No external installs registered — using workspace build v{}.",
+                                                    env!("CARGO_PKG_VERSION")
+                                                ))
+                                                .color(U_MUTED),
+                                            );
+                                        } else {
+                                            let default_ver =
+                                                state.editor_registry.default_version.as_deref();
+                                            for install in &state.editor_registry.installs {
+                                                let is_default =
+                                                    default_ver == Some(install.version.as_str());
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "v{}",
+                                                            install.version
+                                                        ))
+                                                        .strong()
+                                                        .color(U_BLUE_BRIGHT),
+                                                    );
+                                                    if is_default {
+                                                        ui.label(
+                                                            egui::RichText::new("[default]")
+                                                                .color(egui::Color32::from_rgb(
+                                                                    107, 224, 143,
+                                                                ))
+                                                                .size(11.0),
+                                                        );
+                                                    }
+                                                    ui.label(
+                                                        egui::RichText::new(
+                                                            install.path.display().to_string(),
+                                                        )
+                                                        .color(U_MUTED)
+                                                        .size(11.0),
+                                                    );
+                                                });
                                             }
                                         }
                                     });

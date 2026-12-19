@@ -455,6 +455,173 @@ pub fn draw_camera_gizmo(
     );
 }
 
+/// Returns `true` if `pointer_pos` lies within a clickable radius of a projected 3D gizmo icon.
+pub fn hit_test_gizmo_icon(
+    viewport_rect: Rect,
+    camera: &FlyCamera,
+    world_pos: glam::Vec3,
+    pointer_pos: Pos2,
+    radius_px: f32,
+) -> Option<f32> {
+    let aspect = (viewport_rect.width() / viewport_rect.height().max(1.0)).max(0.01);
+    let mvp = camera.view_projection_matrix(aspect);
+    let pt = project_world_point(mvp, world_pos, viewport_rect)?;
+    let dist = pt.distance(pointer_pos);
+    (dist <= radius_px).then_some(dist)
+}
+
+/// Draws a 3D perspective camera frustum wireframe in Scene View when a Camera entity is selected.
+pub fn draw_camera_frustum(
+    p: &egui::Painter,
+    viewport_rect: Rect,
+    camera: &FlyCamera,
+    world_pos: glam::Vec3,
+    rotation_deg: glam::Vec3,
+    fov_deg: f32,
+) {
+    let aspect = (viewport_rect.width() / viewport_rect.height().max(1.0)).max(0.01);
+    let mvp = camera.view_projection_matrix(aspect);
+    let clipped = p.with_clip_rect(viewport_rect);
+
+    let yaw = rotation_deg.y.to_radians();
+    let pitch = rotation_deg.x.to_radians();
+    let fwd = glam::Vec3::new(
+        yaw.sin() * pitch.cos(),
+        pitch.sin(),
+        -yaw.cos() * pitch.cos(),
+    )
+    .normalize_or_zero();
+    let right = fwd.cross(glam::Vec3::Y).normalize_or_zero();
+    let up = right.cross(fwd).normalize_or_zero();
+
+    let depth = 3.2_f32;
+    let half_h = (fov_deg.clamp(15.0, 120.0).to_radians() * 0.5).tan() * depth;
+    let half_w = half_h * 1.6;
+    let far_c = world_pos + fwd * depth;
+
+    let corners = [
+        far_c - right * half_w + up * half_h,
+        far_c + right * half_w + up * half_h,
+        far_c + right * half_w - up * half_h,
+        far_c - right * half_w - up * half_h,
+    ];
+    let stroke = Stroke::new(1.25, Color32::from_rgba_unmultiplied(130, 235, 195, 200));
+
+    if let Some(apex) = project_world_point(mvp, world_pos, viewport_rect) {
+        let proj: Vec<Option<Pos2>> = corners
+            .iter()
+            .map(|c| project_world_point(mvp, *c, viewport_rect))
+            .collect();
+        for c in proj.iter().flatten() {
+            clipped.line_segment([apex, *c], stroke);
+        }
+        for i in 0..4 {
+            if let (Some(a), Some(b)) = (proj[i], proj[(i + 1) % 4]) {
+                clipped.line_segment([a, b], stroke);
+            }
+        }
+    }
+}
+
+/// Draws 3 orthogonal range circles in Scene View for a selected Point/Spot Light entity.
+pub fn draw_light_range_wireframe(
+    p: &egui::Painter,
+    viewport_rect: Rect,
+    camera: &FlyCamera,
+    world_pos: glam::Vec3,
+    range: f32,
+    light_color: [f32; 3],
+) {
+    let r = range.max(0.1);
+    let aspect = (viewport_rect.width() / viewport_rect.height().max(1.0)).max(0.01);
+    let mvp = camera.view_projection_matrix(aspect);
+    let clipped = p.with_clip_rect(viewport_rect);
+    let col = Color32::from_rgba_unmultiplied(
+        (light_color[0].clamp(0.0, 1.0) * 255.0) as u8,
+        (light_color[1].clamp(0.0, 1.0) * 255.0) as u8,
+        (light_color[2].clamp(0.0, 1.0) * 255.0) as u8,
+        145,
+    );
+    let stroke = Stroke::new(1.1, col);
+    const SEGMENTS: usize = 32;
+
+    for axis in 0..3 {
+        let mut prev: Option<Pos2> = None;
+        for i in 0..=SEGMENTS {
+            let a = (i as f32 / SEGMENTS as f32) * std::f32::consts::TAU;
+            let (ca, sa) = (a.cos() * r, a.sin() * r);
+            let pt = match axis {
+                0 => world_pos + glam::Vec3::new(0.0, ca, sa),
+                1 => world_pos + glam::Vec3::new(ca, 0.0, sa),
+                _ => world_pos + glam::Vec3::new(ca, sa, 0.0),
+            };
+            let proj = project_world_point(mvp, pt, viewport_rect);
+            if let (Some(a_pt), Some(b_pt)) = (prev, proj) {
+                clipped.line_segment([a_pt, b_pt], stroke);
+            }
+            prev = proj;
+        }
+    }
+}
+
+/// Draws parallel sun-ray direction arrows in Scene View for a selected Directional Light.
+pub fn draw_directional_light_rays(
+    p: &egui::Painter,
+    viewport_rect: Rect,
+    camera: &FlyCamera,
+    world_pos: glam::Vec3,
+    sun_dir: glam::Vec3,
+    light_color: [f32; 3],
+) {
+    let dir = sun_dir.normalize_or_zero();
+    if dir.length_squared() < 1e-4 {
+        return;
+    }
+    let up_ref = if dir.y.abs() > 0.9 {
+        glam::Vec3::X
+    } else {
+        glam::Vec3::Y
+    };
+    let right = dir.cross(up_ref).normalize_or_zero();
+    let up = right.cross(dir).normalize_or_zero();
+
+    let aspect = (viewport_rect.width() / viewport_rect.height().max(1.0)).max(0.01);
+    let mvp = camera.view_projection_matrix(aspect);
+    let clipped = p.with_clip_rect(viewport_rect);
+    let col = Color32::from_rgba_unmultiplied(
+        (light_color[0].clamp(0.0, 1.0) * 255.0) as u8,
+        (light_color[1].clamp(0.0, 1.0) * 255.0) as u8,
+        (light_color[2].clamp(0.0, 1.0) * 255.0) as u8,
+        215,
+    );
+    let stroke = Stroke::new(1.3, col);
+
+    for (ox, oy) in [
+        (0.0_f32, 0.0_f32),
+        (0.35, 0.0),
+        (-0.35, 0.0),
+        (0.0, 0.35),
+        (0.0, -0.35),
+    ] {
+        let start = world_pos + right * ox + up * oy;
+        let end = start + dir * 2.2;
+        if let (Some(a), Some(b)) = (
+            project_world_point(mvp, start, viewport_rect),
+            project_world_point(mvp, end, viewport_rect),
+        ) {
+            clipped.line_segment([a, b], stroke);
+            let seg = b - a;
+            let len = seg.length();
+            if len > 6.0 {
+                let d = seg / len;
+                let n = egui::vec2(-d.y, d.x);
+                clipped.line_segment([b, b - d * 6.0 + n * 3.0], stroke);
+                clipped.line_segment([b, b - d * 6.0 - n * 3.0], stroke);
+            }
+        }
+    }
+}
+
 fn project_world_point(mvp: glam::Mat4, world: glam::Vec3, viewport_rect: Rect) -> Option<Pos2> {
     let clip = mvp * glam::Vec4::new(world.x, world.y, world.z, 1.0);
     if clip.w <= 0.001 {
@@ -676,4 +843,45 @@ pub fn hit_test_gizmo_axis(pointer: Pos2, segments: &[(Pos2, Pos2); 3]) -> Optio
         }
     }
     best.map(|(_, i)| i)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hit_test_gizmo_axis, hit_test_gizmo_icon, project_world_point};
+    use cairn_core::FlyCamera;
+    use egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn hit_test_gizmo_icon_handles_hit_miss_and_behind_camera() {
+        let vp = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+        let cam = FlyCamera::default();
+        let target = cam.position + cam.forward() * 5.0;
+        let aspect = vp.width() / vp.height();
+        let projected =
+            project_world_point(cam.view_projection_matrix(aspect), target, vp).unwrap();
+
+        let hit = hit_test_gizmo_icon(vp, &cam, target, projected, 18.0);
+        assert!(hit.is_some() && hit.unwrap() < 0.01);
+
+        let near_hit = hit_test_gizmo_icon(vp, &cam, target, projected + vec2(10.0, 0.0), 18.0);
+        assert!(near_hit.is_some());
+
+        let miss = hit_test_gizmo_icon(vp, &cam, target, projected + vec2(40.0, 0.0), 18.0);
+        assert!(miss.is_none());
+
+        let behind = cam.position - cam.forward() * 5.0;
+        assert!(hit_test_gizmo_icon(vp, &cam, behind, projected, 100.0).is_none());
+    }
+
+    #[test]
+    fn hit_test_gizmo_axis_picks_closest_segment() {
+        let segs = [
+            (pos2(100.0, 100.0), pos2(200.0, 100.0)),
+            (pos2(100.0, 100.0), pos2(100.0, 0.0)),
+            (pos2(100.0, 100.0), pos2(40.0, 160.0)),
+        ];
+        assert_eq!(hit_test_gizmo_axis(pos2(150.0, 103.0), &segs), Some(0));
+        assert_eq!(hit_test_gizmo_axis(pos2(98.0, 40.0), &segs), Some(1));
+        assert_eq!(hit_test_gizmo_axis(pos2(300.0, 300.0), &segs), None);
+    }
 }

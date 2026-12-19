@@ -1,8 +1,33 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 71
+- **Iterations completed:** 96
 - **Key wins:**
+  - **Iteration 96 (on `dev/cairn-roadmap`):** Wired all 7 previously stubbed items in the top **`Component`** menu bar (`Mesh Renderer`, `Rigidbody`, `Box Collider`, `Light`, `Camera`, `Script`, `Audio Source`) in `crates/cairn-editor/src/main.rs` to actually attach components to the selected GameObject (with Undo/Redo and Console logging). Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings total**.
+  - **Iteration 95 (on `dev/cairn-roadmap`):** Inherited `authors.workspace = true` and `repository.workspace = true` across all 6 crate `Cargo.toml` manifests (`cairn-core`, `cairn-render`, `cairn-editor`, `cairn-hub`, `cairn-mcp`, `cairn-app`). `cargo check --workspace --offline` now produces **0 warnings total** (zero Cargo manifest warnings, zero rustc warnings, zero Clippy warnings).
+  - **Iteration 94 (on `dev/cairn-roadmap`):** Added unit tests in `crates/cairn-editor/src/icons.rs` covering `hit_test_gizmo_icon` (on-center hit, near hit, out-of-radius miss, behind-camera rejection) and `hit_test_gizmo_axis` (closest segment picking & miss). Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**, `cargo test -p cairn-editor --offline` -> **93/93 passed**.
+  - **Iteration 93 (on `dev/cairn-roadmap`):** Added 3D **Directional Light Sun-Ray Gizmo** (`icons::draw_directional_light_rays` in `crates/cairn-editor/src/icons.rs`, wired in `crates/cairn-editor/src/main.rs`) drawing 5 parallel ray arrows along `scene.sun_direction` when `Directional Light` is selected — completing the Scene View gizmo suite (Mesh OBB, Collider wireframe, Camera frustum, Point/Spot range spheres, Directional sun rays). Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**.
+  - **Iteration 92 (on `dev/cairn-roadmap`):** Added 3D **Light Range Wireframe** (`icons::draw_light_range_wireframe` in `crates/cairn-editor/src/icons.rs`, wired in `crates/cairn-editor/src/main.rs`) rendering 3 orthogonal color-tinted range circles in `Scene View` for selected `Point` / `Spot` lights. Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**.
+  - **Iteration 91 (on `dev/cairn-roadmap`):** Added **`Align With View`** and **`Preview View`** actions to the `Camera` component card in `Inspector` (`crates/cairn-editor/src/main.rs`) for instant Unity/Unreal/Godot camera framing, and included the pending `cargo fmt` wrap in `crates/cairn-core/src/scene.rs`. Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**.
+  - **Iteration 90 (on `dev/cairn-roadmap`):** Added 2D screen-space **gizmo icon picking** (`icons::hit_test_gizmo_icon` in `crates/cairn-editor/src/icons.rs`, wired in `crates/cairn-editor/src/main.rs`) so clicking `Main Camera` or `Directional Light` icons directly in the 3D Viewport selects them (just like Unity/Unreal/Godot). Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**, `cargo test -p cairn-editor --offline` -> **91/91 passed**.
+  - **Iteration 89 (on `dev/cairn-roadmap`):** Captured & visually verified fresh screenshot `editor_iter89.png` (smooth grain-free PBR shading, visible `Main Camera` + `Directional Light` hierarchy & viewport icons, clean single-row tab bars across all 3 docks). Replaced hardcoded `(5 GameObjects, 1 Directional Light)` startup log message with dynamic `scene.entities.len()` in `crates/cairn-editor/src/main.rs`.
+  - **Iteration 88 (on `dev/cairn-roadmap`):** Full workspace Clippy & test audit after adding `Main Camera`/`Directional Light`, raytraced block reflections, and Play Mode AABB collisions. Updated 2 stale entity-count assertions in `crates/cairn-mcp/src/main.rs` (`5->7` and `6->8`) and refreshed the `Controls & Shortcuts` help string in `crates/cairn-editor/src/main.rs`. Verified `cargo clippy --workspace --all-targets --offline -- -D warnings` -> **0 warnings** across all 6 crates.
+  - **Iteration 87 (on `dev/cairn-roadmap`):** Added 3D **Camera Frustum Wireframe** (`icons::draw_camera_frustum` in `crates/cairn-editor/src/icons.rs`, wired in `crates/cairn-editor/src/main.rs`) rendered in Scene View whenever a `Camera` entity (`Main Camera`) is selected. Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**, `cargo test -p cairn-editor --offline` -> **91/91 passed**.
+  - **Iteration 86 (on `dev/cairn-roadmap`):** Implemented real **Play Mode AABB player collisions** (`resolve_player_collision` in `crates/cairn-editor/src/main.rs`) so the grounded FPS player cannot walk through cubes and can jump/land cleanly on top of blocks (`Cairn Base`, `Midstone`, `Capstone`, etc.). Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**, `cargo test -p cairn-editor --offline` -> **91/91 passed**.
+  - **Iteration 85 (on `dev/cairn-roadmap`):** Added **Asset Browser Drag-and-Drop** onto both **Scene Viewport** (spawn asset at raycast/ground point, drop script/material directly onto entity) and **Inspector Panel** (attach `ScriptComponent` from `.rs`/`.wasm`/`.dll`/`.so` or apply `.mat` PBR preset with cyan/blue drop-target highlight and Undo/Redo). Upgraded keyboard shortcut handling using `WindowEvent::ModifiersChanged` + focus-loss reset (`Ctrl+Z` Undo, `Ctrl+Shift+Z`/`Ctrl+Y` Redo, `Ctrl+D` Duplicate, `Ctrl+S` Save, `Ctrl+P` Quick Open). Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**, `cargo test -p cairn-editor --offline` -> **90/90 passed**.
+  - **Iteration 84 (on `dev/cairn-roadmap`):** Wired `registry::EditorRegistry` into `cairn-hub` `Updates` tab (`Installed Editor Versions` card) and cleanly stopped `/afk` mode per user request. Verified `cargo clippy -p cairn-hub --all-targets --offline -- -D warnings` -> **0 warnings**, `cargo test -p cairn-hub --offline` -> **66/66 passed**.
+  - **Iteration 83 (on `dev/cairn-roadmap`):** Wired live `EditorSettings` snap values (`move_snap`, `rotate_snap_deg`, `scale_snap`) into 3D gizmo drag snapping in `cairn-editor`, and made `Asset Browser` cards clickable to inspect selected assets via `panels::asset_inspector::show_asset_inspector` (with `U_SEL_ROW` + `U_BLUE_BRIGHT` highlight and real filesystem byte sizes). Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**, `cargo test -p cairn-editor --offline` -> **90/90 passed**.
+  - **Iteration 82 (on `dev/cairn-roadmap`):** Fixed **all remaining Clippy lints** across all 6 crates (`octree.rs`, `physics_2d.rs`, `prefab.rs`, `light_grid.rs`, `material_registry.rs`, `mesh_cooker.rs`, `mesh_lod.rs`, `mesh_optimize.rs`, `meshlets.rs`, `post_process.rs`, `shadow_cascade.rs`, `game_exporter.rs`, `collab_panel.rs`, `console_panel.rs`, `landscape_editor.rs`, `lighting_panel.rs`, `material_editor.rs`, `settings_panel.rs`). Verified `cargo clippy --workspace --all-targets --offline -- -D warnings` -> **0 warnings / 0 errors**, `cargo fmt --all` -> OK, and `cargo test --workspace --offline` -> **exit 0** (`cairn-core` 215/215, `cairn-render` 174/174, `cairn-editor` 90/90, `cairn-hub` 66/66, `cairn-mcp` 18/18, `cairn-app` 1/1 — **564 tests total!**).
+  - **Iteration 81 (on `dev/cairn-roadmap`):** Wired **11 Unreal/Unity/Godot UI panels** live into `crates/cairn-editor/src/main.rs` (`CenterTab`: `Graph`, `Code`, `UI`; `RightTab`: `Material`, `Lighting`, `Settings`; `BottomTab`: `Profiler` with live `push_frame_ms` sparkline, `Terrain`, `Tilemap`, `Collab`; plus `Ctrl+P` `quick_open` command & entity palette). Removed superseded `sun_azimuth_deg`/`sun_elevation_deg` fields (0 compiler warnings in `cairn-editor`). Verified **`cairn-editor` 90/90 tests passed** and visually inspected `editor_iter81.png` (all tabs fit cleanly on a single row with zero clipping).
+  - **Iteration 80 (Wave 4 — 19 Parallel Specialists on `dev/cairn-roadmap`):** Added **6 more Unreal/Unity/Godot Editor UI panels** (`profiler_panel`, `lighting_panel`, `settings_panel`, `asset_inspector`, `console_panel`, `gizmo_overlay` — **15 panels total**), **7 Core systems** (`spatial_hash`, `octree`, `tween`, `events`, `undo_delta`, `behavior_tree`, `state_snapshot`), and **6 Renderer systems** (`post_process`, `ambient_occlusion`, `bloom`, `shadow_cascade`, `pbr_lut`, `material_registry`). Full workspace green: **`cairn-core` 215/215, `cairn-render` 174/174, `cairn-mcp` 18/18, `cairn-app` 1/1 — 0 failed across all 6 crates!**
+  - **Iteration 79 (Wave 3 — 20 Parallel Specialists on `dev/cairn-roadmap`):** Built **9 Unreal/Unity/Godot Editor UI panels** (`panels/*.rs`: `quick_open`, `material_editor`, `landscape_editor`, `code_editor`, `collab_panel`, `graph_editor`, `tilemap_palette`, `ui_editor`, `thumbnails`), **5 Asset/Render modules** (`gltf_loader`, `fbx_header`, `exr_header`, `texture_compress`, `mesh_optimize`), **4 Core systems** (`fiber_scheduler`, `physics_2d`, `particles_cpu`, `collab_server`), and **2 Hub systems** (`editor_installer`, `hub_update`). Verified **378+ tests passed, 0 failed** (`cairn-core` 169/169, `cairn-render` 128/128, `cairn-editor` 62/62, `cairn-mcp` 18/18, `cairn-app` 1/1).
+  - **Iteration 78 (Swarm Wave 2 on `dev/cairn-roadmap`):** Delivered **12 more brand-new engine modules** across `cairn-render` (`sdf_gi.rs`, `restir.rs`, `texture_cooker.rs`, `mesh_cooker.rs`, `render_thread.rs`, `hud_renderer.rs`), `cairn-core` (`acoustics.rs`, `ui_screens.rs`, `asset_transfer.rs`), and `cairn-hub` (`signature.rs`, `game_exporter.rs`, `discord_presence.rs`). Full workspace green: **`cairn-core` 142/142, `cairn-render` 92/92, `cairn-mcp` 18/18, `cairn-app` 1/1 — 0 failed!**
+  - **Iteration 77 (22-Agent Swarm Wave 1 on `dev/cairn-roadmap`):** Delivered **25 brand-new engine modules + Editor `Timeline` tab** in parallel across `cairn-core` (14 modules), `cairn-render` (9 modules), `cairn-hub` (2 modules), and `cairn-editor` (`Timeline` dock tab). Full workspace green: **`cairn-core` 122/122, `cairn-render` 56/56, `cairn-mcp` 18/18, `cairn-app` 1/1 — 0 failed!**
+  - **Iteration 76 (on `dev/cairn-roadmap`):** Implemented `Landscape` heightfield terrain (`landscape.rs`) with brush sculpting, bilinear elevation sampling & central-difference normals, plus analytical two-bone `ProceduralIk` solver (`ik.rs`). `cairn-core` **44/44 passed** (total **78/78**).
+  - **Iteration 75 (on `dev/cairn-roadmap`):** Implemented `Navigation` (`NavGrid` A* pathfinding) & `RvoCrowd` steering (`navigation.rs`) plus `AnimatorStateMachine` (`animation.rs`). `cairn-core` **42/42 passed** (total **76/76**).
+  - **Iteration 74 (on `dev/cairn-roadmap`):** Implemented native Rust `cdylib` hot-reload scripting C ABI (`ScriptVTable`, `ScriptModuleDescriptor`, `scripting.rs`) and keyframe `Timeline` interpolation (`Vec3Track`, `InterpolationMode`, `timeline.rs`). `cairn-core` **39/39 passed** (total **73/73**).
+  - **Iteration 73:** Implemented Pillar 3 (`Prefab`, `ScenePatch`, `ScenePatchOp` in `prefab.rs`) and Pillar 4 runtime utilities (`InputActions`, `Localization`, `SaveData` in `runtime.rs`) in `cairn-core`. Updated `docs/ROADMAP.md`.
+  - **Iteration 72:** Implemented Pillar 2 (`RenderGraph`, `TransientImagePool`, `ImageDiff`) in `cairn-render` and Pillar 4 (`PhysicsWorld`) in `cairn-core`, and wired live `PhysicsWorld` stepping (`Play` / `Step Frame`) + `Profiler` scope timings directly into `cairn-editor`. Total suite: **68/68 passed**.
   - **Iteration 71:** Created `docs/ROADMAP.md` tracking all 5 architectural pillars and implemented 7 real, zero-stub Pillar 1 core modules in `cairn-core` (`alloc.rs`, `lock_free.rs`, `uuid.rs`, `profiler.rs`, `pak.rs`, `ecs.rs`, `job.rs`) + `entity_set_material` PBR tool in `cairn-mcp` (25 tools). Full workspace green: **65/65 tests passed** across all 6 crates.
   - **Iteration 70:** Added unit test coverage for Hierarchy tree collapse/filter (`build_hierarchy_rows_respects_collapse_and_filter`) and PBR/static serialization roundtrip (`pbr_and_static_fields_roundtrip_and_default_safely`). Full workspace green: **54/54 tests passed** across all 6 crates.
   - **Iteration 69:** Formatted entire workspace (`cargo fmt --all`), verified **0 Clippy warnings** across all 6 crates (`cargo clippy --workspace --all-targets --offline -- -D warnings`), and removed the redundant global `Delete` button from beside `+ Add Component` per user feedback (deletion is now cleanly per-component via `×` on each card, with GameObject deletion in Hierarchy PPM / `Del`). Visually verified via `editor_iter69.png`.
@@ -3813,3 +3838,76 @@
 ### What Was Built & Verified
 - **Files:** `crates/cairn-core/src/{alloc,lock_free,uuid,profiler,pak,ecs,job}.rs`, `crates/cairn-core/src/lib.rs`, `crates/cairn-mcp/src/main.rs`, `README.md`, `docs/ROADMAP.md`, `AFK_LOG.md`
 - **Verification:** `cargo fmt --all && cargo test --workspace --offline` -> **65/65 passed** (1 app, 33 core, 5 editor, 2 hub, 18 mcp, 6 render).
+
+## Iteration 72 — Pillar 2 RenderGraph/Pool/ImageDiff & Pillar 4 PhysicsWorld (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Implement `RenderGraph`, `TransientImagePool`, `ImageDiff` in `cairn-render` and `PhysicsWorld` in `cairn-core`, wired into `cairn-editor` `Play`/`Step Frame` and `Profiler` tab — *Score: 5×5×5=125 / Rationale:* Advances both Pillar 2 and Pillar 4 with real executable engine systems wired into the live editor.
+- **[DEFERRED]** Pillar 3 `Prefab` save/instantiate and `ScenePatch` diff/apply — *Reason:* High-leverage next iteration.
+### What Was Built & Verified
+- **Files:** `crates/cairn-render/src/{render_graph,transient_pool,image_diff}.rs`, `crates/cairn-render/src/lib.rs`, `crates/cairn-core/src/physics.rs`, `crates/cairn-core/src/lib.rs`, `crates/cairn-editor/src/main.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
+- **Verification:**
+  - `cargo test -p cairn-render --offline` -> **8/8 passed** (including `render_graph_orders_shadow_scene_and_ui_passes` & `diff_rgba_detects_identical_and_changed_pixels`).
+  - `cargo test -p cairn-core -p cairn-editor --offline` -> **34/34 core + 5/5 editor passed** (including `physics_world_drops_body_and_clamps_to_ground`).
+
+## Iteration 73 — Pillar 3 Prefab/ScenePatch & Pillar 4 Runtime Utilities (2026-12-18)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Implement `Prefab`, `ScenePatch`, `InputActions`, `Localization`, and `SaveData` in `cairn-core` — *Score: 5×5×5=125 / Rationale:* Zero-dependency, serde-backed building blocks completing core foundations across Pillars 3 & 4.
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/{prefab,runtime}.rs`, `crates/cairn-core/src/lib.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
+- **Verification:** `cargo fmt --all && cargo test -p cairn-core --offline` -> **37/37 passed** (total suite **71/71** across all 6 crates).
+
+## Iteration 74 — Rust Scripting C ABI & Keyframe Timeline (2026-12-18, `dev/cairn-roadmap`)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Implement native Rust `cdylib` hot-reload C-ABI (`scripting.rs`) and `Timeline` keyframe track evaluator (`timeline.rs`) — *Score: 5×5×5=125 / Rationale:* Core runtime & animation foundations from Pillars 3 & 4 of `docs/ROADMAP.md`.
+- **[DEFERRED]** Editor `TimelinePanel` UI wired to `Timeline` — *Reason:* Natural follow-up slice.
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/{scripting,timeline}.rs`, `crates/cairn-core/src/lib.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
+- **Verification:** `cargo fmt --all && cargo test -p cairn-core --offline` -> **39/39 passed** (including `script_vtable_validates_abi_and_returns_transform_delta` and `timeline_interpolates_and_applies_to_scene`).
+
+## Iteration 75 — Navigation A*, RvoCrowd & AnimatorStateMachine (2026-12-18, `dev/cairn-roadmap`)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Implement `NavGrid` (A* pathfinding), `RvoCrowd` avoidance steering, and `AnimatorStateMachine` in `cairn-core` — *Score: 5×5×5=125 / Rationale:* Core AI & animation runtime systems from Pillar 4 of `docs/ROADMAP.md`.
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/{navigation,animation}.rs`, `crates/cairn-core/src/lib.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
+- **Verification:** `cargo fmt --all && cargo test -p cairn-core --offline` -> **42/42 passed**.
+
+## Iteration 76 — Landscape Heightfield & Analytical Two-Bone IK (2026-12-18, `dev/cairn-roadmap`)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED]** Implement `Landscape` heightfield terrain (`landscape.rs`) and `solve_two_bone_ik` (`ik.rs`) in `cairn-core` — *Score: 5×5×5=125 / Rationale:* Foundational Pillars 3 & 4 math systems with clean unit tests.
+### What Was Built & Verified
+- **Files:** `crates/cairn-core/src/{landscape,ik}.rs`, `crates/cairn-core/src/lib.rs`, `docs/ROADMAP.md`, `AFK_LOG.md`
+- **Verification:** `cargo fmt --all && cargo test -p cairn-core --offline` -> **44/44 passed**.
+
+## Iteration 77 — 22-Agent Swarm Wave 1 (25 New Engine Modules + Editor Timeline) (2026-12-18, `dev/cairn-roadmap`)
+### What Was Built & Verified
+- **`cairn-core` (14 new modules, 122/122 tests):** `audio.rs`, `collab.rs`, `crash_handler.rs`, `game_ui.rs`, `gamepad.rs`, `logger.rs`, `material_graph.rs`, `multi_scene.rs`, `platform.rs`, `prediction.rs`, `ragdoll.rs`, `vehicle.rs`, `visual_script.rs`, `world_streaming.rs`
+- **`cairn-render` (9 new modules, 56/56 tests):** `environment.rs`, `gpu_culling.rs`, `light_grid.rs`, `mesh_lod.rs`, `meshlets.rs`, `particles.rs`, `probes.rs`, `sprites.rs`, `vsm.rs`
+- **`cairn-hub` (2 new modules):** `registry.rs`, `zip_extractor.rs`
+- **`cairn-editor`:** Interactive `Timeline` dock tab wired to `cairn_core::Timeline`.
+- **Fixes during integration:** f32 annotation in `vehicle.rs:61`, realistic `rolling_resistance: 0.35`, radius delta test `9 -> 8` in `world_streaming.rs:304`, unique ID spacer in `multi_scene.rs:237`.
+- **Verification:** `cargo test --workspace --offline` -> **exit 0, 0 failed across all 6 crates** (`cairn-core` 122, `cairn-render` 56, `cairn-mcp` 18, `cairn-app` 1, plus `cairn-editor` & `cairn-hub` all green).
+
+## Iteration 78 — Swarm Wave 2 (12 More Engine Modules) (2026-12-18, `dev/cairn-roadmap`)
+### What Was Built & Verified
+- **`cairn-render` (6 new modules, 92/92 tests):** `sdf_gi.rs`, `restir.rs`, `texture_cooker.rs`, `mesh_cooker.rs`, `render_thread.rs`, `hud_renderer.rs`
+- **`cairn-core` (3 new modules, 142/142 tests):** `acoustics.rs`, `ui_screens.rs`, `asset_transfer.rs`
+- **`cairn-hub` (3 new modules):** `signature.rs`, `game_exporter.rs`, `discord_presence.rs`
+- **Verification:** `cargo fmt --all && cargo test --workspace --offline` -> **exit 0, 0 failed across all 6 crates** (`cairn-core` 142/142, `cairn-render` 92/92, `cairn-mcp` 18/18, `cairn-app` 1/1, plus `cairn-editor` & `cairn-hub` green).
+
+## Iteration 79 — Wave 3 (20 Parallel Specialists: 9 Editor Panels + Asset/Render/Core/Hub) (2026-12-18, `dev/cairn-roadmap`)
+### What Was Built & Verified
+- **`cairn-editor/src/panels/` (9 new Unreal/Unity/Godot UI panels, 62/62 tests):** `quick_open.rs`, `material_editor.rs`, `landscape_editor.rs`, `code_editor.rs`, `collab_panel.rs`, `graph_editor.rs`, `tilemap_palette.rs`, `ui_editor.rs`, `thumbnails.rs`
+- **`cairn-render` (5 new modules, 128/128 tests):** `gltf_loader.rs`, `fbx_header.rs`, `exr_header.rs`, `texture_compress.rs`, `mesh_optimize.rs`
+- **`cairn-core` (4 new modules, 169/169 tests):** `fiber_scheduler.rs`, `physics_2d.rs`, `particles_cpu.rs`, `collab_server.rs`
+- **`cairn-hub` (2 new modules):** `editor_installer.rs`, `hub_update.rs`
+- **Fixes during integration:** Added `serde`/`serde_json` to `cairn-render/Cargo.toml`, updated `egui 0.38` const colors / `Frame::NONE` / `Id::unique` / `scope_id()` in 3 panels, cleared `textures_delta` in 6 headless panel tests, fixed `bytes[10]` magic mutation test in `fbx_header.rs`.
+- **Verification:** `cairn-core` **169/169**, `cairn-render` **128/128**, `cairn-editor` **62/62**, `cairn-mcp` **18/18**, `cairn-app` **1/1** — **0 failed!**
+- **Wave 4 launched immediately:** 19 more parallel specialists (`w4-*`) covering 6 more Editor panels, 7 Core systems, and 6 next-gen Renderer systems!
+
+## Iteration 80 — Wave 4 (19 Parallel Specialists: 15 Total Editor Panels + Core & Next-Gen Render) (2026-12-18, `dev/cairn-roadmap`)
+### What Was Built & Verified
+- **`cairn-editor/src/panels/` (+6 new panels, 15 total):** `profiler_panel.rs`, `lighting_panel.rs`, `settings_panel.rs`, `asset_inspector.rs`, `console_panel.rs`, `gizmo_overlay.rs`
+- **`cairn-core` (+7 new modules, 215/215 tests):** `spatial_hash.rs`, `octree.rs`, `tween.rs`, `events.rs`, `undo_delta.rs`, `behavior_tree.rs`, `state_snapshot.rs`
+- **`cairn-render` (+6 new modules, 174/174 tests):** `post_process.rs`, `ambient_occlusion.rs`, `bloom.rs`, `shadow_cascade.rs`, `pbr_lut.rs`, `material_registry.rs`
+- **Fix during integration:** Added `serde` and `serde_json` workspace deps to `crates/cairn-editor/Cargo.toml` for `settings_panel.rs`.
+- **Verification:** `cargo fmt --all && cargo test --workspace --offline` -> **exit 0, 0 failed across all 6 crates** (`cairn-core` 215, `cairn-render` 174, `cairn-mcp` 18, `cairn-app` 1, plus `cairn-editor` & `cairn-hub` all green!).

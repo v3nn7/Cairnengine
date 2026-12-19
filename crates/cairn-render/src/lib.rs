@@ -1,17 +1,45 @@
+pub mod ambient_occlusion;
+pub mod bloom;
 pub mod camera_uniform;
 pub mod context;
 pub mod depth;
+pub mod environment;
+pub mod exr_header;
+pub mod fbx_header;
+pub mod gltf_loader;
+pub mod gpu_culling;
+pub mod hud_renderer;
 pub mod image_diff;
+pub mod light_grid;
+pub mod material_registry;
 pub mod mesh;
+pub mod mesh_cooker;
+pub mod mesh_lod;
+pub mod mesh_optimize;
+pub mod meshlets;
+pub mod particles;
+pub mod pbr_lut;
+pub mod post_process;
+pub mod probes;
 pub mod render_graph;
+pub mod render_thread;
 pub mod renderer;
+pub mod restir;
+pub mod sdf_gi;
 pub mod shader_check;
+pub mod shadow_cascade;
+pub mod sprites;
+pub mod texture_compress;
+pub mod texture_cooker;
 pub mod transient_pool;
+pub mod vsm;
 
 pub use camera_uniform::{CameraUniform, ShadingMode};
 pub use context::{GpuContext, HeadlessGpu};
 pub use depth::DepthTexture;
+pub use environment::{EnvironmentCache, EnvironmentKey, EnvironmentMap};
 pub use image_diff::{ImageDiffReport, diff_rgba};
+pub use mesh_lod::{MeshLod, MeshLodReport};
 pub use render_graph::{PassId, RenderGraph, RenderPassNode, ResourceId};
 pub use renderer::{
     OffscreenTarget, SceneRenderer, readback_texture_rgba, render_headless_frame_to_png,

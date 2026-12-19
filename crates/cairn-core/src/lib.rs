@@ -3,34 +3,85 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub mod acoustics;
 pub mod alloc;
+pub mod animation;
+pub mod asset_transfer;
+pub mod audio;
+pub mod behavior_tree;
 pub mod camera;
+pub mod collab;
+pub mod collab_server;
+pub mod crash_handler;
 pub mod ecs;
+pub mod events;
+pub mod fiber_scheduler;
+pub mod game_ui;
+pub mod gamepad;
+pub mod ik;
 pub mod job;
+pub mod landscape;
 pub mod lock_free;
+pub mod logger;
+pub mod material_graph;
+pub mod multi_scene;
+pub mod navigation;
+pub mod octree;
 pub mod pak;
+pub mod particles_cpu;
 pub mod physics;
+pub mod physics_2d;
+pub mod platform;
+pub mod prediction;
+pub mod prefab;
 pub mod profiler;
 pub mod project;
+pub mod ragdoll;
+pub mod runtime;
 pub mod scene;
+pub mod scripting;
+pub mod spatial_hash;
+pub mod state_snapshot;
 pub mod time;
+pub mod timeline;
+pub mod tween;
+pub mod ui_screens;
+pub mod undo_delta;
 pub mod updater;
 pub mod uuid;
+pub mod vehicle;
+pub mod visual_script;
+pub mod world_streaming;
 
 pub use alloc::{ArenaAllocator, FrameAllocator, PoolAllocator, PoolHandle};
+pub use animation::{AnimatorStateMachine, StateTransition, TransitionCondition};
+pub use audio::{AudioListener, AudioVoiceState, AudioWorld, SpatialAcoustics, SpatialSample};
 pub use camera::{CameraInput, FlyCamera};
 pub use ecs::{Archetype, ArchetypeStore, EcsEntity};
+pub use ik::{TwoBoneIkResult, solve_two_bone_ik};
 pub use job::JobSystem;
+pub use landscape::Landscape;
 pub use lock_free::LockFreeQueue;
+pub use material_graph::{
+    MaterialGraph, MaterialGraphError, MaterialNode, NodeId, PbrMaterialOutput,
+};
+pub use navigation::{CrowdAgent, GridCell, NavGrid, RvoCrowd};
 pub use pak::PakArchive;
 pub use physics::PhysicsWorld;
+pub use prefab::{Prefab, ScenePatch, ScenePatchOp};
 pub use profiler::{Profiler, ScopeSample};
 pub use project::{PROJECT_MANIFEST_FILENAME, ProjectManifest, ProjectTemplate};
+pub use runtime::{InputActions, Localization, SaveData};
 pub use scene::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent, LightKind,
     MeshKind, RigidbodyComponent, Scene, ScriptComponent,
 };
+pub use scripting::{
+    CAIRN_SCRIPT_ABI_VERSION, ScriptModuleDescriptor, ScriptTickContext, ScriptTransformDelta,
+    ScriptVTable,
+};
 pub use time::Time;
+pub use timeline::{InterpolationMode, Timeline, Vec3Keyframe, Vec3Track};
 pub use updater::{DEFAULT_UPDATE_MANIFEST_URL, UpdateManifest, UpdateStatus, check_for_updates};
 pub use uuid::Uuid;
 

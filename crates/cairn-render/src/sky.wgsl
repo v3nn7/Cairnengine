@@ -10,6 +10,8 @@ struct CameraUniform {
     debug_flags: vec4<f32>,
     point_light_pos: array<vec4<f32>, 4>,
     point_light_color: array<vec4<f32>, 4>,
+    refl_box_inv: array<mat4x4<f32>, 16>,
+    refl_box_color: array<vec4<f32>, 16>,
 };
 
 @group(0) @binding(0)

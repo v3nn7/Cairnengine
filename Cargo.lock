@@ -429,6 +429,8 @@ dependencies = [
  "glam",
  "image",
  "log",
+ "serde",
+ "serde_json",
  "wgpu",
  "winit",
 ]
@@ -478,6 +480,8 @@ dependencies = [
  "log",
  "naga",
  "pollster",
+ "serde",
+ "serde_json",
  "wgpu",
  "winit",
 ]

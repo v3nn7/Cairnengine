@@ -15,6 +15,8 @@ cbuffer CameraUniform : register(b0, space0)
     float4 debug_flags;
     float4 point_light_pos[4];
     float4 point_light_color[4];
+    float4x4 refl_box_inv[16];
+    float4 refl_box_color[16];
 };
 
 Texture2D<float> shadow_map : register(t0, space1);
@@ -103,6 +105,74 @@ float sample_shadow_pcf(float4 light_clip_pos, float ndotl)
     return sum / 9.0;
 }
 
+float2 intersect_unit_box(float3 ro_l, float3 rd_l)
+{
+    float3 inv_d = 1.0 / rd_l;
+    float3 t0 = (-0.5 - ro_l) * inv_d;
+    float3 t1 = (0.5 - ro_l) * inv_d;
+    float3 tmin_v = min(t0, t1);
+    float3 tmax_v = max(t0, t1);
+    float tmin = max(max(tmin_v.x, tmin_v.y), tmin_v.z);
+    float tmax = min(min(tmax_v.x, tmax_v.y), tmax_v.z);
+    return float2(tmin, tmax);
+}
+
+float4 trace_scene_reflection(float3 ro, float3 rd, float3 sun_l, float3 horizon_col, float3 sky_fill)
+{
+    float best_t = 1e9;
+    float3 hit_col = float3(0.0, 0.0, 0.0);
+    bool hit = false;
+
+    int box_count = (int)(debug_flags.z + 0.5);
+    for (int i = 0; i < 16; i++)
+    {
+        if (i >= box_count) { break; }
+        float4x4 inv_m = refl_box_inv[i];
+        float3 ro_l = mul(inv_m, float4(ro, 1.0)).xyz;
+        float3 rd_l = mul(inv_m, float4(rd, 0.0)).xyz;
+        float2 hit_tt = intersect_unit_box(ro_l, rd_l);
+        if (hit_tt.y > hit_tt.x && hit_tt.x > 0.01 && hit_tt.x < best_t)
+        {
+            best_t = hit_tt.x;
+            float3 p_l = ro_l + rd_l * hit_tt.x;
+            float3 ap = abs(p_l);
+            float3 n_l = float3(0.0, 1.0, 0.0);
+            if (ap.x >= ap.y && ap.x >= ap.z) { n_l = float3(sign(p_l.x), 0.0, 0.0); }
+            else if (ap.y >= ap.x && ap.y >= ap.z) { n_l = float3(0.0, sign(p_l.y), 0.0); }
+            else { n_l = float3(0.0, 0.0, sign(p_l.z)); }
+            float3 n_w = normalize(mul(transpose(inv_m), float4(n_l, 0.0)).xyz);
+            float box_ndotl = max(dot(n_w, sun_l), 0.0);
+            float3 albedo = refl_box_color[i].rgb;
+            hit_col = albedo * (sun_color.rgb * box_ndotl * 0.9 + ambient_color.rgb + sky_fill * 0.55);
+            hit = true;
+        }
+    }
+
+    if (rd.y < -0.001)
+    {
+        float tg = -ro.y / rd.y;
+        if (tg > 0.02 && tg < best_t)
+        {
+            best_t = tg;
+            float3 gp = ro + rd * tg;
+            float3 gcol = float3(0.18, 0.21, 0.26);
+            float2 g_minor = abs(frac(gp.xz - 0.5) - 0.5);
+            float2 g_major = abs(frac(gp.xz * 0.2 - 0.5) - 0.5);
+            float minor_hit = smoothstep(0.035, 0.0, min(g_minor.x, g_minor.y));
+            float major_hit = smoothstep(0.015, 0.0, min(g_major.x, g_major.y));
+            float radial = clamp(1.0 - length(gp.xz) / 20.0, 0.0, 1.0);
+            gcol = lerp(gcol, float3(0.38, 0.43, 0.52), minor_hit * 0.55 * radial);
+            gcol = lerp(gcol, float3(0.72, 0.54, 0.34), major_hit * 0.72 * radial);
+            float3 g_lit = gcol * (sun_color.rgb * max(sun_l.y, 0.0) + ambient_color.rgb + sky_fill * 0.4);
+            float g_fade = smoothstep(8.5, 22.0, length(gp.xz));
+            hit_col = lerp(g_lit, horizon_col, g_fade);
+            hit = true;
+        }
+    }
+
+    return float4(hit_col, hit ? 1.0 : 0.0);
+}
+
 float4 fs_main(VertexOutput input) : SV_Target0
 {
     float3 n = normalize(input.world_normal);
@@ -163,37 +233,64 @@ float4 fs_main(VertexOutput input) : SV_Target0
     }
     else
     {
-        // Subtle procedural stone/architectural grain & crisp edge bevel highlight
-        float3 grain_seed = floor(input.world_pos * 18.0);
-        float grain = frac(sin(dot(grain_seed, float3(12.9898, 78.233, 37.719))) * 43758.5453);
-        base_color *= (0.96 + grain * 0.07);
-
+        // Subtle architectural edge bevel (fades out on smooth/metallic mirrors)
         float3 ap = abs(input.local_pos);
         float edge_dist = max(max(min(ap.x, ap.y), min(ap.y, ap.z)), min(ap.x, ap.z));
-        float edge_glow = smoothstep(0.45, 0.498, edge_dist);
-        base_color = lerp(base_color, base_color * 1.20 + float3(0.045, 0.045, 0.045), edge_glow * 0.60);
+        float edge_glow = smoothstep(0.46, 0.498, edge_dist);
+        float bevel_strength = 0.35 * (1.0 - metallic * 0.85) * (0.35 + roughness * 0.65);
+        base_color = lerp(base_color, base_color * 1.16 + float3(0.03, 0.03, 0.03), edge_glow * bevel_strength);
     }
 
     // Cook-Torrance GGX PBR BRDF driven by per-instance roughness, metallic, and AO
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), base_color, metallic);
-    float alpha = roughness * roughness;
+    float r_clamp = clamp(roughness, 0.04, 1.0);
+    float alpha = r_clamp * r_clamp;
     float alpha2 = alpha * alpha;
     float denom = ndoth * ndoth * (alpha2 - 1.0) + 1.0;
     float d_ggx = alpha2 / max(3.14159265 * denom * denom, 0.0001);
-    float k = ((roughness + 1.0) * (roughness + 1.0)) / 8.0;
+    float k = ((r_clamp + 1.0) * (r_clamp + 1.0)) / 8.0;
     float g_v = ndotv / max(ndotv * (1.0 - k) + k, 0.0001);
     float g_l = ndotl / max(ndotl * (1.0 - k) + k, 0.0001);
     float g = g_v * g_l;
     float3 fresnel = f0 + (float3(1.0, 1.0, 1.0) - f0) * pow(1.0 - vdoth, 5.0);
-    float3 fresnel_v = f0 + (float3(1.0, 1.0, 1.0) - f0) * pow(1.0 - ndotv, 5.0);
+    float3 rough_fresnel = max(float3(1.0 - roughness, 1.0 - roughness, 1.0 - roughness), f0);
+    float3 fresnel_v = f0 + (rough_fresnel - f0) * pow(1.0 - ndotv, 5.0);
     float3 specular = (d_ggx * g * fresnel) / max(4.0 * ndotv * ndotl, 0.001);
     float3 k_d = (float3(1.0, 1.0, 1.0) - fresnel) * (1.0 - metallic);
+
+    // Analytical sky + sun + ground reflection for true mirror / chrome metallic look
+    float3 refl = reflect(-v, n);
+    float3 zenith_col = sky_color.rgb * float3(0.72, 0.90, 1.38) + float3(0.04, 0.08, 0.16);
+    float3 ground_bounce = ambient_color.rgb * 0.42 + float3(0.04, 0.045, 0.055);
+    float sky_t = clamp(refl.y * 1.4, 0.0, 1.0);
+    float horizon_band = exp(-abs(refl.y) * lerp(16.0, 3.0, roughness));
+    float3 upper_env = lerp(horizon_col * 1.25, zenith_col, sky_t);
+    float refl_sun_cos = max(dot(refl, l), 0.0);
+    float sun_sharp = pow(refl_sun_cos, lerp(512.0, 12.0, roughness)) * lerp(4.5, 0.35, roughness);
+    float sun_halo = pow(refl_sun_cos, lerp(32.0, 4.0, roughness)) * 0.35;
+    float3 env_sharp = ((refl.y >= 0.0)
+        ? upper_env
+        : lerp(horizon_col * 0.95, ground_bounce, clamp(-refl.y * 3.0, 0.0, 1.0)))
+        + horizon_col * horizon_band * 0.45 + sun_color.rgb * (sun_sharp + sun_halo);
+    float3 env_blur = lerp(ground_bounce, (zenith_col + horizon_col) * 0.5, 0.5 + 0.5 * refl.y);
+    float3 env_radiance = lerp(env_sharp, env_blur, roughness * roughness);
+
+    if (metallic > 0.05 && roughness < 0.75)
+    {
+        float4 rt_refl = trace_scene_reflection(input.world_pos + n * 0.035, refl, l, horizon_col, sky_fill);
+        if (rt_refl.a > 0.5)
+        {
+            float sharpness = (1.0 - roughness) * (1.0 - roughness);
+            env_radiance = lerp(env_radiance, rt_refl.rgb, sharpness);
+        }
+    }
 
     float shadow = sample_shadow_pcf(input.light_clip_pos, ndotl);
     float3 direct_radiance = sun_color.rgb * ndotl * shadow;
     float3 ambient = (ambient_color.rgb + sky_fill * 0.55) * mat_ao;
-    float3 ibl_spec = horizon_col * fresnel_v * (1.0 - roughness * 0.72) * (0.14 + metallic * 0.35) * mat_ao;
-    float3 lit = base_color * (k_d * direct_radiance + ambient * (1.0 - metallic * 0.45))
+    float ibl_strength = lerp(0.22, 1.0, metallic) * (1.0 - roughness * 0.45);
+    float3 ibl_spec = env_radiance * fresnel_v * ibl_strength * mat_ao;
+    float3 lit = base_color * (k_d * direct_radiance + ambient * (1.0 - metallic))
         + specular * direct_radiance
         + ibl_spec;
 

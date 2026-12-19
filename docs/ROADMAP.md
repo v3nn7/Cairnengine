@@ -37,18 +37,27 @@ Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ 
 - [x] Exporters: glTF 2.0 binary (`.glb`), Wavefront `.obj`
 - [x] Procedural Cairn generator
 - [ ] Importers: glTF 2.0, FBX, EXR, images
-- [ ] `MaterialGraph`, `Landscape`, `WorldStreaming`, `MultiScene`, `Prefab`, `ScenePatch`, `Timeline`, `Particles`
+- [x] `Prefab` (subtree capture/instantiate with ID remapping, `prefab.rs`)
+- [x] `ScenePatch` (serializable incremental mutation ops, `prefab.rs`)
+- [x] `Timeline` (`Vec3Track`, `InterpolationMode`, keyframe playback, `timeline.rs`)
+- [x] `Landscape` (heightfield sculpting, bilinear height & normal queries, `landscape.rs`)
+- [ ] `MaterialGraph`, `WorldStreaming`, `MultiScene`, `Particles`
 
 ## 4. Runtime, Fizyka, AI, Audio i Skryptowanie
 - [~] Component data models: `RigidbodyComponent`, `BoxColliderComponent`, `LightComponent`, `CameraComponent`, `ScriptComponent`, `AudioSourceComponent`
 - [x] `PhysicsWorld` (3D gravity, drag, `RigidbodyComponent` + `BoxColliderComponent` ground collisions, `physics.rs`)
 - [ ] `ActiveRagdoll`, `VehicleDynamics`
-- [ ] `AnimationSystem`, `AnimatorStateMachine`, `ProceduralIk`, `TimelineSystem`
-- [ ] `Navigation`, `RvoCrowd`
+- [x] `AnimatorStateMachine` (parameter-driven state transitions, `animation.rs`)
+- [x] `ProceduralIk` (analytical two-bone IK solver, `ik.rs`)
+- [ ] `AnimationSystem`, `TimelineSystem`
+- [x] `Navigation` (grid A* pathfinding, `navigation.rs`)
+- [x] `RvoCrowd` (crowd avoidance steering, `navigation.rs`)
 - [ ] `AudioWorld`, `SpatialAcoustics`
-- [ ] Native Rust `cdylib` hot-reload scripting + C ABI
+- [x] Native Rust `cdylib` hot-reload scripting C ABI (`ScriptVTable`, `ScriptModuleDescriptor`, `scripting.rs`)
+- [ ] Dynamic library loader / file watcher for hot-reload execution
 - [ ] `VisualScript` + graph editor
-- [ ] `GameUi`, `GameMenu`, `UiDocument`, `UiScreens`, `Localization`, `SaveData`, `InputActions`, `ClientPrediction`
+- [x] `InputActions`, `Localization`, `SaveData` (`runtime.rs`)
+- [ ] `GameUi`, `GameMenu`, `UiDocument`, `UiScreens`, `ClientPrediction`
 
 ## 5. Edytor, Hub, MCP i Współpraca
 - [x] `SceneHierarchyPanel` (tree, PPM context menu, drag & drop reparent, inline rename, visibility eye)
