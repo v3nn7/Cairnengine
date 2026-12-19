@@ -2299,6 +2299,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     let pad_x = ((avail_w - btn_w) * 0.5).max(0.0);
                     let cp = ctx.get_cursor_pos();
                     ctx.set_cursor_pos(Vec2::new(cp.x + pad_x, cp.y + 4.0));
+                    let mut just_opened_add_comp = false;
                     if button(ctx, "   Add Component   ") {
                         state.component_search.clear();
                         state.add_comp_popup_pos = Vec2::new(
@@ -2306,6 +2307,7 @@ fn build_editor_ui(state: &mut EditorState) {
                             ctx.io.mouse_pos.y - 8.0,
                         );
                         ctx.open_popup("##add_component_popup");
+                        just_opened_add_comp = true;
                     }
                     let pop_w = 320.0_f32;
                     let pop_h = 225.0_f32;
@@ -2320,6 +2322,14 @@ fn build_editor_ui(state: &mut EditorState) {
                     ctx.set_next_window_pos(Vec2::new(pop_x, pop_y), Cond::ALWAYS);
                     ctx.set_next_window_size(Vec2::new(pop_w, pop_h), Cond::ALWAYS);
                     if ctx.begin_popup("##add_component_popup") {
+                        let pop_rect = Rect::from_coords(pop_x, pop_y, pop_x + pop_w, pop_y + pop_h);
+                        if !just_opened_add_comp
+                            && (ctx.io.mouse_clicked[ImMouseButton::Left as usize]
+                                || ctx.io.mouse_clicked[ImMouseButton::Right as usize])
+                            && !pop_rect.contains(ctx.io.mouse_pos)
+                        {
+                            ctx.close_current_popup();
+                        }
                         input_text_hint(
                             ctx,
                             "##comp_search",
