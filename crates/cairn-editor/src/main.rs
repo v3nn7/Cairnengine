@@ -2297,10 +2297,17 @@ fn build_editor_ui(state: &mut EditorState) {
                     let pad_x = ((avail_w - btn_w) * 0.5).max(0.0);
                     let cp = ctx.get_cursor_pos();
                     ctx.set_cursor_pos(Vec2::new(cp.x + pad_x, cp.y + 4.0));
+                    let btn_screen_pos = ctx.get_cursor_screen_pos();
                     if button(ctx, "   Add Component   ") {
                         state.component_search.clear();
                         ctx.open_popup("##add_component_popup");
                     }
+                    let pop_w = 320.0_f32;
+                    let pop_h = 225.0_f32;
+                    let pop_x = (btn_screen_pos.x - 70.0).clamp(8.0, (display.x - pop_w - 8.0).max(8.0));
+                    let pop_y = (btn_screen_pos.y + 26.0).min((display.y - pop_h - 8.0).max(8.0));
+                    ctx.set_next_window_pos(Vec2::new(pop_x, pop_y), Cond::ALWAYS);
+                    ctx.set_next_window_size(Vec2::new(pop_w, pop_h), Cond::ALWAYS);
                     if ctx.begin_popup("##add_component_popup") {
                         input_text_hint(
                             ctx,
