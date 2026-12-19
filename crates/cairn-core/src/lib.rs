@@ -164,8 +164,11 @@ pub use animation::{AnimatorStateMachine, StateTransition, TransitionCondition};
 pub use audio::{AudioListener, AudioVoiceState, AudioWorld, SpatialAcoustics, SpatialSample};
 pub use camera::{CameraInput, FlyCamera};
 pub use cepak_crypto::{
-    CARIN_MAGIC, CEPAK_MAGIC, CarinProjectBundle, CepakArchive, CepakError,
-    aes256_ctr_xor, derive_key_from_passphrase, open_container, poly1305_tag, seal_container,
+    CARIN_MAGIC, CEPAK_MAGIC, CarinProjectBundle, CepakArchive, CepakError, KDF_ITERATIONS,
+    NONCE_LEN, SALT_LEN, TAG_LEN, aes256_ctr_xor, chacha20_block, chacha20_poly1305_open,
+    chacha20_poly1305_seal, derive_key_from_passphrase, derive_miasma_key, hchacha20,
+    hmac_sha256, open_container, os_random_bytes, poly1305_tag, seal_container,
+    seal_container_with_nonces, sha256, xchacha20_poly1305_open, xchacha20_poly1305_seal,
 };
 pub use ecs::{Archetype, ArchetypeStore, EcsEntity};
 pub use ik::{TwoBoneIkResult, solve_two_bone_ik};

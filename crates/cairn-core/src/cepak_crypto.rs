@@ -1,25 +1,30 @@
 //! Encrypted asset (`.cepak`) and project (`.carin`) archive formats using
-//! **AES-256-CTR** encryption with **Poly1305** Encrypt-then-MAC authentication.
+//! **cascaded double-AEAD**:
+//! 1. Inner layer: **XChaCha20-Poly1305** (RFC 8439 + HChaCha20 192-bit nonce, 128-bit Poly1305 tag)
+//! 2. Outer layer: **Miasma1024 AEAD** (`miasma1024 0.1.1`, 1024-bit block, 1024-bit key, 512-bit tag)
 //!
-//! Pure Rust (zero external crypto dependencies) so it builds cleanly offline
-//! on Windows, Linux, macOS, and WASM targets.
+//! Keys are derived via **PBKDF2-HMAC-SHA256** (domain-separated 256-bit + 1024-bit keys)
+//! with OS CSPRNG random salt and nonces per container.
 
+use miasma1024::{KEY_SIZE as MIASMA_KEY_LEN, Miasma1024Aead, NONCE_SIZE as MIASMA_NONCE_LEN, TAG_SIZE as MIASMA_TAG_LEN};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::path::Path;
 
-/// Magic header for encrypted asset archives (`.cepak`).
-pub const CEPAK_MAGIC: [u8; 6] = *b"CEPK\x01\x00";
-/// Magic header for encrypted project + scripts archives (`.carin`).
-pub const CARIN_MAGIC: [u8; 6] = *b"CRNP\x01\x00";
-/// Nonce size in bytes (`96-bit` nonce + `32-bit` big-endian block counter).
-pub const NONCE_LEN: usize = 12;
-/// Salt size in bytes for passphrase key derivation.
+/// Magic header for encrypted asset archives (`.cepak`, v3 XChaCha20-Poly1305 + Miasma1024).
+pub const CEPAK_MAGIC: [u8; 6] = *b"CEPK\x03\x00";
+/// Magic header for encrypted project + scripts archives (`.carin`, v3 XChaCha20-Poly1305 + Miasma1024).
+pub const CARIN_MAGIC: [u8; 6] = *b"CRNP\x03\x00";
+/// XChaCha20 nonce size in bytes (192-bit extended nonce, safe for random generation).
+pub const NONCE_LEN: usize = 24;
+/// Salt size in bytes for PBKDF2-HMAC-SHA256 key derivation.
 pub const SALT_LEN: usize = 16;
 /// Poly1305 authentication tag size in bytes.
 pub const TAG_LEN: usize = 16;
+/// PBKDF2-HMAC-SHA256 iteration count.
+pub const KDF_ITERATIONS: u32 = 4096;
 
 /// Errors returned when packing, unpacking, encrypting, or decrypting archives.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,20 +187,223 @@ fn mix_columns(s: &mut [u8; 16]) {
     }
 }
 
-/// Applies AES-256-CTR keystream XOR in place (symmetric encrypt/decrypt).
-pub fn aes256_ctr_xor(key: &[u8; 32], nonce: &[u8; NONCE_LEN], data: &mut [u8]) {
+/// Applies AES-256-CTR keystream XOR in place (symmetric encrypt/decrypt, 12-byte nonce).
+pub fn aes256_ctr_xor(key: &[u8; 32], nonce: &[u8; 12], data: &mut [u8]) {
     let cipher = Aes256::new(key);
     let mut counter: u32 = 1;
     let mut block = [0u8; 16];
     for chunk in data.chunks_mut(16) {
-        block[..NONCE_LEN].copy_from_slice(nonce);
-        block[NONCE_LEN..].copy_from_slice(&counter.to_be_bytes());
+        block[..12].copy_from_slice(nonce);
+        block[12..].copy_from_slice(&counter.to_be_bytes());
         cipher.encrypt_block(&mut block);
         for (dst, ks) in chunk.iter_mut().zip(block.iter()) {
             *dst ^= *ks;
         }
         counter = counter.wrapping_add(1);
     }
+}
+
+// ---------------------------------------------------------------------------
+// RFC-8439 ChaCha20 + HChaCha20 + XChaCha20-Poly1305 AEAD
+// ---------------------------------------------------------------------------
+
+const CHACHA_CONST: [u32; 4] = [0x6170_7865, 0x3320_646e, 0x7962_2d32, 0x6b20_6574];
+
+#[inline]
+fn quarter_round(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
+    s[a] = s[a].wrapping_add(s[b]);
+    s[d] ^= s[a];
+    s[d] = s[d].rotate_left(16);
+
+    s[c] = s[c].wrapping_add(s[d]);
+    s[b] ^= s[c];
+    s[b] = s[b].rotate_left(12);
+
+    s[a] = s[a].wrapping_add(s[b]);
+    s[d] ^= s[a];
+    s[d] = s[d].rotate_left(8);
+
+    s[c] = s[c].wrapping_add(s[d]);
+    s[b] ^= s[c];
+    s[b] = s[b].rotate_left(7);
+}
+
+#[inline]
+fn chacha_rounds(s: &mut [u32; 16]) {
+    for _ in 0..10 {
+        // Column rounds
+        quarter_round(s, 0, 4, 8, 12);
+        quarter_round(s, 1, 5, 9, 13);
+        quarter_round(s, 2, 6, 10, 14);
+        quarter_round(s, 3, 7, 11, 15);
+        // Diagonal rounds
+        quarter_round(s, 0, 5, 10, 15);
+        quarter_round(s, 1, 6, 11, 12);
+        quarter_round(s, 2, 7, 8, 13);
+        quarter_round(s, 3, 4, 9, 14);
+    }
+}
+
+#[inline]
+fn load_le32(b: &[u8]) -> u32 {
+    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+}
+
+/// Computes a single 64-byte ChaCha20 keystream block per RFC 8439 §2.3.
+pub fn chacha20_block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64] {
+    let init = [
+        CHACHA_CONST[0],
+        CHACHA_CONST[1],
+        CHACHA_CONST[2],
+        CHACHA_CONST[3],
+        load_le32(&key[0..4]),
+        load_le32(&key[4..8]),
+        load_le32(&key[8..12]),
+        load_le32(&key[12..16]),
+        load_le32(&key[16..20]),
+        load_le32(&key[20..24]),
+        load_le32(&key[24..28]),
+        load_le32(&key[28..32]),
+        counter,
+        load_le32(&nonce[0..4]),
+        load_le32(&nonce[4..8]),
+        load_le32(&nonce[8..12]),
+    ];
+    let mut state = init;
+    chacha_rounds(&mut state);
+    let mut out = [0u8; 64];
+    for i in 0..16 {
+        let word = state[i].wrapping_add(init[i]);
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    out
+}
+
+/// Derives a 32-byte subkey using HChaCha20 (draft-irtf-cfrg-xchacha §2.2).
+pub fn hchacha20(key: &[u8; 32], nonce16: &[u8; 16]) -> [u8; 32] {
+    let mut state = [
+        CHACHA_CONST[0],
+        CHACHA_CONST[1],
+        CHACHA_CONST[2],
+        CHACHA_CONST[3],
+        load_le32(&key[0..4]),
+        load_le32(&key[4..8]),
+        load_le32(&key[8..12]),
+        load_le32(&key[12..16]),
+        load_le32(&key[16..20]),
+        load_le32(&key[20..24]),
+        load_le32(&key[24..28]),
+        load_le32(&key[28..32]),
+        load_le32(&nonce16[0..4]),
+        load_le32(&nonce16[4..8]),
+        load_le32(&nonce16[8..12]),
+        load_le32(&nonce16[12..16]),
+    ];
+    chacha_rounds(&mut state);
+    let mut out = [0u8; 32];
+    let words = [
+        state[0], state[1], state[2], state[3], state[12], state[13], state[14], state[15],
+    ];
+    for (i, w) in words.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+    }
+    out
+}
+
+/// Applies ChaCha20 XOR stream cipher in place starting at `initial_counter`.
+pub fn chacha20_xor(key: &[u8; 32], initial_counter: u32, nonce: &[u8; 12], data: &mut [u8]) {
+    let mut counter = initial_counter;
+    for chunk in data.chunks_mut(64) {
+        let ks = chacha20_block(key, counter, nonce);
+        for (dst, k) in chunk.iter_mut().zip(ks.iter()) {
+            *dst ^= *k;
+        }
+        counter = counter.wrapping_add(1);
+    }
+}
+
+fn poly1305_aead_tag(otk: &[u8; 32], aad: &[u8], ciphertext: &[u8]) -> [u8; TAG_LEN] {
+    let pad_aad = (16 - (aad.len() % 16)) % 16;
+    let pad_ct = (16 - (ciphertext.len() % 16)) % 16;
+    let mut mac_data =
+        Vec::with_capacity(aad.len() + pad_aad + ciphertext.len() + pad_ct + 16);
+    mac_data.extend_from_slice(aad);
+    mac_data.resize(mac_data.len() + pad_aad, 0);
+    mac_data.extend_from_slice(ciphertext);
+    mac_data.resize(mac_data.len() + pad_ct, 0);
+    mac_data.extend_from_slice(&(aad.len() as u64).to_le_bytes());
+    mac_data.extend_from_slice(&(ciphertext.len() as u64).to_le_bytes());
+    poly1305_tag(otk, &mac_data)
+}
+
+/// Encrypts and authenticates `plaintext` with RFC-8439 ChaCha20-Poly1305 (12-byte nonce).
+pub fn chacha20_poly1305_seal(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> (Vec<u8>, [u8; TAG_LEN]) {
+    let block0 = chacha20_block(key, 0, nonce);
+    let mut otk = [0u8; 32];
+    otk.copy_from_slice(&block0[..32]);
+    let mut ciphertext = plaintext.to_vec();
+    chacha20_xor(key, 1, nonce, &mut ciphertext);
+    let tag = poly1305_aead_tag(&otk, aad, &ciphertext);
+    (ciphertext, tag)
+}
+
+/// Verifies (Poly1305) and decrypts `ciphertext` with RFC-8439 ChaCha20-Poly1305.
+pub fn chacha20_poly1305_open(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    aad: &[u8],
+    ciphertext: &[u8],
+    tag: &[u8; TAG_LEN],
+) -> Result<Vec<u8>, CepakError> {
+    let block0 = chacha20_block(key, 0, nonce);
+    let mut otk = [0u8; 32];
+    otk.copy_from_slice(&block0[..32]);
+    let expected = poly1305_aead_tag(&otk, aad, ciphertext);
+    if !ct_eq_16(&expected, tag) {
+        return Err(CepakError::AuthenticationFailed);
+    }
+    let mut plaintext = ciphertext.to_vec();
+    chacha20_xor(key, 1, nonce, &mut plaintext);
+    Ok(plaintext)
+}
+
+/// Derives subkey + 12-byte subnonce for XChaCha20-Poly1305.
+#[inline]
+fn xchacha_params(key: &[u8; 32], nonce24: &[u8; NONCE_LEN]) -> ([u8; 32], [u8; 12]) {
+    let mut n16 = [0u8; 16];
+    n16.copy_from_slice(&nonce24[..16]);
+    let subkey = hchacha20(key, &n16);
+    let mut subnonce = [0u8; 12];
+    subnonce[4..12].copy_from_slice(&nonce24[16..24]);
+    (subkey, subnonce)
+}
+
+/// Encrypts and authenticates `plaintext` with **XChaCha20-Poly1305** (24-byte nonce).
+pub fn xchacha20_poly1305_seal(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> (Vec<u8>, [u8; TAG_LEN]) {
+    let (subkey, subnonce) = xchacha_params(key, nonce);
+    chacha20_poly1305_seal(&subkey, &subnonce, aad, plaintext)
+}
+
+/// Verifies (Poly1305) and decrypts `ciphertext` with **XChaCha20-Poly1305** (24-byte nonce).
+pub fn xchacha20_poly1305_open(
+    key: &[u8; 32],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    ciphertext: &[u8],
+    tag: &[u8; TAG_LEN],
+) -> Result<Vec<u8>, CepakError> {
+    let (subkey, subnonce) = xchacha_params(key, nonce);
+    chacha20_poly1305_open(&subkey, &subnonce, aad, ciphertext, tag)
 }
 
 // ---------------------------------------------------------------------------
@@ -343,20 +551,114 @@ pub fn poly1305_tag(key: &[u8; 32], msg: &[u8]) -> [u8; TAG_LEN] {
     tag
 }
 
-/// Derives a one-time 32-byte Poly1305 key using AES-256 over counter block 0 and 1.
-fn derive_poly_key(key: &[u8; 32], nonce: &[u8; NONCE_LEN]) -> [u8; 32] {
-    let cipher = Aes256::new(key);
-    let mut b0 = [0u8; 16];
-    b0[..NONCE_LEN].copy_from_slice(nonce);
-    cipher.encrypt_block(&mut b0);
-    let mut b1 = [0u8; 16];
-    b1[..NONCE_LEN].copy_from_slice(nonce);
-    b1[15] = 0x80;
-    cipher.encrypt_block(&mut b1);
+// ---------------------------------------------------------------------------
+// SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, and OS CSPRNG
+// ---------------------------------------------------------------------------
+
+const SHA256_K: [u32; 64] = [
+    0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4,
+    0xab1c_5ed5, 0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe,
+    0x9bdc_06a7, 0xc19b_f174, 0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f,
+    0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da, 0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7,
+    0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967, 0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc,
+    0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85, 0xa2bf_e8a1, 0xa81a_664b,
+    0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070, 0x19a4_c116,
+    0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
+    0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7,
+    0xc671_78f2,
+];
+
+/// Computes the FIPS 180-4 SHA-256 digest of `data`.
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    let mut h: [u32; 8] = [
+        0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab,
+        0x5be0_cd19,
+    ];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut padded = data.to_vec();
+    padded.push(0x80);
+    while padded.len() % 64 != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in padded.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(SHA256_K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+
     let mut out = [0u8; 32];
-    out[..16].copy_from_slice(&b0);
-    out[16..].copy_from_slice(&b1);
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
     out
+}
+
+/// Computes RFC 2104 HMAC-SHA256.
+pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    let mut k_block = [0u8; 64];
+    if key.len() > 64 {
+        let hashed = sha256(key);
+        k_block[..32].copy_from_slice(&hashed);
+    } else {
+        k_block[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = Vec::with_capacity(64 + msg.len());
+    let mut opad = Vec::with_capacity(64 + 32);
+    for b in &k_block {
+        ipad.push(*b ^ 0x36);
+        opad.push(*b ^ 0x5c);
+    }
+    ipad.extend_from_slice(msg);
+    let inner = sha256(&ipad);
+    opad.extend_from_slice(&inner);
+    sha256(&opad)
 }
 
 /// Constant-time 16-byte tag equality check.
@@ -369,107 +671,163 @@ fn ct_eq_16(a: &[u8; 16], b: &[u8; 16]) -> bool {
     diff == 0
 }
 
-/// Derives a 32-byte AES-256 key from a passphrase and 16-byte salt using iterated AES-256 mixing.
+/// Derives a 32-byte key from a passphrase and 16-byte salt using PBKDF2-HMAC-SHA256.
 pub fn derive_key_from_passphrase(passphrase: &str, salt: &[u8; SALT_LEN]) -> [u8; 32] {
-    let mut state = [0u8; 32];
-    for (i, b) in passphrase.bytes().enumerate() {
-        state[i % 32] ^= b.rotate_left((i % 7) as u32);
-    }
-    for (i, s) in salt.iter().enumerate() {
-        state[i] ^= *s;
-        state[i + 16] = state[i + 16].wrapping_add(*s);
-    }
-    for round in 0u32..512 {
-        let cipher = Aes256::new(&state);
-        let mut blk = *salt;
-        let rb = round.to_le_bytes();
-        for i in 0..4 {
-            blk[i] ^= rb[i];
-            blk[i + 8] ^= rb[i].wrapping_mul(37);
-        }
-        cipher.encrypt_block(&mut blk);
-        for i in 0..16 {
-            state[i] ^= blk[i];
-            state[i + 16] = state[i + 16].wrapping_add(blk[15 - i]);
+    let mut salt_block = [0u8; SALT_LEN + 4];
+    salt_block[..SALT_LEN].copy_from_slice(salt);
+    salt_block[SALT_LEN..].copy_from_slice(&1u32.to_be_bytes());
+
+    let mut u = hmac_sha256(passphrase.as_bytes(), &salt_block);
+    let mut dk = u;
+    for _ in 1..KDF_ITERATIONS {
+        u = hmac_sha256(passphrase.as_bytes(), &u);
+        for i in 0..32 {
+            dk[i] ^= u[i];
         }
     }
-    state
+    dk
 }
 
-/// Deterministic nonce generator seeded by data + key (avoiding static all-zero nonces).
-pub fn compute_nonce(key: &[u8; 32], plaintext: &[u8], magic: &[u8; 6]) -> [u8; NONCE_LEN] {
-    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut h2: u64 = 0x9e37_79b9_7f4a_7c15;
-    for b in magic.iter().chain(key.iter()).chain(plaintext.iter()) {
-        h1 ^= *b as u64;
-        h1 = h1.wrapping_mul(0x0100_0000_01b3);
-        h2 = h2.wrapping_add(*b as u64).rotate_left(13);
-        h2 = h2.wrapping_mul(0xff51_afd7_ed55_8ccd);
+/// Fills `out` with cryptographically strong random bytes from the OS CSPRNG.
+pub fn os_random_bytes(out: &mut [u8]) {
+    #[cfg(windows)]
+    {
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn SystemFunction036(random_buffer: *mut u8, random_buffer_length: u32) -> u8;
+        }
+        let ok = unsafe { SystemFunction036(out.as_mut_ptr(), out.len() as u32) };
+        if ok != 0 {
+            return;
+        }
     }
-    let mut nonce = [0u8; NONCE_LEN];
-    nonce[..8].copy_from_slice(&h1.to_le_bytes());
-    nonce[8..].copy_from_slice(&(h2 as u32).to_le_bytes());
-    nonce
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut f) = fs::File::open("/dev/urandom")
+            && f.read_exact(out).is_ok()
+        {
+            return;
+        }
+    }
+    // Fallback entropy mixer if OS RNG is unavailable
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut seed = Vec::with_capacity(32);
+    seed.extend_from_slice(&now.to_le_bytes());
+    seed.extend_from_slice(&(out.as_ptr() as usize).to_le_bytes());
+    seed.extend_from_slice(&std::process::id().to_le_bytes());
+    let mut digest = sha256(&seed);
+    for (i, b) in out.iter_mut().enumerate() {
+        if i > 0 && i % 32 == 0 {
+            digest = sha256(&digest);
+        }
+        *b = digest[i % 32];
+    }
 }
 
-/// Encrypts and authenticates `plaintext` into `[magic(6) | salt(16) | nonce(12) | ciphertext | poly_tag(16)]`.
+/// Derives a 1024-bit (128-byte) domain-separated key for Miasma1024 AEAD from the master key.
+pub fn derive_miasma_key(master_key: &[u8; 32], salt: &[u8; SALT_LEN]) -> [u8; MIASMA_KEY_LEN] {
+    let mut out = [0u8; MIASMA_KEY_LEN];
+    for block in 0u8..4 {
+        let mut msg = [0u8; 1 + SALT_LEN + 20];
+        msg[0] = block;
+        msg[1..1 + SALT_LEN].copy_from_slice(salt);
+        msg[1 + SALT_LEN..].copy_from_slice(b"CAIRN-MIASMA1024-V03");
+        let chunk = hmac_sha256(master_key, &msg);
+        out[block as usize * 32..(block as usize + 1) * 32].copy_from_slice(&chunk);
+    }
+    out
+}
+
+/// Encrypts and authenticates `plaintext` into:
+/// `[magic(6) | salt(16) | xchacha_nonce(24) | miasma_nonce(16) | miasma_seal(xchacha_ct || poly_tag(16)) + miasma_tag(64)]`
+/// using cascaded **XChaCha20-Poly1305** (inner) + **Miasma1024 AEAD** (outer).
 pub fn seal_container(
     magic: [u8; 6],
     passphrase: &str,
     salt: [u8; SALT_LEN],
     plaintext: &[u8],
 ) -> Vec<u8> {
-    let key = derive_key_from_passphrase(passphrase, &salt);
-    let nonce = compute_nonce(&key, plaintext, &magic);
-    let mut ciphertext = plaintext.to_vec();
-    aes256_ctr_xor(&key, &nonce, &mut ciphertext);
-
-    let mut mac_input = Vec::with_capacity(6 + SALT_LEN + NONCE_LEN + ciphertext.len());
-    mac_input.extend_from_slice(&magic);
-    mac_input.extend_from_slice(&salt);
-    mac_input.extend_from_slice(&nonce);
-    mac_input.extend_from_slice(&ciphertext);
-
-    let poly_key = derive_poly_key(&key, &nonce);
-    let tag = poly1305_tag(&poly_key, &mac_input);
-
-    mac_input.extend_from_slice(&tag);
-    mac_input
+    let mut xnonce = [0u8; NONCE_LEN];
+    let mut mnonce = [0u8; MIASMA_NONCE_LEN];
+    os_random_bytes(&mut xnonce);
+    os_random_bytes(&mut mnonce);
+    seal_container_with_nonces(magic, passphrase, salt, xnonce, mnonce, plaintext)
 }
 
-/// Authenticates (Poly1305) and decrypts (AES-256-CTR) a sealed container.
+/// Encrypts and authenticates `plaintext` with explicit nonces (for deterministic tests).
+pub fn seal_container_with_nonces(
+    magic: [u8; 6],
+    passphrase: &str,
+    salt: [u8; SALT_LEN],
+    xnonce: [u8; NONCE_LEN],
+    mnonce: [u8; MIASMA_NONCE_LEN],
+    plaintext: &[u8],
+) -> Vec<u8> {
+    let master_key = derive_key_from_passphrase(passphrase, &salt);
+    let miasma_key = derive_miasma_key(&master_key, &salt);
+
+    let mut aad = [0u8; 6 + SALT_LEN + NONCE_LEN + MIASMA_NONCE_LEN];
+    aad[..6].copy_from_slice(&magic);
+    aad[6..6 + SALT_LEN].copy_from_slice(&salt);
+    aad[6 + SALT_LEN..6 + SALT_LEN + NONCE_LEN].copy_from_slice(&xnonce);
+    aad[6 + SALT_LEN + NONCE_LEN..].copy_from_slice(&mnonce);
+
+    // Layer 1 (inner): XChaCha20-Poly1305
+    let (inner_ct, poly_tag) = xchacha20_poly1305_seal(&master_key, &xnonce, &aad, plaintext);
+    let mut inner_blob = Vec::with_capacity(inner_ct.len() + TAG_LEN);
+    inner_blob.extend_from_slice(&inner_ct);
+    inner_blob.extend_from_slice(&poly_tag);
+
+    // Layer 2 (outer): Miasma1024 AEAD (1024-bit block/key, 512-bit tag)
+    let outer_blob = Miasma1024Aead::new(&miasma_key).seal(&mnonce, &aad, &inner_blob);
+
+    let mut out = Vec::with_capacity(aad.len() + outer_blob.len());
+    out.extend_from_slice(&aad);
+    out.extend_from_slice(&outer_blob);
+    out
+}
+
+/// Authenticates and decrypts a cascaded **Miasma1024 + XChaCha20-Poly1305** container.
 pub fn open_container(
     expected_magic: [u8; 6],
     passphrase: &str,
     container: &[u8],
 ) -> Result<Vec<u8>, CepakError> {
-    let header_len = 6 + SALT_LEN + NONCE_LEN;
-    if container.len() < header_len + TAG_LEN {
+    let header_len = 6 + SALT_LEN + NONCE_LEN + MIASMA_NONCE_LEN;
+    if container.len() < header_len + TAG_LEN + MIASMA_TAG_LEN {
         return Err(CepakError::TruncatedContainer);
     }
     if container[..6] != expected_magic {
         return Err(CepakError::InvalidMagic);
     }
+    let aad = &container[..header_len];
     let mut salt = [0u8; SALT_LEN];
     salt.copy_from_slice(&container[6..6 + SALT_LEN]);
-    let mut nonce = [0u8; NONCE_LEN];
-    nonce.copy_from_slice(&container[6 + SALT_LEN..header_len]);
+    let mut xnonce = [0u8; NONCE_LEN];
+    xnonce.copy_from_slice(&container[6 + SALT_LEN..6 + SALT_LEN + NONCE_LEN]);
+    let mut mnonce = [0u8; MIASMA_NONCE_LEN];
+    mnonce.copy_from_slice(&container[6 + SALT_LEN + NONCE_LEN..header_len]);
 
-    let tag_start = container.len() - TAG_LEN;
-    let mut expected_tag = [0u8; TAG_LEN];
-    expected_tag.copy_from_slice(&container[tag_start..]);
+    let master_key = derive_key_from_passphrase(passphrase, &salt);
+    let miasma_key = derive_miasma_key(&master_key, &salt);
 
-    let key = derive_key_from_passphrase(passphrase, &salt);
-    let poly_key = derive_poly_key(&key, &nonce);
-    let actual_tag = poly1305_tag(&poly_key, &container[..tag_start]);
-
-    if !ct_eq_16(&actual_tag, &expected_tag) {
-        return Err(CepakError::AuthenticationFailed);
+    // Verify & unwrap outer Miasma1024 AEAD layer
+    let inner_blob = Miasma1024Aead::new(&miasma_key)
+        .open(&mnonce, aad, &container[header_len..])
+        .map_err(|_| CepakError::AuthenticationFailed)?;
+    if inner_blob.len() < TAG_LEN {
+        return Err(CepakError::TruncatedContainer);
     }
+    let poly_start = inner_blob.len() - TAG_LEN;
+    let mut poly_tag = [0u8; TAG_LEN];
+    poly_tag.copy_from_slice(&inner_blob[poly_start..]);
 
-    let mut plaintext = container[header_len..tag_start].to_vec();
-    aes256_ctr_xor(&key, &nonce, &mut plaintext);
-    Ok(plaintext)
+    // Verify & unwrap inner XChaCha20-Poly1305 layer
+    xchacha20_poly1305_open(&master_key, &xnonce, aad, &inner_blob[..poly_start], &poly_tag)
 }
 
 // ---------------------------------------------------------------------------
@@ -494,7 +852,8 @@ impl CepakArchive {
 
     pub fn pack_encrypted(&self, passphrase: &str) -> Result<Vec<u8>, CepakError> {
         let json = serde_json::to_vec(self).map_err(|e| CepakError::Serialization(e.to_string()))?;
-        let salt = *b"CEPAK_SALT_V0001";
+        let mut salt = [0u8; SALT_LEN];
+        os_random_bytes(&mut salt);
         Ok(seal_container(CEPAK_MAGIC, passphrase, salt, &json))
     }
 
@@ -536,7 +895,8 @@ pub struct CarinProjectBundle {
 impl CarinProjectBundle {
     pub fn pack_encrypted(&self, passphrase: &str) -> Result<Vec<u8>, CepakError> {
         let json = serde_json::to_vec(self).map_err(|e| CepakError::Serialization(e.to_string()))?;
-        let salt = *b"CARIN_SALT_V0001";
+        let mut salt = [0u8; SALT_LEN];
+        os_random_bytes(&mut salt);
         Ok(seal_container(CARIN_MAGIC, passphrase, salt, &json))
     }
 
@@ -625,5 +985,40 @@ mod tests {
         let opened_proj =
             CarinProjectBundle::unpack_encrypted(&sealed_proj, "cairn-key-2026").unwrap();
         assert_eq!(opened_proj, bundle);
+    }
+
+    #[test]
+    fn chacha20_poly1305_matches_rfc8439_vector() {
+        let key: [u8; 32] = [
+            0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d,
+            0x8e, 0x8f, 0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b,
+            0x9c, 0x9d, 0x9e, 0x9f,
+        ];
+        let nonce: [u8; 12] = [
+            0x07, 0x00, 0x00, 0x00, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47,
+        ];
+        let aad: [u8; 12] = [
+            0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7,
+        ];
+        let plaintext = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+        let expected_tag: [u8; 16] = [
+            0x1a, 0xe1, 0x0b, 0x59, 0x4f, 0x09, 0xe2, 0x6a, 0x7e, 0x90, 0x2e, 0xcb, 0xd0, 0x60,
+            0x06, 0x91,
+        ];
+        let (ct, tag) = chacha20_poly1305_seal(&key, &nonce, &aad, plaintext);
+        assert_eq!(tag, expected_tag);
+        let opened = chacha20_poly1305_open(&key, &nonce, &aad, &ct, &tag).unwrap();
+        assert_eq!(opened.as_slice(), plaintext);
+    }
+
+    #[test]
+    fn xchacha20_poly1305_uses_unique_random_salt_and_nonce() {
+        let mut pak = CepakArchive::new();
+        pak.insert("scripts/player.rs", b"fn main() {}".to_vec());
+        let s1 = pak.pack_encrypted("pass-123").unwrap();
+        let s2 = pak.pack_encrypted("pass-123").unwrap();
+        assert_ne!(s1, s2, "random salt+nonce must produce distinct ciphertexts");
+        assert_eq!(CepakArchive::unpack_encrypted(&s1, "pass-123").unwrap(), pak);
+        assert_eq!(CepakArchive::unpack_encrypted(&s2, "pass-123").unwrap(), pak);
     }
 }

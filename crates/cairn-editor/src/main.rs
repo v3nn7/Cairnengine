@@ -733,7 +733,7 @@ pub extern "C" fn cairn_on_update(dt: f32) {
                 self.log(
                     LogLevel::Ok,
                     format!(
-                        "Exported encrypted AES-256-CTR+Poly1305: {} ({pak_bytes} B) + {} ({proj_bytes} B)",
+                        "Exported double-AEAD (XChaCha20-Poly1305 + Miasma1024): {} ({pak_bytes} B) + {} ({proj_bytes} B)",
                         pak_path.display(),
                         proj_path.display()
                     ),
