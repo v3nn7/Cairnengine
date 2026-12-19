@@ -198,6 +198,8 @@ pub struct SceneRenderer {
     sky_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     pipeline: wgpu::RenderPipeline,
+    grid_pipeline: wgpu::RenderPipeline,
+    show_grid: bool,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     _shadow_texture: wgpu::Texture,
@@ -451,6 +453,41 @@ impl SceneRenderer {
             cache: None,
         });
 
+        let grid_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Cairn Infinite Editor Grid Pipeline"),
+            layout: Some(&sky_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_grid"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_grid"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DepthTexture::FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let (vertices, indices) = unit_cube_geometry();
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Cairn Cube Vertex Buffer"),
@@ -475,6 +512,8 @@ impl SceneRenderer {
             sky_pipeline,
             shadow_pipeline,
             pipeline,
+            grid_pipeline,
+            show_grid: true,
             camera_buffer,
             camera_bind_group,
             _shadow_texture: shadow_texture,
@@ -486,6 +525,17 @@ impl SceneRenderer {
             instance_buffer,
             instance_capacity: initial_capacity,
         }
+    }
+
+    /// Controls whether the infinite anti-aliased editor grid is rendered
+    /// (both in the main camera pass and in mirror reflections).
+    pub fn set_show_grid(&mut self, show: bool) {
+        self.show_grid = show;
+    }
+
+    /// Returns whether the infinite editor grid is currently enabled.
+    pub fn show_grid(&self) -> bool {
+        self.show_grid
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -530,8 +580,13 @@ impl SceneRenderer {
         shading_mode: ShadingMode,
     ) {
         let aspect = width.max(1) as f32 / height.max(1) as f32;
-        let cam_uniform =
-            CameraUniform::from_camera_and_scene_with_mode(camera, scene, aspect, shading_mode);
+        let cam_uniform = CameraUniform::from_camera_and_scene_with_options(
+            camera,
+            scene,
+            aspect,
+            shading_mode,
+            self.show_grid,
+        );
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&cam_uniform));
 
         let instances: Vec<InstanceRaw> = scene
@@ -634,6 +689,12 @@ impl SceneRenderer {
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
             pass.draw_indexed(0..self.index_count, 0, 0..instances.len() as u32);
+        }
+
+        if self.show_grid {
+            pass.set_pipeline(&self.grid_pipeline);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.draw(0..3, 0..1);
         }
     }
 

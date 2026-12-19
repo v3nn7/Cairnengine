@@ -457,21 +457,13 @@ fn trace_scene_reflection_single(
         return vec4<f32>(hit_col, f32(best_idx) + 1.0);
     }
 
-    // Intersect analytical ground plane (y = -0.05 to match default scene plane) with crisp AA grid matching fs_main
+    // Intersect analytical ground plane (y = 0.0 matching top face of default scene plane)
     if (rd.y < -0.001) {
-        let tg = (-0.05 - ro.y) / rd.y;
+        let tg = (0.0 - ro.y) / rd.y;
         if (tg > 0.01 && tg < best_t) {
             let gp = ro + rd * tg;
             let dist_r = length(gp.xz);
             var gcol = vec3<f32>(0.42, 0.45, 0.50);
-            let aa = clamp(tg * 0.006, 0.008, 0.055);
-            let g_minor = abs(fract(gp.xz - 0.5) - 0.5);
-            let g_major = abs(fract(gp.xz * 0.2 - 0.5) - 0.5);
-            let minor_hit = smoothstep(aa, 0.0, min(g_minor.x, g_minor.y));
-            let major_hit = smoothstep(aa * 0.75, 0.0, min(g_major.x, g_major.y));
-            let radial = clamp(1.0 - dist_r / 20.0, 0.0, 1.0);
-            gcol = mix(gcol, vec3<f32>(0.62, 0.66, 0.72), minor_hit * 0.26 * radial);
-            gcol = mix(gcol, vec3<f32>(0.68, 0.60, 0.50), major_hit * 0.30 * radial);
             let g_ao = eval_contact_ao(gp, vec3<f32>(0.0, 1.0, 0.0), -1);
             gcol *= mix(1.0, g_ao, 0.38);
             let g_ndotl = max(sun_l.y, 0.0);
@@ -484,7 +476,34 @@ fn trace_scene_reflection_single(
                 + eval_local_lights_simple(gp, vec3<f32>(0.0, 1.0, 0.0), gcol);
             let g_fade = smoothstep(8.5, 22.0, dist_r);
             let sky_match = eval_sky_env(rd, sun_l, horizon_col, zenith_col, ground_bounce, 0.05);
-            return vec4<f32>(mix(g_lit, sky_match, g_fade), -1.0);
+            var refl_rgb = mix(g_lit, sky_match, g_fade);
+
+            // Include infinite multi-scale editor grid in reflections only when show_grid is enabled
+            if (camera.debug_flags.w > 0.5) {
+                let grazing_r = smoothstep(0.005, 0.055, abs(rd.y));
+                let radial_r = exp(-dist_r * 0.0025);
+                let aa_minor = clamp(tg * 0.0055, 0.008, 0.075);
+                let aa_major = clamp(tg * 0.0012, 0.0025, 0.045);
+                let aa_axis = clamp(tg * 0.008, 0.012, 0.11);
+
+                let g_minor = abs(fract(gp.xz - 0.5) - 0.5);
+                let g_major = abs(fract(gp.xz * 0.1 - 0.5) - 0.5);
+                let minor_hit = smoothstep(aa_minor, 0.0, min(g_minor.x, g_minor.y));
+                let major_hit = smoothstep(aa_major, 0.0, min(g_major.x, g_major.y));
+                let x_hit = smoothstep(aa_axis, 0.0, abs(gp.z));
+                let z_hit = smoothstep(aa_axis, 0.0, abs(gp.x));
+
+                let minor_f = exp(-tg * 0.036) * grazing_r;
+                let major_f = exp(-tg * 0.011) * radial_r * grazing_r;
+                let axis_f = exp(-tg * 0.008) * radial_r * grazing_r;
+
+                refl_rgb = mix(refl_rgb, vec3<f32>(0.68, 0.73, 0.82), minor_hit * 0.24 * minor_f);
+                refl_rgb = mix(refl_rgb, vec3<f32>(0.88, 0.91, 0.96), major_hit * 0.44 * major_f);
+                refl_rgb = mix(refl_rgb, vec3<f32>(0.88, 0.22, 0.20), x_hit * 0.70 * axis_f);
+                refl_rgb = mix(refl_rgb, vec3<f32>(0.22, 0.52, 0.92), z_hit * 0.70 * axis_f);
+            }
+
+            return vec4<f32>(refl_rgb, -1.0);
         }
     }
 
@@ -592,21 +611,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var base_color = in.color;
     let is_ground = abs(in.world_normal.y) > 0.95 && abs(in.world_pos.y) < 0.15;
 
-    if (is_ground) {
-        let coord = in.world_pos.xz;
-        let grid = abs(fract(coord - 0.5) - 0.5) / fwidth(coord);
-        let line = min(grid.x, grid.y);
-        let grid_alpha = 1.0 - min(line, 1.0);
-
-        let major_coord = in.world_pos.xz * 0.2;
-        let major_grid = abs(fract(major_coord - 0.5) - 0.5) / fwidth(major_coord);
-        let major_line = min(major_grid.x, major_grid.y);
-        let major_alpha = 1.0 - min(major_line, 1.0);
-
-        let radial = clamp(1.0 - length(in.world_pos.xz) / 20.0, 0.0, 1.0);
-        base_color = mix(base_color, vec3<f32>(0.38, 0.43, 0.52), grid_alpha * 0.34 * radial);
-        base_color = mix(base_color, vec3<f32>(0.72, 0.54, 0.34), major_alpha * 0.52 * radial);
-    } else {
+    if (!is_ground) {
         // Subtle architectural edge bevel (fades out on smooth/metallic mirrors)
         let ap = abs(in.local_pos);
         let edge_dist = max(max(min(ap.x, ap.y), min(ap.y, ap.z)), min(ap.x, ap.z));
@@ -744,4 +749,122 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Simple ACES-inspired tone-mapping curve for rich contrast
     let mapped = (final_rgb * (2.51 * final_rgb + 0.03)) / (final_rgb * (2.43 * final_rgb + 0.59) + 0.14);
     return vec4<f32>(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+
+struct GridOutput {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+};
+
+struct GridFragOutput {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
+@vertex
+fn vs_grid(@builtin(vertex_index) idx: u32) -> GridOutput {
+    // Fullscreen triangle covering [-1, 1]^2
+    let x = f32((idx << 1u) & 2u) * 2.0 - 1.0;
+    let y = f32(idx & 2u) * 2.0 - 1.0;
+    var out: GridOutput;
+    out.clip_pos = vec4<f32>(x, y, 0.0, 1.0);
+    out.ndc = vec2<f32>(x, y);
+    return out;
+}
+
+@fragment
+fn fs_grid(in: GridOutput) -> GridFragOutput {
+    let near_p = camera.inv_view_proj * vec4<f32>(in.ndc, 0.0, 1.0);
+    let far_p = camera.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
+    let ro = near_p.xyz / near_p.w;
+    let far_w = far_p.xyz / far_p.w;
+    let rd = normalize(far_w - ro);
+
+    // Intersect analytical editor grid plane (y = 0.002, matching Ground Plane top face y = 0.0 without z-fighting)
+    let grid_y = 0.002;
+    let safe_denom = select(rd.y, select(-1e-6, 1e-6, rd.y >= 0.0), abs(rd.y) < 1e-6);
+    let t = (grid_y - ro.y) / safe_denom;
+    let world_p = ro + rd * max(t, 0.0);
+    let coord = world_p.xz;
+    let major_coord = coord * 0.1;
+
+    // Screen-space derivatives computed strictly in uniform control flow (before any discard/branch)
+    let fw_minor = max(fwidth(coord), vec2<f32>(1e-5));
+    let fw_major = max(fwidth(major_coord), vec2<f32>(1e-5));
+
+    // Per-axis anti-aliased 1m minor lines with Nyquist density fade (eliminates moire/shimmering)
+    let minor_dist_x = abs(fract(coord.x - 0.5) - 0.5) / fw_minor.x;
+    let minor_dist_z = abs(fract(coord.y - 0.5) - 0.5) / fw_minor.y;
+    let minor_nyq_x = 1.0 - smoothstep(0.18, 0.46, fw_minor.x);
+    let minor_nyq_z = 1.0 - smoothstep(0.18, 0.46, fw_minor.y);
+    let minor_line = max(
+        (1.0 - min(minor_dist_x, 1.0)) * minor_nyq_x,
+        (1.0 - min(minor_dist_z, 1.0)) * minor_nyq_z,
+    );
+
+    // Per-axis anti-aliased 10m major lines with slightly bolder stroke
+    let major_dist_x = abs(fract(major_coord.x - 0.5) - 0.5) / (fw_major.x * 1.35);
+    let major_dist_z = abs(fract(major_coord.y - 0.5) - 0.5) / (fw_major.y * 1.35);
+    let major_nyq_x = 1.0 - smoothstep(0.20, 0.48, fw_major.x);
+    let major_nyq_z = 1.0 - smoothstep(0.20, 0.48, fw_major.y);
+    let major_line = max(
+        (1.0 - min(major_dist_x, 1.0)) * major_nyq_x,
+        (1.0 - min(major_dist_z, 1.0)) * major_nyq_z,
+    );
+
+    // Subtle red X-axis (z = 0, running along X) and blue Z-axis (x = 0, running along Z) origin lines
+    let x_axis_dist = abs(coord.y) / (fw_minor.y * 1.65);
+    let z_axis_dist = abs(coord.x) / (fw_minor.x * 1.65);
+    let x_axis_line = 1.0 - min(x_axis_dist, 1.0);
+    let z_axis_line = 1.0 - min(z_axis_dist, 1.0);
+
+    // Smooth exponential distance fade + gentle grazing attenuation (extends seamlessly to horizon, zero hard cutoff)
+    let dist = length(world_p - ro);
+    let radial_fade = exp(-length(coord) * 0.0025);
+    let grazing = smoothstep(0.005, 0.055, abs(rd.y));
+    let minor_fade = exp(-dist * 0.036) * grazing;
+    let major_fade = exp(-dist * 0.011) * radial_fade * grazing;
+    let axis_fade = exp(-dist * 0.008) * radial_fade * grazing;
+
+    // Porter-Duff Over compositing (minor -> major -> X axis -> Z axis) converted back to straight alpha
+    let minor_col = vec3<f32>(0.68, 0.73, 0.82);
+    let major_col = vec3<f32>(0.88, 0.91, 0.96);
+    let x_axis_col = vec3<f32>(0.88, 0.22, 0.20);
+    let z_axis_col = vec3<f32>(0.22, 0.52, 0.92);
+
+    let m_a = minor_line * 0.24 * minor_fade;
+    var premul = minor_col * m_a;
+    var out_a = m_a;
+
+    let mj_a = major_line * 0.46 * major_fade;
+    premul = major_col * mj_a + premul * (1.0 - mj_a);
+    out_a = mj_a + out_a * (1.0 - mj_a);
+
+    let x_a = x_axis_line * 0.76 * axis_fade;
+    premul = x_axis_col * x_a + premul * (1.0 - x_a);
+    out_a = x_a + out_a * (1.0 - x_a);
+
+    let z_a = z_axis_line * 0.76 * axis_fade;
+    premul = z_axis_col * z_a + premul * (1.0 - z_a);
+    out_a = z_a + out_a * (1.0 - z_a);
+
+    let out_col = premul / max(out_a, 1e-4);
+
+    let clip = camera.view_proj * vec4<f32>(world_p, 1.0);
+    let ndc_z = clip.z / max(clip.w, 1e-5);
+    let valid_hit = (camera.debug_flags.w > 0.5)
+        && (t > 0.0)
+        && (abs(rd.y) >= 1e-6)
+        && (ndc_z >= 0.0)
+        && (ndc_z < 1.0)
+        && (out_a > 0.002);
+
+    if (!valid_hit) {
+        discard;
+    }
+
+    var out: GridFragOutput;
+    out.color = vec4<f32>(out_col, clamp(out_a, 0.0, 1.0));
+    out.depth = clamp(ndc_z, 0.0, 1.0);
+    return out;
 }

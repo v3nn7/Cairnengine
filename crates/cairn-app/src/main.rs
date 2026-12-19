@@ -2,7 +2,7 @@ use anyhow::Result;
 use cairn_core::{
     CameraInput, CarinProjectBundle, CepakArchive, FlyCamera, ProjectManifest, Scene, Time,
 };
-use cairn_render::{DepthTexture, GpuContext, SceneRenderer, render_headless_frame_to_png};
+use cairn_render::{DepthTexture, GpuContext, SceneRenderer, ShadingMode};
 use glam::Vec2;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -204,7 +204,8 @@ impl ApplicationHandler for CairnApp {
             gpu.surface_config.height,
             "Cairn App Depth",
         );
-        let renderer = SceneRenderer::new(&gpu.device, gpu.surface_format());
+        let mut renderer = SceneRenderer::new(&gpu.device, gpu.surface_format());
+        renderer.set_show_grid(false);
 
         self.state = Some(AppState {
             window,
@@ -367,7 +368,18 @@ fn main() -> Result<()> {
 
     if let Some(shot_path) = cli.screenshot {
         let gpu = GpuContext::new_headless(1280, 720)?;
-        render_headless_frame_to_png(&gpu, &FlyCamera::default(), &scene, 1280, 720, &shot_path)?;
+        let mut renderer = SceneRenderer::new_headless(&gpu.device);
+        renderer.set_show_grid(false);
+        renderer.render_to_png(
+            &gpu.device,
+            &gpu.queue,
+            1280,
+            720,
+            &FlyCamera::default(),
+            &scene,
+            ShadingMode::Shaded,
+            &shot_path,
+        )?;
         log::info!(
             "Saved headless runtime screenshot to {}",
             shot_path.display()
