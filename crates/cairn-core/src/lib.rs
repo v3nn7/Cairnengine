@@ -112,6 +112,16 @@ pub mod comp_terrain_foliage;
 pub mod comp_trigger;
 pub mod comp_waypoint_patrol;
 pub mod comp_weapon;
+pub mod comp_pack_ai;
+pub mod comp_pack_audio;
+pub mod comp_pack_combat;
+pub mod comp_pack_fx;
+pub mod comp_pack_movement;
+pub mod comp_pack_physics;
+pub mod comp_pack_render;
+pub mod comp_pack_rpg;
+pub mod comp_pack_ui;
+pub mod comp_pack_world;
 
 pub use alloc::{ArenaAllocator, FrameAllocator, PoolAllocator, PoolHandle};
 pub use animation::{AnimatorStateMachine, StateTransition, TransitionCondition};
