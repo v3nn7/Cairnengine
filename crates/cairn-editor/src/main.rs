@@ -1300,8 +1300,13 @@ fn build_editor_ui(state: &mut EditorState) {
 
         let mut gizmo_consumed_click = false;
 
-        // 3D Transform Gizmo + Unity-style Orientation Triad (Scene View)
+        // 3D Transform Gizmo + Unity-style Orientation Triad (Scene View, clipped to 3D viewport)
         if !state.is_playing {
+            ctx.current_draw_list_mut().push_clip_rect(
+                vp_pos,
+                Vec2::new(vp_pos.x + vw, vp_pos.y + vh),
+                true,
+            );
             let vp_mat = state.camera.view_projection_matrix(vw / vh);
             let project = |p: Vec3| -> Option<Vec2> {
                 let clip = vp_mat * glam::Vec4::new(p.x, p.y, p.z, 1.0);
@@ -1520,6 +1525,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     label,
                 );
             }
+            ctx.current_draw_list_mut().pop_clip_rect();
         }
 
         if state.viewport_hovered
