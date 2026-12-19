@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 use anyhow::{Context, Result, anyhow};
 use cairn_core::{FlyCamera, ProjectManifest, ProjectTemplate, Scene};
 use cairn_render::{GpuContext, SceneRenderer, ShadingMode, validate_wgsl_file};
@@ -11,6 +13,9 @@ struct McpEngineState {
     scene: Scene,
     loaded_scene_path: Option<PathBuf>,
     camera: FlyCamera,
+    /// Dedicated camera exclusively for the MCP AI agent to fly around and inspect scenes
+    /// without disturbing the user's or game's Main Camera.
+    agent_camera: FlyCamera,
     sim_time: f64,
     frame_count: u64,
     gpu: Option<GpuContext>,
@@ -19,10 +24,13 @@ struct McpEngineState {
 
 impl Default for McpEngineState {
     fn default() -> Self {
+        let mut agent_camera = FlyCamera::default();
+        agent_camera.position = Vec3::new(4.5, 3.2, 6.0);
         Self {
             scene: Scene::default_demo(),
             loaded_scene_path: None,
             camera: FlyCamera::default(),
+            agent_camera,
             sim_time: 0.0,
             frame_count: 0,
             gpu: None,
@@ -365,6 +373,219 @@ impl McpEngineState {
         json!({
             "count": matches.len(),
             "matches": matches,
+        })
+    }
+
+    fn agent_camera_get(&self) -> Value {
+        let fwd = self.agent_camera.forward();
+        json!({
+            "position": [self.agent_camera.position.x, self.agent_camera.position.y, self.agent_camera.position.z],
+            "forward": [fwd.x, fwd.y, fwd.z],
+            "yaw_deg": self.agent_camera.yaw.to_degrees(),
+            "pitch_deg": self.agent_camera.pitch.to_degrees(),
+            "fov_deg": self.agent_camera.fov_y_radians.to_degrees(),
+        })
+    }
+
+    fn agent_camera_set(&mut self, pos: Vec3, target: Vec3, fov_deg: f32) -> Value {
+        self.agent_camera.position = pos;
+        let dir = (target - pos).normalize_or_zero();
+        if dir.length_squared() > 0.0 {
+            self.agent_camera.yaw = dir.z.atan2(dir.x);
+            self.agent_camera.pitch = dir.y.clamp(-0.999, 0.999).asin();
+        }
+        self.agent_camera.fov_y_radians = fov_deg.clamp(15.0, 120.0).to_radians();
+        self.agent_camera_get()
+    }
+
+    fn agent_camera_move(
+        &mut self,
+        forward: f32,
+        right: f32,
+        up: f32,
+        yaw_delta_deg: f32,
+        pitch_delta_deg: f32,
+    ) -> Value {
+        self.agent_camera.yaw += yaw_delta_deg.to_radians();
+        let max_pitch = 89.0_f32.to_radians();
+        self.agent_camera.pitch =
+            (self.agent_camera.pitch + pitch_delta_deg.to_radians()).clamp(-max_pitch, max_pitch);
+        let fwd = self.agent_camera.forward();
+        let rgt = self.agent_camera.right();
+        self.agent_camera.position += fwd * forward + rgt * right + Vec3::Y * up;
+        self.agent_camera_get()
+    }
+
+    fn agent_camera_focus_entity(&mut self, id: u64, distance: f32) -> Result<Value> {
+        let ent = self
+            .scene
+            .entities
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        let target = self.scene.world_position(ent.id);
+        let extent = ent.scale.abs().max_element().max(1.0);
+        let dist = if distance > 0.1 { distance } else { extent * 2.8 };
+        let fwd = self.agent_camera.forward();
+        self.agent_camera.position = target - fwd * dist;
+        Ok(self.agent_camera_get())
+    }
+
+    fn agent_camera_render(
+        &mut self,
+        width: u32,
+        height: u32,
+        output_path: &Path,
+        shading_mode: ShadingMode,
+    ) -> Result<Value> {
+        let saved = self.camera.clone();
+        self.camera = self.agent_camera.clone();
+        let res = self.render_frame(width, height, output_path, shading_mode);
+        self.camera = saved;
+        res
+    }
+
+    fn component_add(&mut self, id: u64, component: &str) -> Result<Value> {
+        let comp = component.trim();
+        if comp.is_empty() {
+            return Err(anyhow!("Component name cannot be empty"));
+        }
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        match comp.to_ascii_lowercase().as_str() {
+            "mesh" | "mesh renderer" => ent.has_mesh_renderer = true,
+            "rigidbody" => {
+                ent.rigidbody
+                    .get_or_insert_with(cairn_core::RigidbodyComponent::default);
+            }
+            "collider" | "box collider" => {
+                ent.box_collider
+                    .get_or_insert_with(cairn_core::BoxColliderComponent::default);
+            }
+            "light" => {
+                ent.light
+                    .get_or_insert_with(cairn_core::LightComponent::default);
+            }
+            "camera" => {
+                ent.camera_component
+                    .get_or_insert_with(cairn_core::CameraComponent::default);
+            }
+            "script" => {
+                ent.script
+                    .get_or_insert_with(cairn_core::ScriptComponent::default);
+            }
+            "audio" | "audio source" => {
+                ent.audio_source
+                    .get_or_insert_with(cairn_core::AudioSourceComponent::default);
+            }
+            _ => {
+                let s = comp.to_string();
+                if !ent.extra_components.contains(&s) {
+                    ent.extra_components.push(s);
+                }
+            }
+        }
+        Ok(json!({
+            "id": ent.id,
+            "added": comp,
+            "extra_components": ent.extra_components,
+        }))
+    }
+
+    fn component_remove(&mut self, id: u64, component: &str) -> Result<Value> {
+        let comp = component.trim();
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        match comp.to_ascii_lowercase().as_str() {
+            "mesh" | "mesh renderer" => ent.has_mesh_renderer = false,
+            "rigidbody" => ent.rigidbody = None,
+            "collider" | "box collider" => ent.box_collider = None,
+            "light" => ent.light = None,
+            "camera" => ent.camera_component = None,
+            "script" => ent.script = None,
+            "audio" | "audio source" => ent.audio_source = None,
+            _ => ent.extra_components.retain(|c| !c.eq_ignore_ascii_case(comp)),
+        }
+        Ok(json!({
+            "id": ent.id,
+            "removed": comp,
+            "extra_components": ent.extra_components,
+        }))
+    }
+
+    fn entity_components(&self, id: u64) -> Result<Value> {
+        let ent = self
+            .scene
+            .entities
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        let mut list = vec!["Transform".to_string()];
+        if ent.has_mesh_renderer {
+            list.push("Mesh Renderer".to_string());
+        }
+        if ent.rigidbody.is_some() {
+            list.push("Rigidbody".to_string());
+        }
+        if ent.box_collider.is_some() {
+            list.push("Box Collider".to_string());
+        }
+        if ent.light.is_some() {
+            list.push("Light".to_string());
+        }
+        if ent.camera_component.is_some() {
+            list.push("Camera".to_string());
+        }
+        if ent.script.is_some() {
+            list.push("Script".to_string());
+        }
+        if ent.audio_source.is_some() {
+            list.push("Audio Source".to_string());
+        }
+        list.extend(ent.extra_components.iter().cloned());
+        Ok(json!({
+            "id": ent.id,
+            "name": ent.name,
+            "count": list.len(),
+            "components": list,
+        }))
+    }
+
+    fn scene_diagnostics(&self) -> Value {
+        let mut nan_transforms = Vec::new();
+        let mut orphan_parents = Vec::new();
+        let mut zero_scales = Vec::new();
+        let ids: std::collections::HashSet<u64> = self.scene.entities.iter().map(|e| e.id).collect();
+        let mut total_extra_components = 0usize;
+        for e in &self.scene.entities {
+            if !e.position.is_finite() || !e.rotation_deg.is_finite() || !e.scale.is_finite() {
+                nan_transforms.push(e.id);
+            }
+            if e.scale.abs().min_element() < 1e-4 {
+                zero_scales.push(e.id);
+            }
+            if let Some(pid) = e.parent_id
+                && !ids.contains(&pid)
+            {
+                orphan_parents.push(e.id);
+            }
+            total_extra_components += e.extra_components.len();
+        }
+        json!({
+            "entity_count": self.scene.entities.len(),
+            "total_extra_components": total_extra_components,
+            "nan_transforms": nan_transforms,
+            "zero_scales": zero_scales,
+            "orphan_parents": orphan_parents,
+            "healthy": nan_transforms.is_empty() && orphan_parents.is_empty(),
         })
     }
 
@@ -882,6 +1103,104 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["path"]
             }
+        },
+        {
+            "name": "agent_camera_get",
+            "description": "Get the dedicated MCP agent camera pose (independent from user/game Main Camera).",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "agent_camera_set",
+            "description": "Position and aim the dedicated MCP agent camera without disturbing Main Camera.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "target": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                    "fov_deg": { "type": "number" }
+                },
+                "required": ["position", "target"]
+            }
+        },
+        {
+            "name": "agent_camera_move",
+            "description": "Fly the dedicated MCP agent camera relative to its current orientation.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "forward": { "type": "number" },
+                    "right": { "type": "number" },
+                    "up": { "type": "number" },
+                    "yaw_delta_deg": { "type": "number" },
+                    "pitch_delta_deg": { "type": "number" }
+                }
+            }
+        },
+        {
+            "name": "agent_camera_focus_entity",
+            "description": "Focus the dedicated MCP agent camera on an entity by id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "distance": { "type": "number" }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "agent_camera_render",
+            "description": "Render an offscreen PNG specifically from the dedicated MCP agent camera.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "width": { "type": "integer" },
+                    "height": { "type": "integer" },
+                    "output_path": { "type": "string" },
+                    "shading_mode": { "type": "string" }
+                },
+                "required": ["output_path"]
+            }
+        },
+        {
+            "name": "component_add",
+            "description": "Attach any built-in or extra component (97 total) to an entity by id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "component": { "type": "string" }
+                },
+                "required": ["id", "component"]
+            }
+        },
+        {
+            "name": "component_remove",
+            "description": "Remove a built-in or extra component from an entity by id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "component": { "type": "string" }
+                },
+                "required": ["id", "component"]
+            }
+        },
+        {
+            "name": "entity_components",
+            "description": "List all built-in and extra components attached to an entity.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "scene_diagnostics",
+            "description": "Check scene health: NaN transforms, zero scales, orphan parents, and component counts.",
+            "inputSchema": { "type": "object", "properties": {} }
         }
     ])
 }
@@ -1180,6 +1499,75 @@ fn dispatch_tool(state: &mut McpEngineState, name: &str, args: &Value) -> Result
                 "path": path,
             }))
         }
+        "agent_camera_get" => Ok(state.agent_camera_get()),
+        "agent_camera_set" => {
+            let pos = parse_vec3_arg(args, "position")?;
+            let target = parse_vec3_arg(args, "target")?;
+            let fov_deg = args.get("fov_deg").and_then(|v| v.as_f64()).unwrap_or(60.0) as f32;
+            Ok(state.agent_camera_set(pos.into(), target.into(), fov_deg))
+        }
+        "agent_camera_move" => {
+            let forward = args.get("forward").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let right = args.get("right").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let up = args.get("up").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let yaw_d = args
+                .get("yaw_delta_deg")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0) as f32;
+            let pitch_d = args
+                .get("pitch_delta_deg")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0) as f32;
+            Ok(state.agent_camera_move(forward, right, up, yaw_d, pitch_d))
+        }
+        "agent_camera_focus_entity" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let distance = args.get("distance").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            state.agent_camera_focus_entity(id, distance)
+        }
+        "agent_camera_render" => {
+            let width = args.get("width").and_then(|v| v.as_u64()).unwrap_or(800) as u32;
+            let height = args.get("height").and_then(|v| v.as_u64()).unwrap_or(450) as u32;
+            let output_path = args
+                .get("output_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'output_path'"))?;
+            let mode = parse_shading_mode(args.get("shading_mode").and_then(|v| v.as_str()))?;
+            state.agent_camera_render(width, height, &PathBuf::from(output_path), mode)
+        }
+        "component_add" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let component = args
+                .get("component")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'component'"))?;
+            state.component_add(id, component)
+        }
+        "component_remove" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let component = args
+                .get("component")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'component'"))?;
+            state.component_remove(id, component)
+        }
+        "entity_components" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            state.entity_components(id)
+        }
+        "scene_diagnostics" => Ok(state.scene_diagnostics()),
         _ => Err(anyhow!("Unknown tool: {name}")),
     }
 }
@@ -1326,7 +1714,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 25);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 34);
     }
 
     #[test]
