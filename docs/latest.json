@@ -1,7 +1,8 @@
 {
   "latest_version": "0.1.0",
-  "release_notes": "Initial Cairn Engine release with Unity-style Editor, 3D Move/Rotate/Scale gizmos, lighting presets, Wavefront OBJ export, and Cairn Hub.",
-  "published_at": "2026-12-18",
-  "linux_x86_64_url": "https://github.com/v3nn7/Cairnengine/releases/latest",
-  "windows_x86_64_url": "https://github.com/v3nn7/Cairnengine/releases/latest"
+  "release_notes": "Cairn Engine v0.1.0: rimgui 0.2.0 docked Unity-style Editor, 97 components, 3D Transform Gizmos, mirror reflections, MCP agent camera (34 tools), Rust scripting Code tab, and XChaCha20-Poly1305 + Miasma1024 encrypted .cepak/.carin export.",
+  "published_at": "2026-12-19",
+  "linux_x86_64_url": "https://github.com/v3nn7/Cairnengine/releases/tag/v0.1.0",
+  "windows_x86_64_url": "https://github.com/v3nn7/Cairnengine/releases/download/v0.1.0/CairnEngine-Setup-0.1.0.exe",
+  "windows_portable_zip_url": "https://github.com/v3nn7/Cairnengine/releases/download/v0.1.0/cairn-windows-x86_64.zip"
 }
