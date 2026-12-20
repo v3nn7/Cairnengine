@@ -57,6 +57,7 @@ Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ 
 - [ ] Dynamic library loader / file watcher for hot-reload execution
 - [ ] `VisualScript` + graph editor
 - [x] `InputActions`, `Localization`, `SaveData` (`runtime.rs`)
+- [~] Godot-style `Control` layout: anchors/offsets, 16 preset'ów + inverse detection, grow directions, size flags, min/max chain, `fit_child_in_rect`, VBox/HBox/Margin/Panel passes, `resolve_ui_tree` (`control_layout.rs`, 32 tests) — rendering rimgui + integracja edytora pending
 - [ ] `GameUi`, `GameMenu`, `UiDocument`, `UiScreens`, `ClientPrediction`
 
 ## 5. Edytor, Hub, MCP i Współpraca
