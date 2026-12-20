@@ -246,6 +246,10 @@ pub struct TriggerVolumeComponent {
     pub one_shot: bool,
     /// Whether a one-shot trigger has already fired.
     pub triggered: bool,
+    /// Damage dealt per second to a player standing inside this volume.
+    /// `0.0` means the volume only reports overlap.
+    #[serde(default)]
+    pub damage_per_second: f32,
     occupants: BTreeSet<u64>,
     enter_count: u64,
 }
@@ -259,6 +263,7 @@ impl Default for TriggerVolumeComponent {
             enabled: true,
             one_shot: false,
             triggered: false,
+            damage_per_second: 0.0,
             occupants: BTreeSet::new(),
             enter_count: 0,
         }

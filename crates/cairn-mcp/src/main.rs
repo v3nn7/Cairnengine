@@ -1,6 +1,10 @@
 #![recursion_limit = "256"]
 
 use anyhow::{Context, Result, anyhow};
+use cairn_core::comp_checkpoint::{CheckpointComponent, SpawnTransform};
+use cairn_core::comp_health::HealthComponent;
+use cairn_core::comp_spawner::{SpawnEntry, SpawnWave, SpawnerComponent};
+use cairn_core::comp_trigger::{TriggerShape, TriggerVolumeComponent};
 use cairn_core::{FlyCamera, ProjectManifest, ProjectTemplate, Scene};
 use cairn_render::{GpuContext, SceneRenderer, ShadingMode, validate_wgsl_file};
 use glam::Vec3;
@@ -482,6 +486,29 @@ impl McpEngineState {
                 ent.audio_source
                     .get_or_insert_with(cairn_core::AudioSourceComponent::default);
             }
+            "health" => {
+                ent.health.get_or_insert_with(HealthComponent::default);
+            }
+            "trigger" | "trigger volume" => {
+                ent.trigger
+                    .get_or_insert_with(TriggerVolumeComponent::default);
+            }
+            "checkpoint" => {
+                let checkpoint_id = ent.id;
+                let pos = ent.position;
+                ent.checkpoint.get_or_insert_with(|| {
+                    CheckpointComponent::new(checkpoint_id, 1, SpawnTransform::from_position(pos))
+                        .with_radius(2.0)
+                });
+            }
+            "spawner" => {
+                let origin = ent.position;
+                ent.spawner.get_or_insert_with(|| {
+                    let mut spawner = SpawnerComponent::default().with_origin(origin);
+                    spawner.add_wave(SpawnWave::new("Wave", vec![SpawnEntry::new("Cube", 3)]));
+                    spawner
+                });
+            }
             _ => {
                 let s = comp.to_string();
                 if !ent.extra_components.contains(&s) {
@@ -512,6 +539,10 @@ impl McpEngineState {
             "camera" => ent.camera_component = None,
             "script" => ent.script = None,
             "audio" | "audio source" => ent.audio_source = None,
+            "health" => ent.health = None,
+            "trigger" | "trigger volume" => ent.trigger = None,
+            "checkpoint" => ent.checkpoint = None,
+            "spawner" => ent.spawner = None,
             _ => ent.extra_components.retain(|c| !c.eq_ignore_ascii_case(comp)),
         }
         Ok(json!({
@@ -550,12 +581,204 @@ impl McpEngineState {
         if ent.audio_source.is_some() {
             list.push("Audio Source".to_string());
         }
+        if ent.health.is_some() {
+            list.push("Health".to_string());
+        }
+        if ent.trigger.is_some() {
+            list.push("Trigger Volume".to_string());
+        }
+        if ent.checkpoint.is_some() {
+            list.push("Checkpoint".to_string());
+        }
+        if ent.spawner.is_some() {
+            list.push("Spawner".to_string());
+        }
         list.extend(ent.extra_components.iter().cloned());
         Ok(json!({
             "id": ent.id,
             "name": ent.name,
             "count": list.len(),
             "components": list,
+        }))
+    }
+
+    fn entity_add_health(&mut self, id: u64, max_hp: f32) -> Result<Value> {
+        if !max_hp.is_finite() {
+            return Err(anyhow!("max_hp must be a finite number"));
+        }
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        let health = HealthComponent::new(max_hp);
+        let payload = json!({
+            "id": ent.id,
+            "name": ent.name,
+            "max_hp": health.max_hp,
+            "hp": health.hp,
+            "alive": health.alive,
+        });
+        ent.health = Some(health);
+        Ok(payload)
+    }
+
+    fn entity_add_trigger(
+        &mut self,
+        id: u64,
+        half_extent: f32,
+        damage_per_second: f32,
+    ) -> Result<Value> {
+        if !half_extent.is_finite() {
+            return Err(anyhow!("half_extent must be a finite number"));
+        }
+        if !damage_per_second.is_finite() {
+            return Err(anyhow!("damage_per_second must be a finite number"));
+        }
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        let extent = half_extent.max(0.0);
+        let dps = damage_per_second.max(0.0);
+        let mut trigger = TriggerVolumeComponent::new(TriggerShape::Box {
+            half_extents: Vec3::splat(extent),
+        });
+        trigger.damage_per_second = dps;
+        ent.trigger = Some(trigger);
+        Ok(json!({
+            "id": ent.id,
+            "name": ent.name,
+            "half_extent": [extent, extent, extent],
+            "damage_per_second": dps,
+        }))
+    }
+
+    fn entity_add_checkpoint(&mut self, id: u64, order: u32, radius: f32) -> Result<Value> {
+        if !radius.is_finite() {
+            return Err(anyhow!("radius must be a finite number"));
+        }
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        let radius = radius.max(0.0);
+        let checkpoint =
+            CheckpointComponent::new(id, order, SpawnTransform::from_position(ent.position))
+                .with_radius(radius);
+        let payload = json!({
+            "id": ent.id,
+            "name": ent.name,
+            "order": checkpoint.order,
+            "radius": checkpoint.activation_radius,
+            "position": [
+                checkpoint.trigger_position.x,
+                checkpoint.trigger_position.y,
+                checkpoint.trigger_position.z
+            ],
+        });
+        ent.checkpoint = Some(checkpoint);
+        Ok(payload)
+    }
+
+    fn entity_add_spawner(
+        &mut self,
+        id: u64,
+        prefab_name: &str,
+        count: u32,
+        cooldown: f32,
+    ) -> Result<Value> {
+        let prefab_name = prefab_name.trim();
+        if prefab_name.is_empty() {
+            return Err(anyhow!("prefab_name cannot be empty"));
+        }
+        if !cooldown.is_finite() {
+            return Err(anyhow!("cooldown must be a finite number"));
+        }
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        let cooldown = cooldown.max(0.0);
+        let mut spawner = SpawnerComponent::default().with_origin(ent.position);
+        spawner.cooldown_seconds = cooldown;
+        spawner.max_active = count.max(1);
+        spawner.add_wave(SpawnWave::new(
+            "Wave",
+            vec![SpawnEntry::new(prefab_name, count)],
+        ));
+        ent.spawner = Some(spawner);
+        Ok(json!({
+            "id": ent.id,
+            "name": ent.name,
+            "prefab_name": prefab_name,
+            "count": count,
+            "cooldown": cooldown,
+        }))
+    }
+
+    fn entity_set_mesh_path(&mut self, id: u64, path: &str) -> Result<Value> {
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        let stored = {
+            let trimmed = path.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        };
+        ent.mesh_path = stored.clone();
+        Ok(json!({
+            "id": ent.id,
+            "name": ent.name,
+            "mesh_path": stored,
+        }))
+    }
+
+    fn entity_set_audio_clip(
+        &mut self,
+        id: u64,
+        clip: &str,
+        play_on_awake: bool,
+        looping: bool,
+        volume: f32,
+    ) -> Result<Value> {
+        if !volume.is_finite() {
+            return Err(anyhow!("volume must be a finite number"));
+        }
+        let ent = self
+            .scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
+        let volume = volume.max(0.0);
+        let clip = clip.to_string();
+        ent.audio_source = Some(cairn_core::AudioSourceComponent {
+            clip: clip.clone(),
+            volume,
+            looping,
+            play_on_awake,
+        });
+        Ok(json!({
+            "id": ent.id,
+            "name": ent.name,
+            "clip": clip,
+            "play_on_awake": play_on_awake,
+            "looping": looping,
+            "volume": volume,
         }))
     }
 
@@ -1201,6 +1424,85 @@ fn tool_definitions() -> Value {
             "name": "scene_diagnostics",
             "description": "Check scene health: NaN transforms, zero scales, orphan parents, and component counts.",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "entity_add_health",
+            "description": "Attach a HealthComponent to an entity, starting at full max_hp.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "max_hp": { "type": "number", "minimum": 0 }
+                },
+                "required": ["id", "max_hp"]
+            }
+        },
+        {
+            "name": "entity_add_trigger",
+            "description": "Attach a box TriggerVolumeComponent. half_extent is applied on X, Y, and Z. damage_per_second of 0 only reports overlap.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "half_extent": { "type": "number", "minimum": 0 },
+                    "damage_per_second": { "type": "number", "minimum": 0 }
+                },
+                "required": ["id", "half_extent", "damage_per_second"]
+            }
+        },
+        {
+            "name": "entity_add_checkpoint",
+            "description": "Attach a CheckpointComponent centered on the entity, with progression order and activation radius.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "order": { "type": "integer", "minimum": 0 },
+                    "radius": { "type": "number", "minimum": 0 }
+                },
+                "required": ["id", "order", "radius"]
+            }
+        },
+        {
+            "name": "entity_add_spawner",
+            "description": "Attach a SpawnerComponent that emits count copies of prefab_name with the given cooldown in seconds.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "prefab_name": { "type": "string" },
+                    "count": { "type": "integer", "minimum": 0 },
+                    "cooldown": { "type": "number", "minimum": 0 }
+                },
+                "required": ["id", "prefab_name", "count", "cooldown"]
+            }
+        },
+        {
+            "name": "entity_set_mesh_path",
+            "description": "Store a glTF or glb path string on the entity. Does not parse or load the file. An empty path clears it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "path": { "type": "string" }
+                },
+                "required": ["id", "path"]
+            }
+        },
+        {
+            "name": "entity_set_audio_clip",
+            "description": "Set the AudioSourceComponent clip path and playback flags. Stores the clip string without loading audio.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer" },
+                    "clip": { "type": "string" },
+                    "play_on_awake": { "type": "boolean" },
+                    "looping": { "type": "boolean" },
+                    "volume": { "type": "number", "minimum": 0 }
+                },
+                "required": ["id", "clip", "play_on_awake", "looping", "volume"]
+            }
         }
     ])
 }
@@ -1568,6 +1870,110 @@ fn dispatch_tool(state: &mut McpEngineState, name: &str, args: &Value) -> Result
             state.entity_components(id)
         }
         "scene_diagnostics" => Ok(state.scene_diagnostics()),
+        "entity_add_health" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let max_hp = args
+                .get("max_hp")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| anyhow!("Missing number parameter 'max_hp'"))?
+                as f32;
+            state.entity_add_health(id, max_hp)
+        }
+        "entity_add_trigger" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let half_extent = args
+                .get("half_extent")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| anyhow!("Missing number parameter 'half_extent'"))?
+                as f32;
+            let damage_per_second = args
+                .get("damage_per_second")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| anyhow!("Missing number parameter 'damage_per_second'"))?
+                as f32;
+            state.entity_add_trigger(id, half_extent, damage_per_second)
+        }
+        "entity_add_checkpoint" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let order = args
+                .get("order")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'order'"))?;
+            let order = u32::try_from(order)
+                .map_err(|_| anyhow!("order exceeds the maximum checkpoint order"))?;
+            let radius = args
+                .get("radius")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| anyhow!("Missing number parameter 'radius'"))?
+                as f32;
+            state.entity_add_checkpoint(id, order, radius)
+        }
+        "entity_add_spawner" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let prefab_name = args
+                .get("prefab_name")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'prefab_name'"))?;
+            let count = args
+                .get("count")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'count'"))?;
+            let count = u32::try_from(count)
+                .map_err(|_| anyhow!("count exceeds the maximum spawn count"))?;
+            let cooldown = args
+                .get("cooldown")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| anyhow!("Missing number parameter 'cooldown'"))?
+                as f32;
+            state.entity_add_spawner(id, prefab_name, count, cooldown)
+        }
+        "entity_set_mesh_path" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let path = args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'path'"))?;
+            state.entity_set_mesh_path(id, path)
+        }
+        "entity_set_audio_clip" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow!("Missing integer parameter 'id'"))?;
+            let clip = args
+                .get("clip")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Missing string parameter 'clip'"))?;
+            let play_on_awake = args
+                .get("play_on_awake")
+                .and_then(|v| v.as_bool())
+                .ok_or_else(|| anyhow!("Missing boolean parameter 'play_on_awake'"))?;
+            let looping = args
+                .get("looping")
+                .and_then(|v| v.as_bool())
+                .ok_or_else(|| anyhow!("Missing boolean parameter 'looping'"))?;
+            let volume = args
+                .get("volume")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| anyhow!("Missing number parameter 'volume'"))?
+                as f32;
+            state.entity_set_audio_clip(id, clip, play_on_awake, looping, volume)
+        }
         _ => Err(anyhow!("Unknown tool: {name}")),
     }
 }
@@ -1714,7 +2120,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 34);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 40);
     }
 
     #[test]
@@ -2037,5 +2443,214 @@ mod tests {
             ShadingMode::Normals
         );
         assert!(parse_shading_mode(Some("unknown")).is_err());
+    }
+
+    #[test]
+    fn mcp_gameplay_component_tools_attach_and_roundtrip() {
+        let mut state = McpEngineState::default();
+        let spawned = dispatch_tool(
+            &mut state,
+            "entity_spawn",
+            &json!({ "name": "Hazard", "position": [4.0, 1.0, -2.0] }),
+        )
+        .unwrap();
+        let id = spawned["id"].as_u64().unwrap();
+
+        let health = dispatch_tool(
+            &mut state,
+            "entity_add_health",
+            &json!({ "id": id, "max_hp": 80.0 }),
+        )
+        .unwrap();
+        assert!((health["max_hp"].as_f64().unwrap() - 80.0).abs() < 1e-4);
+        assert_eq!(health["alive"], true);
+
+        let trigger = dispatch_tool(
+            &mut state,
+            "entity_add_trigger",
+            &json!({ "id": id, "half_extent": 1.5, "damage_per_second": 12.0 }),
+        )
+        .unwrap();
+        assert!((trigger["half_extent"][0].as_f64().unwrap() - 1.5).abs() < 1e-4);
+        assert!((trigger["damage_per_second"].as_f64().unwrap() - 12.0).abs() < 1e-4);
+
+        let checkpoint = dispatch_tool(
+            &mut state,
+            "entity_add_checkpoint",
+            &json!({ "id": id, "order": 2, "radius": 3.5 }),
+        )
+        .unwrap();
+        assert_eq!(checkpoint["order"], 2);
+        assert!((checkpoint["radius"].as_f64().unwrap() - 3.5).abs() < 1e-4);
+        assert!((checkpoint["position"][0].as_f64().unwrap() - 4.0).abs() < 1e-4);
+
+        let spawner = dispatch_tool(
+            &mut state,
+            "entity_add_spawner",
+            &json!({
+                "id": id,
+                "prefab_name": "Goblin",
+                "count": 4,
+                "cooldown": 0.75
+            }),
+        )
+        .unwrap();
+        assert_eq!(spawner["prefab_name"], "Goblin");
+        assert_eq!(spawner["count"], 4);
+        assert!((spawner["cooldown"].as_f64().unwrap() - 0.75).abs() < 1e-4);
+
+        let mesh = dispatch_tool(
+            &mut state,
+            "entity_set_mesh_path",
+            &json!({ "id": id, "path": "assets/hero.glb" }),
+        )
+        .unwrap();
+        assert_eq!(mesh["mesh_path"], "assets/hero.glb");
+
+        let audio = dispatch_tool(
+            &mut state,
+            "entity_set_audio_clip",
+            &json!({
+                "id": id,
+                "clip": "assets/hit.wav",
+                "play_on_awake": true,
+                "looping": false,
+                "volume": 0.4
+            }),
+        )
+        .unwrap();
+        assert_eq!(audio["clip"], "assets/hit.wav");
+        assert_eq!(audio["play_on_awake"], true);
+        assert_eq!(audio["looping"], false);
+        assert!((audio["volume"].as_f64().unwrap() - 0.4).abs() < 1e-4);
+
+        let listed = dispatch_tool(&mut state, "entity_components", &json!({ "id": id })).unwrap();
+        let names: Vec<&str> = listed["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        for expected in [
+            "Health",
+            "Trigger Volume",
+            "Checkpoint",
+            "Spawner",
+            "Audio Source",
+        ] {
+            assert!(names.contains(&expected), "missing {expected} in {names:?}");
+        }
+
+        let ent = state.scene.entities.iter().find(|e| e.id == id).unwrap();
+        assert!((ent.health.as_ref().unwrap().max_hp - 80.0).abs() < 1e-4);
+        match ent.trigger.as_ref().unwrap().shape {
+            cairn_core::comp_trigger::TriggerShape::Box { half_extents } => {
+                assert!((half_extents.x - 1.5).abs() < 1e-4);
+            }
+            other => panic!("expected box trigger, got {other:?}"),
+        }
+        assert!((ent.trigger.as_ref().unwrap().damage_per_second - 12.0).abs() < 1e-4);
+        assert_eq!(ent.checkpoint.as_ref().unwrap().order, 2);
+        assert_eq!(
+            ent.spawner.as_ref().unwrap().waves[0].entries[0].prefab_id,
+            "Goblin"
+        );
+        assert_eq!(ent.mesh_path.as_deref(), Some("assets/hero.glb"));
+        assert_eq!(ent.audio_source.as_ref().unwrap().clip, "assets/hit.wav");
+
+        let temp_scene =
+            std::env::temp_dir().join("cairn_mcp_gameplay_components.cairn_scene.json");
+        let _ = std::fs::remove_file(&temp_scene);
+        dispatch_tool(
+            &mut state,
+            "save_scene",
+            &json!({ "path": temp_scene.display().to_string() }),
+        )
+        .unwrap();
+        dispatch_tool(
+            &mut state,
+            "load_scene",
+            &json!({ "path": temp_scene.display().to_string() }),
+        )
+        .unwrap();
+        let restored = state.scene.entities.iter().find(|e| e.id == id).unwrap();
+        assert!((restored.health.as_ref().unwrap().hp - 80.0).abs() < 1e-3);
+        assert!((restored.trigger.as_ref().unwrap().damage_per_second - 12.0).abs() < 1e-3);
+        assert_eq!(restored.checkpoint.as_ref().unwrap().order, 2);
+        assert!((restored.checkpoint.as_ref().unwrap().activation_radius - 3.5).abs() < 1e-3);
+        assert_eq!(
+            restored.spawner.as_ref().unwrap().waves[0].entries[0].count,
+            4
+        );
+        assert!((restored.spawner.as_ref().unwrap().cooldown_seconds - 0.75).abs() < 1e-3);
+        assert_eq!(restored.mesh_path.as_deref(), Some("assets/hero.glb"));
+        assert!(restored.audio_source.as_ref().unwrap().play_on_awake);
+        assert!(!restored.audio_source.as_ref().unwrap().looping);
+        let _ = std::fs::remove_file(&temp_scene);
+
+        assert!(
+            dispatch_tool(
+                &mut state,
+                "entity_add_health",
+                &json!({ "id": 99999, "max_hp": 10.0 })
+            )
+            .is_err()
+        );
+        assert!(
+            dispatch_tool(
+                &mut state,
+                "entity_add_spawner",
+                &json!({ "id": id, "prefab_name": "  ", "count": 1, "cooldown": 0.0 })
+            )
+            .is_err()
+        );
+
+        let cleared = dispatch_tool(
+            &mut state,
+            "entity_set_mesh_path",
+            &json!({ "id": id, "path": "  " }),
+        )
+        .unwrap();
+        assert!(cleared["mesh_path"].is_null());
+    }
+
+    #[test]
+    fn mcp_legacy_scene_without_gameplay_fields_loads() {
+        let scene = Scene::default_demo();
+        let mut value = serde_json::to_value(&scene).unwrap();
+        for ent in value["entities"].as_array_mut().unwrap() {
+            let obj = ent.as_object_mut().unwrap();
+            for key in [
+                "health",
+                "trigger",
+                "checkpoint",
+                "spawner",
+                "mesh_path",
+                "audio_source",
+            ] {
+                obj.remove(key);
+            }
+        }
+        let path = std::env::temp_dir().join("cairn_mcp_legacy_scene.cairn_scene.json");
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+
+        let mut state = McpEngineState::default();
+        let loaded = dispatch_tool(
+            &mut state,
+            "load_scene",
+            &json!({ "path": path.display().to_string() }),
+        )
+        .unwrap();
+        assert_eq!(loaded["entity_count"], 7);
+        for ent in &state.scene.entities {
+            assert!(ent.health.is_none());
+            assert!(ent.trigger.is_none());
+            assert!(ent.checkpoint.is_none());
+            assert!(ent.spawner.is_none());
+            assert!(ent.mesh_path.is_none());
+            assert!(ent.audio_source.is_none());
+        }
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -7,6 +7,7 @@ pub mod environment;
 pub mod exr_header;
 pub mod fbx_header;
 pub mod gltf_loader;
+pub mod gltf_import;
 pub mod gpu_culling;
 pub mod hud_renderer;
 pub mod image_diff;

@@ -40,6 +40,9 @@ pub mod project;
 pub mod ragdoll;
 pub mod runtime;
 pub mod scene;
+pub mod play_session;
+pub mod play_replay;
+pub mod wav;
 pub mod scripting;
 pub mod spatial_hash;
 pub mod state_snapshot;
@@ -188,10 +191,13 @@ pub use project::{
     set_project_git_remote,
 };
 pub use runtime::{InputActions, Localization, SaveData};
+pub use play_session::{PlayEvent, PlayInput, PlaySession, resolve_player_collision};
+pub use play_replay::PlayReplay;
 pub use scene::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent, LightKind,
     MeshKind, RigidbodyComponent, Scene, ScriptComponent,
 };
+pub use wav::{WavClip, decode_wav, resample_mono};
 pub use scripting::{
     CAIRN_SCRIPT_ABI_VERSION, ScriptModuleDescriptor, ScriptTickContext, ScriptTransformDelta,
     ScriptVTable,

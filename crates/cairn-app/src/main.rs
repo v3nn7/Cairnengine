@@ -1,6 +1,7 @@
 use anyhow::Result;
 use cairn_core::{
-    CameraInput, CarinProjectBundle, CepakArchive, FlyCamera, ProjectManifest, Scene, Time,
+    CameraInput, CarinProjectBundle, CepakArchive, FlyCamera, PlayEvent, PlayInput, PlaySession,
+    ProjectManifest, Scene, Time,
 };
 use cairn_render::{DepthTexture, GpuContext, SceneRenderer, ShadingMode};
 use glam::Vec2;
@@ -20,6 +21,8 @@ struct CliArgs {
     cepak: Option<PathBuf>,
     key: Option<String>,
     screenshot: Option<PathBuf>,
+    /// Headless play-session frame count. `None` keeps the windowed runtime.
+    simulate: Option<u32>,
 }
 
 fn parse_cli_args_from<I>(args: I) -> CliArgs
@@ -33,6 +36,7 @@ where
         cepak: None,
         key: None,
         screenshot: None,
+        simulate: None,
     };
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
@@ -60,9 +64,50 @@ where
             out.screenshot = iter.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--screenshot=") {
             out.screenshot = Some(PathBuf::from(rest));
+        } else if arg == "--simulate" {
+            if let Some(raw) = iter.next() {
+                out.simulate = raw.parse().ok();
+            }
+        } else if let Some(rest) = arg.strip_prefix("--simulate=") {
+            out.simulate = rest.parse().ok();
         }
     }
     out
+}
+
+/// Steps [`PlaySession`] with no movement and prints one JSON object to stdout.
+///
+/// `checkpoint_active` is derived from public [`PlayEvent::Checkpoint`] values.
+/// The session's respawn bookkeeping is private, and a checkpoint event is
+/// emitted only when the active checkpoint changes.
+fn run_headless_simulation(scene: &mut Scene, frames: u32) {
+    let mut session = PlaySession::begin(scene);
+    let step = PlayInput {
+        dt: 1.0 / 60.0,
+        ..PlayInput::default()
+    };
+    let mut checkpoint_active = false;
+    for _ in 0..frames {
+        let events = session.step(scene, step);
+        if events
+            .iter()
+            .any(|event| matches!(event, PlayEvent::Checkpoint { .. }))
+        {
+            checkpoint_active = true;
+        }
+    }
+
+    let (player_hp, player_max_hp) = match session.player_hp(scene) {
+        Some((hp, max_hp)) => (serde_json::json!(hp), serde_json::json!(max_hp)),
+        None => (serde_json::Value::Null, serde_json::Value::Null),
+    };
+    let report = serde_json::json!({
+        "player_hp": player_hp,
+        "player_max_hp": player_max_hp,
+        "entity_count": scene.entities.len(),
+        "checkpoint_active": checkpoint_active,
+    });
+    println!("{report}");
 }
 
 fn load_scene_from_args(args: &CliArgs) -> (String, Scene) {
@@ -364,7 +409,11 @@ impl ApplicationHandler for CairnApp {
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = parse_cli_args_from(std::env::args().skip(1));
-    let (title, scene) = load_scene_from_args(&cli);
+    let (title, mut scene) = load_scene_from_args(&cli);
+
+    if let Some(frames) = cli.simulate {
+        run_headless_simulation(&mut scene, frames);
+    }
 
     if let Some(shot_path) = cli.screenshot {
         let gpu = GpuContext::new_headless(1280, 720)?;
@@ -384,6 +433,10 @@ fn main() -> Result<()> {
             "Saved headless runtime screenshot to {}",
             shot_path.display()
         );
+        return Ok(());
+    }
+
+    if cli.simulate.is_some() {
         return Ok(());
     }
 
@@ -418,6 +471,26 @@ mod tests {
             Some(PathBuf::from("/tmp/custom.cairn_scene.json"))
         );
         assert_eq!(args.screenshot, Some(PathBuf::from("/tmp/shot.png")));
+        assert_eq!(args.simulate, None);
+    }
+
+    #[test]
+    fn cli_parses_simulate_flag() {
+        let spaced = parse_cli_args_from([
+            "--project".to_string(),
+            "/tmp/proj".to_string(),
+            "--simulate".to_string(),
+            "120".to_string(),
+        ]);
+        assert_eq!(spaced.project, Some(PathBuf::from("/tmp/proj")));
+        assert_eq!(spaced.simulate, Some(120));
+        assert_eq!(spaced.screenshot, None);
+
+        let equals = parse_cli_args_from(["--simulate=30".to_string()]);
+        assert_eq!(equals.simulate, Some(30));
+
+        let invalid = parse_cli_args_from(["--simulate".to_string(), "nope".to_string()]);
+        assert_eq!(invalid.simulate, None);
     }
 
     #[test]

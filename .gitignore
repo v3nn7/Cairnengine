@@ -16,3 +16,6 @@ Thumbs.db
 
 # Cairn local hub/sandbox artifacts
 .cairn_hub_projects.json
+
+# Build output
+/dist/

@@ -14,12 +14,22 @@ mod prefs_physics;
 mod prefs_scripting;
 #[allow(dead_code)]
 mod prefs_store;
+mod audio_out;
+mod script_runtime;
+
+const CAIRN_SDK_SRC: &str = include_str!("../../cairn-sdk/src/lib.rs");
 
 use anyhow::Result;
+use cairn_core::audio_mixer::{AttenuationParams, AudioBus, MixerListener, VoiceParams};
+use cairn_core::comp_checkpoint::{CheckpointComponent, SpawnTransform};
+use cairn_core::comp_health::HealthComponent;
+use cairn_core::comp_spawner::{SpawnEntry, SpawnWave, SpawnerComponent};
+use cairn_core::comp_trigger::{TriggerShape, TriggerVolumeComponent};
 use cairn_core::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, CameraInput, CarinProjectBundle,
-    CepakArchive, FlyCamera, JobSystem, LightComponent, MeshKind, PhysicsWorld, Profiler,
-    ProjectManifest, RigidbodyComponent, Scene, ScriptComponent, Time, Timeline,
+    CepakArchive, FlyCamera, JobSystem, LightComponent, PhysicsWorld, PlayEvent,
+    PlayInput, PlaySession, Profiler, ProjectManifest, RigidbodyComponent, Scene, ScriptComponent,
+    Time, Timeline, decode_wav, resample_mono,
 };
 use cairn_render::{
     GpuContext, OffscreenTarget, SceneRenderer, ShadingMode, readback_texture_rgba,
@@ -333,75 +343,6 @@ fn build_hierarchy_rows(
     rows
 }
 
-#[allow(dead_code)]
-fn resolve_player_collision(
-    mut pos: Vec3,
-    prev_y: f32,
-    eye_height: f32,
-    vel_y: &mut f32,
-    grounded: &mut bool,
-    scene: &Scene,
-) -> Vec3 {
-    const HALF_W: f32 = 0.32;
-    const STEP_SNAP: f32 = 0.2;
-    let prev_feet = prev_y - eye_height;
-    let mut support_y = 0.0_f32;
-
-    for ent in &scene.entities {
-        if !ent.has_mesh_renderer
-            || ent.mesh != MeshKind::Cube
-            || !scene.is_effectively_visible(ent.id)
-        {
-            continue;
-        }
-        let center = scene.world_position(ent.id);
-        let half = ent.scale.abs() * 0.5;
-        let min_x = center.x - half.x;
-        let max_x = center.x + half.x;
-        let min_z = center.z - half.z;
-        let max_z = center.z + half.z;
-        let box_bot = center.y - half.y;
-        let box_top = center.y + half.y;
-
-        let overlap_x = (pos.x + HALF_W > min_x) && (pos.x - HALF_W < max_x);
-        let overlap_z = (pos.z + HALF_W > min_z) && (pos.z - HALF_W < max_z);
-        if !overlap_x || !overlap_z {
-            continue;
-        }
-        if prev_feet >= box_top - STEP_SNAP && *vel_y <= 0.0 {
-            support_y = support_y.max(box_top);
-            continue;
-        }
-        let feet = pos.y - eye_height;
-        let head = pos.y + 0.1;
-        if head > box_bot && feet < box_top {
-            let push_left = (pos.x + HALF_W) - min_x;
-            let push_right = max_x - (pos.x - HALF_W);
-            let push_back = (pos.z + HALF_W) - min_z;
-            let push_front = max_z - (pos.z - HALF_W);
-            let min_push = push_left.min(push_right).min(push_back).min(push_front);
-            if (min_push - push_left).abs() < 1e-4 {
-                pos.x -= push_left;
-            } else if (min_push - push_right).abs() < 1e-4 {
-                pos.x += push_right;
-            } else if (min_push - push_back).abs() < 1e-4 {
-                pos.z -= push_back;
-            } else {
-                pos.z += push_front;
-            }
-        }
-    }
-
-    if pos.y - eye_height <= support_y {
-        pos.y = support_y + eye_height;
-        *vel_y = 0.0;
-        *grounded = true;
-    } else {
-        *grounded = false;
-    }
-    pos
-}
-
 fn list_asset_entries(dir: &Path) -> Vec<(u8, String)> {
     let mut dirs = Vec::new();
     let mut files = Vec::new();
@@ -430,11 +371,11 @@ fn classify_asset_kind(name: &str, is_dir: bool) -> u8 {
         return 0;
     }
     let lower = name.to_lowercase();
-    if lower.ends_with(".cairn")
-        || lower.ends_with(".json")
-        || lower.ends_with(".glb")
-        || lower.ends_with(".obj")
-    {
+    if lower.ends_with(".glb") || lower.ends_with(".gltf") {
+        5
+    } else if lower.ends_with(".wav") {
+        6
+    } else if lower.ends_with(".cairn") || lower.ends_with(".json") || lower.ends_with(".obj") {
         1
     } else if lower.ends_with(".mat") {
         2
@@ -446,6 +387,17 @@ fn classify_asset_kind(name: &str, is_dir: bool) -> u8 {
         4
     } else {
         3
+    }
+}
+
+fn resolve_project_path(project: Option<&LoadedProject>, raw: &str) -> PathBuf {
+    let path = PathBuf::from(raw.trim());
+    if path.is_absolute() {
+        path
+    } else if let Some(project) = project {
+        project.root_dir.join(path)
+    } else {
+        path
     }
 }
 
@@ -496,6 +448,10 @@ struct EditorState {
     is_paused: bool,
     play_scene_backup: Option<Scene>,
     play_camera_backup: Option<FlyCamera>,
+    play_session: Option<PlaySession>,
+    play_hp_text: String,
+    play_voices: Vec<(u64, u64)>,
+    audio: audio_out::AudioOutput,
     #[allow(dead_code)]
     play_velocity_y: f32,
     #[allow(dead_code)]
@@ -531,6 +487,8 @@ struct EditorState {
     export_rx: Option<mpsc::Receiver<(LogLevel, String)>>,
     is_compiling_script: bool,
     is_exporting_game: bool,
+    play_scripts: Vec<script_runtime::LoadedScriptInstance>,
+    play_elapsed: f32,
     prefs_open: bool,
     prefs_search: String,
     prefs_index: prefs_store::PreferencesIndex,
@@ -554,19 +512,29 @@ impl EditorState {
     }
 
     fn default_rust_script_template() -> String {
-        r#"// Cairn Engine Rust Script (C-ABI hot-reloadable cdylib)
-// Build with `Build .dll` in the Code tab or:
-//   rustc --crate-type=cdylib scripts/PlayerController.rs
+        r#"// Cairn Engine Rust Script (SDK C-ABI hot-reloadable cdylib)
+// Build with `Build .dll` in the Code tab — cairn-sdk is linked automatically!
+use cairn_sdk::prelude::*;
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cairn_on_start() {
+pub extern "C" fn cairn_script_abi_version() -> u32 {
+    CAIRN_SCRIPT_ABI_VERSION
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cairn_on_start(entity_id: u64) {
+    let _ = entity_id;
     // Called once when Play Mode starts
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cairn_on_update(dt: f32) {
-    let _ = dt;
-    // Called every frame with delta time in seconds
+pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelta {
+    let mut delta = ScriptTransformDelta::default();
+    // Example: gently spin on Y and bob up & down
+    delta
+        .rotate_deg(Vec3::new(0.0, ctx.dt * 45.0, 0.0))
+        .bob_y(ctx.elapsed, ctx.dt, 2.0, 0.15);
+    delta
 }
 "#
         .to_string()
@@ -680,11 +648,19 @@ pub extern "C" fn cairn_on_update(dt: f32) {
             format!("Compiling Rust script '{stem}' in background..."),
         );
         self.job_system.submit(move || {
-            let _ = std::fs::create_dir_all(&out_dir);
+            let rlib_path = match script_runtime::ensure_cairn_sdk_rlib(&out_dir, CAIRN_SDK_SRC) {
+                Ok(p) => p,
+                Err(err) => {
+                    let _ = tx.send((LogLevel::Warn, "SDK error".to_string(), err));
+                    return;
+                }
+            };
             let mut cmd = std::process::Command::new("rustc");
             cmd.arg("--edition=2024")
                 .arg("--crate-type=cdylib")
                 .arg("-O")
+                .arg("--extern")
+                .arg(format!("cairn_sdk={}", rlib_path.display()))
                 .arg(&src)
                 .arg("-o")
                 .arg(&out_file);
@@ -697,7 +673,7 @@ pub extern "C" fn cairn_on_update(dt: f32) {
                 Ok(res) if res.status.success() => (
                     LogLevel::Ok,
                     format!("OK -> {stem}.{ext}"),
-                    format!("Compiled Rust script -> {}", out_file.display()),
+                    format!("Compiled Rust script (with cairn-sdk) -> {}", out_file.display()),
                 ),
                 Ok(res) => {
                     let stderr = String::from_utf8_lossy(&res.stderr);
@@ -862,6 +838,48 @@ pub extern "C" fn cairn_on_update(dt: f32) {
         }
     }
 
+    fn load_play_scripts(&mut self) {
+        self.play_scripts.clear();
+        self.play_elapsed = 0.0;
+        let out_dir = self.project_root().join("scripts").join("out");
+        let targets: Vec<(u64, String)> = self
+            .scene
+            .entities
+            .iter()
+            .filter_map(|e| {
+                let s = e.script.as_ref()?;
+                if s.enabled && !s.name.trim().is_empty() {
+                    Some((e.id, s.name.trim().to_string()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let mut loaded = Vec::new();
+        let mut warnings = Vec::new();
+        for (entity_id, script_name) in targets {
+            let dll = out_dir.join(format!("{script_name}.dll"));
+            if !dll.is_file() {
+                continue;
+            }
+            match script_runtime::LoadedScriptInstance::load(entity_id, script_name.clone(), &dll) {
+                Ok(inst) => {
+                    inst.call_start();
+                    loaded.push(inst);
+                }
+                Err(err) => warnings.push(err),
+            }
+        }
+        let count = loaded.len();
+        self.play_scripts = loaded;
+        for w in warnings {
+            self.log(LogLevel::Warn, w);
+        }
+        if count > 0 {
+            self.log(LogLevel::Ok, format!("Loaded {count} native Rust script(s)."));
+        }
+    }
+
     fn enter_play_mode(&mut self) {
         if self.is_playing {
             return;
@@ -872,6 +890,10 @@ pub extern "C" fn cairn_on_update(dt: f32) {
         self.is_paused = false;
         self.play_velocity_y = 0.0;
         self.play_grounded = true;
+        self.play_session = Some(PlaySession::begin(&self.scene));
+        self.play_hp_text.clear();
+        self.start_play_audio();
+        self.load_play_scripts();
         self.center_tab = CenterTab::Game;
 
         let main_cam = self
@@ -893,12 +915,89 @@ pub extern "C" fn cairn_on_update(dt: f32) {
             let name = ent.name.clone();
             self.log(
                 LogLevel::Ok,
-                format!("Entered Play Mode via '{name}' (WASD walk, Space jump, Esc stop)."),
+                format!("Entered Play Mode via '{name}' (WASD, Space jump, RMB look, Esc stop)."),
             );
         } else {
             self.camera.position.y = 1.7;
             self.camera.is_2d = false;
             self.log(LogLevel::Ok, "Entered Play Mode (grounded FPS).");
+        }
+    }
+
+    fn start_play_audio(&mut self) {
+        self.stop_play_audio();
+        let sample_rate = self
+            .audio
+            .mixer
+            .lock()
+            .map(|mix| mix.sample_rate())
+            .unwrap_or(48_000);
+        let specs: Vec<(u64, String, f32, bool)> = self
+            .scene
+            .entities
+            .iter()
+            .filter_map(|ent| {
+                let source = ent.audio_source.as_ref()?;
+                if !source.play_on_awake || source.clip.trim().is_empty() {
+                    return None;
+                }
+                Some((
+                    ent.id,
+                    source.clip.clone(),
+                    source.volume,
+                    source.looping,
+                ))
+            })
+            .collect();
+        let mut started = Vec::new();
+        let mut warnings = Vec::new();
+        for (entity_id, clip_path, volume, looping) in specs {
+            let path = resolve_project_path(self.project.as_ref(), &clip_path);
+            let clip = match std::fs::read(&path).and_then(|bytes| {
+                decode_wav(&bytes).map_err(|err| std::io::Error::other(err.to_string()))
+            }) {
+                Ok(clip) => clip,
+                Err(err) => {
+                    warnings.push(format!("Audio clip '{}' failed: {err}", path.display()));
+                    continue;
+                }
+            };
+            let samples = resample_mono(&clip.samples, clip.sample_rate, sample_rate);
+            if samples.is_empty() {
+                continue;
+            }
+            let position = self.scene.world_position(entity_id);
+            let params = VoiceParams {
+                bus: AudioBus::Sfx,
+                gain: volume.clamp(0.0, 4.0),
+                pan: 0.0,
+                reverb_send: 0.0,
+                looping,
+                position: Some(position),
+                attenuation: AttenuationParams::default(),
+            };
+            if let Ok(mut mix) = self.audio.mixer.lock() {
+                let voice = mix.play_voice(samples, params);
+                started.push((entity_id, voice));
+            }
+        }
+        let started_count = started.len();
+        self.play_voices = started;
+        for warning in warnings {
+            self.log(LogLevel::Warn, warning);
+        }
+        if started_count > 0 {
+            self.log(
+                LogLevel::Ok,
+                format!("Started {started_count} audio source(s)."),
+            );
+        }
+    }
+
+    fn stop_play_audio(&mut self) {
+        self.play_voices.clear();
+        if let Ok(mut mix) = self.audio.mixer.lock() {
+            mix.stop_all_voices();
         }
     }
 
@@ -908,6 +1007,11 @@ pub extern "C" fn cairn_on_update(dt: f32) {
         }
         self.is_playing = false;
         self.is_paused = false;
+        self.play_session = None;
+        self.play_hp_text.clear();
+        self.stop_play_audio();
+        self.play_scripts.clear();
+        self.play_elapsed = 0.0;
         if let Some(scene_bak) = self.play_scene_backup.take() {
             self.scene = scene_bak;
         }
@@ -1107,6 +1211,10 @@ impl ApplicationHandler for CairnEditorApp {
             is_paused: false,
             play_scene_backup: None,
             play_camera_backup: None,
+            play_session: None,
+            play_hp_text: String::new(),
+            play_voices: Vec::new(),
+            audio: audio_out::AudioOutput::start(),
             play_velocity_y: 0.0,
             play_grounded: true,
             grid_snap: false,
@@ -1139,6 +1247,8 @@ impl ApplicationHandler for CairnEditorApp {
             export_rx: None,
             is_compiling_script: false,
             is_exporting_game: false,
+            play_scripts: Vec::new(),
+            play_elapsed: 0.0,
             prefs_open: false,
             prefs_search: String::new(),
             prefs_index: prefs_store::PreferencesIndex::load_json(
@@ -1152,6 +1262,11 @@ impl ApplicationHandler for CairnEditorApp {
             prefs_audio: prefs_audio::AudioPrefs::default(),
             prefs_scripting: prefs_scripting::ScriptingPrefs::default(),
         });
+        if let Some(state) = self.state.as_mut()
+            && let Some(warning) = state.audio.warning.clone()
+        {
+            state.log(LogLevel::Warn, warning);
+        }
     }
 
     fn device_event(
@@ -1201,7 +1316,7 @@ impl ApplicationHandler for CairnEditorApp {
                 ..
             } => {
                 let pressed = btn_state == ElementState::Pressed;
-                if pressed && !state.is_playing && state.viewport_hovered {
+                if pressed && state.viewport_hovered {
                     state.right_mouse_down = true;
                     let _ = state
                         .window
@@ -1349,8 +1464,76 @@ fn render_frame(state: &mut EditorState) {
         }
     }
 
+    if state.is_playing && !state.is_paused {
+        state.play_elapsed += dt;
+        for script in &state.play_scripts {
+            if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == script.entity_id) {
+                let ctx = cairn_core::scripting::ScriptTickContext {
+                    abi_version: cairn_core::scripting::CAIRN_SCRIPT_ABI_VERSION,
+                    entity_id: ent.id,
+                    dt,
+                    elapsed: state.play_elapsed,
+                    position: ent.position.to_array(),
+                    rotation_deg: ent.rotation_deg.to_array(),
+                    scale: ent.scale.to_array(),
+                };
+                let delta = script.call_update(ctx);
+                ent.position += Vec3::from_array(delta.position_offset);
+                ent.rotation_deg += Vec3::from_array(delta.rotation_offset_deg);
+                ent.scale *= Vec3::from_array(delta.scale_mul);
+            }
+        }
+        let look = if state.right_mouse_down {
+            state.mouse_delta
+        } else {
+            GVec2::ZERO
+        };
+        let input = PlayInput {
+            forward: state.pressed_keys.contains(&KeyCode::KeyW),
+            backward: state.pressed_keys.contains(&KeyCode::KeyS),
+            left: state.pressed_keys.contains(&KeyCode::KeyA),
+            right: state.pressed_keys.contains(&KeyCode::KeyD),
+            jump: state.pressed_keys.contains(&KeyCode::Space),
+            look_dx: look.x,
+            look_dy: look.y,
+            dt,
+        };
+        if state.play_session.is_none() {
+            state.play_session = Some(PlaySession::begin(&state.scene));
+        }
+        let (events, hp_text) = {
+            let session = state
+                .play_session
+                .as_mut()
+                .expect("play session is started before stepping");
+            let events = session.step(&mut state.scene, input);
+            let hp_text = session
+                .player_hp(&state.scene)
+                .map(|(hp, max)| format!("  HP {hp:.0}/{max:.0}"))
+                .unwrap_or_default();
+            (events, hp_text)
+        };
+        for event in events {
+            match event {
+                PlayEvent::Checkpoint { name } => {
+                    state.log(LogLevel::Ok, format!("Checkpoint '{name}' activated."));
+                }
+                PlayEvent::Respawned { hp } => {
+                    state.log(LogLevel::Warn, format!("Respawned at {hp:.0} HP."));
+                }
+                PlayEvent::Spawned { count } => {
+                    state.log(
+                        LogLevel::Info,
+                        format!("Spawner emitted {count} entity(s)."),
+                    );
+                }
+            }
+        }
+        state.play_hp_text = hp_text;
+    }
+
     if state.is_playing {
-        // Play Mode strictly follows the Main Camera entity transform (no built-in WASD/mouse flying).
+        // Play Mode follows the player camera entity after PlaySession moves it.
         let main_cam = state
             .scene
             .entities
@@ -1382,6 +1565,21 @@ fn render_frame(state: &mut EditorState) {
         state.camera.position.y = state.camera.position.y.max(0.25);
     }
     state.mouse_delta = GVec2::ZERO;
+
+    if state.is_playing && !state.play_voices.is_empty() {
+        let listener = MixerListener::new(state.camera.position, state.camera.right());
+        let voices: Vec<(u64, Vec3)> = state
+            .play_voices
+            .iter()
+            .map(|(id, voice)| (*voice, state.scene.world_position(*id)))
+            .collect();
+        if let Ok(mut mix) = state.audio.mixer.lock() {
+            mix.set_listener(listener);
+            for (voice, position) in voices {
+                mix.set_voice_position(voice, Some(position));
+            }
+        }
+    }
 
     if state.is_playing && !state.is_paused {
         let phys_start = std::time::Instant::now();
@@ -2128,7 +2326,10 @@ fn build_editor_ui(state: &mut EditorState) {
             text_colored(
                 ctx,
                 C_GREEN_OK,
-                "  ● PLAYING  (Main Camera view • Esc stop)",
+                &format!(
+                    "  ● PLAYING{}  (WASD, Space, RMB look, Esc stop)",
+                    state.play_hp_text
+                ),
             );
         } else {
             text_disabled(ctx, "  Right-Drag+WASD fly • Click to pick • F focus");
@@ -2720,6 +2921,10 @@ fn build_editor_ui(state: &mut EditorState) {
                 let mut remove_cam = false;
                 let mut remove_script = false;
                 let mut remove_audio = false;
+                let mut remove_health = false;
+                let mut remove_trigger = false;
+                let mut remove_checkpoint = false;
+                let mut remove_spawner = false;
                 let mut remove_extra: Option<usize> = None;
                 let mut align_cam = false;
                 let mut preview_cam = false;
@@ -2769,7 +2974,11 @@ fn build_editor_ui(state: &mut EditorState) {
                         separator(ctx);
                         let mut keep = true;
                         if collapsing_header_closable(ctx, "Mesh Renderer", &mut keep, true) {
-                            text(ctx, &format!("Mesh: {:?}", ent.mesh));
+                            if let Some(path) = &ent.mesh_path {
+                                text(ctx, &format!("Mesh: {path}"));
+                            } else {
+                                text(ctx, &format!("Mesh: {:?}", ent.mesh));
+                            }
                         }
                         if !keep {
                             remove_mesh = true;
@@ -2894,9 +3103,118 @@ fn build_editor_ui(state: &mut EditorState) {
                             input_text_hint(ctx, "##auclip", "Clip path", &mut au.clip, 128);
                             slider_float(ctx, "Volume", &mut au.volume, 0.0, 1.0);
                             checkbox(ctx, "Loop", &mut au.looping);
+                            checkbox(ctx, "Play On Awake", &mut au.play_on_awake);
                         }
                         if !keep {
                             remove_audio = true;
+                        }
+                    }
+
+                    if let Some(health) = &mut ent.health {
+                        separator(ctx);
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Health", &mut keep, true) {
+                            drag_float(ctx, "HP", &mut health.hp, 1.0, 0.0, 10000.0);
+                            drag_float(ctx, "Max HP", &mut health.max_hp, 1.0, 1.0, 10000.0);
+                            health.hp = health.hp.clamp(0.0, health.max_hp.max(1.0));
+                            text_disabled(
+                                ctx,
+                                if health.alive { "Alive" } else { "Dead" },
+                            );
+                        }
+                        if !keep {
+                            remove_health = true;
+                        }
+                    }
+
+                    if let Some(trigger) = &mut ent.trigger {
+                        separator(ctx);
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Trigger Volume", &mut keep, true) {
+                            checkbox(ctx, "Enabled##trig", &mut trigger.enabled);
+                            drag_float(
+                                ctx,
+                                "Damage / sec",
+                                &mut trigger.damage_per_second,
+                                0.5,
+                                0.0,
+                                500.0,
+                            );
+                            match &mut trigger.shape {
+                                TriggerShape::Box { half_extents } => {
+                                    let mut sz = [half_extents.x, half_extents.y, half_extents.z];
+                                    if drag_float3(ctx, "Half Extents", &mut sz, 0.05, 0.05, 100.0) {
+                                        *half_extents = Vec3::from_array(sz);
+                                    }
+                                }
+                                TriggerShape::Sphere { radius } => {
+                                    drag_float(ctx, "Radius", radius, 0.05, 0.05, 100.0);
+                                }
+                                TriggerShape::Capsule { radius, half_height } => {
+                                    drag_float(ctx, "Radius", radius, 0.05, 0.05, 100.0);
+                                    drag_float(ctx, "Half Height", half_height, 0.05, 0.0, 100.0);
+                                }
+                            }
+                        }
+                        if !keep {
+                            remove_trigger = true;
+                        }
+                    }
+
+                    if let Some(checkpoint) = &mut ent.checkpoint {
+                        separator(ctx);
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Checkpoint", &mut keep, true) {
+                            let mut order = checkpoint.order as f32;
+                            if drag_float(ctx, "Order", &mut order, 1.0, 0.0, 1000.0) {
+                                checkpoint.order = order.max(0.0) as u32;
+                            }
+                            drag_float(
+                                ctx,
+                                "Radius",
+                                &mut checkpoint.activation_radius,
+                                0.1,
+                                0.1,
+                                100.0,
+                            );
+                            checkbox(ctx, "Enabled##cp", &mut checkpoint.enabled);
+                            text_disabled(ctx, "Spawn uses this object's transform.");
+                        }
+                        if !keep {
+                            remove_checkpoint = true;
+                        }
+                    }
+
+                    if let Some(spawner) = &mut ent.spawner {
+                        separator(ctx);
+                        let mut keep = true;
+                        if collapsing_header_closable(ctx, "Spawner", &mut keep, true) {
+                            checkbox(ctx, "Enabled##sp", &mut spawner.enabled);
+                            drag_float(ctx, "Cooldown", &mut spawner.cooldown_seconds, 0.05, 0.0, 60.0);
+                            let mut max_active = spawner.max_active as f32;
+                            if drag_float(ctx, "Max Active", &mut max_active, 1.0, 1.0, 100.0) {
+                                spawner.max_active = max_active.max(1.0) as u32;
+                            }
+                            if spawner.waves.is_empty() {
+                                spawner.add_wave(SpawnWave::new("Wave", vec![SpawnEntry::new("Cube", 1)]));
+                            }
+                            if spawner.waves[0].entries.is_empty() {
+                                spawner.waves[0].entries.push(SpawnEntry::new("Cube", 1));
+                            }
+                            input_text_hint(
+                                ctx,
+                                "##prefab",
+                                "Prefab name",
+                                &mut spawner.waves[0].entries[0].prefab_id,
+                                64,
+                            );
+                            let mut count = spawner.waves[0].entries[0].count as f32;
+                            if drag_float(ctx, "Count", &mut count, 1.0, 1.0, 100.0) {
+                                spawner.waves[0].entries[0].count = count.max(1.0) as u32;
+                            }
+                        }
+                        if !keep {
+                            remove_spawner = true;
                         }
                     }
 
@@ -2952,7 +3270,19 @@ fn build_editor_ui(state: &mut EditorState) {
                         }
                     }
                 }
-                if remove_mesh || remove_rb || remove_col || remove_light || remove_cam || remove_script || remove_audio || remove_extra.is_some() {
+                if remove_mesh
+                    || remove_rb
+                    || remove_col
+                    || remove_light
+                    || remove_cam
+                    || remove_script
+                    || remove_audio
+                    || remove_health
+                    || remove_trigger
+                    || remove_checkpoint
+                    || remove_spawner
+                    || remove_extra.is_some()
+                {
                     state.undo_stack.push(state.scene.clone());
                     if state.undo_stack.len() > 50 {
                         state.undo_stack.remove(0);
@@ -2979,6 +3309,18 @@ fn build_editor_ui(state: &mut EditorState) {
                         }
                         if remove_audio {
                             ent.audio_source = None;
+                        }
+                        if remove_health {
+                            ent.health = None;
+                        }
+                        if remove_trigger {
+                            ent.trigger = None;
+                        }
+                        if remove_checkpoint {
+                            ent.checkpoint = None;
+                        }
+                        if remove_spawner {
+                            ent.spawner = None;
                         }
                         if let Some(idx) = remove_extra
                             && idx < ent.extra_components.len()
@@ -3661,12 +4003,16 @@ fn build_editor_ui(state: &mut EditorState) {
             match dkind {
                 4 => "Drop to attach script",
                 2 => "Drop to apply material",
+                5 => "Drop to spawn glTF mesh",
+                6 => "Drop to assign WAV clip",
                 _ => "Drop to spawn in Scene",
             }
         } else if over_insp {
             match dkind {
                 4 => "Drop to attach to Selected",
                 2 => "Drop to apply to Selected",
+                6 => "Drop to assign WAV clip",
+                5 => "Drop on Viewport to spawn mesh",
                 _ => "Drop on Viewport to spawn",
             }
         } else {
@@ -3707,6 +4053,65 @@ fn build_editor_ui(state: &mut EditorState) {
                     origin + dir * 6.0
                 };
                 match dkind {
+                    5 => {
+                        let path = resolve_project_path(state.project.as_ref(), &dname);
+                        match cairn_render::gltf_import::import_gltf_file(&path) {
+                            Ok(mesh) => {
+                                let stem = asset_stem_name(&dname);
+                                let id = state.scene.add_cube(stem.clone(), ground_pos);
+                                if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == id)
+                                {
+                                    ent.mesh_path = Some(path.display().to_string());
+                                }
+                                state.selected_entity_id = Some(id);
+                                action_push_undo = true;
+                                state.log(
+                                    LogLevel::Ok,
+                                    format!(
+                                        "Spawned glTF '{stem}' ({} tris) at ({:.1}, {:.1}, {:.1}).",
+                                        mesh.indices.len() / 3,
+                                        ground_pos.x,
+                                        ground_pos.y,
+                                        ground_pos.z
+                                    ),
+                                );
+                            }
+                            Err(err) => {
+                                state.log(
+                                    LogLevel::Warn,
+                                    format!("glTF '{}' failed: {err:#}", path.display()),
+                                );
+                            }
+                        }
+                    }
+                    6 => {
+                        let path = resolve_project_path(state.project.as_ref(), &dname);
+                        let target_id = hit_ent.or(state.selected_entity_id);
+                        if let Some(tid) = target_id
+                            && let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == tid)
+                        {
+                            let ename = ent.name.clone();
+                            let clip = path.display().to_string();
+                            ent.audio_source
+                                .get_or_insert_with(AudioSourceComponent::default)
+                                .clip = clip.clone();
+                            if let Some(source) = ent.audio_source.as_mut() {
+                                source.play_on_awake = true;
+                            }
+                            state.selected_entity_id = Some(tid);
+                            action_push_undo = true;
+                            state.log(
+                                LogLevel::Ok,
+                                format!("Assigned clip '{clip}' to '{ename}'."),
+                            );
+                        } else {
+                            state.log(
+                                LogLevel::Info,
+                                "Drop the WAV onto an entity to set its Audio Source clip."
+                                    .to_string(),
+                            );
+                        }
+                    }
                     4 => {
                         let target_id = hit_ent.or(state.selected_entity_id);
                         if let Some(tid) = target_id
@@ -3764,6 +4169,24 @@ fn build_editor_ui(state: &mut EditorState) {
             {
                 let ename = ent.name.clone();
                 match dkind {
+                    6 => {
+                        let path = resolve_project_path(state.project.as_ref(), &dname);
+                        let clip = path.display().to_string();
+                        ent.audio_source
+                            .get_or_insert_with(AudioSourceComponent::default)
+                            .clip = clip.clone();
+                        action_push_undo = true;
+                        state.log(
+                            LogLevel::Ok,
+                            format!("Assigned clip '{clip}' to '{ename}'."),
+                        );
+                    }
+                    5 => {
+                        state.log(
+                            LogLevel::Info,
+                            format!("Drop '{dname}' onto the 3D Viewport to spawn the mesh."),
+                        );
+                    }
                     4 => {
                         let stem = asset_stem_name(&dname);
                         ent.script = Some(ScriptComponent {
@@ -4251,6 +4674,32 @@ fn build_editor_ui(state: &mut EditorState) {
                         ent.audio_source
                             .get_or_insert_with(AudioSourceComponent::default);
                     }
+                    "Health" => {
+                        ent.health.get_or_insert_with(HealthComponent::default);
+                    }
+                    "Trigger Volume" => {
+                        ent.trigger
+                            .get_or_insert_with(TriggerVolumeComponent::default);
+                    }
+                    "Checkpoint" => {
+                        let id = ent.id;
+                        let pos = ent.position;
+                        ent.checkpoint.get_or_insert_with(|| {
+                            CheckpointComponent::new(id, 1, SpawnTransform::from_position(pos))
+                                .with_radius(2.0)
+                        });
+                    }
+                    "Spawner" => {
+                        let origin = ent.position;
+                        ent.spawner.get_or_insert_with(|| {
+                            let mut spawner = SpawnerComponent::default().with_origin(origin);
+                            spawner.add_wave(SpawnWave::new(
+                                "Wave",
+                                vec![SpawnEntry::new("Cube", 3)],
+                            ));
+                            spawner
+                        });
+                    }
                     other => {
                         let s = other.to_string();
                         if !ent.extra_components.contains(&s) {
@@ -4285,10 +4734,8 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        asset_stem_name, build_hierarchy_rows, classify_asset_kind, resolve_player_collision,
-    };
-    use cairn_core::Scene;
+    use super::{asset_stem_name, build_hierarchy_rows, classify_asset_kind};
+    use cairn_core::{Scene, resolve_player_collision};
     use std::collections::HashSet;
 
     #[test]
@@ -4312,6 +4759,9 @@ mod tests {
         assert_eq!(classify_asset_kind("DefaultLit.mat", false), 2);
         assert_eq!(classify_asset_kind("shader.wgsl", false), 3);
         assert_eq!(classify_asset_kind("PlayerController.rs", false), 4);
+        assert_eq!(classify_asset_kind("hero.glb", false), 5);
+        assert_eq!(classify_asset_kind("scene.gltf", false), 5);
+        assert_eq!(classify_asset_kind("step.wav", false), 6);
         assert_eq!(asset_stem_name("PlayerController.rs"), "PlayerController");
     }
 

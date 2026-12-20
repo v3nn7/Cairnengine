@@ -1,3 +1,7 @@
+use crate::comp_checkpoint::CheckpointComponent;
+use crate::comp_health::HealthComponent;
+use crate::comp_spawner::SpawnerComponent;
+use crate::comp_trigger::TriggerVolumeComponent;
 use anyhow::{Context, Result};
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -186,6 +190,18 @@ pub struct Entity {
     pub script: Option<ScriptComponent>,
     #[serde(default)]
     pub audio_source: Option<AudioSourceComponent>,
+    /// Absolute or project-relative path to a `.gltf` / `.glb` mesh.
+    /// When set, the renderer draws this mesh instead of the unit cube.
+    #[serde(default)]
+    pub mesh_path: Option<String>,
+    #[serde(default)]
+    pub health: Option<HealthComponent>,
+    #[serde(default)]
+    pub trigger: Option<TriggerVolumeComponent>,
+    #[serde(default)]
+    pub checkpoint: Option<CheckpointComponent>,
+    #[serde(default)]
+    pub spawner: Option<SpawnerComponent>,
     #[serde(default)]
     pub extra_components: Vec<String>,
 }
@@ -216,6 +232,11 @@ impl Entity {
             camera_component: None,
             script: None,
             audio_source: None,
+            mesh_path: None,
+            health: None,
+            trigger: None,
+            checkpoint: None,
+            spawner: None,
             extra_components: Vec::new(),
         }
     }

@@ -285,6 +285,15 @@ struct HubCliArgs {
 fn parse_template_flag(raw: &str) -> ProjectTemplate {
     match raw.to_ascii_lowercase().as_str() {
         "empty" | "empty3d" | "empty_3d_world" => ProjectTemplate::Empty3DWorld,
+        "playground" | "play" => ProjectTemplate::Playground,
+        _ => ProjectTemplate::Cairn3DDemo,
+    }
+}
+
+fn template_from_hub(tpl: &hub_templates::HubTemplateInfo) -> ProjectTemplate {
+    match tpl.id {
+        "empty-3d-world" => ProjectTemplate::Empty3DWorld,
+        "playground" => ProjectTemplate::Playground,
         _ => ProjectTemplate::Cairn3DDemo,
     }
 }
@@ -673,7 +682,7 @@ impl HubState {
                     }
                     ctx.set_cursor_screen_pos(Vec2::new(bp.x, bp.y + bh + 14.0));
 
-                    // Starter Templates Grid (6 templates from hub_templates.rs)
+                    // Starter Templates Grid (templates from hub_templates.rs)
                     text_disabled(ctx, "STARTER TEMPLATES");
                     ctx.dummy(Vec2::new(0.0, 4.0));
                     let cols = layout.template_cols.clamp(1, 3);
@@ -729,11 +738,7 @@ impl HubState {
                             &truncate_middle(tpl.subtitle, 28),
                         );
                         ctx.set_cursor_screen_pos(Vec2::new(cp.x + 14.0, cp.y + 49.0));
-                        let pt = if tpl.is_empty_world {
-                            ProjectTemplate::Empty3DWorld
-                        } else {
-                            ProjectTemplate::Cairn3DDemo
-                        };
+                        let pt = template_from_hub(tpl);
                         if small_button(ctx, &format!("Launch##tpl_{idx}")) {
                             action_quick_create = Some((tpl.preset_name, pt));
                         }
@@ -903,6 +908,17 @@ impl HubState {
                         },
                     ) {
                         self.new_project_template = ProjectTemplate::Empty3DWorld;
+                    }
+                    ctx.same_line_ex(0.0, 8.0);
+                    if button(
+                        ctx,
+                        if self.new_project_template == ProjectTemplate::Playground {
+                            "[Playground]"
+                        } else {
+                            "Playground"
+                        },
+                    ) {
+                        self.new_project_template = ProjectTemplate::Playground;
                     }
 
                     ctx.dummy(Vec2::new(0.0, 8.0));
@@ -1859,6 +1875,9 @@ mod tests {
         assert_eq!(args.remove_path, Some(PathBuf::from("/tmp/OldGame")));
         assert_eq!(args.template, ProjectTemplate::Empty3DWorld);
         assert!(args.list_json);
+
+        let playground = parse_hub_cli_args_from(["--template=playground".to_string()]);
+        assert_eq!(playground.template, ProjectTemplate::Playground);
         assert_eq!(args.screenshot, Some(PathBuf::from("/tmp/hub.png")));
     }
 

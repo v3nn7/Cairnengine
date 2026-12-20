@@ -11,6 +11,8 @@ pub const PROJECT_MANIFEST_FILENAME: &str = "project.cairn";
 pub enum ProjectTemplate {
     Cairn3DDemo,
     Empty3DWorld,
+    /// Main camera with health, a damage volume, a checkpoint, and a cube spawner.
+    Playground,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,15 +85,25 @@ impl ProjectManifest {
         fs::create_dir_all(root_dir.join("scenes"))?;
         fs::create_dir_all(root_dir.join("assets"))?;
 
-        let manifest = Self::new(name);
+        let mut manifest = Self::new(name);
+        if template == ProjectTemplate::Playground {
+            manifest.description =
+                "Playground with health, a damage trigger, a checkpoint, and a cube spawner"
+                    .to_string();
+        }
         let manifest_path = root_dir.join(PROJECT_MANIFEST_FILENAME);
         manifest.save(&manifest_path)?;
 
         let scene_path = root_dir.join(&manifest.entry_scene);
-        let mut initial_scene = Scene::default_demo();
-        if template == ProjectTemplate::Empty3DWorld {
-            initial_scene.entities.truncate(1);
-        }
+        let initial_scene = match template {
+            ProjectTemplate::Cairn3DDemo => Scene::default_demo(),
+            ProjectTemplate::Empty3DWorld => {
+                let mut scene = Scene::default_demo();
+                scene.entities.truncate(1);
+                scene
+            }
+            ProjectTemplate::Playground => playground_scene(),
+        };
         initial_scene.save(&scene_path)?;
 
         init_project_git_repo(root_dir, None);
@@ -177,6 +189,80 @@ pub fn set_project_git_remote(root_dir: &Path, remote_url: &str) {
     }
 }
 
+/// Named cube the playground spawner clones. Must match the entity `name`.
+const PLAYGROUND_CUBE_PREFAB: &str = "CubePrefab";
+
+/// Scene with a 100 HP main camera, a damage volume ahead of it, a reachable
+/// checkpoint, and a spawner that clones [`PLAYGROUND_CUBE_PREFAB`].
+fn playground_scene() -> Scene {
+    use crate::comp_checkpoint::{CheckpointComponent, SpawnTransform};
+    use crate::comp_health::HealthComponent;
+    use crate::comp_trigger::{TriggerShape, TriggerVolumeComponent};
+    use crate::play_session::spawner_for_prefab;
+    use crate::scene::CameraComponent;
+    use glam::Vec3;
+
+    let mut scene = Scene::default_demo();
+    scene.name = "Playground".to_string();
+    for id in [2_u64, 3, 4, 5, 6] {
+        scene.delete_entity_recursive(id);
+    }
+
+    let camera_id = scene.add_empty("Main Camera", None);
+    if let Some(cam) = scene.entities.iter_mut().find(|e| e.id == camera_id) {
+        cam.position = Vec3::new(0.0, 1.7, 0.0);
+        cam.rotation_deg = Vec3::ZERO;
+        cam.camera_component = Some(CameraComponent::default());
+        cam.health = Some(HealthComponent::new(100.0));
+    }
+
+    // Forward at yaw 0 is +X. Keep the volume clear of the spawn point.
+    let hazard_id = scene.add_empty("Damage Trigger", None);
+    if let Some(ent) = scene.entities.iter_mut().find(|e| e.id == hazard_id) {
+        ent.position = Vec3::new(4.0, 1.0, 0.0);
+        let mut trigger = TriggerVolumeComponent::new(TriggerShape::Box {
+            half_extents: Vec3::new(1.25, 1.25, 1.25),
+        });
+        trigger.damage_per_second = 20.0;
+        ent.trigger = Some(trigger);
+    }
+
+    let checkpoint_pos = Vec3::new(10.0, 0.4, 0.0);
+    let checkpoint_id = scene.add_cube("Checkpoint", checkpoint_pos);
+    if let Some(ent) = scene.entities.iter_mut().find(|e| e.id == checkpoint_id) {
+        ent.scale = Vec3::splat(0.45);
+        ent.color = [0.25, 0.78, 0.45];
+        ent.checkpoint = Some(
+            CheckpointComponent::new(
+                checkpoint_id,
+                1,
+                SpawnTransform::from_position(checkpoint_pos),
+            )
+            .with_name("Checkpoint")
+            .with_radius(2.5),
+        );
+    }
+
+    let prefab_id = scene.add_cube(PLAYGROUND_CUBE_PREFAB, Vec3::new(-3.0, 0.5, 4.0));
+    if let Some(ent) = scene.entities.iter_mut().find(|e| e.id == prefab_id) {
+        ent.scale = Vec3::splat(0.6);
+        ent.color = [0.95, 0.72, 0.22];
+    }
+
+    let spawner_pos = Vec3::new(-2.0, 0.0, -5.0);
+    let spawner_id = scene.add_empty("Cube Spawner", None);
+    if let Some(ent) = scene.entities.iter_mut().find(|e| e.id == spawner_id) {
+        ent.position = spawner_pos;
+        ent.spawner = Some(spawner_for_prefab(
+            PLAYGROUND_CUBE_PREFAB,
+            3,
+            spawner_pos,
+        ));
+    }
+
+    scene
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +295,114 @@ mod tests {
         let scene = Scene::load(&temp_dir.join(&loaded.entry_scene)).unwrap();
         assert_eq!(scene.entities.len(), 1);
         assert_eq!(scene.entities[0].name, "Ground Plane");
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn playground_template_scaffolds_health_trigger_checkpoint_and_spawner() {
+        use crate::play_session::{PlayEvent, PlayInput, PlaySession};
+        use crate::scene::MeshKind;
+
+        let temp_dir = std::env::temp_dir().join("cairn_core_test_playground_template");
+        let _ = fs::remove_dir_all(&temp_dir);
+
+        let manifest_path = ProjectManifest::create_project_dir_with_template(
+            &temp_dir,
+            "Playground",
+            ProjectTemplate::Playground,
+        )
+        .unwrap();
+        let loaded = ProjectManifest::load(&manifest_path).unwrap();
+        let scene = Scene::load(&temp_dir.join(&loaded.entry_scene)).unwrap();
+
+        let camera = scene
+            .entities
+            .iter()
+            .find(|e| e.camera_component.as_ref().is_some_and(|c| c.is_main))
+            .expect("main camera");
+        let health = camera.health.as_ref().expect("camera health");
+        assert!((health.hp - 100.0).abs() < 1e-3);
+        assert!((health.max_hp - 100.0).abs() < 1e-3);
+
+        let hazard = scene
+            .entities
+            .iter()
+            .find(|e| e.trigger.is_some())
+            .expect("damage trigger");
+        let trigger = hazard.trigger.as_ref().unwrap();
+        assert!(trigger.damage_per_second > 0.0);
+        assert!(
+            hazard.position.x > camera.position.x + 1.0,
+            "damage volume should sit in front of the player (+X)"
+        );
+        assert!(hazard.position.z.abs() < 1.0);
+
+        let checkpoint = scene
+            .entities
+            .iter()
+            .find(|e| e.checkpoint.is_some())
+            .expect("checkpoint");
+        assert!(checkpoint.checkpoint.as_ref().unwrap().activation_radius > 0.0);
+        assert!(checkpoint.position.distance(camera.position) < 16.0);
+
+        let spawner_ent = scene
+            .entities
+            .iter()
+            .find(|e| e.spawner.is_some())
+            .expect("spawner");
+        let prefab_id = spawner_ent
+            .spawner
+            .as_ref()
+            .unwrap()
+            .waves
+            .first()
+            .and_then(|wave| wave.entries.first())
+            .map(|entry| entry.prefab_id.as_str())
+            .unwrap();
+        assert_eq!(prefab_id, PLAYGROUND_CUBE_PREFAB);
+        assert!(scene.entities.iter().any(|e| {
+            e.name == prefab_id && e.mesh == MeshKind::Cube && e.id != spawner_ent.id
+        }));
+
+        let mut scene = scene;
+        let mut session = PlaySession::begin(&scene);
+        let spawned = session.step(
+            &mut scene,
+            PlayInput {
+                dt: 0.25,
+                ..PlayInput::default()
+            },
+        );
+        assert!(spawned.iter().any(|e| matches!(e, PlayEvent::Spawned { count } if *count > 0)));
+        assert!(
+            scene
+                .entities
+                .iter()
+                .any(|e| e.name.starts_with(&format!("{PLAYGROUND_CUBE_PREFAB} #")))
+        );
+
+        let walk = PlayInput {
+            forward: true,
+            dt: 0.5,
+            ..PlayInput::default()
+        };
+        let mut saw_checkpoint = false;
+        let mut min_hp = 100.0_f32;
+        for _ in 0..10 {
+            let events = session.step(&mut scene, walk);
+            if events
+                .iter()
+                .any(|e| matches!(e, PlayEvent::Checkpoint { .. }))
+            {
+                saw_checkpoint = true;
+            }
+            if let Some((hp, _)) = session.player_hp(&scene) {
+                min_hp = min_hp.min(hp);
+            }
+        }
+        assert!(min_hp < 100.0, "player should take damage from the volume, hp={min_hp}");
+        assert!(saw_checkpoint, "player should be able to reach the checkpoint");
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
