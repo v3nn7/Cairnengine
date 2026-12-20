@@ -1,5 +1,6 @@
 //! Serializable runtime UI node tree, documents, and menus with hit-testing.
 
+use crate::control_layout::UiControlLayout;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -91,6 +92,10 @@ pub struct UiNode {
     pub visible: bool,
     pub kind: UiNodeKind,
     pub children: Vec<UiNode>,
+    /// Anchor/offset layout state (Godot `Control` semantics). Deserializes as
+    /// [`UiControlLayout::default`] when absent, so legacy documents round-trip.
+    #[serde(default)]
+    pub layout: UiControlLayout,
 }
 
 impl UiNode {
@@ -101,6 +106,7 @@ impl UiNode {
             visible: true,
             kind,
             children: Vec::new(),
+            layout: UiControlLayout::default(),
         }
     }
 
@@ -174,6 +180,12 @@ impl UiNode {
 
     pub fn with_child(mut self, child: UiNode) -> Self {
         self.children.push(child);
+        self
+    }
+
+    /// Builder: replaces this node's layout state.
+    pub fn with_layout(mut self, layout: UiControlLayout) -> Self {
+        self.layout = layout;
         self
     }
 
