@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cairn Engine — Refreshingly Simple 3D Game Engine in Rust</title>
   <meta name="description" content="Cairn is an open-source Rust game engine with a desktop editor, a wgpu renderer, and a standalone runtime. Download the Windows preview or build from source." />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=2" />
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -35,25 +35,54 @@
           <h1>Build worlds.<br /><span class="accent-text">Stay close to the code.</span></h1>
           <p class="hero-sub">Cairn is an open-source 2D and 3D game engine in Rust. Build a scene in the desktop editor, render it with <code>wgpu</code>, and run the same project in a standalone player.</p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="#download">Download for Windows</a>
+            <a class="btn btn-primary" href="#download">Get Cairn for Windows</a>
             <a class="btn btn-secondary" href="#get-started">Build from source</a>
           </div>
           <div class="hero-meta"><span>Early development</span><span>Open source · MPL-2.0</span></div>
         </div>
 
-        <div class="hero-code-card">
+        <figure class="hero-code-card scene-card">
           <div class="code-header">
             <span class="dot red"></span>
             <span class="dot yellow"></span>
             <span class="dot green"></span>
-            <span class="code-title">CAIRN / FIRST PROJECT</span>
+            <span class="code-title">CAIRN / VIEWPORT STUDY</span>
           </div>
-          <div class="project-flow">
-            <div><small>01 / CREATE</small><strong>Cairn Hub</strong><span>Start a new project or reopen an existing one.</span></div>
-            <div><small>02 / BUILD</small><strong>Cairn Editor</strong><span>Arrange entities, adjust materials and frame the scene.</span></div>
-            <div><small>03 / PLAY</small><strong>Cairn Runtime</strong><span>Open the project in a standalone window.</span></div>
-          </div>
-        </div>
+          <svg class="scene-art" viewBox="0 0 640 410" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="stone-face" x1="0" x2="1" y2="1"><stop stop-color="#dfac72"/><stop offset="1" stop-color="#715141"/></linearGradient>
+    <linearGradient id="stone-top" x2="0" y2="1"><stop stop-color="#ffe2af"/><stop offset="1" stop-color="#a36d50"/></linearGradient>
+    <radialGradient id="scene-light"><stop stop-color="#75513a"/><stop offset="1" stop-color="#151b24"/></radialGradient>
+    <pattern id="scene-grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#71819c" opacity=".24"/></pattern>
+    <radialGradient id="scene-shadow"><stop stop-color="#000" stop-opacity=".85"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="640" height="410" fill="#121821"/>
+  <rect width="640" height="410" fill="url(#scene-light)" opacity=".74"/>
+  <path d="M0 278 320 177 640 278 320 388Z" fill="#171e28" stroke="#394451"/>
+  <path d="M0 278 320 177 640 278 320 388Z" fill="url(#scene-grid)"/>
+  <path d="M0 278 320 388 640 278M320 177v211" fill="none" stroke="#526074" opacity=".55"/>
+  <ellipse cx="355" cy="298" rx="157" ry="43" fill="url(#scene-shadow)"/>
+  <g stroke="#191619" stroke-width="2.5" stroke-linejoin="round">
+    <path d="M201 265 257 231 374 228 438 258 374 287 260 296Z" fill="url(#stone-top)"/>
+    <path d="M201 265 260 296 374 287 438 258 421 298 365 318 258 326 210 303Z" fill="url(#stone-face)"/>
+    <path d="m374 287 64-29-17 40-56 20Z" fill="#594239"/>
+    <path d="m231 227 50-28 92-8 43 29-45 26-99 4Z" fill="url(#stone-top)"/>
+    <path d="m231 227 41 23 99-4 45-26-16 34-34 19-89 5-39-21Z" fill="url(#stone-face)"/>
+    <path d="m371 246 45-26-16 34-34 19Z" fill="#594239"/>
+    <path d="m260 185 40-25 71 3 30 18-34 22-74 8Z" fill="url(#stone-top)"/>
+    <path d="m260 185 33 26 74-8 34-22-9 28-29 17-64 8-34-22Z" fill="url(#stone-face)"/>
+    <path d="m367 203 34-22-9 28-29 17Z" fill="#594239"/>
+    <path d="m284 146 38-25 47 10 16 24-37 16-49-2Z" fill="url(#stone-top)"/>
+    <path d="m284 146 15 23 49 2 37-16-8 27-27 12-51-3Z" fill="url(#stone-face)"/>
+    <path d="m348 171 37-16-8 27-27 12Z" fill="#594239"/>
+    <path d="m309 105 27-16 30 16 9 22-36 11-27-13Z" fill="url(#stone-top)"/>
+    <path d="m309 105 3 20 27 13 36-11-8 19-31 10-24-11Z" fill="url(#stone-face)"/>
+  </g>
+  <path d="M51 338h28m-28 0v-28m0 28-16 13" fill="none" stroke="#d4ae87" stroke-width="2" opacity=".8"/>
+  <g stroke="#5c6e86" fill="none" opacity=".6"><path d="M26 50V26h24m540 0h24v24m0 310v24h-24m-540 0H26v-24"/><circle cx="552" cy="94" r="13"/><path d="M552 72v44m-22-22h44"/></g>
+</svg>
+          <figcaption class="scene-caption"><span><i></i> SCENE STUDY 01</span><span>Isometric illustration</span></figcaption>
+        </figure>
       </div>
     </section>
 
@@ -159,6 +188,7 @@
 cd Cairnengine
 cargo run -p cairn-hub
 cargo run -p cairn-editor
+# Run an existing Cairn project:
 cargo run -p cairn-app -- --project ./MyProject</code></pre>
       </div>
     </section>
