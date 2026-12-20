@@ -1398,7 +1398,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "component_add",
-            "description": "Attach any built-in or extra component (97 total) to an entity by id.",
+            "description": "Attach any built-in or extra component to an entity by id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
