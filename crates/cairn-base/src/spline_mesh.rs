@@ -619,7 +619,7 @@ impl SplineMeshData {
         self.normals.clear();
         self.normals.resize(self.positions.len(), Vec3::ZERO);
 
-        for tri in self.indices.chunks_exact(3) {
+        for tri in self.indices.as_chunks::<3>().0 {
             let i0 = tri[0] as usize;
             let i1 = tri[1] as usize;
             let i2 = tri[2] as usize;
@@ -649,7 +649,7 @@ impl SplineMeshData {
         if self.normals.len() != vcount || self.uvs.len() != vcount {
             return false;
         }
-        if self.indices.len() % 3 != 0 {
+        if !self.indices.len().is_multiple_of(3) {
             return false;
         }
         if self.indices.iter().any(|&idx| (idx as usize) >= vcount) {

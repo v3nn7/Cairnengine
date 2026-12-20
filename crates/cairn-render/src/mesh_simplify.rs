@@ -371,7 +371,7 @@ impl QuadricAccumulator {
     #[must_use]
     pub fn from_mesh(positions: &[Vec3], indices: &[u32]) -> Self {
         let mut acc = Self::new(positions.len());
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             acc.add_triangle(tri[0], tri[1], tri[2], positions);
         }
         acc
@@ -381,7 +381,7 @@ impl QuadricAccumulator {
     #[must_use]
     pub fn from_mesh_area_weighted(positions: &[Vec3], indices: &[u32]) -> Self {
         let mut acc = Self::new(positions.len());
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             acc.add_triangle_area_weighted(tri[0], tri[1], tri[2], positions);
         }
         acc
@@ -655,7 +655,7 @@ impl QuadricAccumulator {
 #[must_use]
 pub fn extract_unique_edges(indices: &[u32]) -> Vec<(u32, u32)> {
     let mut edges = Vec::with_capacity(indices.len());
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         for &(a, b) in &[(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
             if a != b {
                 edges.push((a.min(b), a.max(b)));

@@ -1518,16 +1518,16 @@ impl DamageZoneComponent {
         if !self.active || self.is_expired() {
             return false;
         }
-        if !self.friendly_fire && team == self.owner_team && self.owner_id != None {
+        if !self.friendly_fire && team == self.owner_team && self.owner_id.is_some() {
             return false;
         }
         if self.owner_id == Some(entity_id) && !self.friendly_fire {
             return false;
         }
-        if let Some(cap) = self.max_hits_per_target {
-            if self.hit_counts.get(&entity_id).copied().unwrap_or(0) >= cap {
-                return false;
-            }
+        if let Some(cap) = self.max_hits_per_target
+            && self.hit_counts.get(&entity_id).copied().unwrap_or(0) >= cap
+        {
+            return false;
         }
         true
     }
@@ -1535,10 +1535,10 @@ impl DamageZoneComponent {
     /// Records a hit against `entity_id`. Returns `false` if the target reached `max_hits_per_target`.
     pub fn record_hit(&mut self, entity_id: u64) -> bool {
         let count = self.hit_counts.entry(entity_id).or_insert(0);
-        if let Some(cap) = self.max_hits_per_target {
-            if *count >= cap {
-                return false;
-            }
+        if let Some(cap) = self.max_hits_per_target
+            && *count >= cap
+        {
+            return false;
         }
         *count = count.saturating_add(1);
         true

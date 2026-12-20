@@ -734,9 +734,7 @@ impl Inventory {
 
     /// Removes all items from every slot without changing capacity.
     pub fn clear(&mut self) {
-        for slot in &mut self.slots {
-            *slot = None;
-        }
+        self.slots.fill(None);
     }
 
     /// Splits `amount` units from slot `from` into an empty slot `to`.

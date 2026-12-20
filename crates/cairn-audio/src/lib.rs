@@ -294,7 +294,7 @@ impl OnePoleLowPass {
 
     /// Filters an interleaved stereo buffer (`[L0, R0, L1, R1, ...]`) in place.
     pub fn process_interleaved_f32(&mut self, buffer: &mut [f32]) {
-        for frame in buffer.chunks_exact_mut(2) {
+        for frame in buffer.as_chunks_mut::<2>().0 {
             frame[0] = self.process_left(frame[0]);
             frame[1] = self.process_right(frame[1]);
         }
@@ -1061,7 +1061,7 @@ mod tests {
         // Clamping and non-finite sanitization match in parallel mode.
         let mut clamped = vec![0.0_f32; 512];
         mixer.mix_interleaved_f32_parallel(&mut clamped, 4, |_v, _f| 2.0);
-        assert!(clamped.iter().all(|&s| s <= 1.0 && s >= -1.0));
+        assert!(clamped.iter().all(|&s| (-1.0..=1.0).contains(&s)));
 
         let mut sanitized = vec![1.0_f32; 512];
         mixer.mix_interleaved_f32_parallel(&mut sanitized, 4, |v, _f| {

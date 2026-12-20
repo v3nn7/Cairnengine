@@ -698,7 +698,7 @@ impl FoliageWindEvaluator {
         let max_d = cfg.max_displacement;
         let disp_sq = displacement.length_squared();
         if disp_sq > max_d * max_d && disp_sq.is_finite() {
-            displacement = displacement * (max_d / disp_sq.sqrt());
+            displacement *= max_d / disp_sq.sqrt();
         } else if !disp_sq.is_finite() {
             displacement = Vec3::ZERO;
         }
@@ -736,6 +736,9 @@ impl FoliageWindEvaluator {
     /// Evaluates wind deformation for a batch of vertices into `out_positions`.
     ///
     /// Processes `min(positions.len(), normals.len(), weights.len(), out_positions.len())` items.
+    // Parallel-slice batch API: each attribute is a distinct buffer; a params
+    // struct would add ceremony without clarifying the signature.
+    #[allow(clippy::too_many_arguments)]
     pub fn evaluate_batch(
         &self,
         positions: &[Vec3],

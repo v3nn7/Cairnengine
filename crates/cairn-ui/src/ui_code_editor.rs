@@ -992,20 +992,21 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
         }
 
         // Byte char literal: b'a'
-        if b == b'b' && bytes.get(i + 1) == Some(&b'\'') {
-            if let Some(end) = try_scan_char_literal(source, i + 1) {
-                push_token(
-                    &mut tokens,
-                    TokenKind::Char,
-                    start,
-                    end,
-                    start_pos,
-                    &mut line,
-                    &mut col,
-                );
-                i = end;
-                continue;
-            }
+        if b == b'b'
+            && bytes.get(i + 1) == Some(&b'\'')
+            && let Some(end) = try_scan_char_literal(source, i + 1)
+        {
+            push_token(
+                &mut tokens,
+                TokenKind::Char,
+                start,
+                end,
+                start_pos,
+                &mut line,
+                &mut col,
+            );
+            i = end;
+            continue;
         }
 
         // Char literal or lifetime
@@ -1023,27 +1024,27 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
                 i = end;
                 continue;
             }
-            if let Some(first_after) = source[i + 1..].chars().next() {
-                if is_ident_start(first_after) {
-                    let mut end = i + 1 + first_after.len_utf8();
-                    for (rel, ch) in source[end..].char_indices() {
-                        if !is_ident_continue(ch) {
-                            break;
-                        }
-                        end = i + 1 + first_after.len_utf8() + rel + ch.len_utf8();
+            if let Some(first_after) = source[i + 1..].chars().next()
+                && is_ident_start(first_after)
+            {
+                let mut end = i + 1 + first_after.len_utf8();
+                for (rel, ch) in source[end..].char_indices() {
+                    if !is_ident_continue(ch) {
+                        break;
                     }
-                    push_token(
-                        &mut tokens,
-                        TokenKind::Lifetime,
-                        start,
-                        end,
-                        start_pos,
-                        &mut line,
-                        &mut col,
-                    );
-                    i = end;
-                    continue;
+                    end = i + 1 + first_after.len_utf8() + rel + ch.len_utf8();
                 }
+                push_token(
+                    &mut tokens,
+                    TokenKind::Lifetime,
+                    start,
+                    end,
+                    start_pos,
+                    &mut line,
+                    &mut col,
+                );
+                i = end;
+                continue;
             }
         }
 
@@ -1064,43 +1065,43 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
         }
 
         // Identifier / keyword / primitive type / boolean literal / macro
-        if let Some(ch) = rest.chars().next() {
-            if is_ident_start(ch) {
-                let mut end = i + ch.len_utf8();
-                for (rel, c) in source[end..].char_indices() {
-                    if !is_ident_continue(c) {
-                        break;
-                    }
-                    end = i + ch.len_utf8() + rel + c.len_utf8();
+        if let Some(ch) = rest.chars().next()
+            && is_ident_start(ch)
+        {
+            let mut end = i + ch.len_utf8();
+            for (rel, c) in source[end..].char_indices() {
+                if !is_ident_continue(c) {
+                    break;
                 }
-                let word = &source[start..end];
-                if bytes.get(end) == Some(&b'!') && bytes.get(end + 1) != Some(&b'=') {
-                    let macro_end = end + 1;
-                    push_token(
-                        &mut tokens,
-                        TokenKind::Macro,
-                        start,
-                        macro_end,
-                        start_pos,
-                        &mut line,
-                        &mut col,
-                    );
-                    i = macro_end;
-                } else {
-                    let kind = classify_word(word);
-                    push_token(
-                        &mut tokens,
-                        kind,
-                        start,
-                        end,
-                        start_pos,
-                        &mut line,
-                        &mut col,
-                    );
-                    i = end;
-                }
-                continue;
+                end = i + ch.len_utf8() + rel + c.len_utf8();
             }
+            let word = &source[start..end];
+            if bytes.get(end) == Some(&b'!') && bytes.get(end + 1) != Some(&b'=') {
+                let macro_end = end + 1;
+                push_token(
+                    &mut tokens,
+                    TokenKind::Macro,
+                    start,
+                    macro_end,
+                    start_pos,
+                    &mut line,
+                    &mut col,
+                );
+                i = macro_end;
+            } else {
+                let kind = classify_word(word);
+                push_token(
+                    &mut tokens,
+                    kind,
+                    start,
+                    end,
+                    start_pos,
+                    &mut line,
+                    &mut col,
+                );
+                i = end;
+            }
+            continue;
         }
 
         // Multi-character operators
@@ -1307,16 +1308,15 @@ fn try_scan_char_literal(source: &str, quote_pos: usize) -> Option<usize> {
 fn scan_number_literal(bytes: &[u8], start: usize) -> usize {
     let len = bytes.len();
     let mut j = start;
-    if bytes[j] == b'0' {
-        if let Some(&prefix) = bytes.get(j + 1) {
-            if matches!(prefix, b'x' | b'X' | b'o' | b'O' | b'b' | b'B') {
-                j += 2;
-                while j < len && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
-                    j += 1;
-                }
-                return j;
-            }
+    if bytes[j] == b'0'
+        && let Some(&prefix) = bytes.get(j + 1)
+        && matches!(prefix, b'x' | b'X' | b'o' | b'O' | b'b' | b'B')
+    {
+        j += 2;
+        while j < len && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+            j += 1;
         }
+        return j;
     }
     while j < len && (bytes[j].is_ascii_digit() || bytes[j] == b'_') {
         j += 1;
@@ -1329,15 +1329,15 @@ fn scan_number_literal(bytes: &[u8], start: usize) -> usize {
         }
     }
     // Exponent part
-    if let Some(&e) = bytes.get(j) {
-        if e == b'e' || e == b'E' {
+    if let Some(&e) = bytes.get(j)
+        && (e == b'e' || e == b'E')
+    {
+        j += 1;
+        if matches!(bytes.get(j), Some(b'+' | b'-')) {
             j += 1;
-            if matches!(bytes.get(j), Some(b'+' | b'-')) {
-                j += 1;
-            }
-            while j < len && (bytes[j].is_ascii_digit() || bytes[j] == b'_') {
-                j += 1;
-            }
+        }
+        while j < len && (bytes[j].is_ascii_digit() || bytes[j] == b'_') {
+            j += 1;
         }
     }
     // Optional numeric type suffix (e.g., u32, f64, usize)
@@ -1431,15 +1431,14 @@ fn find_match_byte_ranges(text: &str, query: &str, options: FindOptions) -> Vec<
         let start_byte = text_chars[idx].0;
         if let Some(end_byte) =
             match_case_insensitive_at(&text_chars, idx, text.len(), &query_lower)
+            && (!options.whole_word || is_word_boundary(text, start_byte, end_byte))
         {
-            if !options.whole_word || is_word_boundary(text, start_byte, end_byte) {
-                results.push((start_byte, end_byte));
-                // Advance past the matched range without overlapping.
-                while idx < text_chars.len() && text_chars[idx].0 < end_byte {
-                    idx += 1;
-                }
-                continue;
+            results.push((start_byte, end_byte));
+            // Advance past the matched range without overlapping.
+            while idx < text_chars.len() && text_chars[idx].0 < end_byte {
+                idx += 1;
             }
+            continue;
         }
         idx += 1;
     }

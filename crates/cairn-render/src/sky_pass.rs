@@ -926,7 +926,7 @@ mod tests {
 
         let rgba8 = lut.to_rgba8_srgb(1.0);
         assert_eq!(rgba8.len(), 32 * 16 * 4);
-        assert!(rgba8.chunks_exact(4).all(|px| px[3] == 255));
+        assert!(rgba8.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
     }
 
     #[test]

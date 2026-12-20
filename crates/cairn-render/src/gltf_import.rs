@@ -203,10 +203,10 @@ fn decode_mesh(
             if prim_normals.len() == prim_pos.len() {
                 normals.as_mut().unwrap().extend(prim_normals);
             } else if let Some(dst) = normals.as_mut() {
-                dst.extend(std::iter::repeat([0.0, 0.0, 0.0]).take(prim_pos.len()));
+                dst.extend(std::iter::repeat_n([0.0, 0.0, 0.0], prim_pos.len()));
             }
         } else if let Some(dst) = normals.as_mut() {
-            dst.extend(std::iter::repeat([0.0, 0.0, 0.0]).take(prim_pos.len()));
+            dst.extend(std::iter::repeat_n([0.0, 0.0, 0.0], prim_pos.len()));
         }
         positions.extend(prim_pos);
         for index in prim_indices {
@@ -371,7 +371,7 @@ fn read_indices(doc: &Doc, buffers: &[Option<Vec<u8>>], accessor_index: usize) -
 
 fn flat_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
     let mut normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         let ids = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
         if ids.iter().any(|i| *i >= positions.len()) {
             continue;
@@ -410,7 +410,7 @@ mod tests {
 
         let json = br#"{"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"mode":4}]}],"buffers":[{"byteLength":42}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]}"#;
         let mut json = json.to_vec();
-        while json.len() % 4 != 0 {
+        while !json.len().is_multiple_of(4) {
             json.push(b' ');
         }
 

@@ -310,8 +310,8 @@ pub fn has_line_of_sight_grid(a: Vec2, b: Vec2, is_walkable: impl Fn(i32, i32) -
         f32::INFINITY
     };
 
-    let max_steps = (ex.saturating_sub(ix).abs() as u64)
-        .saturating_add(ey.saturating_sub(iy).abs() as u64)
+    let max_steps = (ex.saturating_sub(ix).unsigned_abs() as u64)
+        .saturating_add(ey.saturating_sub(iy).unsigned_abs() as u64)
         .saturating_add(2);
 
     for _ in 0..max_steps {

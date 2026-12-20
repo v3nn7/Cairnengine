@@ -1038,11 +1038,14 @@ pub fn validate_station(
     Ok(())
 }
 
+/// Result of [`aggregate_requirements`]: `(consumed, catalysts)` item requirement maps.
+type MergedRequirements = (BTreeMap<String, u32>, BTreeMap<String, u32>);
+
 /// Computes merged consumed and catalyst requirements for `batches`.
 fn aggregate_requirements(
     recipe: &CraftingRecipe,
     batches: u32,
-) -> Result<(BTreeMap<String, u32>, BTreeMap<String, u32>), CraftingError> {
+) -> Result<MergedRequirements, CraftingError> {
     let mut consumed: BTreeMap<String, u32> = BTreeMap::new();
     let mut catalysts: BTreeMap<String, u32> = BTreeMap::new();
 

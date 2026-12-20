@@ -217,10 +217,10 @@ pub struct OpticalDepth {
     pub ozone: f32,
 }
 
-impl OpticalDepth {
-    /// Adds another optical depth contribution component-wise.
-    #[must_use]
-    pub fn add(self, other: Self) -> Self {
+impl std::ops::Add for OpticalDepth {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
         Self {
             rayleigh: self.rayleigh + other.rayleigh,
             mie: self.mie + other.mie,
@@ -347,11 +347,11 @@ impl SkyAtmosphere {
 
         if let Some((ground_near, _)) =
             ray_sphere_intersect(origin_planet_space, dir, p.planet_radius_m)
+            && ground_near > t_start
+            && ground_near < t_end
         {
-            if ground_near > t_start && ground_near < t_end {
-                t_end = ground_near;
-                hit_planet = true;
-            }
+            t_end = ground_near;
+            hit_planet = true;
         }
 
         let segment_len = t_end - t_start;
@@ -393,7 +393,7 @@ impl SkyAtmosphere {
             view_od.ozone += d_o;
 
             if let Some(sun_od) = sample_sun_optical_depth(p, sample_pos, sun) {
-                let total_od = mid_od.add(sun_od);
+                let total_od = mid_od + sun_od;
                 let attenuation =
                     transmittance_from_optical_depth_precomp(beta_r, beta_m_ext, beta_o, total_od);
                 sum_r += d_r * attenuation;
@@ -708,10 +708,10 @@ fn sample_sun_optical_depth(
     origin: Vec3,
     sun_dir: Vec3,
 ) -> Option<OpticalDepth> {
-    if let Some((ground_near, _)) = ray_sphere_intersect(origin, sun_dir, params.planet_radius_m) {
-        if ground_near > 0.0 {
-            return None;
-        }
+    if let Some((ground_near, _)) = ray_sphere_intersect(origin, sun_dir, params.planet_radius_m)
+        && ground_near > 0.0
+    {
+        return None;
     }
 
     let (_, atmo_far) = ray_sphere_intersect(origin, sun_dir, params.atmosphere_radius_m)?;

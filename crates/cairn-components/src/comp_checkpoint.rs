@@ -216,12 +216,11 @@ impl CheckpointComponent {
         if self.one_shot && self.activated {
             return false;
         }
-        if self.requires_strict_order {
-            if let Some(current) = current_order {
-                if self.order <= current {
-                    return false;
-                }
-            }
+        if self.requires_strict_order
+            && let Some(current) = current_order
+            && self.order <= current
+        {
+            return false;
         }
         self.contains_point(point)
     }
@@ -366,12 +365,11 @@ impl RespawnState {
             if !cp.can_activate(entity_position, current_order) {
                 continue;
             }
-            if !allow_backtracking {
-                if let Some(curr) = current_order {
-                    if cp.order < curr {
-                        continue;
-                    }
-                }
+            if !allow_backtracking
+                && let Some(curr) = current_order
+                && cp.order < curr
+            {
+                continue;
             }
             if self.active_checkpoint_id == Some(cp.id) && cp.activated && !cp.one_shot {
                 // Already the active checkpoint; avoid noisy re-triggering on every frame.
@@ -416,19 +414,17 @@ impl RespawnState {
         let Some(cp) = self.checkpoints.iter_mut().find(|c| c.id == id) else {
             return false;
         };
-        if !allow_backtracking {
-            if let Some(curr) = current_order {
-                if cp.order < curr {
-                    return false;
-                }
-            }
+        if !allow_backtracking
+            && let Some(curr) = current_order
+            && cp.order < curr
+        {
+            return false;
         }
-        if cp.requires_strict_order {
-            if let Some(curr) = current_order {
-                if cp.order <= curr {
-                    return false;
-                }
-            }
+        if cp.requires_strict_order
+            && let Some(curr) = current_order
+            && cp.order <= curr
+        {
+            return false;
         }
         if !cp.activate(time) {
             return false;

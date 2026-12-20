@@ -170,7 +170,7 @@ impl NormalMap {
     /// Inverts the green (`Y`) channel in place to convert between OpenGL and
     /// DirectX tangent-space normal conventions.
     pub fn flip_green_channel(&mut self) {
-        for px in self.data.chunks_exact_mut(4) {
+        for px in self.data.as_chunks_mut::<4>().0 {
             px[1] = 255 - px[1];
         }
     }

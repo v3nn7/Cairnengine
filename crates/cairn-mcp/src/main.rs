@@ -30,8 +30,10 @@ struct McpEngineState {
 
 impl Default for McpEngineState {
     fn default() -> Self {
-        let mut agent_camera = FlyCamera::default();
-        agent_camera.position = Vec3::new(4.5, 3.2, 6.0);
+        let agent_camera = FlyCamera {
+            position: Vec3::new(4.5, 3.2, 6.0),
+            ..Default::default()
+        };
         Self {
             scene: Scene::default_demo(),
             loaded_scene_path: None,

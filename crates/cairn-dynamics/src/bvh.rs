@@ -708,14 +708,13 @@ impl Bvh {
                     if let Some(t) =
                         item.bounds
                             .intersect_ray(ray.origin, ray.inv_direction, ray.t_min, best_t)
+                        && (t < best_t || best.is_none())
                     {
-                        if t < best_t || best.is_none() {
-                            best_t = t;
-                            best = Some(BvhRayHit {
-                                id: item.id,
-                                distance: t,
-                            });
-                        }
+                        best_t = t;
+                        best = Some(BvhRayHit {
+                            id: item.id,
+                            distance: t,
+                        });
                     }
                 }
             } else {
@@ -792,16 +791,15 @@ impl Bvh {
                             current.t_max,
                         )
                         .is_some()
+                        && let Some(t) = intersect_item(item.id, &current)
+                        && t >= current.t_min
+                        && t <= current.t_max
                     {
-                        if let Some(t) = intersect_item(item.id, &current) {
-                            if t >= current.t_min && t <= current.t_max {
-                                current.t_max = t;
-                                best = Some(BvhRayHit {
-                                    id: item.id,
-                                    distance: t,
-                                });
-                            }
-                        }
+                        current.t_max = t;
+                        best = Some(BvhRayHit {
+                            id: item.id,
+                            distance: t,
+                        });
                     }
                 }
             } else {

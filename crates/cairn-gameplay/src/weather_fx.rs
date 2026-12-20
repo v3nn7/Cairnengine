@@ -336,7 +336,7 @@ impl ParticleBudgetReport {
 
             // Distribute rounding remainder to active families with largest raw demand.
             let mut order = [(0usize, raw_rain), (1, raw_snow), (2, raw_ash)];
-            order.sort_by(|lhs, rhs| rhs.1.cmp(&lhs.1));
+            order.sort_by_key(|entry| std::cmp::Reverse(entry.1));
             for (idx, raw) in order {
                 if remainder == 0 {
                     break;

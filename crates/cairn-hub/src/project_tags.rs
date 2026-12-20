@@ -636,16 +636,14 @@ impl ProjectTagManager {
             }
         }
 
-        if !filter.excluded_tags.is_empty() {
-            if let Some(m) = meta {
-                if filter
-                    .excluded_tags
-                    .iter()
-                    .any(|t| normalize_tag(t).is_some_and(|norm| m.tags.contains(&norm)))
-                {
-                    return false;
-                }
-            }
+        if !filter.excluded_tags.is_empty()
+            && let Some(m) = meta
+            && filter
+                .excluded_tags
+                .iter()
+                .any(|t| normalize_tag(t).is_some_and(|norm| m.tags.contains(&norm)))
+        {
+            return false;
         }
 
         let query = filter.query.trim().to_lowercase();
@@ -701,10 +699,10 @@ impl ProjectTagManager {
     ///
     /// Parent directories are created if they do not exist.
     pub fn save_to_path(&self, path: &Path) -> Result<(), ProjectTagsError> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
 
         let json = self.to_json_pretty()?;

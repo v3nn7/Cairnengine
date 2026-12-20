@@ -515,33 +515,33 @@ impl TemplateFilter {
     }
 
     fn matches_metadata(&self, entry: &TemplateEntry) -> bool {
-        if let Some(category) = self.category {
-            if entry.category != category {
-                return false;
-            }
+        if let Some(category) = self.category
+            && entry.category != category
+        {
+            return false;
         }
-        if let Some(difficulty) = self.difficulty {
-            if entry.difficulty != difficulty {
-                return false;
-            }
+        if let Some(difficulty) = self.difficulty
+            && entry.difficulty != difficulty
+        {
+            return false;
         }
-        if let Some(pipeline) = self.pipeline {
-            if entry.pipeline != pipeline {
-                return false;
-            }
+        if let Some(pipeline) = self.pipeline
+            && entry.pipeline != pipeline
+        {
+            return false;
         }
-        if let Some(platform) = self.platform {
-            if !entry.supports_platform(platform) {
-                return false;
-            }
+        if let Some(platform) = self.platform
+            && !entry.supports_platform(platform)
+        {
+            return false;
         }
         if self.featured_only && !entry.featured {
             return false;
         }
-        if let Some(max_mb) = self.max_disk_mb {
-            if entry.estimated_disk_mb > max_mb {
-                return false;
-            }
+        if let Some(max_mb) = self.max_disk_mb
+            && entry.estimated_disk_mb > max_mb
+        {
+            return false;
         }
         if !self.required_tags.iter().all(|tag| entry.has_tag(tag)) {
             return false;

@@ -372,7 +372,7 @@ impl SphSimulation {
             if max_speed.is_finite() && max_speed > 0.0 {
                 let speed_sq = p.velocity.length_squared();
                 if speed_sq > max_speed * max_speed {
-                    p.velocity = p.velocity * (max_speed / speed_sq.sqrt());
+                    p.velocity *= max_speed / speed_sq.sqrt();
                 }
             }
 

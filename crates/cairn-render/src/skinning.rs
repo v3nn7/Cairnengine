@@ -249,14 +249,14 @@ pub fn build_global_poses(
     }
 
     for (bone, parent) in parent_indices.iter().enumerate() {
-        if let Some(p) = *parent {
-            if p >= bone_count {
-                return Err(SkinningError::InvalidParentIndex {
-                    bone,
-                    parent: p,
-                    bone_count,
-                });
-            }
+        if let Some(p) = *parent
+            && p >= bone_count
+        {
+            return Err(SkinningError::InvalidParentIndex {
+                bone,
+                parent: p,
+                bone_count,
+            });
         }
     }
 

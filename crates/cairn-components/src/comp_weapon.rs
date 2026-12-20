@@ -667,21 +667,23 @@ mod tests {
 
     #[test]
     fn spread_bloom_and_recoil_accumulate_clamp_and_recover() {
-        let mut w = WeaponComponent::default();
-        w.spread = SpreadState {
-            base_spread_deg: 1.0,
-            current_spread_deg: 0.0,
-            max_spread_deg: 3.0,
-            spread_per_shot_deg: 1.5,
-            spread_recovery_deg_per_sec: 2.0,
+        let mut w = WeaponComponent {
+            spread: SpreadState {
+                base_spread_deg: 1.0,
+                current_spread_deg: 0.0,
+                max_spread_deg: 3.0,
+                spread_per_shot_deg: 1.5,
+                spread_recovery_deg_per_sec: 2.0,
+            },
+            recoil: RecoilState {
+                recoil_per_shot: Vec2::new(1.0, 2.0),
+                current_offset: Vec2::ZERO,
+                max_offset: Vec2::new(1.5, 3.0),
+                recovery_rate: 5.0,
+            },
+            fire_rate_rps: 1000.0,
+            ..Default::default()
         };
-        w.recoil = RecoilState {
-            recoil_per_shot: Vec2::new(1.0, 2.0),
-            current_offset: Vec2::ZERO,
-            max_offset: Vec2::new(1.5, 3.0),
-            recovery_rate: 5.0,
-        };
-        w.fire_rate_rps = 1000.0;
 
         let s1 = w.try_fire(Vec3::ZERO, Vec3::NEG_Z).unwrap();
         assert!((s1.spread_deg - 1.0).abs() < EPS);
@@ -718,8 +720,10 @@ mod tests {
 
     #[test]
     fn update_ignores_invalid_dt_and_add_reserve_clamps() {
-        let mut w = WeaponComponent::default();
-        w.cooldown_remaining = 0.5;
+        let mut w = WeaponComponent {
+            cooldown_remaining: 0.5,
+            ..Default::default()
+        };
         w.update(0.0);
         w.update(-1.0);
         w.update(f32::NAN);

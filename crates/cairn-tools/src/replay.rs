@@ -511,7 +511,7 @@ impl ReplayRecorder {
     #[must_use]
     pub fn should_emit_keyframe(&self) -> bool {
         let interval = self.data.header.keyframe_interval;
-        interval > 0 && self.next_frame_index % interval == 0
+        interval > 0 && self.next_frame_index.is_multiple_of(interval)
     }
 
     /// Queues an input event for the next committed frame. Ignored when not recording.

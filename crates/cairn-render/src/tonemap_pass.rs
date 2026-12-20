@@ -480,7 +480,7 @@ pub fn apply_tonemap_flat_f32(
     }
 
     let w = width as usize;
-    for (idx, chunk) in buffer.chunks_exact_mut(4).enumerate() {
+    for (idx, chunk) in buffer.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (idx % w) as u32;
         let y = (idx / w) as u32;
         let out = tonemap_pixel(

@@ -828,10 +828,10 @@ impl MerchantComponent {
                 available: buyer_gold,
             });
         }
-        if let Some(item) = self.stock.get_mut(item_id) {
-            if !item.infinite {
-                item.quantity -= quantity;
-            }
+        if let Some(item) = self.stock.get_mut(item_id)
+            && !item.infinite
+        {
+            item.quantity -= quantity;
         }
         self.gold = self.gold.saturating_add(price);
         Ok(price)
@@ -861,10 +861,10 @@ impl MerchantComponent {
             });
         }
         self.gold -= payout;
-        if let Some(item) = self.stock.get_mut(item_id) {
-            if !item.infinite {
-                item.quantity = item.quantity.saturating_add(quantity);
-            }
+        if let Some(item) = self.stock.get_mut(item_id)
+            && !item.infinite
+        {
+            item.quantity = item.quantity.saturating_add(quantity);
         }
         Ok(payout)
     }

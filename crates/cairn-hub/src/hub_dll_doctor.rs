@@ -119,16 +119,15 @@ pub fn scan_dlls(dir: &Path) -> DllHealthReport {
             let Some(name) = file_name.to_str() else {
                 continue;
             };
-            if is_std_runtime_filename(name) {
-                if let Ok(meta) = fs::metadata(entry.path()) {
-                    if meta.is_file() {
-                        std_runtimes.push(DllStatus {
-                            name: name.to_string(),
-                            present: true,
-                            size_bytes: meta.len(),
-                        });
-                    }
-                }
+            if is_std_runtime_filename(name)
+                && let Ok(meta) = fs::metadata(entry.path())
+                && meta.is_file()
+            {
+                std_runtimes.push(DllStatus {
+                    name: name.to_string(),
+                    present: true,
+                    size_bytes: meta.len(),
+                });
             }
         }
     }

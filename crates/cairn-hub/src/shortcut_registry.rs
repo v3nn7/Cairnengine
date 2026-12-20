@@ -476,18 +476,7 @@ pub enum ShortcutError {
     /// Attempted to register an action ID that already exists.
     DuplicateAction(String),
     /// Binding conflicts with an existing action in an overlapping context.
-    Conflict {
-        /// Conflicting chord.
-        chord: KeyChord,
-        /// Existing action holding the chord.
-        existing_action: String,
-        /// Context of the existing action.
-        existing_context: ShortcutContext,
-        /// Action being registered or rebound.
-        target_action: String,
-        /// Context of the target action.
-        target_context: ShortcutContext,
-    },
+    Conflict(Box<ShortcutConflict>),
     /// Swap rebind failed because more than one existing action conflicted.
     MultipleConflicts {
         /// Conflicting chord.
@@ -505,16 +494,19 @@ impl fmt::Display for ShortcutError {
             Self::UnknownModifier(tok) => write!(f, "unknown modifier token '{tok}'"),
             Self::ActionNotFound(id) => write!(f, "shortcut action '{id}' is not registered"),
             Self::DuplicateAction(id) => write!(f, "shortcut action '{id}' is already registered"),
-            Self::Conflict {
-                chord,
-                existing_action,
-                existing_context,
-                target_action,
-                target_context,
-            } => write!(
-                f,
-                "shortcut '{chord}' for '{target_action}' ({target_context}) conflicts with '{existing_action}' ({existing_context})"
-            ),
+            Self::Conflict(conflict) => {
+                let ShortcutConflict {
+                    chord,
+                    action_a,
+                    context_a,
+                    action_b,
+                    context_b,
+                } = &**conflict;
+                write!(
+                    f,
+                    "shortcut '{chord}' for '{action_b}' ({context_b}) conflicts with '{action_a}' ({context_a})"
+                )
+            }
             Self::MultipleConflicts {
                 chord,
                 conflicting_actions,
@@ -719,13 +711,13 @@ impl ShortcutRegistry {
                 if existing.context.overlaps(&action.context)
                     && existing.current_chord.as_ref() == Some(chord)
                 {
-                    return Err(ShortcutError::Conflict {
+                    return Err(ShortcutError::Conflict(Box::new(ShortcutConflict {
                         chord: chord.clone(),
-                        existing_action: existing.id.clone(),
-                        existing_context: existing.context.clone(),
-                        target_action: action.id,
-                        target_context: action.context,
-                    });
+                        action_a: existing.id.clone(),
+                        context_a: existing.context.clone(),
+                        action_b: action.id,
+                        context_b: action.context,
+                    })));
                 }
             }
         }
@@ -851,13 +843,13 @@ impl ShortcutRegistry {
                     && other.context.overlaps(&target_context)
                     && other.current_chord.as_ref() == Some(chord)
                 {
-                    return Err(ShortcutError::Conflict {
+                    return Err(ShortcutError::Conflict(Box::new(ShortcutConflict {
                         chord: chord.clone(),
-                        existing_action: other.id.clone(),
-                        existing_context: other.context.clone(),
-                        target_action: id.to_string(),
-                        target_context,
-                    });
+                        action_a: other.id.clone(),
+                        context_a: other.context.clone(),
+                        action_b: id.to_string(),
+                        context_b: target_context,
+                    })));
                 }
             }
         }
@@ -1181,7 +1173,7 @@ mod tests {
             Some(chord("P")),
             "Viewport ping",
         ));
-        assert!(matches!(err, Err(ShortcutError::Conflict { .. })));
+        assert!(matches!(err, Err(ShortcutError::Conflict(_))));
 
         // Non-overlapping specific contexts may share a chord.
         reg.register(ShortcutAction::new(
@@ -1268,7 +1260,7 @@ mod tests {
         // Strict rebind rejects conflict.
         assert!(matches!(
             reg.rebind("a", Some(chord("Ctrl+B"))),
-            Err(ShortcutError::Conflict { .. })
+            Err(ShortcutError::Conflict(_))
         ));
 
         // Self-rebind is allowed.

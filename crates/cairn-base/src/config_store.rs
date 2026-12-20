@@ -832,10 +832,12 @@ fn parse_value(raw: &str, line: usize) -> Result<ConfigValue, ConfigError> {
         _ => {}
     }
 
-    if !raw.contains('.') && !raw.contains('e') && !raw.contains('E') {
-        if let Ok(i) = raw.parse::<i64>() {
-            return Ok(ConfigValue::Int(i));
-        }
+    if !raw.contains('.')
+        && !raw.contains('e')
+        && !raw.contains('E')
+        && let Ok(i) = raw.parse::<i64>()
+    {
+        return Ok(ConfigValue::Int(i));
     }
 
     if let Ok(f) = raw.parse::<f64>() {
@@ -1002,8 +1004,8 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(store.get_bool_or("flag", false), true);
-        assert_eq!(store.get_bool_or("missing", true), true);
+        assert!(store.get_bool_or("flag", false));
+        assert!(store.get_bool_or("missing", true));
         assert_eq!(store.get_i64("count"), Some(42));
         assert_eq!(store.get_u64("count"), Some(42));
         assert_eq!(store.get_u64("neg"), None);

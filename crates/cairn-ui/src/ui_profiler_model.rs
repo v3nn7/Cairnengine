@@ -128,6 +128,9 @@ impl ScopeNode {
     }
 
     /// Flattens this subtree into UI-ready rows using slash-delimited scope paths.
+    // Recursive row-flattening helper: carries traversal state (path, depth,
+    // frame/parent timings, collapse set, filter) plus the output buffer.
+    #[allow(clippy::too_many_arguments)]
     fn flatten_into(
         &self,
         parent_path: &str,

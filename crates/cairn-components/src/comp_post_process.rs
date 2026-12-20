@@ -392,8 +392,10 @@ mod tests {
 
     #[test]
     fn exposure_multiplier_matches_ev_stops() {
-        let mut settings = PostProcessSettings::default();
-        settings.exposure = 1.0;
+        let mut settings = PostProcessSettings {
+            exposure: 1.0,
+            ..Default::default()
+        };
         assert!(approx_eq(settings.exposure_multiplier(), 2.0));
         settings.exposure = -1.0;
         assert!(approx_eq(settings.exposure_multiplier(), 0.5));

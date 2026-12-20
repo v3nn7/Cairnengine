@@ -1195,12 +1195,12 @@ impl GraphEditorModel {
                     let du = dist.get(&u).copied().unwrap_or(0);
                     if let Some(neighbors) = outgoing.get(&u) {
                         for &v in neighbors {
-                            if let Some(dv) = dist.get_mut(&v) {
-                                if du + 1 > *dv {
-                                    *dv = du + 1;
-                                    if *dv > best {
-                                        best = *dv;
-                                    }
+                            if let Some(dv) = dist.get_mut(&v)
+                                && du + 1 > *dv
+                            {
+                                *dv = du + 1;
+                                if *dv > best {
+                                    best = *dv;
                                 }
                             }
                         }

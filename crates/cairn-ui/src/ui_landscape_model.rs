@@ -678,8 +678,8 @@ impl LandscapeSculptorModel {
 
                         // Record all layers for this cell before normalizing.
                         if let Some(stroke) = self.active_stroke.as_mut() {
-                            for layer in 0..layer_count {
-                                stroke.record_weight(layer, idx, self.layer_weights[layer][idx]);
+                            for (layer, weights) in self.layer_weights.iter().enumerate() {
+                                stroke.record_weight(layer, idx, weights[idx]);
                             }
                         }
 
@@ -693,16 +693,16 @@ impl LandscapeSculptorModel {
                         if layer_count > 1 {
                             if other_sum > CHANGE_EPSILON {
                                 let scale = remaining / other_sum;
-                                for l in 0..layer_count {
+                                for (l, weights) in self.layer_weights.iter_mut().enumerate() {
                                     if l != target_layer {
-                                        self.layer_weights[l][idx] *= scale;
+                                        weights[idx] *= scale;
                                     }
                                 }
                             } else {
                                 let share = remaining / (layer_count - 1) as f32;
-                                for l in 0..layer_count {
+                                for (l, weights) in self.layer_weights.iter_mut().enumerate() {
                                     if l != target_layer {
-                                        self.layer_weights[l][idx] = share;
+                                        weights[idx] = share;
                                     }
                                 }
                             }

@@ -357,9 +357,9 @@ pub fn fuzzy_match(query: &str, target: &str) -> Option<FuzzyMatch> {
     for qi in 1..q_len {
         let row = qi * width;
         let prev_row = (qi - 1) * width;
-        for ti in qi..t_len {
+        for (ti, &t_fold_ti) in t_fold.iter().enumerate().skip(qi) {
             let idx = row + ti;
-            if q_fold[qi] == t_fold[ti] {
+            if q_fold[qi] == t_fold_ti {
                 let base = char_match_score(q_chars[qi], &t_chars, ti);
                 let prev_diag = prev_row + (ti - 1);
 
@@ -396,10 +396,7 @@ pub fn fuzzy_match(query: &str, target: &str) -> Option<FuzzyMatch> {
                 }
             }
 
-            if ti == qi {
-                best_dp[idx] = match_dp[idx];
-                best_pos[idx] = ti;
-            } else if match_dp[idx] >= best_dp[idx - 1] {
+            if ti == qi || match_dp[idx] >= best_dp[idx - 1] {
                 best_dp[idx] = match_dp[idx];
                 best_pos[idx] = ti;
             } else {

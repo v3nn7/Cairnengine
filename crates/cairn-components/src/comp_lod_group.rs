@@ -354,8 +354,8 @@ impl LodGroupComponent {
         match self.active_lod {
             Some(current) if current < self.levels.len() => {
                 // Upgrade check: must exceed higher-detail threshold + hysteresis.
-                for idx in 0..current {
-                    let threshold = sanitize_unit(self.levels[idx].screen_height_threshold);
+                for (idx, level) in self.levels.iter().enumerate().take(current) {
+                    let threshold = sanitize_unit(level.screen_height_threshold);
                     let upgrade_at = (threshold + hyst).min(1.0);
                     if screen_height >= upgrade_at {
                         return Some(idx);
@@ -568,9 +568,11 @@ mod tests {
 
     #[test]
     fn screen_height_from_camera_respects_fov_distance_and_bias() {
-        let mut comp = LodGroupComponent::default();
-        comp.reference_radius = 1.0;
-        comp.lod_bias = 1.0;
+        let mut comp = LodGroupComponent {
+            reference_radius: 1.0,
+            lod_bias: 1.0,
+            ..LodGroupComponent::default()
+        };
 
         let fov = std::f32::consts::FRAC_PI_2; // tan(fov/2) == 1.0
         let h_at_2 = comp.compute_screen_height(Vec3::new(0.0, 0.0, 2.0), Vec3::ZERO, fov, 1.0);

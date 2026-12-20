@@ -565,7 +565,7 @@ fn format_template_inner(
 
                 let mut key = String::new();
                 let mut closed = false;
-                while let Some(inner) = chars.next() {
+                for inner in chars.by_ref() {
                     if inner == '}' {
                         closed = true;
                         break;

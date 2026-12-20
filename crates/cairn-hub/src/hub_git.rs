@@ -94,15 +94,15 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn detect_branch(dir: &Path) -> String {
-    if let Ok(branch) = run_git(dir, &["symbolic-ref", "--short", "HEAD"]) {
-        if !branch.is_empty() {
-            return branch;
-        }
+    if let Ok(branch) = run_git(dir, &["symbolic-ref", "--short", "HEAD"])
+        && !branch.is_empty()
+    {
+        return branch;
     }
-    if let Ok(branch) = run_git(dir, &["rev-parse", "--abbrev-ref", "HEAD"]) {
-        if !branch.is_empty() {
-            return branch;
-        }
+    if let Ok(branch) = run_git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
+        && !branch.is_empty()
+    {
+        return branch;
     }
     String::new()
 }

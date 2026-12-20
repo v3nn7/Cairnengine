@@ -485,8 +485,10 @@ mod tests {
         assert_eq!(front.compare_sort_order(&back), Ordering::Greater);
         assert_eq!(back.compare_sort_order(&back), Ordering::Equal);
 
-        let mut hidden = DecalComponent::default();
-        hidden.opacity = 0.0;
+        let hidden = DecalComponent {
+            opacity: 0.0,
+            ..Default::default()
+        };
         assert!(!hidden.is_visible());
 
         let mut flat = DecalComponent::default();

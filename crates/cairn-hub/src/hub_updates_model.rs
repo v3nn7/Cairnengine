@@ -333,10 +333,10 @@ fn is_valid_host_port(host_port: &str) -> bool {
         None => (host_port, None),
     };
 
-    if let Some(port_str) = port {
-        if !is_valid_port(port_str) {
-            return false;
-        }
+    if let Some(port_str) = port
+        && !is_valid_port(port_str)
+    {
+        return false;
     }
 
     is_valid_hostname(host)

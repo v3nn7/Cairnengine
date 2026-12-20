@@ -104,10 +104,10 @@ impl ScriptRegistry {
     /// Saves the registry as JSON to `path`, creating parent directories when needed.
     pub fn save_to_file(&self, path: impl AsRef<Path>) -> io::Result<()> {
         let path = path.as_ref();
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
         let json = self
             .to_json()

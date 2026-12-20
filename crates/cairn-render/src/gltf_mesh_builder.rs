@@ -402,7 +402,7 @@ pub fn build_gltf_mesh(
 
         let mut working_indices = local_indices;
         if options.flip_winding {
-            for tri in working_indices.chunks_exact_mut(3) {
+            for tri in working_indices.as_chunks_mut::<3>().0 {
                 tri.swap(1, 2);
             }
         }
@@ -600,7 +600,7 @@ fn resolve_normals(
     }
 
     let mut accum = vec![Vec3::ZERO; prim.positions.len()];
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         let i0 = tri[0] as usize;
         let i1 = tri[1] as usize;
         let i2 = tri[2] as usize;
@@ -649,7 +649,7 @@ fn resolve_tangents(
     let mut bitan_accum = vec![Vec3::ZERO; count];
 
     if prim.uvs.is_some() {
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             let i0 = tri[0] as usize;
             let i1 = tri[1] as usize;
             let i2 = tri[2] as usize;

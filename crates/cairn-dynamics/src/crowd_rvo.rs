@@ -664,9 +664,8 @@ mod tests {
 
         let dt = 0.05;
         for _ in 0..240 {
-            for i in 0..count {
-                let agent = &mut solver.agents_mut()[i];
-                let to_goal = goals[i] - agent.position;
+            for (agent, goal) in solver.agents_mut().iter_mut().zip(&goals) {
+                let to_goal = *goal - agent.position;
                 let dist = to_goal.length();
                 agent.preferred_velocity = if dist > 0.1 {
                     let dir = to_goal / dist;

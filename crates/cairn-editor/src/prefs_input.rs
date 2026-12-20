@@ -295,8 +295,10 @@ mod tests {
 
     #[test]
     fn serde_roundtrip_and_partial_defaults() {
-        let mut prefs = InputPrefs::default();
-        prefs.invert_y = true;
+        let mut prefs = InputPrefs {
+            invert_y: true,
+            ..Default::default()
+        };
         prefs.set_binding("Play", "F5");
 
         let json = serde_json::to_string(&prefs).expect("serialize InputPrefs");

@@ -710,8 +710,10 @@ impl WeatherSystem {
     fn sample_keyframes(&self, time_hours: f32) -> WeatherState {
         let count = self.keyframes.len();
         if count == 0 {
-            let mut state = WeatherState::default();
-            state.time_hours = time_hours;
+            let state = WeatherState {
+                time_hours,
+                ..Default::default()
+            };
             return state;
         }
         if count == 1 {

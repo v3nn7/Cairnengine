@@ -538,7 +538,11 @@ impl SquadLeaderComponent {
     pub fn formation_slot_offset(&self, slot_index: usize) -> Vec3 {
         let s = clamp_non_neg(self.spacing);
         let rank = (slot_index / 2 + 1) as f32;
-        let side = if slot_index % 2 == 0 { -1.0 } else { 1.0 };
+        let side = if slot_index.is_multiple_of(2) {
+            -1.0
+        } else {
+            1.0
+        };
         match self.formation {
             SquadFormation::Line => Vec3::new(side * rank * s, 0.0, 0.0),
             SquadFormation::Wedge => Vec3::new(side * rank * s, 0.0, -rank * s),

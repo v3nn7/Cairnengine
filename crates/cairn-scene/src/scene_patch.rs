@@ -315,7 +315,7 @@ impl EntityDiff {
             old: old.name.clone(),
             new: new.name.clone(),
         });
-        let parent = (old.parent != new.parent).then(|| FieldChange {
+        let parent = (old.parent != new.parent).then_some(FieldChange {
             old: old.parent,
             new: new.parent,
         });

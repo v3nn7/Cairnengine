@@ -262,7 +262,7 @@ impl DialogueCondition {
     }
 
     /// Logical negation.
-    pub fn not(condition: DialogueCondition) -> Self {
+    pub fn negate(condition: DialogueCondition) -> Self {
         Self::Not {
             condition: Box::new(condition),
         }
@@ -1537,7 +1537,7 @@ mod tests {
             DialogueCondition::ge("gold", 10_i64),
             DialogueCondition::or(vec![
                 DialogueCondition::is_true("vip"),
-                DialogueCondition::not(DialogueCondition::is_unset("has_key")),
+                DialogueCondition::negate(DialogueCondition::is_unset("has_key")),
             ]),
         ]);
         assert!(vars.evaluate(&compound));

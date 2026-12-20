@@ -1222,8 +1222,10 @@ mod tests {
 
     #[test]
     fn water_volume_queries_and_roundtrip() {
-        let mut water = WaterVolumeComponent::default();
-        water.wave_amplitude = 0.0;
+        let mut water = WaterVolumeComponent {
+            wave_amplitude: 0.0,
+            ..Default::default()
+        };
         let center = Vec3::new(0.0, 0.0, 0.0);
 
         assert!((water.volume() - (50.0 * 8.0 * 50.0)).abs() < 1e-3);

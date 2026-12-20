@@ -429,7 +429,7 @@ impl BoxProjection {
         positions: &[Vec3],
         indices: &[u32],
     ) -> Result<BoxUnwrapResult, UvUnwrapError> {
-        if indices.len() % 3 != 0 {
+        if !indices.len().is_multiple_of(3) {
             return Err(UvUnwrapError::IndexCountNotMultipleOfThree {
                 count: indices.len(),
             });
@@ -438,7 +438,7 @@ impl BoxProjection {
         let mut uvs = Vec::with_capacity(indices.len());
         let mut triangle_faces = Vec::with_capacity(tri_count);
 
-        for chunk in indices.chunks_exact(3) {
+        for chunk in indices.as_chunks::<3>().0 {
             let i0 = chunk[0] as usize;
             let i1 = chunk[1] as usize;
             let i2 = chunk[2] as usize;
@@ -755,23 +755,22 @@ pub fn pack_shelf_atlas(
                 [(w, h, rotated), (w, h, rotated)]
             };
             for (cw, ch, crot) in candidates {
-                if ch <= shelf.height {
-                    if let Some(end_x) = start_x.checked_add(cw) {
-                        if end_x <= max_x {
-                            raw.push(RawPlacement {
-                                id: rect.id,
-                                x: start_x,
-                                y: shelf.y,
-                                w: cw,
-                                h: ch,
-                                rotated: crot,
-                            });
-                            shelf.cursor_x = end_x;
-                            used_width = used_width.max(end_x + border);
-                            placed = true;
-                            break;
-                        }
-                    }
+                if ch <= shelf.height
+                    && let Some(end_x) = start_x.checked_add(cw)
+                    && end_x <= max_x
+                {
+                    raw.push(RawPlacement {
+                        id: rect.id,
+                        x: start_x,
+                        y: shelf.y,
+                        w: cw,
+                        h: ch,
+                        rotated: crot,
+                    });
+                    shelf.cursor_x = end_x;
+                    used_width = used_width.max(end_x + border);
+                    placed = true;
+                    break;
                 }
             }
             if placed {
@@ -796,17 +795,20 @@ pub fn pack_shelf_atlas(
             };
 
             let mut fit = None;
-            if let (Some(ex), Some(ey)) = (border.checked_add(w), shelf_y.checked_add(h)) {
-                if ex <= max_x && ey <= max_y {
-                    fit = Some((w, h, rotated, ex, ey));
-                }
+            if let (Some(ex), Some(ey)) = (border.checked_add(w), shelf_y.checked_add(h))
+                && ex <= max_x
+                && ey <= max_y
+            {
+                fit = Some((w, h, rotated, ex, ey));
             }
-            if fit.is_none() && config.allow_rotation && w != h {
-                if let (Some(ex), Some(ey)) = (border.checked_add(h), shelf_y.checked_add(w)) {
-                    if ex <= max_x && ey <= max_y {
-                        fit = Some((h, w, !rotated, ex, ey));
-                    }
-                }
+            if fit.is_none()
+                && config.allow_rotation
+                && w != h
+                && let (Some(ex), Some(ey)) = (border.checked_add(h), shelf_y.checked_add(w))
+                && ex <= max_x
+                && ey <= max_y
+            {
+                fit = Some((h, w, !rotated, ex, ey));
             }
 
             let Some((fw, fh, frot, end_x, end_y)) = fit else {

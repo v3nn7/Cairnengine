@@ -62,7 +62,7 @@ pub const RGB_TO_LMS: Mat3 = mat3_from_rows(
 /// Inverse of [`RGB_TO_LMS`]: LMS cone response to linear sRGB.
 pub const LMS_TO_RGB: Mat3 = mat3_from_rows(
     [0.080_944_45, -0.130_504_41, 0.116_721_07],
-    [-0.010_248_533_5, 0.054_019_327, -0.113_614_71],
+    [-0.010_248_533, 0.054_019_33, -0.113_614_71],
     [-0.000_365_296_94, -0.004_121_614_7, 0.693_511_4],
 );
 

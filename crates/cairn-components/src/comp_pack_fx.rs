@@ -104,10 +104,10 @@ impl TrailRendererComponent {
         if !self.enabled || !self.emitting || self.max_nodes == 0 {
             return false;
         }
-        if let Some(last) = self.nodes.last() {
-            if last.position.distance(position) < self.min_vertex_distance.max(0.0) {
-                return false;
-            }
+        if let Some(last) = self.nodes.last()
+            && last.position.distance(position) < self.min_vertex_distance.max(0.0)
+        {
+            return false;
         }
         if self.nodes.len() >= self.max_nodes {
             let overflow = self.nodes.len() + 1 - self.max_nodes;

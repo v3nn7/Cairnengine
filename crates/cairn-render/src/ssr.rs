@@ -801,8 +801,10 @@ mod tests {
 
     #[test]
     fn validation_catches_invalid_values() {
-        let mut cfg = SsrSettings::default();
-        cfg.max_distance = 0.0;
+        let mut cfg = SsrSettings {
+            max_distance: 0.0,
+            ..Default::default()
+        };
         assert_eq!(cfg.validate(), Err(SsrConfigError::InvalidMaxDistance));
 
         cfg = SsrSettings::default();

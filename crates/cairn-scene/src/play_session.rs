@@ -267,15 +267,16 @@ impl PlaySession {
             if entered {
                 self.respawn.try_activate_by_id(id, None);
             }
-            if overlapping && dps > 0.0 && dt > 0.0 {
-                if let Some(health) = scene
+            if overlapping
+                && dps > 0.0
+                && dt > 0.0
+                && let Some(health) = scene
                     .entities
                     .iter_mut()
                     .find(|e| e.id == player_id)
                     .and_then(|e| e.health.as_mut())
-                {
-                    health.apply_damage(DamageRequest::physical(dps * dt).with_source(id));
-                }
+            {
+                health.apply_damage(DamageRequest::physical(dps * dt).with_source(id));
             }
         }
     }
@@ -334,10 +335,10 @@ fn checkpoint_from_entity(scene: &Scene, id: u64) -> CheckpointComponent {
         .cloned()
         .unwrap_or_else(|| CheckpointComponent::new(id, 0, SpawnTransform::from_position(pos)));
     cp.id = id;
-    if cp.name.is_empty() {
-        if let Some(ent) = scene.entities.iter().find(|e| e.id == id) {
-            cp.name = ent.name.clone();
-        }
+    if cp.name.is_empty()
+        && let Some(ent) = scene.entities.iter().find(|e| e.id == id)
+    {
+        cp.name = ent.name.clone();
     }
     cp.trigger_position = pos;
     cp.spawn_transform = SpawnTransform::new(pos, rot);

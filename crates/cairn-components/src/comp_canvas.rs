@@ -8,9 +8,10 @@ use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 /// Rendering mode determining how a [`CanvasComponent`] is positioned and projected.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub enum CanvasRenderMode {
     /// Drawn directly on top of the viewport after all 3D scene rendering.
+    #[default]
     ScreenSpaceOverlay,
     /// Positioned on a plane at `plane_distance` in front of the specified camera entity.
     ScreenSpaceCamera {
@@ -26,12 +27,6 @@ pub enum CanvasRenderMode {
         /// Number of UI logical pixels mapped to one world unit.
         pixels_per_unit: f32,
     },
-}
-
-impl Default for CanvasRenderMode {
-    fn default() -> Self {
-        Self::ScreenSpaceOverlay
-    }
 }
 
 impl CanvasRenderMode {
@@ -436,9 +431,11 @@ mod tests {
 
     #[test]
     fn constant_pixel_and_physical_size_scaling() {
-        let mut canvas = CanvasComponent::default();
-        canvas.scale_mode = CanvasScaleMode::ConstantPixelSize;
-        canvas.scale_factor = 1.5;
+        let mut canvas = CanvasComponent {
+            scale_mode: CanvasScaleMode::ConstantPixelSize,
+            scale_factor: 1.5,
+            ..Default::default()
+        };
         assert!(approx_eq(
             canvas.compute_scale_factor(Vec2::new(800.0, 600.0), 192.0),
             1.5

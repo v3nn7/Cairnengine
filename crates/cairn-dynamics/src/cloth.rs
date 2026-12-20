@@ -701,7 +701,7 @@ impl ClothSolver {
         let mut normals = vec![Vec3::ZERO; self.particles.len()];
         let indices = self.triangle_indices();
 
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             let a = tri[0] as usize;
             let b = tri[1] as usize;
             let c = tri[2] as usize;
@@ -859,8 +859,10 @@ mod tests {
 
     #[test]
     fn unpinned_cloth_falls_under_gravity_matching_verlet() {
-        let mut config = ClothConfig::default();
-        config.damping = 1.0;
+        let config = ClothConfig {
+            damping: 1.0,
+            ..Default::default()
+        };
         let mut cloth = ClothSolver::new_grid(1, 1, 1.0, Vec3::ZERO, 2.0, config);
         let dt = 0.05;
         cloth.step(dt);
@@ -871,9 +873,11 @@ mod tests {
 
     #[test]
     fn wind_pushes_hanging_cloth_along_wind_direction() {
-        let mut config = ClothConfig::default();
-        config.wind = Vec3::new(0.0, 0.0, 12.0);
-        config.wind_drag = 1.5;
+        let config = ClothConfig {
+            wind: Vec3::new(0.0, 0.0, 12.0),
+            wind_drag: 1.5,
+            ..Default::default()
+        };
 
         let mut cloth = ClothSolver::new_grid_with_axes(
             4,
@@ -902,10 +906,12 @@ mod tests {
 
     #[test]
     fn wind_works_on_degenerate_one_dimensional_strip() {
-        let mut config = ClothConfig::default();
-        config.gravity = Vec3::ZERO;
-        config.wind = Vec3::new(0.0, 0.0, 5.0);
-        config.wind_drag = 1.0;
+        let config = ClothConfig {
+            gravity: Vec3::ZERO,
+            wind: Vec3::new(0.0, 0.0, 5.0),
+            wind_drag: 1.0,
+            ..Default::default()
+        };
 
         let mut strip = ClothSolver::new_grid(4, 1, 1.0, Vec3::ZERO, 1.0, config);
         strip.pin_at(0, 0);

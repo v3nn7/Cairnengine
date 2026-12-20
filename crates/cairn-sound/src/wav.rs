@@ -69,7 +69,7 @@ pub fn decode_wav(bytes: &[u8]) -> Result<WavClip> {
 
 fn decode_pcm16(data: &[u8], channels: usize) -> Result<Vec<f32>> {
     let frame = channels * 2;
-    if frame == 0 || data.len() % frame != 0 {
+    if frame == 0 || !data.len().is_multiple_of(frame) {
         bail!("PCM16 data length is not a whole number of frames");
     }
     let mut out = Vec::with_capacity(data.len() / frame);
@@ -87,7 +87,7 @@ fn decode_pcm16(data: &[u8], channels: usize) -> Result<Vec<f32>> {
 
 fn decode_f32(data: &[u8], channels: usize) -> Result<Vec<f32>> {
     let frame = channels * 4;
-    if frame == 0 || data.len() % frame != 0 {
+    if frame == 0 || !data.len().is_multiple_of(frame) {
         bail!("float32 data length is not a whole number of frames");
     }
     let mut out = Vec::with_capacity(data.len() / frame);

@@ -192,14 +192,14 @@ impl Changelog {
             }
 
             if current_release.is_none() {
-                if changelog.title.is_none() {
-                    if let Some(title) = strip_atx_heading(raw_line, 1) {
-                        let title = title.trim();
-                        if !title.is_empty() {
-                            changelog.title = Some(title.to_owned());
-                        }
-                        continue;
+                if changelog.title.is_none()
+                    && let Some(title) = strip_atx_heading(raw_line, 1)
+                {
+                    let title = title.trim();
+                    if !title.is_empty() {
+                        changelog.title = Some(title.to_owned());
                     }
+                    continue;
                 }
                 if !trimmed.is_empty() || !preamble_lines.is_empty() {
                     preamble_lines.push(trimmed);
@@ -330,18 +330,18 @@ fn parse_release_heading(heading: &str) -> ChangelogRelease {
         yanked = true;
     }
 
-    if let Some(inner) = text.strip_prefix('[') {
-        if let Some((version, rest)) = inner.split_once(']') {
-            let date = parse_date_suffix(rest);
-            return ChangelogRelease::new(version.trim(), date, yanked);
-        }
+    if let Some(inner) = text.strip_prefix('[')
+        && let Some((version, rest)) = inner.split_once(']')
+    {
+        let date = parse_date_suffix(rest);
+        return ChangelogRelease::new(version.trim(), date, yanked);
     }
 
-    if let Some((version, rest)) = text.split_once('(') {
-        if let Some(date_inner) = rest.strip_suffix(')') {
-            let date = non_empty_owned(date_inner);
-            return ChangelogRelease::new(version.trim(), date, yanked);
-        }
+    if let Some((version, rest)) = text.split_once('(')
+        && let Some(date_inner) = rest.strip_suffix(')')
+    {
+        let date = non_empty_owned(date_inner);
+        return ChangelogRelease::new(version.trim(), date, yanked);
     }
 
     for sep in [" - ", " — ", " – "] {

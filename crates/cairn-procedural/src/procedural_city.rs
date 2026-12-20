@@ -603,7 +603,7 @@ impl CityLayout {
 }
 
 fn road_class_for_index(idx: usize, count: usize, interval: usize) -> RoadClass {
-    if interval > 0 && idx > 0 && idx < count && idx % interval == 0 {
+    if interval > 0 && idx > 0 && idx < count && idx.is_multiple_of(interval) {
         RoadClass::Avenue
     } else {
         RoadClass::Local
@@ -789,8 +789,7 @@ pub fn generate_city(config: &CityConfig) -> Result<CityLayout, CityConfigError>
         let z_mid = (z0 + z1) * 0.5;
         let class = z_road_classes[rz];
         let width = z_road_widths[rz];
-        for bx in 0..config.blocks_x {
-            let x0 = x_block_starts[bx];
+        for &x0 in &x_block_starts {
             let x1 = x0 + config.block_size.x;
             roads.push(RoadSegment {
                 id: road_id,
@@ -812,8 +811,7 @@ pub fn generate_city(config: &CityConfig) -> Result<CityLayout, CityConfigError>
         let x_mid = (x0 + x1) * 0.5;
         let class = x_road_classes[rx];
         let width = x_road_widths[rx];
-        for bz in 0..config.blocks_z {
-            let z0 = z_block_starts[bz];
+        for &z0 in &z_block_starts {
             let z1 = z0 + config.block_size.y;
             roads.push(RoadSegment {
                 id: road_id,
@@ -836,9 +834,9 @@ pub fn generate_city(config: &CityConfig) -> Result<CityLayout, CityConfigError>
     let mut building_id = 0u32;
     let mut sub_rects = Vec::new();
 
-    for bz in 0..config.blocks_z {
-        for bx in 0..config.blocks_x {
-            let min = Vec2::new(x_block_starts[bx], z_block_starts[bz]);
+    for (bz, &z0) in z_block_starts.iter().enumerate() {
+        for (bx, &x0) in x_block_starts.iter().enumerate() {
+            let min = Vec2::new(x0, z0);
             let max = min + config.block_size;
             let bounds = Rect2D::new(min, max);
             let buildable_bounds = bounds.inset(config.sidewalk_width).unwrap_or(bounds);
@@ -1214,35 +1212,43 @@ mod tests {
 
     #[test]
     fn validation_rejects_invalid_configs() {
-        let mut cfg = CityConfig::default();
-        cfg.blocks_x = 0;
+        let cfg = CityConfig {
+            blocks_x: 0,
+            ..CityConfig::default()
+        };
         assert!(matches!(
             generate_city(&cfg),
             Err(CityConfigError::InvalidGridSize { .. })
         ));
 
-        let mut cfg = CityConfig::default();
-        cfg.sidewalk_width = 30.0;
+        let cfg = CityConfig {
+            sidewalk_width: 30.0,
+            ..CityConfig::default()
+        };
         assert_eq!(
             generate_city(&cfg),
             Err(CityConfigError::SidewalkExceedsBlock)
         );
 
-        let mut cfg = CityConfig::default();
-        cfg.min_parcel_size = 40.0;
-        cfg.max_parcel_size = 20.0;
+        let cfg = CityConfig {
+            min_parcel_size: 40.0,
+            max_parcel_size: 20.0,
+            ..CityConfig::default()
+        };
         assert!(matches!(
             generate_city(&cfg),
             Err(CityConfigError::InvalidParcelSizeRange { .. })
         ));
 
-        let mut cfg = CityConfig::default();
-        cfg.zoning_weights = ZoningWeights {
-            residential: 0.0,
-            commercial: 0.0,
-            park: 0.0,
-            plaza: 0.0,
-            downtown_commercial_boost: 0.0,
+        let cfg = CityConfig {
+            zoning_weights: ZoningWeights {
+                residential: 0.0,
+                commercial: 0.0,
+                park: 0.0,
+                plaza: 0.0,
+                downtown_commercial_boost: 0.0,
+            },
+            ..CityConfig::default()
         };
         assert_eq!(
             generate_city(&cfg),
