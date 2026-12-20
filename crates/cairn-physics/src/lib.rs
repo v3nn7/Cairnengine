@@ -2,7 +2,7 @@
 //!
 //! Provides broadphase spatial hashing, narrowphase AABB contact generation,
 //! impulse-based resolution with restitution and Coulomb friction, raycasting,
-//! and a minimal C ABI version export. Has no dependency on `cairn-core`.
+//! and a minimal C ABI version export. Has no dependency on the engine crates.
 
 use glam::Vec3;
 use serde::{Deserialize, Serialize};

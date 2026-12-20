@@ -24,7 +24,7 @@
 use std::ops::{Add, Mul, Sub};
 
 /// Bumped whenever the C-ABI layout between engine and script `cdylib` modules changes.
-/// Must match `cairn_core::scripting::CAIRN_SCRIPT_ABI_VERSION`.
+/// Must match `cairn_script_core::scripting::CAIRN_SCRIPT_ABI_VERSION`.
 pub const CAIRN_SCRIPT_ABI_VERSION: u32 = 1;
 
 // Input key bitmask constants for `InputState::keys_down`.
@@ -188,7 +188,7 @@ impl InputState {
 }
 
 /// C-ABI snapshot passed to native script modules on each update tick.
-/// Layout matches `cairn_core::scripting::ScriptTickContext` exactly.
+/// Layout matches `cairn_script_core::scripting::ScriptTickContext` exactly.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct ScriptTickContext {
@@ -224,7 +224,7 @@ impl ScriptTickContext {
 }
 
 /// C-ABI output returned by native script modules to mutate entity transform cleanly.
-/// Layout matches `cairn_core::scripting::ScriptTransformDelta` exactly.
+/// Layout matches `cairn_script_core::scripting::ScriptTransformDelta` exactly.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct ScriptTransformDelta {

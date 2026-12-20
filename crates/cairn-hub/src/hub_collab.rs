@@ -101,11 +101,11 @@ impl CollabSessionStore {
         })
     }
 
-    /// Atomically persists the store to `path` using [`cairn_core::atomic_write`].
+    /// Atomically persists the store to `path` using [`cairn_base::atomic_write`].
     pub fn save(&self, path: &Path) -> Result<()> {
         let json = serde_json::to_string_pretty(self)
             .context("Failed to serialize collab session store to JSON")?;
-        cairn_core::atomic_write(path, json.as_bytes())
+        cairn_base::atomic_write(path, json.as_bytes())
     }
 
     /// Adds a new bookmark or updates an existing bookmark with the same `label` in place.
@@ -467,7 +467,7 @@ mod tests {
         assert!(empty.is_empty());
 
         let corrupt = dir.join("corrupt.json");
-        cairn_core::atomic_write(&corrupt, b"{ invalid json").unwrap();
+        cairn_base::atomic_write(&corrupt, b"{ invalid json").unwrap();
         let err = CollabSessionStore::load(&corrupt).unwrap_err();
         assert!(err.to_string().contains("parse collab session store JSON"));
 

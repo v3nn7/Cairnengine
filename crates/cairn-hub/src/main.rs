@@ -68,9 +68,8 @@ mod workspace_launcher;
 mod zip_extractor;
 
 use anyhow::Result;
-use cairn_core::{
-    DEFAULT_UPDATE_MANIFEST_URL, ProjectManifest, ProjectTemplate, UpdateStatus, check_for_updates,
-};
+use cairn_tools::{DEFAULT_UPDATE_MANIFEST_URL, ProjectManifest, ProjectTemplate, UpdateStatus, check_for_updates};
+
 use cairn_render::{GpuContext, readback_texture_rgba};
 use hub_collab::{CollabBookmark, CollabSessionStore, build_editor_collab_args, validate_server_addr};
 use hub_dialogs::{default_user_projects_dir, pick_folder};
@@ -192,7 +191,7 @@ impl HubCatalog {
     fn save(&self) -> Result<()> {
         let path = catalog_file_path();
         let json = serde_json::to_string_pretty(self)?;
-        cairn_core::atomic_write(&path, json.as_bytes())
+        cairn_base::atomic_write(&path, json.as_bytes())
     }
 
     fn add_or_update(&mut self, entry: RecentProject) {
@@ -1858,7 +1857,7 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{parse_hub_cli_args_from, unique_project_dir};
-    use cairn_core::ProjectTemplate;
+    use cairn_tools::ProjectTemplate;
     use std::path::PathBuf;
 
     #[test]

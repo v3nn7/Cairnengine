@@ -82,7 +82,7 @@ impl HubSettings {
     pub fn save_to(&self, path: impl AsRef<Path>) -> Result<()> {
         let json = serde_json::to_string_pretty(self)
             .context("Failed to serialize hub settings to JSON")?;
-        cairn_core::atomic_write(path.as_ref(), json.as_bytes())
+        cairn_base::atomic_write(path.as_ref(), json.as_bytes())
     }
 }
 
@@ -171,7 +171,7 @@ mod tests {
         assert_eq!(missing, HubSettings::default());
 
         let corrupt_path = dir.join("corrupt.json");
-        cairn_core::atomic_write(&corrupt_path, b"{ not valid json").unwrap();
+        cairn_base::atomic_write(&corrupt_path, b"{ not valid json").unwrap();
         let err = HubSettings::load_from(&corrupt_path).unwrap_err();
         assert!(err.to_string().contains("parse hub settings JSON"));
 

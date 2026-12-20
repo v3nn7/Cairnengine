@@ -2,7 +2,7 @@
 
 Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ ]` planned
 
-## 1. Architektura i Rdzeń (`cairn-core`)
+## 1. Architektura i Rdzeń (`cairn-base` + crate'y domenowe po rozbiłce `cairn-core`)
 - [x] `MemoryAllocators`: `ArenaAllocator`, `FrameAllocator`, `PoolAllocator<T>` (`alloc.rs`)
 - [x] `LockFreeQueue<T>`: bounded wait-free SPSC ring queue (`lock_free.rs`)
 - [x] `Uuid`: zero-dep 128-bit UUID v4 (`uuid.rs`)

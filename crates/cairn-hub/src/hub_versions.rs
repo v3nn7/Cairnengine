@@ -217,7 +217,7 @@ impl InstallsCatalog {
     pub fn save(&self, path: &Path) -> Result<()> {
         let json = serde_json::to_string_pretty(self)
             .context("Failed to serialize engine installs catalog to JSON")?;
-        cairn_core::atomic_write(path, json.as_bytes())
+        cairn_base::atomic_write(path, json.as_bytes())
     }
 
     /// Detects the currently running Cairn installation from the active executable directory.

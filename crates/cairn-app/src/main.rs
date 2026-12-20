@@ -1,8 +1,8 @@
 use anyhow::Result;
-use cairn_core::{
-    CameraInput, CarinProjectBundle, CepakArchive, FlyCamera, PlayEvent, PlayInput, PlaySession,
-    ProjectManifest, Scene, Time,
-};
+use cairn_scene::{CameraInput, FlyCamera, PlayEvent, PlayInput, PlaySession, Scene};
+use cairn_tools::{CarinProjectBundle, CepakArchive, ProjectManifest};
+use cairn_base::{Time};
+
 use cairn_render::{DepthTexture, GpuContext, SceneRenderer, ShadingMode};
 use glam::Vec2;
 use std::collections::HashSet;

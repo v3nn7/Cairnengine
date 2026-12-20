@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Packages Cairn Engine Windows release binaries, workspace DLLs, and Rust std-*.dll.
+    Packages Cairn Engine Windows release binaries and workspace DLLs.
 
 .DESCRIPTION
-    Copies `std-*.dll` from `$(rustc --print target-libdir)`, all `target/release/*.dll`,
-    and all `target/release/*.exe` into `dist/cairn-windows-x86_64/`, then creates
-    `dist/cairn-windows-x86_64.zip`. Optionally invokes NSIS (`makensis.exe`) on
-    `scripts/cairn-installer.nsi` when `-BuildInstaller` is specified.
+    Copies all `target/release/*.dll` and all `target/release/*.exe` into
+    `dist/cairn-windows-x86_64/`, then creates `dist/cairn-windows-x86_64.zip`.
+    Optionally invokes NSIS (`makensis.exe`) on `scripts/cairn-installer.nsi`
+    when `-BuildInstaller` is specified.
 
 .PARAMETER Version
     Version string passed to the NSIS installer when `-BuildInstaller` is set.
@@ -36,7 +36,17 @@ $StageDir = Join-Path $DistRoot $PackageName
 $ZipPath = Join-Path $DistRoot "$PackageName.zip"
 
 $ExpectedDlls = @(
-    "cairn_core.dll",
+    "cairn_base.dll",
+    "cairn_components.dll",
+    "cairn_scene.dll",
+    "cairn_dynamics.dll",
+    "cairn_sound.dll",
+    "cairn_gameplay.dll",
+    "cairn_procedural.dll",
+    "cairn_collab.dll",
+    "cairn_script_core.dll",
+    "cairn_tools.dll",
+    "cairn_ui.dll",
     "cairn_render.dll",
     "cairn_crypto.dll",
     "cairn_physics.dll",
@@ -54,20 +64,6 @@ if (-not (Test-Path -Path $ReleaseDir -PathType Container)) {
     throw "Release directory not found: $ReleaseDir. Run 'cargo build --workspace --release' first."
 }
 
-$targetLibDirOutput = & rustc --print target-libdir
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($targetLibDirOutput)) {
-    throw "Failed to resolve rustc target-libdir via 'rustc --print target-libdir'."
-}
-$TargetLibDir = ($targetLibDirOutput | Select-Object -First 1).Trim()
-if (-not (Test-Path -Path $TargetLibDir -PathType Container)) {
-    throw "rustc target-libdir does not exist: $TargetLibDir"
-}
-
-$StdDlls = @(Get-ChildItem -Path $TargetLibDir -Filter "std-*.dll" -File)
-if ($StdDlls.Count -eq 0) {
-    throw "No std-*.dll found in rustc target-libdir: $TargetLibDir"
-}
-
 $WorkspaceDlls = @(Get-ChildItem -Path $ReleaseDir -Filter "*.dll" -File)
 if ($WorkspaceDlls.Count -eq 0) {
     throw "No *.dll files found in $ReleaseDir"
@@ -83,11 +79,6 @@ if (Test-Path -Path $StageDir) {
     Remove-Item -Path $StageDir -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
-
-# Copy Rust std runtime DLL(s)
-foreach ($dll in $StdDlls) {
-    Copy-Item -Path $dll.FullName -Destination $StageDir -Force
-}
 
 # Copy all workspace DLLs
 foreach ($dll in $WorkspaceDlls) {
@@ -118,8 +109,6 @@ if (Test-Path -Path $ZipPath) {
 Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $ZipPath -Force
 
 Write-Host "Packaged Windows distribution:"
-Write-Host "  target-libdir : $TargetLibDir"
-Write-Host "  std-*.dll     : $($StdDlls.Name -join ', ')"
 Write-Host "  workspace DLL : $($WorkspaceDlls.Name -join ', ')"
 Write-Host "  executables   : $($WorkspaceExes.Name -join ', ')"
 Write-Host "  staging dir   : $StageDir"

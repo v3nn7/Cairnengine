@@ -3,7 +3,7 @@
 //!
 //! Provides [`PrefsCategory`], [`CustomPrefEntry`], and [`PreferencesIndex`] as a
 //! self-contained index and extensible key/value preference store backed by
-//! [`cairn_core::atomic_write`].
+//! [`cairn_base::atomic_write`].
 
 use std::fmt;
 use std::fs;
@@ -431,7 +431,7 @@ impl PreferencesIndex {
     /// Atomically persists this preferences index to `path` as pretty-printed JSON.
     pub fn save_json(&self, path: impl AsRef<Path>) -> Result<()> {
         let json = self.to_json_string()?;
-        cairn_core::atomic_write(path.as_ref(), json.as_bytes())
+        cairn_base::atomic_write(path.as_ref(), json.as_bytes())
     }
 
     /// Loads [`PreferencesIndex`] from a JSON file at `path`.

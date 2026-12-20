@@ -20,17 +20,17 @@ mod script_runtime;
 const CAIRN_SDK_SRC: &str = include_str!("../../cairn-sdk/src/lib.rs");
 
 use anyhow::Result;
-use cairn_core::audio_mixer::{AttenuationParams, AudioBus, MixerListener, VoiceParams};
-use cairn_core::comp_checkpoint::{CheckpointComponent, SpawnTransform};
-use cairn_core::comp_health::HealthComponent;
-use cairn_core::comp_spawner::{SpawnEntry, SpawnWave, SpawnerComponent};
-use cairn_core::comp_trigger::{TriggerShape, TriggerVolumeComponent};
-use cairn_core::{
-    AudioSourceComponent, BoxColliderComponent, CameraComponent, CameraInput, CarinProjectBundle,
-    CepakArchive, FlyCamera, JobSystem, LightComponent, PhysicsWorld, PlayEvent,
-    PlayInput, PlaySession, Profiler, ProjectManifest, RigidbodyComponent, Scene, ScriptComponent,
-    Time, Timeline, decode_wav, resample_mono,
-};
+use cairn_sound::audio_mixer::{AttenuationParams, AudioBus, MixerListener, VoiceParams};
+use cairn_components::comp_checkpoint::{CheckpointComponent, SpawnTransform};
+use cairn_components::comp_health::HealthComponent;
+use cairn_components::comp_spawner::{SpawnEntry, SpawnWave, SpawnerComponent};
+use cairn_components::comp_trigger::{TriggerShape, TriggerVolumeComponent};
+use cairn_scene::{AudioSourceComponent, BoxColliderComponent, CameraComponent, CameraInput, FlyCamera, LightComponent, PlayEvent, PlayInput, PlaySession, RigidbodyComponent, Scene, ScriptComponent, Timeline};
+use cairn_tools::{CarinProjectBundle, CepakArchive, Profiler, ProjectManifest};
+use cairn_base::{JobSystem, Time};
+use cairn_dynamics::{PhysicsWorld};
+use cairn_sound::{decode_wav, resample_mono};
+
 use cairn_render::{
     GpuContext, OffscreenTarget, SceneRenderer, ShadingMode, readback_texture_rgba,
 };
@@ -1468,8 +1468,8 @@ fn render_frame(state: &mut EditorState) {
         state.play_elapsed += dt;
         for script in &state.play_scripts {
             if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == script.entity_id) {
-                let ctx = cairn_core::scripting::ScriptTickContext {
-                    abi_version: cairn_core::scripting::CAIRN_SCRIPT_ABI_VERSION,
+                let ctx = cairn_script_core::scripting::ScriptTickContext {
+                    abi_version: cairn_script_core::scripting::CAIRN_SCRIPT_ABI_VERSION,
                     entity_id: ent.id,
                     dt,
                     elapsed: state.play_elapsed,
@@ -4735,7 +4735,8 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{asset_stem_name, build_hierarchy_rows, classify_asset_kind};
-    use cairn_core::{Scene, resolve_player_collision};
+    use cairn_scene::{Scene, resolve_player_collision};
+
     use std::collections::HashSet;
 
     #[test]

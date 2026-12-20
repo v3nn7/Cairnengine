@@ -52,9 +52,10 @@
             <span class="dot red"></span>
             <span class="dot yellow"></span>
             <span class="dot green"></span>
-            <span class="code-title">crates/cairn-core/src/scene.rs</span>
+            <span class="code-title">crates/cairn-scene/src/scene.rs</span>
           </div>
-          <pre><code><span class="kw">use</span> cairn_core::{FlyCamera, ProjectManifest, Scene};
+          <pre><code><span class="kw">use</span> cairn_scene::{FlyCamera, Scene};
+<span class="kw">use</span> cairn_tools::ProjectManifest;
 
 <span class="kw">fn</span> <span class="fn">main</span>() -&gt; anyhow::Result&lt;()&gt; {
     <span class="kw">let</span> manifest = ProjectManifest::load(<span class="str">"./MyWorld"</span>.as_ref())?;
@@ -82,8 +83,9 @@
             <div class="feature-icon">⚡</div>
             <h3>Modular Dynamic Libraries</h3>
             <p>
-              Core subsystems (<code>cairn-core</code> and <code>cairn-render</code>) compile as native
-              <code>.so</code> / <code>.dll</code> libraries with <code>$ORIGIN</code> rpath resolution for fast linking and clean boundaries.
+              The engine is split into 11 focused domain DLLs (<code>cairn-base</code> … <code>cairn-ui</code>)
+              plus <code>cairn-render</code> — native <code>.so</code> / <code>.dll</code> libraries with clean
+              boundaries for fast iteration, smaller artifacts, and easier debugging.
             </p>
           </article>
           <article class="feature-card">
@@ -118,13 +120,18 @@
       <div class="container">
         <div class="section-head">
           <h2>Workspace Architecture</h2>
-          <p>Five focused crates working together across runtime, rendering, and desktop tooling.</p>
+          <p>Twenty-three focused crates across engine domains, rendering, and desktop tooling.</p>
         </div>
         <div class="crate-grid">
           <div class="crate-card">
-            <div class="crate-badge">dylib (.so / .dll)</div>
-            <h3>cairn-core</h3>
-            <p>Frame <code>Time</code>, 3D <code>FlyCamera</code> (WASD + mouse, Z in <code>[0, 1]</code>), serializable <code>Scene</code>, and <code>project.cairn</code> manifest.</p>
+            <div class="crate-badge">rlib · DLL via shim</div>
+            <h3>cairn-base</h3>
+            <p>Frame <code>Time</code>, allocators, job system, logging, UUID, and math helpers — the foundation every domain crate builds on. The <code>cairn_base.dll</code> artifact is emitted by the thin <code>cairn-base-dll</code> shim.</p>
+          </div>
+          <div class="crate-card">
+            <div class="crate-badge">rlib + dylib (.so / .dll)</div>
+            <h3>cairn-scene</h3>
+            <p>Scene graph, 3D <code>FlyCamera</code> (WASD + mouse, Z in <code>[0, 1]</code>), ECS, prefabs, timelines, and serializable <code>Scene</code>.</p>
           </div>
           <div class="crate-card">
             <div class="crate-badge">dylib (.so / .dll)</div>

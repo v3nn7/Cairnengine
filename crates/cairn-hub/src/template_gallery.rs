@@ -1297,7 +1297,7 @@ fn builtin_templates() -> Vec<TemplateEntry> {
             featured: true,
             popularity: 980,
             estimated_disk_mb: 12,
-            dependencies: vec!["cairn-core".to_owned(), "cairn-render".to_owned()],
+            dependencies: vec!["cairn-scene".to_owned(), "cairn-render".to_owned()],
             files: vec![
                 TemplateFile::new("src/main.rs", "Application entry point", true)
                     .with_content("// {{project_name}} ({{project_id}}) by {{author}}\nfn main() {}\n"),
@@ -1320,7 +1320,7 @@ fn builtin_templates() -> Vec<TemplateEntry> {
             featured: true,
             popularity: 940,
             estimated_disk_mb: 8,
-            dependencies: vec!["cairn-core".to_owned(), "cairn-render".to_owned()],
+            dependencies: vec!["cairn-scene".to_owned(), "cairn-render".to_owned()],
             files: vec![
                 TemplateFile::new("src/main.rs", "Application entry point", true)
                     .with_content("// {{project_name}} by {{author}}\nfn main() {}\n"),
@@ -1344,7 +1344,7 @@ fn builtin_templates() -> Vec<TemplateEntry> {
             popularity: 910,
             estimated_disk_mb: 86,
             dependencies: vec![
-                "cairn-core".to_owned(),
+                "cairn-scene".to_owned(),
                 "cairn-render".to_owned(),
                 "cairn-physics".to_owned(),
                 "cairn-audio".to_owned(),
@@ -1371,7 +1371,7 @@ fn builtin_templates() -> Vec<TemplateEntry> {
             featured: true,
             popularity: 880,
             estimated_disk_mb: 32,
-            dependencies: vec!["cairn-core".to_owned(), "cairn-render".to_owned(), "cairn-audio".to_owned()],
+            dependencies: vec!["cairn-scene".to_owned(), "cairn-render".to_owned(), "cairn-audio".to_owned()],
             files: vec![
                 TemplateFile::new("src/main.rs", "Game loop", true),
                 TemplateFile::new("src/controller.rs", "Platformer movement state machine", false),
@@ -1395,7 +1395,7 @@ fn builtin_templates() -> Vec<TemplateEntry> {
             popularity: 820,
             estimated_disk_mb: 140,
             dependencies: vec![
-                "cairn-core".to_owned(),
+                "cairn-scene".to_owned(),
                 "cairn-render".to_owned(),
                 "cairn-physics".to_owned(),
                 "cairn-ai".to_owned(),
@@ -1422,7 +1422,7 @@ fn builtin_templates() -> Vec<TemplateEntry> {
             featured: false,
             popularity: 760,
             estimated_disk_mb: 18,
-            dependencies: vec!["cairn-core".to_owned(), "cairn-render".to_owned()],
+            dependencies: vec!["cairn-scene".to_owned(), "cairn-render".to_owned()],
             files: vec![
                 TemplateFile::new("src/main.rs", "Puzzle runtime", true),
                 TemplateFile::new("src/board.rs", "Grid state and undo history", false),
@@ -1444,7 +1444,7 @@ fn builtin_templates() -> Vec<TemplateEntry> {
             featured: false,
             popularity: 710,
             estimated_disk_mb: 112,
-            dependencies: vec!["cairn-core".to_owned(), "cairn-render".to_owned(), "cairn-ai".to_owned()],
+            dependencies: vec!["cairn-scene".to_owned(), "cairn-render".to_owned(), "cairn-ai".to_owned()],
             files: vec![
                 TemplateFile::new("src/main.rs", "RTS simulation bootstrap", true),
                 TemplateFile::new("src/pathfinding.rs", "Flow-field navigation", false),
@@ -1466,7 +1466,7 @@ fn builtin_templates() -> Vec<TemplateEntry> {
             featured: false,
             popularity: 790,
             estimated_disk_mb: 64,
-            dependencies: vec!["cairn-core".to_owned(), "cairn-render".to_owned(), "cairn-physics".to_owned()],
+            dependencies: vec!["cairn-scene".to_owned(), "cairn-render".to_owned(), "cairn-physics".to_owned()],
             files: vec![
                 TemplateFile::new("src/main.rs", "Racing game entry point", true),
                 TemplateFile::new("src/vehicle.rs", "Suspension and drift physics", false),
@@ -1488,7 +1488,7 @@ fn builtin_templates() -> Vec<TemplateEntry> {
             featured: false,
             popularity: 840,
             estimated_disk_mb: 42,
-            dependencies: vec!["cairn-core".to_owned(), "cairn-render".to_owned(), "cairn-physics".to_owned()],
+            dependencies: vec!["cairn-scene".to_owned(), "cairn-render".to_owned(), "cairn-physics".to_owned()],
             files: vec![
                 TemplateFile::new("src/main.rs", "Sandbox launcher", true),
                 TemplateFile::new("src/spawner.rs", "Interactive prop spawner", false),
@@ -1510,7 +1510,7 @@ fn builtin_templates() -> Vec<TemplateEntry> {
             featured: true,
             popularity: 860,
             estimated_disk_mb: 165,
-            dependencies: vec!["cairn-core".to_owned(), "cairn-render".to_owned()],
+            dependencies: vec!["cairn-scene".to_owned(), "cairn-render".to_owned()],
             files: vec![
                 TemplateFile::new("src/main.rs", "Showcase runner", true),
                 TemplateFile::new("assets/scenes/gallery.scene", "Material calibration scene", false),
@@ -1540,7 +1540,7 @@ mod tests {
             featured: false,
             popularity: 100,
             estimated_disk_mb: 20,
-            dependencies: vec!["cairn-core".to_owned(), "cairn-core".to_owned()],
+            dependencies: vec!["cairn-scene".to_owned(), "cairn-scene".to_owned()],
             files: vec![
                 TemplateFile::new("src/main.rs", "Entry point", true)
                     .with_content("// {{project_name}} ({{project_id}}) - {{author}}"),
@@ -1573,7 +1573,7 @@ mod tests {
         let stored = gallery.get("my-template_1").expect("id should be normalized");
         assert_eq!(stored.name, "My Template");
         assert_eq!(stored.tags, vec!["3d".to_owned(), "test".to_owned()]);
-        assert_eq!(stored.dependencies, vec!["cairn-core".to_owned()]);
+        assert_eq!(stored.dependencies, vec!["cairn-scene".to_owned()]);
 
         // Duplicate rejection (case-insensitive after normalization).
         let err = gallery

@@ -1,5 +1,6 @@
 use bytemuck::{Pod, Zeroable};
-use cairn_core::{FlyCamera, Scene};
+use cairn_scene::{FlyCamera, Scene};
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ShadingMode {
@@ -110,7 +111,7 @@ impl CameraUniform {
                 continue;
             }
             if let Some(light) = &ent.light
-                && light.kind != cairn_core::LightKind::Directional
+                && light.kind != cairn_scene::LightKind::Directional
             {
                 let wp = scene.world_position(ent.id);
                 point_light_pos[light_count] = [wp.x, wp.y, wp.z, light.range.max(0.1)];
@@ -132,7 +133,7 @@ impl CameraUniform {
                 continue;
             }
             if ent.has_mesh_renderer
-                && ent.mesh == cairn_core::MeshKind::Cube
+                && ent.mesh == cairn_scene::MeshKind::Cube
                 && refl_count < 16
                 && ent.scale.y > 0.15
             {
@@ -192,7 +193,8 @@ impl CameraUniform {
 #[cfg(test)]
 mod tests {
     use super::{CameraUniform, ShadingMode};
-    use cairn_core::{FlyCamera, Scene};
+    use cairn_scene::{FlyCamera, Scene};
+
 
     #[test]
     fn light_view_proj_frames_world_origin_inside_ndc_and_depth_bounds() {
@@ -236,8 +238,8 @@ mod tests {
         let lid = scene.add_empty("Warm Light", None);
         if let Some(ent) = scene.entities.iter_mut().find(|e| e.id == lid) {
             ent.position = glam::Vec3::new(2.0, 3.0, 1.0);
-            ent.light = Some(cairn_core::LightComponent {
-                kind: cairn_core::LightKind::Point,
+            ent.light = Some(cairn_scene::LightComponent {
+                kind: cairn_scene::LightKind::Point,
                 color: [1.0, 0.6, 0.2],
                 intensity: 3.5,
                 range: 12.0,

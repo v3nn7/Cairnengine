@@ -1,7 +1,19 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/cairn-core",
+        "crates/cairn-base",
+    "crates/cairn-base-dll",
+    "crates/cairn-components",
+    "crates/cairn-components-dll",
+    "crates/cairn-scene",
+    "crates/cairn-dynamics",
+    "crates/cairn-sound",
+    "crates/cairn-gameplay",
+    "crates/cairn-procedural",
+    "crates/cairn-collab",
+    "crates/cairn-script-core",
+    "crates/cairn-tools",
+    "crates/cairn-ui",
     "crates/cairn-render",
     "crates/cairn-crypto",
     "crates/cairn-physics",
@@ -22,7 +34,13 @@ authors = ["Cairn Engine Contributors"]
 repository = "https://github.com/v3nn7/Cairnengine"
 
 [workspace.dependencies]
-cairn-core = { path = "crates/cairn-core" }
+cairn-base = { path = "crates/cairn-base" }
+cairn-components = { path = "crates/cairn-components" }
+cairn-scene = { path = "crates/cairn-scene" }
+cairn-dynamics = { path = "crates/cairn-dynamics" }
+cairn-sound = { path = "crates/cairn-sound" }
+cairn-script-core = { path = "crates/cairn-script-core" }
+cairn-tools = { path = "crates/cairn-tools" }
 cairn-render = { path = "crates/cairn-render" }
 
 wgpu = "30"

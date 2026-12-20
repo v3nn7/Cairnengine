@@ -10,7 +10,17 @@ use serde::{Deserialize, Serialize};
 
 /// Expected Cairn engine runtime DLLs checked in a target directory.
 pub const EXPECTED_RUNTIME_DLLS: &[&str] = &[
-    "cairn_core.dll",
+    "cairn_base.dll",
+    "cairn_components.dll",
+    "cairn_scene.dll",
+    "cairn_dynamics.dll",
+    "cairn_sound.dll",
+    "cairn_gameplay.dll",
+    "cairn_procedural.dll",
+    "cairn_collab.dll",
+    "cairn_script_core.dll",
+    "cairn_tools.dll",
+    "cairn_ui.dll",
     "cairn_render.dll",
     "cairn_crypto.dll",
     "cairn_physics.dll",
@@ -21,7 +31,7 @@ pub const EXPECTED_RUNTIME_DLLS: &[&str] = &[
 /// Presence and file size status for a single runtime library.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DllStatus {
-    /// File name of the checked library (e.g. `"cairn_core.dll"`).
+    /// File name of the checked library (e.g. `"cairn_base.dll"`).
     pub name: String,
     /// Whether the library exists as a regular file in `base_dir`.
     pub present: bool,
@@ -47,10 +57,14 @@ impl DllHealthReport {
         self.items.iter().filter(|item| !item.present).count()
     }
 
-    /// Returns `true` if all expected DLLs and a `std` runtime library are present.
+    /// Returns `true` if all expected runtime DLLs are present.
+    ///
+    /// A `std` runtime library is no longer required: engine crates link the Rust
+    /// `std` statically (no `-C prefer-dynamic`), so `std-*.dll` / `libstd-*.so`
+    /// files are not emitted.
     #[must_use]
     pub fn is_healthy(&self) -> bool {
-        self.missing_count() == 0 && self.has_std_runtime
+        self.missing_count() == 0
     }
 
     /// Formats a concise single-line summary of the DLL health report.
@@ -59,20 +73,20 @@ impl DllHealthReport {
         let total = self.items.len();
         let missing = self.missing_count();
         let present = total.saturating_sub(missing);
-        let std_state = if self.has_std_runtime {
-            "present"
+        let std_note = if self.has_std_runtime {
+            ", std runtime present"
         } else {
-            "missing"
+            ""
         };
 
         if self.is_healthy() {
             format!(
-                "DLL health OK: {present}/{total} DLLs present, std runtime {std_state} ({})",
+                "DLL health OK: {present}/{total} DLLs present{std_note} ({})",
                 self.base_dir.display()
             )
         } else {
             format!(
-                "DLL health WARNING: {present}/{total} DLLs present ({missing} missing), std runtime {std_state} ({})",
+                "DLL health WARNING: {present}/{total} DLLs present ({missing} missing){std_note} ({})",
                 self.base_dir.display()
             )
         }
@@ -179,16 +193,16 @@ mod tests {
 
         assert_eq!(report.base_dir, dir.path);
         assert_eq!(report.items.len(), EXPECTED_RUNTIME_DLLS.len());
-        assert_eq!(report.missing_count(), 6);
+        assert_eq!(report.missing_count(), EXPECTED_RUNTIME_DLLS.len());
         assert!(!report.has_std_runtime);
         assert!(!report.is_healthy());
         assert!(report.items.iter().all(|item| !item.present && item.size_bytes == 0));
 
         let summary = report.summary_line();
         assert!(summary.contains("WARNING"));
-        assert!(summary.contains("0/6 DLLs present"));
-        assert!(summary.contains("6 missing"));
-        assert!(summary.contains("std runtime missing"));
+        assert!(summary.contains(&format!("0/{} DLLs present", EXPECTED_RUNTIME_DLLS.len())));
+        assert!(summary.contains(&format!("{} missing", EXPECTED_RUNTIME_DLLS.len())));
+        assert!(!summary.contains("std runtime"));
     }
 
     #[test]
@@ -204,7 +218,7 @@ mod tests {
         assert_eq!(report.missing_count(), 0);
         assert!(report.has_std_runtime);
         assert!(report.is_healthy());
-        assert_eq!(report.items.len(), 7);
+        assert_eq!(report.items.len(), EXPECTED_RUNTIME_DLLS.len() + 1);
 
         for (idx, name) in EXPECTED_RUNTIME_DLLS.iter().enumerate() {
             let item = report
@@ -226,22 +240,26 @@ mod tests {
 
         let summary = report.summary_line();
         assert!(summary.contains("OK"));
-        assert!(summary.contains("7/7 DLLs present"));
+        assert!(summary.contains(&format!(
+            "{}/{} DLLs present",
+            report.items.len(),
+            report.items.len()
+        )));
         assert!(summary.contains("std runtime present"));
     }
 
     #[test]
     fn scan_partial_dir_with_unix_libstd_so() {
         let dir = TempDirGuard::new("partial_unix");
-        dir.write_file("cairn_core.dll", b"core");
+        dir.write_file("cairn_base.dll", b"core");
         dir.write_file("cairn_scripting.dll", b"scripting");
         dir.write_file("libstd-deadbeef.so", &[0x7f; 32]);
 
         let report = scan_dlls(&dir.path);
         assert!(report.has_std_runtime);
-        assert_eq!(report.missing_count(), 4);
+        assert_eq!(report.missing_count(), EXPECTED_RUNTIME_DLLS.len() - 2);
         assert!(!report.is_healthy());
-        assert_eq!(report.items.len(), 7);
+        assert_eq!(report.items.len(), EXPECTED_RUNTIME_DLLS.len() + 1);
 
         let libstd = report
             .items
@@ -252,21 +270,24 @@ mod tests {
         assert_eq!(libstd.size_bytes, 32);
 
         let summary = report.summary_line();
-        assert!(summary.contains("3/7 DLLs present"));
-        assert!(summary.contains("4 missing"));
+        assert!(summary.contains(&format!(
+            "3/{} DLLs present",
+            EXPECTED_RUNTIME_DLLS.len() + 1
+        )));
+        assert!(summary.contains(&format!("{} missing", EXPECTED_RUNTIME_DLLS.len() - 2)));
         assert!(summary.contains("std runtime present"));
     }
 
     #[test]
     fn scan_ignores_directories_and_unrelated_files() {
         let dir = TempDirGuard::new("ignore_dirs");
-        fs::create_dir(dir.path.join("cairn_core.dll")).expect("create decoy dir");
+        fs::create_dir(dir.path.join("cairn_base.dll")).expect("create decoy dir");
         fs::create_dir(dir.path.join("std-decoy.dll")).expect("create decoy std dir");
         dir.write_file("readme.txt", b"hello");
         dir.write_file("std-not-a-dll.txt", b"nope");
 
         let report = scan_dlls(&dir.path);
-        assert_eq!(report.missing_count(), 6);
+        assert_eq!(report.missing_count(), EXPECTED_RUNTIME_DLLS.len());
         assert!(!report.has_std_runtime);
         assert_eq!(report.items.len(), EXPECTED_RUNTIME_DLLS.len());
     }
@@ -278,7 +299,7 @@ mod tests {
 
         let report = scan_dlls(&missing);
         assert_eq!(report.base_dir, missing);
-        assert_eq!(report.missing_count(), 6);
+        assert_eq!(report.missing_count(), EXPECTED_RUNTIME_DLLS.len());
         assert!(!report.has_std_runtime);
         assert!(!report.is_healthy());
     }

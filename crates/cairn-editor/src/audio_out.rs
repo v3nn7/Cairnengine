@@ -1,11 +1,11 @@
-//! Output-device thread that pulls frames from [`cairn_core::audio_mixer::AudioMixer`].
+//! Output-device thread that pulls frames from [`cairn_sound::audio_mixer::AudioMixer`].
 //!
 //! If the machine has no output device, the mixer still exists so Play Mode can
 //! start voices without crashing. Those voices are simply never heard.
 
 use std::sync::{Arc, Mutex};
 
-use cairn_core::audio_mixer::AudioMixer;
+use cairn_sound::audio_mixer::AudioMixer;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{OutputCallbackInfo, SampleFormat, Stream, StreamConfig};
 

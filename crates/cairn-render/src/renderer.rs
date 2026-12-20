@@ -1,5 +1,6 @@
 use anyhow::Result;
-use cairn_core::{FlyCamera, Scene};
+use cairn_scene::{FlyCamera, Scene};
+
 use std::collections::HashMap;
 use std::path::Path;
 use wgpu::util::DeviceExt;

@@ -13,7 +13,8 @@ A clear and concise description of what the problem is.
 A clear and concise description of what you want to happen.
 
 ## Affected Crates
-- [ ] `cairn-core`
+- [ ] `cairn-scene` / `cairn-base` / `cairn-components`
+- [ ] `cairn-dynamics` / `cairn-sound` / `cairn-gameplay`
 - [ ] `cairn-render`
 - [ ] `cairn-app`
 - [ ] `cairn-editor`

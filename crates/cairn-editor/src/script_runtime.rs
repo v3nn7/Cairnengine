@@ -3,7 +3,7 @@
 //! Copies each compiled `.dll` to a unique temp sibling before loading so
 //! Windows never locks the output file in `scripts/out/` when recompiling.
 
-use cairn_core::scripting::{
+use cairn_script_core::scripting::{
     CAIRN_SCRIPT_ABI_VERSION, ScriptTickContext, ScriptTransformDelta,
 };
 use std::path::{Path, PathBuf};

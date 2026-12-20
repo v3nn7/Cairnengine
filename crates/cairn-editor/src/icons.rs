@@ -1,4 +1,4 @@
-use cairn_core::FlyCamera;
+use cairn_scene::FlyCamera;
 use egui::{Color32, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 
 pub fn icon_button(
@@ -848,7 +848,7 @@ pub fn hit_test_gizmo_axis(pointer: Pos2, segments: &[(Pos2, Pos2); 3]) -> Optio
 #[cfg(test)]
 mod tests {
     use super::{hit_test_gizmo_axis, hit_test_gizmo_icon, project_world_point};
-    use cairn_core::FlyCamera;
+    use cairn_scene::FlyCamera;
     use egui::{Rect, pos2, vec2};
 
     #[test]

@@ -412,8 +412,10 @@ name = "cairn-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "cairn-core",
+ "cairn-base",
  "cairn-render",
+ "cairn-scene",
+ "cairn-tools",
  "env_logger",
  "glam",
  "log",
@@ -431,14 +433,48 @@ dependencies = [
 ]
 
 [[package]]
-name = "cairn-core"
+name = "cairn-base"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "glam",
- "miasma1024",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cairn-base-dll"
+version = "0.1.0"
+dependencies = [
+ "cairn-base",
+]
+
+[[package]]
+name = "cairn-collab"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cairn-base",
+ "cairn-scene",
+ "glam",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cairn-components"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cairn-components-dll"
+version = "0.1.0"
+dependencies = [
+ "cairn-components",
 ]
 
 [[package]]
@@ -451,12 +487,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "cairn-dynamics"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cairn-base",
+ "cairn-scene",
+ "glam",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cairn-editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "cairn-core",
+ "cairn-base",
+ "cairn-components",
+ "cairn-dynamics",
  "cairn-render",
+ "cairn-scene",
+ "cairn-script-core",
+ "cairn-sound",
+ "cairn-tools",
  "cpal",
  "env_logger",
  "glam",
@@ -473,12 +527,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cairn-gameplay"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cairn-hub"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "cairn-core",
+ "cairn-base",
  "cairn-render",
+ "cairn-tools",
  "env_logger",
  "image",
  "log",
@@ -497,8 +561,10 @@ name = "cairn-mcp"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "cairn-core",
+ "cairn-components",
  "cairn-render",
+ "cairn-scene",
+ "cairn-tools",
  "env_logger",
  "glam",
  "log",
@@ -515,12 +581,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cairn-procedural"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cairn-render"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
- "cairn-core",
+ "cairn-scene",
  "glam",
  "image",
  "log",
@@ -530,6 +605,27 @@ dependencies = [
  "serde_json",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "cairn-scene"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cairn-base",
+ "cairn-components",
+ "glam",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cairn-script-core"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -543,6 +639,41 @@ dependencies = [
 [[package]]
 name = "cairn-sdk"
 version = "0.1.0"
+
+[[package]]
+name = "cairn-sound"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cairn-base",
+ "cairn-scene",
+ "glam",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cairn-tools"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cairn-base",
+ "cairn-components",
+ "cairn-scene",
+ "glam",
+ "miasma1024",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cairn-ui"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "calloop"

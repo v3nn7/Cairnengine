@@ -1,7 +1,7 @@
 //! Unreal-style Lighting & Atmosphere panel with an interactive sun-direction compass,
 //! mood presets, exposure/fog controls, and color pickers.
 
-use cairn_core::Scene;
+use cairn_scene::Scene;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Slider, Stroke, StrokeKind,
     Ui, vec2,

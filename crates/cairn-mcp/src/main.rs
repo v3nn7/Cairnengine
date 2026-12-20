@@ -1,11 +1,13 @@
 #![recursion_limit = "256"]
 
 use anyhow::{Context, Result, anyhow};
-use cairn_core::comp_checkpoint::{CheckpointComponent, SpawnTransform};
-use cairn_core::comp_health::HealthComponent;
-use cairn_core::comp_spawner::{SpawnEntry, SpawnWave, SpawnerComponent};
-use cairn_core::comp_trigger::{TriggerShape, TriggerVolumeComponent};
-use cairn_core::{FlyCamera, ProjectManifest, ProjectTemplate, Scene};
+use cairn_components::comp_checkpoint::{CheckpointComponent, SpawnTransform};
+use cairn_components::comp_health::HealthComponent;
+use cairn_components::comp_spawner::{SpawnEntry, SpawnWave, SpawnerComponent};
+use cairn_components::comp_trigger::{TriggerShape, TriggerVolumeComponent};
+use cairn_scene::{FlyCamera, Scene};
+use cairn_tools::{ProjectManifest, ProjectTemplate};
+
 use cairn_render::{GpuContext, SceneRenderer, ShadingMode, validate_wgsl_file};
 use glam::Vec3;
 use serde::Deserialize;
@@ -59,7 +61,7 @@ impl McpEngineState {
             || path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n == cairn_core::PROJECT_MANIFEST_FILENAME)
+                .is_some_and(|n| n == cairn_tools::PROJECT_MANIFEST_FILENAME)
         {
             let manifest = ProjectManifest::load(path)?;
             let root = if path.is_dir() {
@@ -464,27 +466,27 @@ impl McpEngineState {
             "mesh" | "mesh renderer" => ent.has_mesh_renderer = true,
             "rigidbody" => {
                 ent.rigidbody
-                    .get_or_insert_with(cairn_core::RigidbodyComponent::default);
+                    .get_or_insert_with(cairn_scene::RigidbodyComponent::default);
             }
             "collider" | "box collider" => {
                 ent.box_collider
-                    .get_or_insert_with(cairn_core::BoxColliderComponent::default);
+                    .get_or_insert_with(cairn_scene::BoxColliderComponent::default);
             }
             "light" => {
                 ent.light
-                    .get_or_insert_with(cairn_core::LightComponent::default);
+                    .get_or_insert_with(cairn_scene::LightComponent::default);
             }
             "camera" => {
                 ent.camera_component
-                    .get_or_insert_with(cairn_core::CameraComponent::default);
+                    .get_or_insert_with(cairn_scene::CameraComponent::default);
             }
             "script" => {
                 ent.script
-                    .get_or_insert_with(cairn_core::ScriptComponent::default);
+                    .get_or_insert_with(cairn_scene::ScriptComponent::default);
             }
             "audio" | "audio source" => {
                 ent.audio_source
-                    .get_or_insert_with(cairn_core::AudioSourceComponent::default);
+                    .get_or_insert_with(cairn_scene::AudioSourceComponent::default);
             }
             "health" => {
                 ent.health.get_or_insert_with(HealthComponent::default);
@@ -766,7 +768,7 @@ impl McpEngineState {
             .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
         let volume = volume.max(0.0);
         let clip = clip.to_string();
-        ent.audio_source = Some(cairn_core::AudioSourceComponent {
+        ent.audio_source = Some(cairn_scene::AudioSourceComponent {
             clip: clip.clone(),
             volume,
             looping,
@@ -2544,7 +2546,7 @@ mod tests {
         let ent = state.scene.entities.iter().find(|e| e.id == id).unwrap();
         assert!((ent.health.as_ref().unwrap().max_hp - 80.0).abs() < 1e-4);
         match ent.trigger.as_ref().unwrap().shape {
-            cairn_core::comp_trigger::TriggerShape::Box { half_extents } => {
+            cairn_components::comp_trigger::TriggerShape::Box { half_extents } => {
                 assert!((half_extents.x - 1.5).abs() < 1e-4);
             }
             other => panic!("expected box trigger, got {other:?}"),

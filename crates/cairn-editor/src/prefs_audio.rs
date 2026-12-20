@@ -2,7 +2,7 @@
 //!
 //! Provides [`AudioPrefs`], a serializable configuration struct with
 //! `#[serde(default)]` resilience, range validation, default reset, and
-//! presets matching `cairn-audio` / `cairn-core` mixer defaults.
+//! presets matching `cairn-audio` / `cairn-sound` mixer defaults.
 
 use serde::{Deserialize, Serialize};
 
