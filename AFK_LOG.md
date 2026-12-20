@@ -1,8 +1,9 @@
 # Cairn Engine — AFK Autonomous Log
 
 ## Summary
-- **Iterations completed:** 99
+- **Iterations completed:** 100
 - **Key wins:**
+  - **Iteration 100 (on `dev/cairn-roadmap`):** Synced public docs with post-split reality — README (rimgui panel UI wording, `rimgui 0.2.0` version note, Available Tools regenerated **25 → 40** with exact params from the MCP input schemas), CHANGELOG (shim-emitted `cairn_base`/`cairn_components` DLL wording, rimgui editor line), `docs/index.html` (**16 native libraries** wording; component count **97 → 94** — verified ground truth: the editor's 8-tab Add Component popup has All=94=union of categories 21+11+28+9+8+10+7, so the "37" comment was stale too), ROADMAP (40 tools), `verify_ui.sh` stage labels `[x/6]→[x/7]`, issue-template crate checklist (+procedural/collab/script-core/tools/ui/mcp/crypto/physics/audio/scripting/sdk). Verified: zero `egui` references in docs, tools list counts 40. Committed `757221e`.
   - **Iteration 99 (on `dev/cairn-roadmap`):** Resolved **all 183 workspace Clippy warnings** — CI gate `cargo clippy --workspace --all-targets -- -D warnings` flipped from red to green. Auto-fix pass (183→45) plus three parallel fix tracks: boxed `ShortcutError::Conflict` payload (`result_large_err` ×8, reusing the pre-existing `ShortcutConflict` struct), `std::ops::Add for OpticalDepth` (`should_implement_trait`), `DialogueCondition::not`→`negate`, `MergedRequirements` type alias, `sort_by_key`+`Reverse`, two scoped `#[allow(too_many_arguments)]` with justifications, 18 `field_reassign_with_default` struct-literal merges, 12 `explicit_iter_loop` iterator conversions, 1 `identical_blocks` collapse. Verified `cargo clippy --workspace --all-targets -- -D warnings` → **0 warnings**, `cargo fmt --all -- --check` → clean, `cargo test --workspace` → **2159 passed / 0 failed**. Committed `d9e091d` (65 files, +593/−574).
   - **Iteration 98 (on `dev/cairn-roadmap`):** Full cutover of `cairn-editor` from `egui` to **`rimgui 0.1.1` + `rimgui-wgpu 0.1.1` (wgpu 30) + `rimgui-winit 0.1.1` + `rimgui-ttf 0.1.1`** (`Inter-Medium.ttf` with `POLISH_CHARS`). Rebuilt top menu bar (incl. all 7 `Component` actions), toolbar (Play/Stop grounded FPS + AABB collisions), Hierarchy tree, zero-readback 3D Viewport with ray-picking, Inspector (Transform, removable Mesh Renderer, PBR Material, all components with per-component `x` remove, `Align With View` / `Preview View`, `+ Add Component`), Lighting presets, Asset Browser, live Profiler `plot_lines`, Timeline, MCP, and Console. Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings total**.
   - **Iteration 97 (on `dev/cairn-roadmap`):** Exposed **all 15 live editor panels + `Quick Open (Ctrl+P)`** in the top **`Window`** menu bar (`CenterTab`: Scene, Game, Graph, Code, UI; `RightTab`: Inspector, Material, Lighting, Settings; `BottomTab`: Assets, MCP, Profiler, Timeline, Landscape, Tilemap, Collab) in `crates/cairn-editor/src/main.rs`. Verified `cargo clippy -p cairn-editor --all-targets --offline -- -D warnings` -> **0 warnings**.
@@ -3932,11 +3933,23 @@
 - **Verification:** `cargo clippy --workspace --all-targets -- -D warnings` → **exit 0, 0 warnings** (three attempts: E0428 duplicate struct, E0308 Box pattern, then clean); `cargo fmt --all -- --check` → clean; `cargo test --workspace` → **2159 passed, 0 failed**.
 - **New Sparks Added to Backlog:** Iteration 100 (docs sync — all 9 audit claims re-verified accurate + CHANGELOG L12 stale `egui` wording + issue-template list extended with `cairn-mcp`/`cairn-sdk`) and Iteration 101 (DLL smoke test — design complete, incl. the CI build-before-test reorder requirement so leaf-crate dylibs actually exist) — both captured in the Pending Backlog section below.
 
+## Iteration 100 — Docs Sync After the Crate Split (2026-12-20 20:40, `dev/cairn-roadmap`)
+### Brainstormed Ideas & Decisions
+- **[ACCEPTED] Docs sync from the Pending Backlog audit** — *Score 3×4×5=60:* user-facing docs contradicted the code (egui references, 25-vs-40 MCP tools, 97-vs-actual component count, wrong DLL wording); all 9 audit claims had been re-verified accurate against the tree before editing.
+- **[DEFERRED] Iteration 101 candidate (DLL load smoke test)** — remains in Pending Backlog; user task (Godot UI port in rimgui) takes precedence as the next iteration.
+- **[REJECTED] Re-running any iteration 99 item** — clippy triage already complete and committed.
+
+### What Was Built & Verified
+- **Files (commit `757221e`, 7 files +36/−14):** `README.md`, `CHANGELOG.md`, `docs/index.html`, `docs/ROADMAP.md`, `scripts/verify_ui.sh`, `.github/ISSUE_TEMPLATE/feature_request.md`, `crates/cairn-editor/src/main.rs` (comment only).
+- **New ground truth discovered while fixing counts:** the editor Add Component popup actually holds **94 components** across 8 tabs (All=94 = union of Render 21 + Physics 11 + Game 28 + AI 9 + Audio 8 + UI 10 + Net 7); the "all 37 components" comment was stale and the MCP `component_add` description's "97 total" matches neither. Docs now say 94; the stale editor comment was corrected to 94.
+- **Verification:** grep audit → zero `egui` references in README/CHANGELOG/docs; README tools list counts exactly **40** (matches the `assert_eq!(...len(), 40)` test at `cairn-mcp/src/main.rs:2134`); no stale `97 components` / `25 tools` / `37 components` / `[x/6]` labels remain.
+- **New Sparks Added to Backlog:** reconcile the MCP `component_add` description ("97 total") with the verified 94-component catalog — decide a single source of truth (editor popup vs MCP match arms ≈13 built-in names + `extra_components` fallback) and regenerate the description from it.
+
 ---
 
 ## Pending Backlog (captured 2026-12-20, after the cairn-core DLL split)
 
-- **[ITERATION 100 CANDIDATE] Docs sync after the crate split** (read-only audit; **every claim re-verified against the tree on 2026-12-20 — all accurate**):
+- **[COMPLETED — Iteration 100, commit `757221e`] Docs sync after the crate split** (read-only audit; **every claim re-verified against the tree on 2026-12-20 — all accurate**; component count resolved to 94, MCP description reconciliation parked as a spark):
   - `README.md` L30: editor described as "egui panel UI" but the editor now uses `rimgui 0.2.0` (verified: `crates/cairn-editor/Cargo.toml` has 4 `rimgui` deps; **no** `egui` dep in any `crates/*/Cargo.toml`) — reword.
   - `README.md` L36-37: "Note on `wgpu` / `egui-wgpu` Versions" paragraph is stale (no crate depends on egui anymore) — rewrite around `rimgui-wgpu` or delete.
   - `README.md` "Available Tools" (cairn-mcp): lists 25 tools but `crates/cairn-mcp/src/main.rs:2132` asserts 40 — regenerate the list (missing `agent_camera_*`, `component_add/remove`, `entity_components`, `scene_diagnostics`, `entity_add_health/trigger/checkpoint/spawner`, `entity_set_mesh_path`, `entity_set_audio_clip`, …).
