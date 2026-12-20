@@ -3558,7 +3558,7 @@ fn build_editor_ui(state: &mut EditorState) {
     }
     ctx.end();
 
-    // Top-level Unity-style Add Component floating popup (all 37 components, 8 tabs!)
+    // Top-level Unity-style Add Component floating popup (all 94 components, 8 tabs!)
     if state.add_comp_popup_open {
         let pop_w = 460.0_f32;
         let pop_h = 340.0_f32;

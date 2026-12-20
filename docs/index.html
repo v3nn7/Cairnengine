@@ -83,8 +83,11 @@
             <div class="feature-icon">⚡</div>
             <h3>Modular Dynamic Libraries</h3>
             <p>
-              The engine is split into 11 focused domain DLLs (<code>cairn-base</code> … <code>cairn-ui</code>)
-              plus <code>cairn-render</code> — native <code>.so</code> / <code>.dll</code> libraries with clean
+              The engine is split into 16 focused native libraries — the eleven domain crates
+              (<code>cairn-base</code> … <code>cairn-ui</code>, with <code>cairn_base</code> / <code>cairn_components</code>
+              emitted via thin shim crates), <code>cairn-render</code>, and the <code>cairn-crypto</code>,
+              <code>cairn-physics</code>, <code>cairn-audio</code>, <code>cairn-scripting</code> runtime crates —
+              native <code>.so</code> / <code>.dll</code> libraries with clean
               boundaries for fast iteration, smaller artifacts, and easier debugging.
             </p>
           </article>
@@ -100,7 +103,7 @@
             <div class="feature-icon">🛠️</div>
             <h3>Integrated Cairn Editor</h3>
             <p>
-              Panel-based <code>rimgui 0.2.0</code> workspace featuring 97 components, 3D Gizmos, a Rust <code>Code</code> tab,
+              Panel-based <code>rimgui 0.2.0</code> workspace featuring 94 components, 3D Gizmos, a Rust <code>Code</code> tab,
               encrypted <code>.cepak</code>/<code>.carin</code> export, and a live 3D <code>wgpu</code> Viewport.
             </p>
           </article>

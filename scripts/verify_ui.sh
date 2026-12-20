@@ -4,16 +4,16 @@ set -euo pipefail
 OUT_DIR="$(mktemp -d)"
 trap 'rm -rf "$OUT_DIR"' EXIT
 
-echo "[1/6] Checking formatting..."
+echo "[1/7] Checking formatting..."
 cargo fmt --all -- --check
 
-echo "[2/6] Running Clippy lints..."
+echo "[2/7] Running Clippy lints..."
 cargo clippy --workspace --all-targets -- -D warnings
 
-echo "[3/6] Running workspace unit tests..."
+echo "[3/7] Running workspace unit tests..."
 cargo test --workspace
 
-echo "[4/6] Building workspace..."
+echo "[4/7] Building workspace..."
 cargo build --workspace
 
 echo "[5/7] Capturing Cairn Editor headless screenshot..."
