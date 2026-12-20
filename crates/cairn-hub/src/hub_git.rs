@@ -116,8 +116,8 @@ pub fn inspect_repo(dir: &Path) -> GitRepoInfo {
         return GitRepoInfo::default();
     }
 
-    let inside_work_tree = run_git(dir, &["rev-parse", "--is-inside-work-tree"])
-        .is_ok_and(|out| out == "true");
+    let inside_work_tree =
+        run_git(dir, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|out| out == "true");
     if !inside_work_tree {
         return GitRepoInfo::default();
     }

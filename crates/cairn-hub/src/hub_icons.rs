@@ -4,9 +4,7 @@
 //! solely from `center`, `radius` / `size`, and `color` (packed RGBA8 `u32` via
 //! [`rimgui::im_col32`]).
 
-use rimgui::{
-    DrawFlags, DrawList, Vec2, im_col32, im_col32_a, im_col32_b, im_col32_g, im_col32_r,
-};
+use rimgui::{DrawFlags, DrawList, Vec2, im_col32, im_col32_a, im_col32_b, im_col32_g, im_col32_r};
 
 /// Scales the alpha channel of a packed `IM_COL32` color by `factor` in `[0.0, 1.0]`.
 #[inline]

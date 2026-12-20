@@ -302,17 +302,26 @@ pub struct ParticleBudgetReport {
 impl ParticleBudgetReport {
     /// Computes clamped particle budgets for the given weather state and wind speed.
     #[must_use]
-    pub fn compute(config: &ParticleBudgetConfig, state: &WeatherState, wind_speed_mps: f32) -> Self {
+    pub fn compute(
+        config: &ParticleBudgetConfig,
+        state: &WeatherState,
+        wind_speed_mps: f32,
+    ) -> Self {
         let s = state.sanitized();
         let quality_scale = config.quality.scale() * config.density_scale.clamp(0.1, 4.0);
         let wind_speed = sanitize_non_negative(wind_speed_mps);
 
-        let raw_rain = (f64::from(config.rain_max_active) * f64::from(s.rain_weight) * f64::from(quality_scale))
-            .round() as u64;
-        let raw_snow = (f64::from(config.snow_max_active) * f64::from(s.snow_weight) * f64::from(quality_scale))
-            .round() as u64;
-        let raw_ash = (f64::from(config.ash_max_active) * f64::from(s.ash_weight) * f64::from(quality_scale))
-            .round() as u64;
+        let raw_rain = (f64::from(config.rain_max_active)
+            * f64::from(s.rain_weight)
+            * f64::from(quality_scale))
+        .round() as u64;
+        let raw_snow = (f64::from(config.snow_max_active)
+            * f64::from(s.snow_weight)
+            * f64::from(quality_scale))
+        .round() as u64;
+        let raw_ash =
+            (f64::from(config.ash_max_active) * f64::from(s.ash_weight) * f64::from(quality_scale))
+                .round() as u64;
 
         let raw_total = raw_rain.saturating_add(raw_snow).saturating_add(raw_ash);
         let cap = u64::from(config.max_total_particles);
@@ -417,7 +426,9 @@ impl ParticleBudgetReport {
             rain,
             snow,
             ash,
-            total_active_cap: alloc_rain.saturating_add(alloc_snow).saturating_add(alloc_ash),
+            total_active_cap: alloc_rain
+                .saturating_add(alloc_snow)
+                .saturating_add(alloc_ash),
             max_total_particles: config.max_total_particles,
             budget_saturated: saturated,
             quality_scale,
@@ -521,7 +532,10 @@ impl LightningEvent {
         let elapsed = time_sec - self.trigger_time_sec;
         let mut best = 0.0f32;
         for sf in &self.sub_flashes {
-            if elapsed >= sf.offset_sec && elapsed <= sf.offset_sec + sf.duration_sec && sf.duration_sec > 0.0 {
+            if elapsed >= sf.offset_sec
+                && elapsed <= sf.offset_sec + sf.duration_sec
+                && sf.duration_sec > 0.0
+            {
                 let u = ((elapsed - sf.offset_sec) / sf.duration_sec).clamp(0.0, 1.0);
                 // Fast rise, exponential-like decay for crisp bolt flicker.
                 let env = if u < 0.15 {
@@ -577,7 +591,11 @@ impl LightningScheduler {
     pub fn new(config: LightningConfig, seed: u64) -> Self {
         Self {
             config,
-            rng_state: if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed },
+            rng_state: if seed == 0 {
+                0x9E37_79B9_7F4A_7C15
+            } else {
+                seed
+            },
             next_id: 1,
             next_schedule_time_sec: 0.0,
             events: Vec::new(),
@@ -598,7 +616,11 @@ impl LightningScheduler {
 
     /// Clears scheduled events and resets the deterministic sequence.
     pub fn reset(&mut self, seed: u64) {
-        self.rng_state = if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed };
+        self.rng_state = if seed == 0 {
+            0x9E37_79B9_7F4A_7C15
+        } else {
+            seed
+        };
         self.next_id = 1;
         self.next_schedule_time_sec = 0.0;
         self.events.clear();
@@ -649,7 +671,8 @@ impl LightningScheduler {
             }
         }
 
-        self.dispatched_thunder_ids.extend_from_slice(&thunder_triggered_ids);
+        self.dispatched_thunder_ids
+            .extend_from_slice(&thunder_triggered_ids);
 
         // Retain events until both their flash and thunder have completed.
         let dispatched = &self.dispatched_thunder_ids;
@@ -658,7 +681,8 @@ impl LightningScheduler {
 
         // Keep dispatched id buffer bounded to ids still tracked in `self.events`.
         let active_ids: Vec<u64> = self.events.iter().map(|e| e.id).collect();
-        self.dispatched_thunder_ids.retain(|id| active_ids.contains(id));
+        self.dispatched_thunder_ids
+            .retain(|id| active_ids.contains(id));
 
         LightningSample {
             flash_intensity,
@@ -696,7 +720,8 @@ impl LightningScheduler {
         } else {
             0.0
         };
-        let peak_intensity = sanitize_non_negative(self.config.base_intensity) * lerp(1.0, 0.25, dist_t);
+        let peak_intensity =
+            sanitize_non_negative(self.config.base_intensity) * lerp(1.0, 0.25, dist_t);
 
         let base_dur = sanitize_non_negative(self.config.flash_duration_sec).max(0.05);
         let max_sub = self.config.max_sub_flashes.max(1);
@@ -711,7 +736,11 @@ impl LightningScheduler {
         let mut offset = 0.0f32;
         for i in 0..count {
             let dur = base_dur * lerp(0.55, 1.15, self.next_f32());
-            let amp = if i == 0 { 1.0 } else { lerp(0.35, 0.85, self.next_f32()) };
+            let amp = if i == 0 {
+                1.0
+            } else {
+                lerp(0.35, 0.85, self.next_f32())
+            };
             let blue_shift = lerp(0.92, 1.0, self.next_f32());
             sub_flashes.push(LightningSubFlash {
                 offset_sec: offset,
@@ -846,7 +875,8 @@ impl WindField {
         let gust_factor = raw_gust.powf(sharpness);
 
         // Horizontal yaw sway around Y axis.
-        let sway_angle = (TAU * (gust_freq * 0.41) * t + 0.6).sin() * self.config.direction_sway_rad;
+        let sway_angle =
+            (TAU * (gust_freq * 0.41) * t + 0.6).sin() * self.config.direction_sway_rad;
         let (sin_s, cos_s) = sway_angle.sin_cos();
         let swayed_dir = safe_normalize(
             Vec3::new(
@@ -864,7 +894,9 @@ impl WindField {
         let turb_amp = sanitize_non_negative(self.config.turbulence_amplitude) * scale;
         let turb_x = (TAU * turb_freq * t + world_pos.x * 0.08 + world_pos.y * 0.05).sin();
         let turb_z = (TAU * (turb_freq * 1.17) * t + world_pos.z * 0.09 + 2.1).cos();
-        let turb_y = (TAU * (turb_freq * 0.83) * t + world_pos.x * 0.04 - world_pos.z * 0.04 + PI * 0.5).sin();
+        let turb_y = (TAU * (turb_freq * 0.83) * t + world_pos.x * 0.04 - world_pos.z * 0.04
+            + PI * 0.5)
+            .sin();
 
         let turbulence = Vec3::new(
             turb_x * turb_amp,
@@ -1005,8 +1037,11 @@ impl WeatherFxPlanner {
         let dt = sanitize_non_negative(dt_sec);
         self.time_sec += dt;
 
-        let wind = self.wind.sample(self.time_sec, camera_pos, self.state.wind_scale);
-        let particles = ParticleBudgetReport::compute(&self.particle_config, &self.state, wind.speed_mps);
+        let wind = self
+            .wind
+            .sample(self.time_sec, camera_pos, self.state.wind_scale);
+        let particles =
+            ParticleBudgetReport::compute(&self.particle_config, &self.state, wind.speed_mps);
         let lightning = self
             .lightning
             .sample_and_update(self.time_sec, self.state.lightning_activity);
@@ -1039,7 +1074,11 @@ impl Default for WeatherFxPlanner {
 
 #[inline]
 fn clamp_unit(v: f32) -> f32 {
-    if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 #[inline]
@@ -1069,7 +1108,8 @@ mod tests {
     #[test]
     fn clear_weather_allocates_zero_precipitation() {
         let planner_state = WeatherState::preset(WeatherKind::Clear, 0.0);
-        let report = ParticleBudgetReport::compute(&ParticleBudgetConfig::default(), &planner_state, 2.0);
+        let report =
+            ParticleBudgetReport::compute(&ParticleBudgetConfig::default(), &planner_state, 2.0);
         assert_eq!(report.rain.active_cap, 0);
         assert_eq!(report.snow.active_cap, 0);
         assert_eq!(report.ash.active_cap, 0);
@@ -1122,7 +1162,9 @@ mod tests {
                 quality,
                 ..Default::default()
             };
-            ParticleBudgetReport::compute(&cfg, &state, 4.0).snow.active_cap
+            ParticleBudgetReport::compute(&cfg, &state, 4.0)
+                .snow
+                .active_cap
         })
         .collect();
         assert!(caps[0] < caps[1] && caps[1] < caps[2] && caps[2] < caps[3]);
@@ -1204,7 +1246,8 @@ mod tests {
         assert!(frame.fog_density_factor > 1.0);
 
         let json = serde_json::to_string(&frame).expect("serialize WeatherFxFrame");
-        let restored: WeatherFxFrame = serde_json::from_str(&json).expect("deserialize WeatherFxFrame");
+        let restored: WeatherFxFrame =
+            serde_json::from_str(&json).expect("deserialize WeatherFxFrame");
         assert_eq!(frame.particles, restored.particles);
         assert_eq!(frame.state, restored.state);
         assert!((frame.time_sec - restored.time_sec).abs() < 1.0e-5);

@@ -462,7 +462,11 @@ impl SceneGraphEvaluator {
     }
 
     /// Sets the node's local rotation and marks its subtree dirty.
-    pub fn set_local_rotation(&mut self, id: NodeId, rotation: Quat) -> Result<(), SceneGraphError> {
+    pub fn set_local_rotation(
+        &mut self,
+        id: NodeId,
+        rotation: Quat,
+    ) -> Result<(), SceneGraphError> {
         let node = self
             .nodes
             .get_mut(&id.0)
@@ -486,11 +490,7 @@ impl SceneGraphEvaluator {
     }
 
     /// Updates a node's display name.
-    pub fn set_name(
-        &mut self,
-        id: NodeId,
-        name: impl Into<String>,
-    ) -> Result<(), SceneGraphError> {
+    pub fn set_name(&mut self, id: NodeId, name: impl Into<String>) -> Result<(), SceneGraphError> {
         let node = self
             .nodes
             .get_mut(&id.0)
@@ -689,9 +689,7 @@ impl SceneGraphEvaluator {
     /// Returns the direct children of `id`.
     #[must_use]
     pub fn children(&self, id: NodeId) -> &[NodeId] {
-        self.nodes
-            .get(&id.0)
-            .map_or(&[], |n| n.children.as_slice())
+        self.nodes.get(&id.0).map_or(&[], |n| n.children.as_slice())
     }
 
     /// Returns the display name of `id`.
@@ -870,16 +868,16 @@ mod tests {
 
     fn assert_quat_approx(a: Quat, b: Quat, eps: f32) {
         let dot = a.normalize().dot(b.normalize()).abs();
-        assert!(
-            (1.0 - dot) <= eps,
-            "expected {a:?} ≈ {b:?} (dot={dot})"
-        );
+        assert!((1.0 - dot) <= eps, "expected {a:?} ≈ {b:?} (dot={dot})");
     }
 
     #[test]
     fn hierarchical_world_matrix_composition() {
         let mut graph = SceneGraphEvaluator::new();
-        let root = graph.add_root("root", Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)));
+        let root = graph.add_root(
+            "root",
+            Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)),
+        );
         let child = graph
             .add_node(
                 "child",
@@ -922,7 +920,11 @@ mod tests {
             .add_node("branch_a", Some(root), Transform::from_translation(Vec3::X))
             .unwrap();
         let leaf_a = graph
-            .add_node("leaf_a", Some(branch_a), Transform::from_translation(Vec3::Y))
+            .add_node(
+                "leaf_a",
+                Some(branch_a),
+                Transform::from_translation(Vec3::Y),
+            )
             .unwrap();
         let branch_b = graph
             .add_node("branch_b", Some(root), Transform::from_translation(Vec3::Z))
@@ -1073,10 +1075,18 @@ mod tests {
         let r1 = graph.add_root("r1", Transform::from_translation(Vec3::new(10.0, 0.0, 0.0)));
         let r2 = graph.add_root("r2", Transform::from_translation(Vec3::new(0.0, 5.0, 0.0)));
         let mid = graph
-            .add_node("mid", Some(r1), Transform::from_translation(Vec3::new(1.0, 0.0, 0.0)))
+            .add_node(
+                "mid",
+                Some(r1),
+                Transform::from_translation(Vec3::new(1.0, 0.0, 0.0)),
+            )
             .unwrap();
         let leaf = graph
-            .add_node("leaf", Some(mid), Transform::from_translation(Vec3::new(0.0, 0.0, 2.0)))
+            .add_node(
+                "leaf",
+                Some(mid),
+                Transform::from_translation(Vec3::new(0.0, 0.0, 2.0)),
+            )
             .unwrap();
 
         let _ = graph.evaluate().unwrap();
@@ -1115,7 +1125,10 @@ mod tests {
     #[test]
     fn serde_json_round_trip_preserves_state() {
         let mut graph = SceneGraphEvaluator::new();
-        let root = graph.add_root("root", Transform::from_translation(Vec3::new(3.0, 4.0, 5.0)));
+        let root = graph.add_root(
+            "root",
+            Transform::from_translation(Vec3::new(3.0, 4.0, 5.0)),
+        );
         let child = graph
             .add_node(
                 "child",
@@ -1134,17 +1147,16 @@ mod tests {
 
         assert_eq!(restored.len(), 2);
         assert_eq!(restored.node_name(child), Some("child"));
-        assert_eq!(
-            restored.world_matrix(child),
-            graph.world_matrix(child)
-        );
+        assert_eq!(restored.world_matrix(child), graph.world_matrix(child));
         assert_eq!(
             restored.world_trs_cached(child),
             graph.world_trs_cached(child)
         );
 
         // Ensure restored graph continues allocating unique IDs.
-        let extra = restored.add_node("extra", Some(child), Transform::IDENTITY).unwrap();
+        let extra = restored
+            .add_node("extra", Some(child), Transform::IDENTITY)
+            .unwrap();
         assert_ne!(extra, root);
         assert_ne!(extra, child);
         assert!(restored.evaluate().is_ok());

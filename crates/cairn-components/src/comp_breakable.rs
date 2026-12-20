@@ -512,11 +512,7 @@ impl BreakableComponent {
 
 #[inline]
 fn sanitize_non_negative(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 {
-        v
-    } else {
-        0.0
-    }
+    if v.is_finite() && v > 0.0 { v } else { 0.0 }
 }
 
 #[inline]
@@ -591,8 +587,7 @@ mod tests {
     fn non_finite_and_negative_impacts_are_ignored() {
         let mut comp = sample_breakable();
         for bad_force in [0.0, -50.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            let outcome =
-                comp.apply_impact(bad_force, Vec3::ZERO, Vec3::ZERO, Vec3::X, Vec3::ZERO);
+            let outcome = comp.apply_impact(bad_force, Vec3::ZERO, Vec3::ZERO, Vec3::X, Vec3::ZERO);
             assert!(outcome.ignored_below_threshold);
             assert_eq!(outcome.damage_applied, 0.0);
             assert_eq!(comp.durability, 100.0);

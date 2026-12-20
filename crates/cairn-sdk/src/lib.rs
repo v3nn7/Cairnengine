@@ -53,11 +53,31 @@ pub struct Vec3 {
 }
 
 impl Vec3 {
-    pub const ZERO: Self = Self { x: 0.0, y: 0.0, z: 0.0 };
-    pub const ONE: Self = Self { x: 1.0, y: 1.0, z: 1.0 };
-    pub const X: Self = Self { x: 1.0, y: 0.0, z: 0.0 };
-    pub const Y: Self = Self { x: 0.0, y: 1.0, z: 0.0 };
-    pub const Z: Self = Self { x: 0.0, y: 0.0, z: 1.0 };
+    pub const ZERO: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    };
+    pub const ONE: Self = Self {
+        x: 1.0,
+        y: 1.0,
+        z: 1.0,
+    };
+    pub const X: Self = Self {
+        x: 1.0,
+        y: 0.0,
+        z: 0.0,
+    };
+    pub const Y: Self = Self {
+        x: 0.0,
+        y: 1.0,
+        z: 0.0,
+    };
+    pub const Z: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        z: 1.0,
+    };
 
     #[inline]
     pub const fn new(x: f32, y: f32, z: f32) -> Self {
@@ -71,7 +91,11 @@ impl Vec3 {
 
     #[inline]
     pub fn from_array(a: [f32; 3]) -> Self {
-        Self { x: a[0], y: a[1], z: a[2] }
+        Self {
+            x: a[0],
+            y: a[1],
+            z: a[2],
+        }
     }
 
     #[inline]
@@ -332,8 +356,8 @@ macro_rules! export_script {
 pub mod prelude {
     pub use crate::{
         CAIRN_SCRIPT_ABI_VERSION, InputState, KEY_A, KEY_CTRL, KEY_D, KEY_DOWN, KEY_E, KEY_F,
-        KEY_LEFT, KEY_Q, KEY_RIGHT, KEY_S, KEY_SHIFT, KEY_SPACE, KEY_UP, KEY_W,
-        ScriptTickContext, ScriptTransformDelta, ScriptVTable, Vec3, export_script,
+        KEY_LEFT, KEY_Q, KEY_RIGHT, KEY_S, KEY_SHIFT, KEY_SPACE, KEY_UP, KEY_W, ScriptTickContext,
+        ScriptTransformDelta, ScriptVTable, Vec3, export_script,
     };
 }
 

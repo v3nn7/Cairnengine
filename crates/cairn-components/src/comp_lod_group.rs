@@ -108,11 +108,7 @@ impl Default for LodGroupComponent {
     fn default() -> Self {
         Self {
             enabled: true,
-            levels: vec![
-                LodLevel::new(0.5),
-                LodLevel::new(0.25),
-                LodLevel::new(0.1),
-            ],
+            levels: vec![LodLevel::new(0.5), LodLevel::new(0.25), LodLevel::new(0.1)],
             fade_mode: LodFadeMode::CrossFade,
             hysteresis: 0.02,
             transition_duration: 0.25,
@@ -297,10 +293,7 @@ impl LodGroupComponent {
         };
 
         if target != self.active_lod {
-            if self.initialized
-                && self.fade_mode == LodFadeMode::CrossFade
-                && duration > 0.0
-            {
+            if self.initialized && self.fade_mode == LodFadeMode::CrossFade && duration > 0.0 {
                 self.previous_lod = self.active_lod;
                 self.active_lod = target;
                 self.crossfade_progress = 0.0;
@@ -593,7 +586,10 @@ mod tests {
         assert!(approx_eq(h_biased, 0.75, 1e-5));
 
         // Invalid FOV returns 0.0
-        assert_eq!(comp.compute_screen_height(Vec3::Z * 5.0, Vec3::ZERO, 0.0, 1.0), 0.0);
+        assert_eq!(
+            comp.compute_screen_height(Vec3::Z * 5.0, Vec3::ZERO, 0.0, 1.0),
+            0.0
+        );
         assert_eq!(
             comp.compute_screen_height(Vec3::Z * 5.0, Vec3::ZERO, std::f32::consts::PI, 1.0),
             0.0
@@ -616,7 +612,9 @@ mod tests {
     #[test]
     fn serde_json_round_trip_preserves_state() {
         let mut comp = LodGroupComponent::new(vec![
-            LodLevel::new(0.6).with_mesh_id("hero_lod0").with_triangle_budget(10_000),
+            LodLevel::new(0.6)
+                .with_mesh_id("hero_lod0")
+                .with_triangle_budget(10_000),
             LodLevel::new(0.2)
                 .with_mesh_id("hero_lod1")
                 .with_shadow_casting(false),

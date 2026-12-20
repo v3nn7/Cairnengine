@@ -118,7 +118,11 @@ pub fn filter_templates(query: &str) -> Vec<&'static HubTemplateInfo> {
 
     TEMPLATES
         .iter()
-        .filter(|tpl| tokens.iter().all(|token| template_matches_token(tpl, token)))
+        .filter(|tpl| {
+            tokens
+                .iter()
+                .all(|token| template_matches_token(tpl, token))
+        })
         .collect()
 }
 

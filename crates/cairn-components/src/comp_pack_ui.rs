@@ -350,7 +350,8 @@ impl CrosshairComponent {
         }
         let target = self.base_spread.max(0.0);
         if self.current_spread > target {
-            self.current_spread = (self.current_spread - self.recovery_rate.max(0.0) * dt).max(target);
+            self.current_spread =
+                (self.current_spread - self.recovery_rate.max(0.0) * dt).max(target);
         } else {
             self.current_spread = target;
         }

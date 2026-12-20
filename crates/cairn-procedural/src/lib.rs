@@ -5,4 +5,4 @@ pub mod procedural_city;
 pub mod procedural_dungeon;
 pub mod voxel_chunk;
 
-pub use landscape::{Landscape};
+pub use landscape::Landscape;

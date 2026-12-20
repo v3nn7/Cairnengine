@@ -102,17 +102,23 @@ impl LoadedScriptInstance {
             let on_start = if start_ptr.is_null() {
                 None
             } else {
-                Some(std::mem::transmute::<*mut std::ffi::c_void, OnStartFn>(start_ptr))
+                Some(std::mem::transmute::<*mut std::ffi::c_void, OnStartFn>(
+                    start_ptr,
+                ))
             };
             let on_update = if update_ptr.is_null() {
                 None
             } else {
-                Some(std::mem::transmute::<*mut std::ffi::c_void, OnUpdateFn>(update_ptr))
+                Some(std::mem::transmute::<*mut std::ffi::c_void, OnUpdateFn>(
+                    update_ptr,
+                ))
             };
             let on_destroy = if destroy_ptr.is_null() {
                 None
             } else {
-                Some(std::mem::transmute::<*mut std::ffi::c_void, OnDestroyFn>(destroy_ptr))
+                Some(std::mem::transmute::<*mut std::ffi::c_void, OnDestroyFn>(
+                    destroy_ptr,
+                ))
             };
 
             Ok(Self {

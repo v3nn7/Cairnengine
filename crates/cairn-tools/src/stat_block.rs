@@ -438,7 +438,12 @@ impl StatBlock {
     }
 
     /// Adds a modifier without a source tag to `name`, returning `None` if `name` is absent.
-    pub fn add_modifier(&mut self, name: &str, kind: ModifierKind, value: f32) -> Option<ModifierId> {
+    pub fn add_modifier(
+        &mut self,
+        name: &str,
+        kind: ModifierKind,
+        value: f32,
+    ) -> Option<ModifierId> {
         self.stats
             .get_mut(name)
             .map(|stat| stat.add_modifier(kind, value))

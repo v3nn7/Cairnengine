@@ -673,8 +673,8 @@ impl CodeEditorBuffer {
             .into_iter()
             .filter(|tok| {
                 let starts_on_or_before = tok.range.start.line <= line_idx;
-                let ends_after_start =
-                    tok.range.end.line > line_idx || (tok.range.end.line == line_idx && tok.range.end.col > 0);
+                let ends_after_start = tok.range.end.line > line_idx
+                    || (tok.range.end.line == line_idx && tok.range.end.col > 0);
                 starts_on_or_before && ends_after_start
             })
             .collect()
@@ -734,7 +734,12 @@ impl CodeEditorBuffer {
 
     /// Replaces the current selection with `replacement` if it matches `query`
     /// under `options`. Returns `true` if a replacement was performed.
-    pub fn replace_current(&mut self, query: &str, replacement: &str, options: FindOptions) -> bool {
+    pub fn replace_current(
+        &mut self,
+        query: &str,
+        replacement: &str,
+        options: FindOptions,
+    ) -> bool {
         if query.is_empty() || self.selection.is_collapsed() {
             return false;
         }
@@ -843,7 +848,15 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
                 }
                 end = i + rel + ch.len_utf8();
             }
-            push_token(&mut tokens, TokenKind::Whitespace, start, end, start_pos, &mut line, &mut col);
+            push_token(
+                &mut tokens,
+                TokenKind::Whitespace,
+                start,
+                end,
+                start_pos,
+                &mut line,
+                &mut col,
+            );
             i = end;
             continue;
         }
@@ -851,7 +864,15 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
         // Line comment: // ...
         if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
             let end = rest.find('\n').map_or(len, |rel| i + rel);
-            push_token(&mut tokens, TokenKind::Comment, start, end, start_pos, &mut line, &mut col);
+            push_token(
+                &mut tokens,
+                TokenKind::Comment,
+                start,
+                end,
+                start_pos,
+                &mut line,
+                &mut col,
+            );
             i = end;
             continue;
         }
@@ -871,7 +892,15 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
                     j += 1;
                 }
             }
-            push_token(&mut tokens, TokenKind::Comment, start, j, start_pos, &mut line, &mut col);
+            push_token(
+                &mut tokens,
+                TokenKind::Comment,
+                start,
+                j,
+                start_pos,
+                &mut line,
+                &mut col,
+            );
             i = j;
             continue;
         }
@@ -902,14 +931,30 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
                     }
                 }
             }
-            push_token(&mut tokens, TokenKind::Attribute, start, j, start_pos, &mut line, &mut col);
+            push_token(
+                &mut tokens,
+                TokenKind::Attribute,
+                start,
+                j,
+                start_pos,
+                &mut line,
+                &mut col,
+            );
             i = j;
             continue;
         }
 
         // Raw string: r"...", r#"..."#, br"...", br#"..."#
         if let Some(end) = try_scan_raw_string(bytes, i) {
-            push_token(&mut tokens, TokenKind::String, start, end, start_pos, &mut line, &mut col);
+            push_token(
+                &mut tokens,
+                TokenKind::String,
+                start,
+                end,
+                start_pos,
+                &mut line,
+                &mut col,
+            );
             i = end;
             continue;
         }
@@ -917,7 +962,15 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
         // Byte string: b"..."
         if b == b'b' && bytes.get(i + 1) == Some(&b'"') {
             let end = scan_quoted_string(bytes, i + 1);
-            push_token(&mut tokens, TokenKind::String, start, end, start_pos, &mut line, &mut col);
+            push_token(
+                &mut tokens,
+                TokenKind::String,
+                start,
+                end,
+                start_pos,
+                &mut line,
+                &mut col,
+            );
             i = end;
             continue;
         }
@@ -925,7 +978,15 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
         // Regular string: "..."
         if b == b'"' {
             let end = scan_quoted_string(bytes, i);
-            push_token(&mut tokens, TokenKind::String, start, end, start_pos, &mut line, &mut col);
+            push_token(
+                &mut tokens,
+                TokenKind::String,
+                start,
+                end,
+                start_pos,
+                &mut line,
+                &mut col,
+            );
             i = end;
             continue;
         }
@@ -933,7 +994,15 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
         // Byte char literal: b'a'
         if b == b'b' && bytes.get(i + 1) == Some(&b'\'') {
             if let Some(end) = try_scan_char_literal(source, i + 1) {
-                push_token(&mut tokens, TokenKind::Char, start, end, start_pos, &mut line, &mut col);
+                push_token(
+                    &mut tokens,
+                    TokenKind::Char,
+                    start,
+                    end,
+                    start_pos,
+                    &mut line,
+                    &mut col,
+                );
                 i = end;
                 continue;
             }
@@ -942,7 +1011,15 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
         // Char literal or lifetime
         if b == b'\'' {
             if let Some(end) = try_scan_char_literal(source, i) {
-                push_token(&mut tokens, TokenKind::Char, start, end, start_pos, &mut line, &mut col);
+                push_token(
+                    &mut tokens,
+                    TokenKind::Char,
+                    start,
+                    end,
+                    start_pos,
+                    &mut line,
+                    &mut col,
+                );
                 i = end;
                 continue;
             }
@@ -955,7 +1032,15 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
                         }
                         end = i + 1 + first_after.len_utf8() + rel + ch.len_utf8();
                     }
-                    push_token(&mut tokens, TokenKind::Lifetime, start, end, start_pos, &mut line, &mut col);
+                    push_token(
+                        &mut tokens,
+                        TokenKind::Lifetime,
+                        start,
+                        end,
+                        start_pos,
+                        &mut line,
+                        &mut col,
+                    );
                     i = end;
                     continue;
                 }
@@ -965,7 +1050,15 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
         // Numeric literal
         if b.is_ascii_digit() {
             let end = scan_number_literal(bytes, i);
-            push_token(&mut tokens, TokenKind::Number, start, end, start_pos, &mut line, &mut col);
+            push_token(
+                &mut tokens,
+                TokenKind::Number,
+                start,
+                end,
+                start_pos,
+                &mut line,
+                &mut col,
+            );
             i = end;
             continue;
         }
@@ -983,11 +1076,27 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
                 let word = &source[start..end];
                 if bytes.get(end) == Some(&b'!') && bytes.get(end + 1) != Some(&b'=') {
                     let macro_end = end + 1;
-                    push_token(&mut tokens, TokenKind::Macro, start, macro_end, start_pos, &mut line, &mut col);
+                    push_token(
+                        &mut tokens,
+                        TokenKind::Macro,
+                        start,
+                        macro_end,
+                        start_pos,
+                        &mut line,
+                        &mut col,
+                    );
                     i = macro_end;
                 } else {
                     let kind = classify_word(word);
-                    push_token(&mut tokens, kind, start, end, start_pos, &mut line, &mut col);
+                    push_token(
+                        &mut tokens,
+                        kind,
+                        start,
+                        end,
+                        start_pos,
+                        &mut line,
+                        &mut col,
+                    );
                     i = end;
                 }
                 continue;
@@ -997,7 +1106,15 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
         // Multi-character operators
         if let Some(op_len) = match_operator(bytes, i) {
             let end = i + op_len;
-            push_token(&mut tokens, TokenKind::Operator, start, end, start_pos, &mut line, &mut col);
+            push_token(
+                &mut tokens,
+                TokenKind::Operator,
+                start,
+                end,
+                start_pos,
+                &mut line,
+                &mut col,
+            );
             i = end;
             continue;
         }
@@ -1005,7 +1122,15 @@ pub fn tokenize_rust(source: &str) -> Vec<Token> {
         // Single-character punctuation or fallback
         let ch_len = rest.chars().next().map_or(1, char::len_utf8);
         let end = i + ch_len;
-        push_token(&mut tokens, TokenKind::Punctuation, start, end, start_pos, &mut line, &mut col);
+        push_token(
+            &mut tokens,
+            TokenKind::Punctuation,
+            start,
+            end,
+            start_pos,
+            &mut line,
+            &mut col,
+        );
         i = end;
     }
 
@@ -1224,10 +1349,7 @@ fn scan_number_literal(bytes: &[u8], start: usize) -> usize {
 
 fn match_operator(bytes: &[u8], i: usize) -> Option<usize> {
     let rest = &bytes[i..];
-    if rest.starts_with(b"..=")
-        || rest.starts_with(b"<<=")
-        || rest.starts_with(b">>=")
-    {
+    if rest.starts_with(b"..=") || rest.starts_with(b"<<=") || rest.starts_with(b">>=") {
         return Some(3);
     }
     const TWO_CHAR: &[&[u8; 2]] = &[
@@ -1307,7 +1429,8 @@ fn find_match_byte_ranges(text: &str, query: &str, options: FindOptions) -> Vec<
     let mut idx = 0usize;
     while idx < text_chars.len() {
         let start_byte = text_chars[idx].0;
-        if let Some(end_byte) = match_case_insensitive_at(&text_chars, idx, text.len(), &query_lower)
+        if let Some(end_byte) =
+            match_case_insensitive_at(&text_chars, idx, text.len(), &query_lower)
         {
             if !options.whole_word || is_word_boundary(text, start_byte, end_byte) {
                 results.push((start_byte, end_byte));
@@ -1415,14 +1538,18 @@ mod tests {
 
         // Cursor on opening `{` at end of line 0
         buf.set_cursor(TextPos::new(0, 10));
-        let pair = buf.match_bracket_at_cursor().expect("should match outer braces");
+        let pair = buf
+            .match_bracket_at_cursor()
+            .expect("should match outer braces");
         assert_eq!(pair.open, TextPos::new(0, 10));
         assert_eq!(pair.close, TextPos::new(3, 0));
         assert_eq!(pair.bracket, '{');
 
         // Cursor right after closing `}` on line 3
         buf.set_cursor(TextPos::new(3, 1));
-        let rev_pair = buf.match_bracket_at_cursor().expect("should match backward");
+        let rev_pair = buf
+            .match_bracket_at_cursor()
+            .expect("should match backward");
         assert_eq!(rev_pair, pair);
 
         // Inside string literal: should not match
@@ -1501,14 +1628,29 @@ mod tests {
         };
         let word_matches = buf.find_all("foo", opts_word);
         assert_eq!(word_matches.len(), 3);
-        assert_eq!(word_matches[0], TextRange::new(TextPos::new(0, 0), TextPos::new(0, 3)));
-        assert_eq!(word_matches[1], TextRange::new(TextPos::new(0, 4), TextPos::new(0, 7)));
-        assert_eq!(word_matches[2], TextRange::new(TextPos::new(0, 15), TextPos::new(0, 18)));
+        assert_eq!(
+            word_matches[0],
+            TextRange::new(TextPos::new(0, 0), TextPos::new(0, 3))
+        );
+        assert_eq!(
+            word_matches[1],
+            TextRange::new(TextPos::new(0, 4), TextPos::new(0, 7))
+        );
+        assert_eq!(
+            word_matches[2],
+            TextRange::new(TextPos::new(0, 15), TextPos::new(0, 18))
+        );
 
         // Wrap-around find_next & find_prev
         let last_end = TextPos::new(0, 18);
-        assert_eq!(buf.find_next("foo", last_end, opts_word), Some(word_matches[0]));
-        assert_eq!(buf.find_prev("foo", TextPos::ZERO, opts_word), Some(word_matches[2]));
+        assert_eq!(
+            buf.find_next("foo", last_end, opts_word),
+            Some(word_matches[0])
+        );
+        assert_eq!(
+            buf.find_prev("foo", TextPos::ZERO, opts_word),
+            Some(word_matches[2])
+        );
 
         // Select and replace current
         buf.set_cursor(TextPos::ZERO);

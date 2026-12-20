@@ -44,7 +44,10 @@ impl fmt::Display for UvUnwrapError {
                 write!(f, "invalid atlas rect {id}: {width}x{height}")
             }
             Self::AtlasOverflow { id, width, height } => {
-                write!(f, "atlas rect {id} ({width}x{height}) does not fit in atlas")
+                write!(
+                    f,
+                    "atlas rect {id} ({width}x{height}) does not fit in atlas"
+                )
             }
         }
     }
@@ -1052,11 +1055,16 @@ mod tests {
             assert!(a.uv_min.x >= 0.0 && a.uv_max.x <= 1.0);
             assert!(a.uv_min.y >= 0.0 && a.uv_max.y <= 1.0);
             for b in &atlas.placements[(i + 1)..] {
-                let overlap_x =
-                    a.px_min[0] < b.px_min[0] + b.px_size[0] && a.px_min[0] + a.px_size[0] > b.px_min[0];
-                let overlap_y =
-                    a.px_min[1] < b.px_min[1] + b.px_size[1] && a.px_min[1] + a.px_size[1] > b.px_min[1];
-                assert!(!(overlap_x && overlap_y), "rects {} and {} overlap", a.id, b.id);
+                let overlap_x = a.px_min[0] < b.px_min[0] + b.px_size[0]
+                    && a.px_min[0] + a.px_size[0] > b.px_min[0];
+                let overlap_y = a.px_min[1] < b.px_min[1] + b.px_size[1]
+                    && a.px_min[1] + a.px_size[1] > b.px_min[1];
+                assert!(
+                    !(overlap_x && overlap_y),
+                    "rects {} and {} overlap",
+                    a.id,
+                    b.id
+                );
             }
         }
 

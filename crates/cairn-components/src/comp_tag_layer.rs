@@ -535,7 +535,10 @@ mod tests {
         comp.set_layer_mask(ALL_LAYERS_MASK);
         assert_eq!(comp.layer_count(), 32);
         assert_eq!(comp.primary_layer(), Some(0));
-        assert_eq!(comp.iter_layers().collect::<Vec<_>>(), (0..=31).collect::<Vec<_>>());
+        assert_eq!(
+            comp.iter_layers().collect::<Vec<_>>(),
+            (0..=31).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -611,16 +614,8 @@ mod tests {
             Some(layer_to_mask(2)),
             StaticFlags::LIGHTING | StaticFlags::PHYSICS,
         ));
-        assert!(!comp.matches_filter(
-            Some("Prop"),
-            Some(layer_to_mask(2)),
-            StaticFlags::NONE,
-        ));
-        assert!(!comp.matches_filter(
-            Some("Terrain"),
-            Some(layer_to_mask(9)),
-            StaticFlags::NONE,
-        ));
+        assert!(!comp.matches_filter(Some("Prop"), Some(layer_to_mask(2)), StaticFlags::NONE,));
+        assert!(!comp.matches_filter(Some("Terrain"), Some(layer_to_mask(9)), StaticFlags::NONE,));
         assert!(!comp.matches_filter(
             Some("Terrain"),
             Some(layer_to_mask(1)),

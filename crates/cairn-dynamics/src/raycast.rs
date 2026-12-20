@@ -599,7 +599,8 @@ mod tests {
         assert_vec3_approx(inside.normal, Vec3::Y);
 
         // Non-unit ray direction scales t accordingly.
-        let scaled = ray_sphere(Ray::new_raw(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)), sphere).unwrap();
+        let scaled =
+            ray_sphere(Ray::new_raw(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)), sphere).unwrap();
         assert_f32_approx(scaled.t, 1.5);
         assert_vec3_approx(scaled.point, Vec3::new(0.0, 0.0, 3.0));
 
@@ -649,11 +650,24 @@ mod tests {
         assert_vec3_approx(back_hit.normal, -Vec3::Z);
 
         // Edge hit and outside miss.
-        let edge_hit =
-            ray_triangle(Ray::new(Vec3::new(0.5, 0.5, 1.0), -Vec3::Z), v0, v1, v2, false).unwrap();
+        let edge_hit = ray_triangle(
+            Ray::new(Vec3::new(0.5, 0.5, 1.0), -Vec3::Z),
+            v0,
+            v1,
+            v2,
+            false,
+        )
+        .unwrap();
         assert_f32_approx(edge_hit.u + edge_hit.v, 1.0);
         assert!(
-            ray_triangle(Ray::new(Vec3::new(0.6, 0.6, 1.0), -Vec3::Z), v0, v1, v2, false).is_none()
+            ray_triangle(
+                Ray::new(Vec3::new(0.6, 0.6, 1.0), -Vec3::Z),
+                v0,
+                v1,
+                v2,
+                false
+            )
+            .is_none()
         );
 
         // Collinear degenerate triangle.

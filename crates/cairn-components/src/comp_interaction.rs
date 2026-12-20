@@ -391,7 +391,9 @@ impl InteractorComponent {
                 self.holding = false;
                 self.cooldown_remaining = sanitize_non_negative(self.cooldown);
             }
-            InteractionResult::Unavailable | InteractionResult::OutOfRange | InteractionResult::Idle => {
+            InteractionResult::Unavailable
+            | InteractionResult::OutOfRange
+            | InteractionResult::Idle => {
                 self.hold_progress = 0.0;
                 self.holding = false;
             }
@@ -641,14 +643,7 @@ mod tests {
         let mut actor = InteractorComponent::new(3.0);
 
         // Disable target mid-hold.
-        let _ = actor.update_interaction(
-            0.4,
-            1,
-            Vec3::ZERO,
-            Vec3::X,
-            &mut target,
-            true,
-        );
+        let _ = actor.update_interaction(0.4, 1, Vec3::ZERO, Vec3::X, &mut target, true);
         target.set_enabled(false);
         assert_eq!(target.hold_progress, 0.0);
         assert_eq!(

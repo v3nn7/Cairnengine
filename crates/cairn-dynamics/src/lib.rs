@@ -25,4 +25,4 @@ pub mod steering;
 pub mod vehicle;
 
 pub use navigation::{CrowdAgent, GridCell, NavGrid, RvoCrowd};
-pub use physics::{PhysicsWorld};
+pub use physics::PhysicsWorld;

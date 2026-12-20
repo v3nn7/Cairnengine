@@ -422,12 +422,7 @@ impl TileLayer {
         true
     }
 
-    fn update_autotiles_and_dirty(
-        &mut self,
-        x: u32,
-        y: u32,
-        stroke_dirty: &mut Option<TileRect>,
-    ) {
+    fn update_autotiles_and_dirty(&mut self, x: u32, y: u32, stroke_dirty: &mut Option<TileRect>) {
         let mut local_rect = TileRect::single(x, y);
         self.refresh_mask_at(x, y);
 
@@ -855,7 +850,9 @@ impl TilemapModel {
 
     /// Returns the accumulated dirty region for `layer_index`.
     pub fn dirty_region(&self, layer_index: usize) -> Option<TileRect> {
-        self.layers.get(layer_index).and_then(TileLayer::dirty_region)
+        self.layers
+            .get(layer_index)
+            .and_then(TileLayer::dirty_region)
     }
 
     /// Takes and clears the accumulated dirty region for `layer_index`.

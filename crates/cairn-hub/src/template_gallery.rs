@@ -1013,11 +1013,18 @@ impl TemplateGallery {
                 .then_with(|| a.1.name.cmp(&b.1.name))
         });
 
-        scored.into_iter().take(limit).map(|(_, entry)| entry).collect()
+        scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, entry)| entry)
+            .collect()
     }
 
     /// Builds a validated [`ProjectManifest`] from `request` and the referenced template.
-    pub fn build_manifest(&self, request: &ManifestRequest) -> Result<ProjectManifest, GalleryError> {
+    pub fn build_manifest(
+        &self,
+        request: &ManifestRequest,
+    ) -> Result<ProjectManifest, GalleryError> {
         let template = self
             .get(&request.template_id)
             .ok_or_else(|| GalleryError::TemplateNotFound(request.template_id.clone()))?;
@@ -1025,12 +1032,16 @@ impl TemplateGallery {
         let project_name = request.project_name.trim();
         let project_id = slugify(project_name);
         if project_name.is_empty() || project_id.is_empty() {
-            return Err(GalleryError::InvalidProjectName(request.project_name.clone()));
+            return Err(GalleryError::InvalidProjectName(
+                request.project_name.clone(),
+            ));
         }
 
         let project_dir = request.project_dir.trim();
         if project_dir.is_empty() {
-            return Err(GalleryError::InvalidProjectPath(request.project_dir.clone()));
+            return Err(GalleryError::InvalidProjectPath(
+                request.project_dir.clone(),
+            ));
         }
 
         let author = request
@@ -1557,7 +1568,11 @@ mod tests {
 
         let mut ids = BTreeSet::new();
         for entry in gallery.all() {
-            assert!(entry.validate().is_ok(), "invalid built-in template: {}", entry.id);
+            assert!(
+                entry.validate().is_ok(),
+                "invalid built-in template: {}",
+                entry.id
+            );
             assert!(ids.insert(entry.id.clone()), "duplicate id: {}", entry.id);
         }
         assert!(gallery.get("EMPTY-3D").is_some());
@@ -1567,17 +1582,27 @@ mod tests {
     fn register_normalizes_and_validates() {
         let mut gallery = TemplateGallery::new();
         gallery
-            .register(sample_entry("  My-Template_1 ", "  My Template  ", TemplateCategory::Starter))
+            .register(sample_entry(
+                "  My-Template_1 ",
+                "  My Template  ",
+                TemplateCategory::Starter,
+            ))
             .expect("should register valid entry");
 
-        let stored = gallery.get("my-template_1").expect("id should be normalized");
+        let stored = gallery
+            .get("my-template_1")
+            .expect("id should be normalized");
         assert_eq!(stored.name, "My Template");
         assert_eq!(stored.tags, vec!["3d".to_owned(), "test".to_owned()]);
         assert_eq!(stored.dependencies, vec!["cairn-scene".to_owned()]);
 
         // Duplicate rejection (case-insensitive after normalization).
         let err = gallery
-            .register(sample_entry("my-template_1", "Duplicate", TemplateCategory::Starter))
+            .register(sample_entry(
+                "my-template_1",
+                "Duplicate",
+                TemplateCategory::Starter,
+            ))
             .unwrap_err();
         assert!(matches!(err, GalleryError::DuplicateId(_)));
 
@@ -1595,7 +1620,9 @@ mod tests {
 
         // Path traversal rejected.
         let mut bad_path = sample_entry("path-check", "Path Check", TemplateCategory::Starter);
-        bad_path.files.push(TemplateFile::new("../secret.txt", "Oops", false));
+        bad_path
+            .files
+            .push(TemplateFile::new("../secret.txt", "Oops", false));
         let err = gallery.register(bad_path).unwrap_err();
         assert!(matches!(err, GalleryError::InvalidFilePath { .. }));
 
@@ -1667,7 +1694,11 @@ mod tests {
                 .with_platform(TargetPlatform::WebAssembly),
         );
         assert_eq!(physics_desktop.len(), 2);
-        assert!(physics_desktop.iter().all(|e| e.has_all_tags(&["3d", "physics"])));
+        assert!(
+            physics_desktop
+                .iter()
+                .all(|e| e.has_all_tags(&["3d", "physics"]))
+        );
 
         let either_tag = gallery.filter(
             &TemplateFilter::new()
@@ -1678,9 +1709,14 @@ mod tests {
         assert_eq!(either_tag.len(), 1);
         assert_eq!(either_tag[0].id, "grid-puzzle");
 
-        let deferred = gallery.filter(&TemplateFilter::new().with_pipeline(RenderPipeline::Deferred));
+        let deferred =
+            gallery.filter(&TemplateFilter::new().with_pipeline(RenderPipeline::Deferred));
         assert!(deferred.len() >= 2);
-        assert!(deferred.iter().all(|e| e.pipeline == RenderPipeline::Deferred));
+        assert!(
+            deferred
+                .iter()
+                .all(|e| e.pipeline == RenderPipeline::Deferred)
+        );
     }
 
     #[test]
@@ -1701,7 +1737,11 @@ mod tests {
         assert!(multi.iter().any(|s| s.entry.id == "2d-platformer"));
 
         // Impossible token combination yields no results.
-        assert!(gallery.search("platformer fog-of-war-nonexistent").is_empty());
+        assert!(
+            gallery
+                .search("platformer fog-of-war-nonexistent")
+                .is_empty()
+        );
 
         // Whitespace-only query returns all templates with zero score.
         let all = gallery.search("   \t  ");
@@ -1780,10 +1820,19 @@ mod tests {
             vec![TargetPlatform::Windows, TargetPlatform::Linux]
         );
         assert!(manifest.tags.contains(&"sci-fi".to_owned()));
-        assert_eq!(manifest.tags.iter().filter(|t| t.as_str() == "3d").count(), 1);
+        assert_eq!(
+            manifest.tags.iter().filter(|t| t.as_str() == "3d").count(),
+            1
+        );
         assert_eq!(manifest.settings.get("msaa").map(String::as_str), Some("8"));
-        assert_eq!(manifest.settings.get("vsync").map(String::as_str), Some("true"));
-        assert_eq!(manifest.settings.get("bloom").map(String::as_str), Some("true"));
+        assert_eq!(
+            manifest.settings.get("vsync").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            manifest.settings.get("bloom").map(String::as_str),
+            Some("true")
+        );
 
         let main_rs = manifest
             .files
@@ -1807,7 +1856,8 @@ mod tests {
         let missing = gallery.build_manifest(&ManifestRequest::new("nope", "Game", "/tmp/game"));
         assert!(matches!(missing, Err(GalleryError::TemplateNotFound(_))));
 
-        let bad_name = gallery.build_manifest(&ManifestRequest::new("empty-3d", "!!!", "/tmp/game"));
+        let bad_name =
+            gallery.build_manifest(&ManifestRequest::new("empty-3d", "!!!", "/tmp/game"));
         assert!(matches!(bad_name, Err(GalleryError::InvalidProjectName(_))));
 
         let bad_dir = gallery.build_manifest(&ManifestRequest::new("empty-3d", "Game", "   "));

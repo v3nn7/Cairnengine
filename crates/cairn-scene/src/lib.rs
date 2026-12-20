@@ -19,9 +19,14 @@ pub mod world_streaming;
 
 pub use camera::{CameraInput, FlyCamera};
 pub use ecs::{Archetype, ArchetypeStore, EcsEntity};
-pub use material_graph::{MaterialGraph, MaterialGraphError, MaterialNode, NodeId, PbrMaterialOutput};
-pub use play_replay::{PlayReplay};
+pub use material_graph::{
+    MaterialGraph, MaterialGraphError, MaterialNode, NodeId, PbrMaterialOutput,
+};
+pub use play_replay::PlayReplay;
 pub use play_session::{PlayEvent, PlayInput, PlaySession, resolve_player_collision};
 pub use prefab::{Prefab, ScenePatch, ScenePatchOp};
-pub use scene::{AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent, LightKind, MeshKind, RigidbodyComponent, Scene, ScriptComponent};
+pub use scene::{
+    AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent, LightKind,
+    MeshKind, RigidbodyComponent, Scene, ScriptComponent,
+};
 pub use timeline::{InterpolationMode, Timeline, Vec3Keyframe, Vec3Track};

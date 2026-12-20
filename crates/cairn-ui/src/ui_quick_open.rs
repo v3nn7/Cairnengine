@@ -92,11 +92,7 @@ pub struct QuickOpenItem {
 impl QuickOpenItem {
     /// Creates a new quick-open entry.
     #[must_use]
-    pub fn new(
-        id: impl Into<String>,
-        kind: QuickOpenKind,
-        label: impl Into<String>,
-    ) -> Self {
+    pub fn new(id: impl Into<String>, kind: QuickOpenKind, label: impl Into<String>) -> Self {
         Self {
             id: id.into(),
             kind,
@@ -308,28 +304,21 @@ pub fn fuzzy_match(query: &str, target: &str) -> Option<FuzzyMatch> {
         return None;
     }
 
-    let q_lower: Vec<char> = q_chars
-        .iter()
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    let t_lower: Vec<char> = t_chars
-        .iter()
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
+    let q_lower: Vec<char> = q_chars.iter().map(|c| c.to_ascii_lowercase()).collect();
+    let t_lower: Vec<char> = t_chars.iter().map(|c| c.to_ascii_lowercase()).collect();
 
     // Fast path for non-ASCII case folding: fall back to Unicode lowercase when needed.
-    let (q_fold, t_fold) = if q_chars.iter().all(char::is_ascii)
-        && t_chars.iter().all(char::is_ascii)
-    {
-        (q_lower, t_lower)
-    } else {
-        let qf: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
-        let tf: Vec<char> = target.chars().flat_map(char::to_lowercase).collect();
-        if qf.len() != q_len || tf.len() != t_len {
-            return greedy_fuzzy_match(&q_chars, &t_chars);
-        }
-        (qf, tf)
-    };
+    let (q_fold, t_fold) =
+        if q_chars.iter().all(char::is_ascii) && t_chars.iter().all(char::is_ascii) {
+            (q_lower, t_lower)
+        } else {
+            let qf: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+            let tf: Vec<char> = target.chars().flat_map(char::to_lowercase).collect();
+            if qf.len() != q_len || tf.len() != t_len {
+                return greedy_fuzzy_match(&q_chars, &t_chars);
+            }
+            (qf, tf)
+        };
 
     if q_len > MAX_DP_QUERY_LEN || t_len > MAX_DP_TARGET_LEN {
         return greedy_fuzzy_match(&q_chars, &t_chars);
@@ -701,7 +690,10 @@ impl QuickOpenPalette {
 
     /// Confirms the currently selected item, records it as recent, and closes the palette.
     pub fn confirm(&mut self) -> Option<QuickOpenItem> {
-        let item = self.results.get(self.selected_index).map(|m| m.item.clone())?;
+        let item = self
+            .results
+            .get(self.selected_index)
+            .map(|m| m.item.clone())?;
         self.record_recent(&item.id);
         self.close();
         Some(item)
@@ -891,8 +883,7 @@ mod tests {
             QuickOpenItem::entity("entity:1", "Player")
                 .with_detail("Scene/Actors/Player")
                 .with_keywords(["hero", "avatar"]),
-            QuickOpenItem::entity("entity:2", "MainCamera")
-                .with_detail("Scene/Cameras/MainCamera"),
+            QuickOpenItem::entity("entity:2", "MainCamera").with_detail("Scene/Cameras/MainCamera"),
             QuickOpenItem::entity("entity:3", "EnemySpawner")
                 .with_detail("Scene/Gameplay/EnemySpawner"),
             QuickOpenItem::asset("asset:1", "hero_diffuse.png")
@@ -909,10 +900,8 @@ mod tests {
             QuickOpenItem::command("cmd:file_search", "Find in Files")
                 .with_detail("Edit")
                 .with_shortcut("Ctrl+Shift+F"),
-            QuickOpenItem::component("comp:rigidbody", "RigidBody")
-                .with_detail("Physics"),
-            QuickOpenItem::component("comp:transform", "Transform")
-                .with_detail("Core"),
+            QuickOpenItem::component("comp:rigidbody", "RigidBody").with_detail("Physics"),
+            QuickOpenItem::component("comp:transform", "Transform").with_detail("Core"),
         ]);
         p
     }
@@ -1023,7 +1012,11 @@ mod tests {
         let mut p = sample_palette();
         p.open_with_prefix(QuickOpenKind::Command);
         assert_eq!(p.active_filter(), Some(QuickOpenKind::Command));
-        assert!(p.results().iter().all(|r| r.item.kind == QuickOpenKind::Command));
+        assert!(
+            p.results()
+                .iter()
+                .all(|r| r.item.kind == QuickOpenKind::Command)
+        );
 
         p.set_query(">ss");
         assert_eq!(p.results()[0].item.id, "cmd:save");

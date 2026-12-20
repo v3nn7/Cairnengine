@@ -192,7 +192,13 @@ impl JsonDiff {
     }
 
     /// Applies this diff strictly to `value`, checking `old` preconditions.
-    pub fn apply(&self, value: &Value, path: &str, entity_id: EntityId, component: &str) -> Result<Value, PatchError> {
+    pub fn apply(
+        &self,
+        value: &Value,
+        path: &str,
+        entity_id: EntityId,
+        component: &str,
+    ) -> Result<Value, PatchError> {
         match self {
             JsonDiff::Replaced { old, new } => {
                 if value != old {
@@ -228,25 +234,23 @@ impl JsonDiff {
                             }
                             map.insert(k.clone(), v.clone());
                         }
-                        JsonDiff::Removed(expected) => {
-                            match map.remove(k) {
-                                Some(actual) if &actual == expected => {}
-                                Some(actual) => {
-                                    return Err(PatchError::PreconditionMismatch {
-                                        entity_id,
-                                        path: format_component_path(component, &sub_path),
-                                        expected: expected.clone(),
-                                        actual,
-                                    });
-                                }
-                                None => {
-                                    return Err(PatchError::FieldNotFound {
-                                        entity_id,
-                                        path: format_component_path(component, &sub_path),
-                                    });
-                                }
+                        JsonDiff::Removed(expected) => match map.remove(k) {
+                            Some(actual) if &actual == expected => {}
+                            Some(actual) => {
+                                return Err(PatchError::PreconditionMismatch {
+                                    entity_id,
+                                    path: format_component_path(component, &sub_path),
+                                    expected: expected.clone(),
+                                    actual,
+                                });
                             }
-                        }
+                            None => {
+                                return Err(PatchError::FieldNotFound {
+                                    entity_id,
+                                    path: format_component_path(component, &sub_path),
+                                });
+                            }
+                        },
                         JsonDiff::Replaced { .. } | JsonDiff::Object(_) => {
                             let cur = map.get(k).ok_or_else(|| PatchError::FieldNotFound {
                                 entity_id,
@@ -620,7 +624,10 @@ impl fmt::Display for PatchError {
             PatchError::ComponentAlreadyExists {
                 entity_id,
                 component,
-            } => write!(f, "component '{component}' already exists on entity {entity_id}"),
+            } => write!(
+                f,
+                "component '{component}' already exists on entity {entity_id}"
+            ),
             PatchError::ComponentNotFound {
                 entity_id,
                 component,
@@ -656,7 +663,10 @@ impl fmt::Display for PatchError {
                 "entity {entity_id} references missing parent {parent_id}"
             ),
             PatchError::CycleDetected { entity_ids } => {
-                write!(f, "hierarchy cycle detected involving entities {entity_ids:?}")
+                write!(
+                    f,
+                    "hierarchy cycle detected involving entities {entity_ids:?}"
+                )
             }
         }
     }
@@ -1038,9 +1048,16 @@ fn merge_entity(
                 }
             }
             (Some(b), Some(o), Some(t)) => {
-                if let Some(merged_val) =
-                    merge_json(base.id, &key, "", Some(b), Some(o), Some(t), strategy, conflicts)
-                {
+                if let Some(merged_val) = merge_json(
+                    base.id,
+                    &key,
+                    "",
+                    Some(b),
+                    Some(o),
+                    Some(t),
+                    strategy,
+                    conflicts,
+                ) {
                     components.insert(key, merged_val);
                 }
             }
@@ -1121,7 +1138,12 @@ fn merge_json(
     }
 }
 
-fn pick_by_strategy<'a, T>(strategy: ConflictStrategy, base: &'a T, ours: &'a T, theirs: &'a T) -> &'a T {
+fn pick_by_strategy<'a, T>(
+    strategy: ConflictStrategy,
+    base: &'a T,
+    ours: &'a T,
+    theirs: &'a T,
+) -> &'a T {
     match strategy {
         ConflictStrategy::ReportConflicts => base,
         ConflictStrategy::PreferOurs => ours,
@@ -1171,7 +1193,10 @@ mod tests {
         let mut scene = SceneSnapshot::new();
         scene.insert_entity(
             EntitySnapshot::new(1, "Root")
-                .with_component("Transform", json!({ "pos": { "x": 0.0, "y": 0.0, "z": 0.0 }, "scale": 1.0 }))
+                .with_component(
+                    "Transform",
+                    json!({ "pos": { "x": 0.0, "y": 0.0, "z": 0.0 }, "scale": 1.0 }),
+                )
                 .with_component("Tag", json!({ "label": "world" })),
         );
         scene.insert_entity(
@@ -1313,10 +1338,11 @@ mod tests {
             "Transform".to_string(),
             json!({ "pos": { "x": 0.0, "y": 5.0, "z": 0.0 }, "scale": 2.0 }),
         );
-        theirs.get_entity_mut(2).unwrap().components.insert(
-            "Camera".to_string(),
-            json!({ "fov": 75.0, "near": 0.1 }),
-        );
+        theirs
+            .get_entity_mut(2)
+            .unwrap()
+            .components
+            .insert("Camera".to_string(), json!({ "fov": 75.0, "near": 0.1 }));
         theirs.insert_entity(EntitySnapshot::new(4, "TheirsEntity"));
 
         let result = merge_three_way(&base, &ours, &theirs, ConflictStrategy::ReportConflicts);
@@ -1373,10 +1399,12 @@ mod tests {
 
         let report = merge_three_way(&base, &ours, &theirs, ConflictStrategy::ReportConflicts);
         assert_eq!(report.conflicts.len(), 2);
-        assert!(report.conflicts.iter().any(|c| matches!(
-            &c.kind,
-            ConflictKind::NameConflict { entity_id: 1, .. }
-        )));
+        assert!(
+            report
+                .conflicts
+                .iter()
+                .any(|c| matches!(&c.kind, ConflictKind::NameConflict { entity_id: 1, .. }))
+        );
         assert!(report.conflicts.iter().any(|c| matches!(
             &c.kind,
             ConflictKind::ComponentFieldConflict { entity_id: 1, component, path, .. }
@@ -1444,10 +1472,12 @@ mod tests {
         theirs.get_entity_mut(2).unwrap().parent = Some(1);
 
         let result = merge_three_way(&base, &ours, &theirs, ConflictStrategy::ReportConflicts);
-        assert!(result.conflicts.iter().any(|c| matches!(
-            &c.kind,
-            ConflictKind::HierarchyCycle { .. }
-        )));
+        assert!(
+            result
+                .conflicts
+                .iter()
+                .any(|c| matches!(&c.kind, ConflictKind::HierarchyCycle { .. }))
+        );
         assert!(result.merged.validate_hierarchy().is_ok());
 
         let mut ours_dangling = base.clone();

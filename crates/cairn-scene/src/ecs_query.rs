@@ -915,7 +915,12 @@ mod tests {
         let uni = a.union(&b);
         assert_eq!(
             uni.iter_ids().collect::<Vec<_>>(),
-            vec![ComponentId(1), ComponentId(2), ComponentId(3), ComponentId(70)]
+            vec![
+                ComponentId(1),
+                ComponentId(2),
+                ComponentId(3),
+                ComponentId(70)
+            ]
         );
 
         let diff = a.difference(&b);

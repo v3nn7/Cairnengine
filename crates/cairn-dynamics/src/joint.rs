@@ -973,7 +973,13 @@ mod tests {
     fn ball_socket_merges_world_anchors_including_static_body() {
         let mut a = JointBody::static_at(Vec3::ZERO, Quat::IDENTITY);
         let mut b = JointBody::dynamic(Vec3::new(2.0, 1.0, 0.0), 1.0);
-        let joint = BallSocketJoint::new(0, 1, Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, 0.0, 0.0), 0.0);
+        let joint = BallSocketJoint::new(
+            0,
+            1,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+            0.0,
+        );
 
         let mut lambda = 0.0;
         for _ in 0..20 {
@@ -1012,7 +1018,12 @@ mod tests {
 
         // Exceed upper limit.
         let mut a = JointBody::static_at(Vec3::ZERO, Quat::IDENTITY);
-        let mut b = JointBody::new(Vec3::ZERO, Quat::from_axis_angle(Vec3::Z, 1.2), 1.0, Vec3::ONE);
+        let mut b = JointBody::new(
+            Vec3::ZERO,
+            Quat::from_axis_angle(Vec3::Z, 1.2),
+            1.0,
+            Vec3::ONE,
+        );
         let (mut lp, mut la, mut ll) = (0.0, 0.0, 0.0);
         for _ in 0..10 {
             joint.solve(&mut a, &mut b, DT, &mut lp, &mut la, &mut ll);
@@ -1021,8 +1032,12 @@ mod tests {
         assert!(angle_hi <= 0.5 + 1e-3, "expected <= 0.5, got {angle_hi}");
 
         // Exceed lower limit.
-        let mut b_lo =
-            JointBody::new(Vec3::ZERO, Quat::from_axis_angle(Vec3::Z, -1.2), 1.0, Vec3::ONE);
+        let mut b_lo = JointBody::new(
+            Vec3::ZERO,
+            Quat::from_axis_angle(Vec3::Z, -1.2),
+            1.0,
+            Vec3::ONE,
+        );
         let (mut lp2, mut la2, mut ll2) = (0.0, 0.0, 0.0);
         for _ in 0..10 {
             joint.solve(&mut a, &mut b_lo, DT, &mut lp2, &mut la2, &mut ll2);
@@ -1039,7 +1054,12 @@ mod tests {
         assert_eq!(joint.limits, Some((-0.4, 0.8)));
 
         let mut a = JointBody::static_at(Vec3::ZERO, Quat::IDENTITY);
-        let mut b = JointBody::new(Vec3::ZERO, Quat::from_axis_angle(Vec3::Z, 0.3), 1.0, Vec3::ONE);
+        let mut b = JointBody::new(
+            Vec3::ZERO,
+            Quat::from_axis_angle(Vec3::Z, 0.3),
+            1.0,
+            Vec3::ONE,
+        );
         let (mut lp, mut la, mut ll) = (0.0, 0.0, 0.0);
         let res = joint.solve(&mut a, &mut b, DT, &mut lp, &mut la, &mut ll);
         assert!(res.satisfied);

@@ -85,9 +85,9 @@ impl FromStr for ReleaseChannel {
             "stable" => Ok(Self::Stable),
             "beta" => Ok(Self::Beta),
             "nightly" => Ok(Self::Nightly),
-            other => bail!(
-                "Unknown release channel '{other}' (expected 'stable', 'beta', or 'nightly')"
-            ),
+            other => {
+                bail!("Unknown release channel '{other}' (expected 'stable', 'beta', or 'nightly')")
+            }
         }
     }
 }
@@ -572,14 +572,32 @@ mod tests {
         assert_eq!(ReleaseChannel::Nightly.to_string(), "nightly");
         assert_eq!(ReleaseChannel::all().len(), 3);
 
-        assert_eq!("STABLE".parse::<ReleaseChannel>().unwrap(), ReleaseChannel::Stable);
-        assert_eq!("beta".parse::<ReleaseChannel>().unwrap(), ReleaseChannel::Beta);
-        assert_eq!(" Nightly ".parse::<ReleaseChannel>().unwrap(), ReleaseChannel::Nightly);
+        assert_eq!(
+            "STABLE".parse::<ReleaseChannel>().unwrap(),
+            ReleaseChannel::Stable
+        );
+        assert_eq!(
+            "beta".parse::<ReleaseChannel>().unwrap(),
+            ReleaseChannel::Beta
+        );
+        assert_eq!(
+            " Nightly ".parse::<ReleaseChannel>().unwrap(),
+            ReleaseChannel::Nightly
+        );
         assert!("canary".parse::<ReleaseChannel>().is_err());
 
-        assert_eq!(ReleaseChannel::infer_from_version("0.1.0"), ReleaseChannel::Stable);
-        assert_eq!(ReleaseChannel::infer_from_version("0.2.0-beta.1"), ReleaseChannel::Beta);
-        assert_eq!(ReleaseChannel::infer_from_version("0.2.0-rc.2"), ReleaseChannel::Beta);
+        assert_eq!(
+            ReleaseChannel::infer_from_version("0.1.0"),
+            ReleaseChannel::Stable
+        );
+        assert_eq!(
+            ReleaseChannel::infer_from_version("0.2.0-beta.1"),
+            ReleaseChannel::Beta
+        );
+        assert_eq!(
+            ReleaseChannel::infer_from_version("0.2.0-rc.2"),
+            ReleaseChannel::Beta
+        );
         assert_eq!(
             ReleaseChannel::infer_from_version("0.3.0-nightly.20261219"),
             ReleaseChannel::Nightly
@@ -644,7 +662,11 @@ mod tests {
             .add_install(sample_install("0.2.0", ReleaseChannel::Beta, false))
             .unwrap();
         catalog
-            .add_install(sample_install("0.3.0-nightly", ReleaseChannel::Nightly, false))
+            .add_install(sample_install(
+                "0.3.0-nightly",
+                ReleaseChannel::Nightly,
+                false,
+            ))
             .unwrap();
 
         assert!(!catalog.remove_install("0.0.0"));

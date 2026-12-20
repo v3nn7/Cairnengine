@@ -169,9 +169,7 @@ impl GeneratedMesh {
         }
 
         for (i, vertex) in self.vertices.iter().enumerate() {
-            if !vertex.position.is_finite()
-                || !vertex.normal.is_finite()
-                || !vertex.uv.is_finite()
+            if !vertex.position.is_finite() || !vertex.normal.is_finite() || !vertex.uv.is_finite()
             {
                 return Err(GeometryError::NonFiniteVertex { vertex: i });
             }
@@ -358,8 +356,7 @@ pub fn generate_cone(
             let u = s as f32 / segments as f32;
             let theta = u * TAU;
             let (sin_theta, cos_theta) = theta.sin_cos();
-            let normal =
-                Vec3::new(cos_theta * slope_r, slope_y, sin_theta * slope_r).normalize();
+            let normal = Vec3::new(cos_theta * slope_r, slope_y, sin_theta * slope_r).normalize();
             let position = Vec3::new(cos_theta * ring_radius, y, sin_theta * ring_radius);
             mesh.push_vertex(position, normal, Vec2::new(u, v));
         }
@@ -871,7 +868,10 @@ mod tests {
         let mut bad_count = GeneratedMesh::new();
         bad_count.push_vertex(Vec3::ZERO, Vec3::Y, Vec2::ZERO);
         bad_count.indices.push(0);
-        assert_eq!(bad_count.validate(), Err(GeometryError::InvalidIndexCount(1)));
+        assert_eq!(
+            bad_count.validate(),
+            Err(GeometryError::InvalidIndexCount(1))
+        );
 
         let mut oob = GeneratedMesh::new();
         oob.push_vertex(Vec3::ZERO, Vec3::Y, Vec2::ZERO);

@@ -149,9 +149,7 @@ impl ModVersion {
 
         let parse_part = |s: &str| {
             s.parse::<u32>().map_err(|_| {
-                ModLoaderError::ParseError(format!(
-                    "invalid version component '{s}' in '{input}'"
-                ))
+                ModLoaderError::ParseError(format!("invalid version component '{s}' in '{input}'"))
             })
         };
 
@@ -238,11 +236,8 @@ impl VersionClause {
                 if candidate < self.version {
                     return false;
                 }
-                let upper = ModVersion::new(
-                    self.version.major,
-                    self.version.minor.saturating_add(1),
-                    0,
-                );
+                let upper =
+                    ModVersion::new(self.version.major, self.version.minor.saturating_add(1), 0);
                 candidate < upper
             }
         }
@@ -517,8 +512,9 @@ impl ModManifest {
         if !is_valid_mod_id(&self.id) {
             return Err(ModLoaderError::InvalidManifest {
                 id: self.id.clone(),
-                reason: "id must be non-empty and contain only ASCII letters, digits, '-', '_', or '.'"
-                    .to_string(),
+                reason:
+                    "id must be non-empty and contain only ASCII letters, digits, '-', '_', or '.'"
+                        .to_string(),
             });
         }
 
@@ -672,7 +668,10 @@ impl PartialOrd for ReadyMod {
 /// for the supplied map of enabled mods.
 fn build_graph<'a>(
     enabled: &BTreeMap<&'a str, &'a ModManifest>,
-) -> (BTreeMap<&'a str, BTreeSet<&'a str>>, BTreeMap<&'a str, usize>) {
+) -> (
+    BTreeMap<&'a str, BTreeSet<&'a str>>,
+    BTreeMap<&'a str, usize>,
+) {
     let mut adjacency: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
     let mut in_degree: BTreeMap<&'a str, usize> = BTreeMap::new();
 
@@ -724,8 +723,7 @@ fn find_cycle_in_graph(adjacency: &BTreeMap<&str, BTreeSet<&str>>) -> Option<Vec
         Black,
     }
 
-    let mut colors: HashMap<&str, Color> =
-        adjacency.keys().map(|&k| (k, Color::White)).collect();
+    let mut colors: HashMap<&str, Color> = adjacency.keys().map(|&k| (k, Color::White)).collect();
     let mut stack: Vec<&str> = Vec::new();
 
     fn dfs<'a>(
@@ -1004,7 +1002,10 @@ mod tests {
 
     #[test]
     fn parse_version_and_requirements() {
-        assert_eq!(ModVersion::parse("1.2.3").unwrap(), ModVersion::new(1, 2, 3));
+        assert_eq!(
+            ModVersion::parse("1.2.3").unwrap(),
+            ModVersion::new(1, 2, 3)
+        );
         assert_eq!(ModVersion::parse("v2.4").unwrap(), ModVersion::new(2, 4, 0));
         assert_eq!(ModVersion::parse("3").unwrap(), ModVersion::new(3, 0, 0));
         assert!(ModVersion::parse("").is_err());
@@ -1086,7 +1087,8 @@ mod tests {
         ));
 
         m = make_mod("self_inc", (1, 0, 0));
-        m.incompatible_with.push(ModIncompatibility::new("self_inc"));
+        m.incompatible_with
+            .push(ModIncompatibility::new("self_inc"));
         assert!(matches!(
             m.validate(),
             Err(ModLoaderError::InvalidManifest { .. })
@@ -1119,7 +1121,9 @@ mod tests {
 
         let mut disabled = make_mod("disabled_mod", (1, 0, 0));
         disabled.enabled = false;
-        disabled.dependencies.push(ModDependency::required("nonexistent"));
+        disabled
+            .dependencies
+            .push(ModDependency::required("nonexistent"));
 
         let plan = resolve_load_order(&[patch, mod_a, disabled, mod_b, base]).unwrap();
         assert_eq!(plan.ids(), vec!["base", "mod_b", "mod_a", "patch"]);
@@ -1144,8 +1148,12 @@ mod tests {
     #[test]
     fn missing_dependency_and_optional_dependency() {
         let mut consumer = make_mod("consumer", (1, 0, 0));
-        consumer.dependencies.push(ModDependency::required("missing_core"));
-        consumer.dependencies.push(ModDependency::optional("missing_opt"));
+        consumer
+            .dependencies
+            .push(ModDependency::required("missing_core"));
+        consumer
+            .dependencies
+            .push(ModDependency::optional("missing_opt"));
 
         let err = resolve_load_order(&[consumer.clone()]).unwrap_err();
         assert_eq!(
@@ -1254,8 +1262,23 @@ mod tests {
 
         let report = check_mods(&[a, b]);
         assert!(!report.valid);
-        assert!(report.issues.iter().any(|e| matches!(e, ModLoaderError::MissingDependency { .. })));
-        assert!(report.issues.iter().any(|e| matches!(e, ModLoaderError::IncompatibleMods { .. })));
-        assert!(report.issues.iter().any(|e| matches!(e, ModLoaderError::CycleDetected(_))));
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|e| matches!(e, ModLoaderError::MissingDependency { .. }))
+        );
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|e| matches!(e, ModLoaderError::IncompatibleMods { .. }))
+        );
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|e| matches!(e, ModLoaderError::CycleDetected(_)))
+        );
     }
 }

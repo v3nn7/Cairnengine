@@ -890,7 +890,9 @@ mod tests {
         assert_eq!(e1.old_path, "models/old.glb");
         assert_eq!(e1.new_path, "models/mid.glb");
 
-        let e2 = db.rename_by_path("models/mid.glb", "models/new.glb").unwrap();
+        let e2 = db
+            .rename_by_path("models/mid.glb", "models/new.glb")
+            .unwrap();
         assert_eq!(e2.sequence, 1);
 
         assert_eq!(db.guid_for_path("models/old.glb"), None);
@@ -965,7 +967,10 @@ mod tests {
 
         assert_eq!(db.dependents_of(texture), vec![material]);
         assert_eq!(db.dependents_of(material), vec![prefab]);
-        assert_eq!(db.transitive_dependents(texture), BTreeSet::from([material, prefab, scene]));
+        assert_eq!(
+            db.transitive_dependents(texture),
+            BTreeSet::from([material, prefab, scene])
+        );
         assert_eq!(
             db.transitive_dependencies(scene),
             BTreeSet::from([prefab, material, texture, missing])
@@ -997,7 +1002,10 @@ mod tests {
         db.add_dependency(g(2), g(3)).unwrap();
         db.add_dependency(g(3), g(1)).unwrap();
 
-        assert_eq!(db.transitive_dependencies(g(1)), BTreeSet::from([g(2), g(3)]));
+        assert_eq!(
+            db.transitive_dependencies(g(1)),
+            BTreeSet::from([g(2), g(3)])
+        );
         assert_eq!(db.transitive_dependents(g(1)), BTreeSet::from([g(2), g(3)]));
 
         db.remove(g(2));

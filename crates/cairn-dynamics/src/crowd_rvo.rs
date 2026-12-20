@@ -199,7 +199,13 @@ impl RvoSolver {
             }
 
             let mut result = agent.preferred_velocity;
-            let line_fail = linear_program_2(&lines, max_speed, agent.preferred_velocity, false, &mut result);
+            let line_fail = linear_program_2(
+                &lines,
+                max_speed,
+                agent.preferred_velocity,
+                false,
+                &mut result,
+            );
             if line_fail < lines.len() {
                 linear_program_3(&lines, line_fail, max_speed, &mut result);
             }
@@ -404,7 +410,10 @@ fn linear_program_1(
             *result = line.point + line.direction * t_left;
         }
     } else {
-        let t = line.direction.dot(opt_velocity - line.point).clamp(t_left, t_right);
+        let t = line
+            .direction
+            .dot(opt_velocity - line.point)
+            .clamp(t_left, t_right);
         *result = line.point + line.direction * t;
     }
 
@@ -569,8 +578,14 @@ mod tests {
         assert!(min_dist >= radius * 2.0 - 0.15, "min_dist was {min_dist}");
         let p1 = solver.get_agent(1).unwrap().position;
         let p2 = solver.get_agent(2).unwrap().position;
-        assert!(p1.x > 3.0, "agent 1 did not make progress past center: {p1:?}");
-        assert!(p2.x < -3.0, "agent 2 did not make progress past center: {p2:?}");
+        assert!(
+            p1.x > 3.0,
+            "agent 1 did not make progress past center: {p1:?}"
+        );
+        assert!(
+            p2.x < -3.0,
+            "agent 2 did not make progress past center: {p2:?}"
+        );
     }
 
     #[test]
@@ -620,10 +635,14 @@ mod tests {
         let vels = solver.compute_new_velocities(0.1);
         assert!(vels[0].length() > 0.0);
         assert!(vels[1].length() > 0.0);
-        assert!(vels[0].dot(vels[1]) < 0.0, "agents should push in opposite directions");
+        assert!(
+            vels[0].dot(vels[1]) < 0.0,
+            "agents should push in opposite directions"
+        );
 
         solver.step(0.1);
-        let d = (solver.get_agent(1).unwrap().position - solver.get_agent(2).unwrap().position).length();
+        let d = (solver.get_agent(1).unwrap().position - solver.get_agent(2).unwrap().position)
+            .length();
         assert!(d > 0.0);
     }
 

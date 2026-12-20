@@ -169,9 +169,18 @@ impl<'a> ParsedSemVer<'a> {
         };
 
         let mut parts = core.split('.');
-        let major = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-        let minor = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-        let patch = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        let major = parts
+            .next()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let minor = parts
+            .next()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let patch = parts
+            .next()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
 
         Self {
             major,
@@ -308,15 +317,15 @@ fn is_valid_host_port(host_port: &str) -> bool {
             return false;
         };
         let ipv6 = &host_port[1..close_idx];
-        if ipv6.is_empty() || !ipv6.bytes().all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
+        if ipv6.is_empty()
+            || !ipv6
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
         {
             return false;
         }
         let remainder = &host_port[close_idx + 1..];
-        return remainder.is_empty()
-            || remainder
-                .strip_prefix(':')
-                .is_some_and(is_valid_port);
+        return remainder.is_empty() || remainder.strip_prefix(':').is_some_and(is_valid_port);
     }
 
     let (host, port) = match host_port.split_once(':') {
@@ -338,11 +347,7 @@ fn is_valid_port(port: &str) -> bool {
 }
 
 fn is_valid_hostname(host: &str) -> bool {
-    if host.is_empty()
-        || host.starts_with('.')
-        || host.ends_with('.')
-        || host.contains("..")
-    {
+    if host.is_empty() || host.starts_with('.') || host.ends_with('.') || host.contains("..") {
         return false;
     }
 
@@ -405,9 +410,15 @@ mod tests {
         assert_eq!(compare_semver("1.2.9", "v1.2.10"), Ordering::Less);
         assert_eq!(compare_semver("v10.0.0", "v9.99.99"), Ordering::Greater);
         assert_eq!(compare_semver("0.12.34", "0.12.34"), Ordering::Equal);
-        assert_eq!(compare_semver("1.0.0-alpha.2", "1.0.0-alpha.10"), Ordering::Less);
+        assert_eq!(
+            compare_semver("1.0.0-alpha.2", "1.0.0-alpha.10"),
+            Ordering::Less
+        );
         assert_eq!(compare_semver("1.0.0-rc.1", "1.0.0"), Ordering::Less);
-        assert_eq!(compare_semver("1.0.0+build.1", "1.0.0+build.99"), Ordering::Equal);
+        assert_eq!(
+            compare_semver("1.0.0+build.1", "1.0.0+build.99"),
+            Ordering::Equal
+        );
     }
 
     #[test]
@@ -428,13 +439,17 @@ mod tests {
 
     #[test]
     fn https_url_check_accepts_valid_and_rejects_invalid_urls() {
-        assert!(is_valid_https_url("https://v3nn7.github.io/Cairnengine/latest.json"));
+        assert!(is_valid_https_url(
+            "https://v3nn7.github.io/Cairnengine/latest.json"
+        ));
         assert!(is_valid_https_url("https://example.com"));
         assert!(is_valid_https_url("https://example.com:8443/path?a=1#frag"));
         assert!(is_valid_https_url("https://[::1]:8443/latest.json"));
 
         assert!(!is_valid_https_url(""));
-        assert!(!is_valid_https_url("http://v3nn7.github.io/Cairnengine/latest.json"));
+        assert!(!is_valid_https_url(
+            "http://v3nn7.github.io/Cairnengine/latest.json"
+        ));
         assert!(!is_valid_https_url("ftp://example.com/latest.json"));
         assert!(!is_valid_https_url("file:///tmp/latest.json"));
         assert!(!is_valid_https_url("https://"));

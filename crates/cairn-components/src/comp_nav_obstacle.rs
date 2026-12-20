@@ -134,7 +134,9 @@ impl NavObstacleShape {
             Self::Cylinder {
                 radius,
                 half_height,
-            } => radius.is_finite() && half_height.is_finite() && radius >= 0.0 && half_height >= 0.0,
+            } => {
+                radius.is_finite() && half_height.is_finite() && radius >= 0.0 && half_height >= 0.0
+            }
         }
     }
 }
@@ -283,7 +285,11 @@ impl NavObstacleComponent {
     }
 
     /// Returns a tight world-space axis-aligned bounding box `(min, max)` for a rotated entity.
-    pub fn world_bounds_rotated(&self, entity_position: Vec3, entity_rotation: Quat) -> (Vec3, Vec3) {
+    pub fn world_bounds_rotated(
+        &self,
+        entity_position: Vec3,
+        entity_rotation: Quat,
+    ) -> (Vec3, Vec3) {
         let center = self.world_center_rotated(entity_position, entity_rotation);
         let half = self.shape.rotated_half_extents(entity_rotation);
         (center - half, center + half)
@@ -648,7 +654,10 @@ mod tests {
 
         obs.enabled = false;
         assert!(!obs.contains_point(Vec3::new(3.0, 0.0, 4.0), Vec3::new(3.0, 0.0, 4.0)));
-        assert_eq!(obs.update(0.1, Vec3::new(3.0, 0.0, 4.0)), CarveUpdate::Uncarved);
+        assert_eq!(
+            obs.update(0.1, Vec3::new(3.0, 0.0, 4.0)),
+            CarveUpdate::Uncarved
+        );
         assert!(!obs.is_carved);
         assert_eq!(obs.stationary_timer, 0.0);
 

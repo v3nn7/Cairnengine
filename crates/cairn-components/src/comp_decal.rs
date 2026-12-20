@@ -349,8 +349,14 @@ mod tests {
             .with_normal_angle_fade(30.0, 60.0);
 
         assert_eq!(decal.half_extents, Vec3::new(1.0, 2.0, 0.25));
-        assert_eq!(decal.material_ref.as_deref(), Some("materials/bullet_hole.mat"));
-        assert_eq!(decal.texture_ref.as_deref(), Some("textures/bullet_hole.png"));
+        assert_eq!(
+            decal.material_ref.as_deref(),
+            Some("materials/bullet_hole.mat")
+        );
+        assert_eq!(
+            decal.texture_ref.as_deref(),
+            Some("textures/bullet_hole.png")
+        );
         assert!((decal.opacity - 0.8).abs() < 1e-6);
         assert_eq!(decal.sort_order, 12);
         assert_eq!(decal.normal_angle_fade_start_deg, 30.0);
@@ -425,7 +431,11 @@ mod tests {
         // Aligned (0 deg) -> full opacity.
         assert!((decal.normal_fade_factor(proj, Vec3::Z) - 1.0).abs() < 1e-5);
         // Midpoint (45 deg) -> smoothstep(0.5) = 0.5.
-        let mid_normal = Vec3::new(45.0_f32.to_radians().sin(), 0.0, 45.0_f32.to_radians().cos());
+        let mid_normal = Vec3::new(
+            45.0_f32.to_radians().sin(),
+            0.0,
+            45.0_f32.to_radians().cos(),
+        );
         assert!((decal.normal_fade_factor(proj, mid_normal) - 0.5).abs() < 1e-4);
         // Beyond end (90 deg) -> 0.0.
         assert_eq!(decal.normal_fade_factor(proj, Vec3::X), 0.0);
@@ -434,8 +444,16 @@ mod tests {
 
         // Hard threshold when start == end.
         let hard = DecalComponent::default().with_normal_angle_fade(45.0, 45.0);
-        let below = Vec3::new(44.0_f32.to_radians().sin(), 0.0, 44.0_f32.to_radians().cos());
-        let above = Vec3::new(46.0_f32.to_radians().sin(), 0.0, 46.0_f32.to_radians().cos());
+        let below = Vec3::new(
+            44.0_f32.to_radians().sin(),
+            0.0,
+            44.0_f32.to_radians().cos(),
+        );
+        let above = Vec3::new(
+            46.0_f32.to_radians().sin(),
+            0.0,
+            46.0_f32.to_radians().cos(),
+        );
         assert_eq!(hard.normal_fade_factor(proj, below), 1.0);
         assert_eq!(hard.normal_fade_factor(proj, above), 0.0);
     }
@@ -490,7 +508,8 @@ mod tests {
         assert_eq!(decal, parsed);
 
         // Missing fields should fall back to Default via #[serde(default)].
-        let minimal: DecalComponent = serde_json::from_str("{}").expect("deserialize minimal decal");
+        let minimal: DecalComponent =
+            serde_json::from_str("{}").expect("deserialize minimal decal");
         assert_eq!(minimal, DecalComponent::default());
     }
 }

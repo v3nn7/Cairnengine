@@ -182,10 +182,9 @@ impl BloomBuffer {
         if self.is_empty() {
             return [0.0; 4];
         }
-        let fx = (u.clamp(0.0, 1.0) * self.width as f32 - 0.5)
-            .clamp(0.0, (self.width - 1) as f32);
-        let fy = (v.clamp(0.0, 1.0) * self.height as f32 - 0.5)
-            .clamp(0.0, (self.height - 1) as f32);
+        let fx = (u.clamp(0.0, 1.0) * self.width as f32 - 0.5).clamp(0.0, (self.width - 1) as f32);
+        let fy =
+            (v.clamp(0.0, 1.0) * self.height as f32 - 0.5).clamp(0.0, (self.height - 1) as f32);
 
         let x0 = fx.floor() as usize;
         let y0 = fy.floor() as usize;
@@ -389,12 +388,7 @@ pub fn gaussian_kernel_1d(sigma: f32, radius: usize) -> Vec<f32> {
 ///
 /// Non-finite and negative input channels are clamped to `0.0`, and extracted RGB channels
 /// are clamped to `clamp_max` to suppress single-pixel HDR fireflies. Alpha is preserved.
-pub fn threshold_pass(
-    src: &BloomBuffer,
-    threshold: f32,
-    knee: f32,
-    clamp_max: f32,
-) -> BloomBuffer {
+pub fn threshold_pass(src: &BloomBuffer, threshold: f32, knee: f32, clamp_max: f32) -> BloomBuffer {
     let limit = if clamp_max.is_finite() {
         clamp_max.max(0.0)
     } else {
@@ -628,7 +622,9 @@ impl BloomPassExecutor {
         let mut downsample_mips = Vec::with_capacity(cfg.max_mips);
         let mut prev = &thresholded;
         for level in 0..cfg.max_mips {
-            if level > 0 && prev.width() <= cfg.min_mip_extent && prev.height() <= cfg.min_mip_extent
+            if level > 0
+                && prev.width() <= cfg.min_mip_extent
+                && prev.height() <= cfg.min_mip_extent
             {
                 break;
             }
@@ -842,7 +838,10 @@ mod tests {
     fn executor_rejects_empty_input() {
         let executor = BloomPassExecutor::default();
         let empty = BloomBuffer::new(0, 8);
-        assert_eq!(executor.execute(&empty).unwrap_err(), BloomError::EmptyInput);
+        assert_eq!(
+            executor.execute(&empty).unwrap_err(),
+            BloomError::EmptyInput
+        );
     }
 
     #[test]

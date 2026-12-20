@@ -96,8 +96,12 @@ impl PostProcessSettings {
         self.exposure = sanitize_clamped(self.exposure, defaults.exposure, -16.0, 16.0);
         self.bloom_intensity = sanitize_min(self.bloom_intensity, defaults.bloom_intensity, 0.0);
         self.bloom_threshold = sanitize_min(self.bloom_threshold, defaults.bloom_threshold, 0.0);
-        self.vignette_intensity =
-            sanitize_clamped(self.vignette_intensity, defaults.vignette_intensity, 0.0, 1.0);
+        self.vignette_intensity = sanitize_clamped(
+            self.vignette_intensity,
+            defaults.vignette_intensity,
+            0.0,
+            1.0,
+        );
         self.vignette_smoothness = sanitize_clamped(
             self.vignette_smoothness,
             defaults.vignette_smoothness,
@@ -341,9 +345,9 @@ pub fn evaluate_post_process_stack(
 
     active.sort_by_key(|(priority, _, _)| *priority);
 
-    active
-        .into_iter()
-        .fold(base, |acc, (_, weight, settings)| acc.lerp(settings, weight))
+    active.into_iter().fold(base, |acc, (_, weight, settings)| {
+        acc.lerp(settings, weight)
+    })
 }
 
 fn sanitize_clamped(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
@@ -491,12 +495,8 @@ mod tests {
 
     #[test]
     fn sphere_volume_zero_blend_distance_is_hard_cutoff() {
-        let vol = PostProcessVolumeComponent::new_sphere(
-            5.0,
-            0.0,
-            0,
-            PostProcessSettings::default(),
-        );
+        let vol =
+            PostProcessVolumeComponent::new_sphere(5.0, 0.0, 0, PostProcessSettings::default());
 
         assert!(approx_eq(
             vol.compute_blend_weight(Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0)),

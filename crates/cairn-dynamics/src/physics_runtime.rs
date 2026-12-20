@@ -14,7 +14,9 @@ use std::fmt;
 pub const MAX_COLLISION_LAYERS: usize = 32;
 
 /// Unique identifier for a body registered inside [`PhysicsRuntime`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
 pub struct BodyId(pub u64);
 
 impl fmt::Display for BodyId {
@@ -686,7 +688,11 @@ impl PhysicsRuntime {
     #[must_use]
     pub fn interpolated_position(&self, id: BodyId) -> Option<Vec3> {
         let body = self.bodies.get(&id)?;
-        let prev = self.previous_positions.get(&id).copied().unwrap_or(body.position);
+        let prev = self
+            .previous_positions
+            .get(&id)
+            .copied()
+            .unwrap_or(body.position);
         let alpha = (self.accumulator / self.config.fixed_dt).clamp(0.0, 1.0);
         Some(prev.lerp(body.position, alpha))
     }
@@ -988,13 +994,14 @@ impl PhysicsRuntime {
             return;
         }
 
-        let correction_depth = (contact.penetration - self.config.position_correction_slop).max(0.0);
+        let correction_depth =
+            (contact.penetration - self.config.position_correction_slop).max(0.0);
         if correction_depth <= 0.0 {
             return;
         }
 
-        let correction =
-            contact.normal * (correction_depth / inv_mass_sum * self.config.position_correction_percent);
+        let correction = contact.normal
+            * (correction_depth / inv_mass_sum * self.config.position_correction_percent);
 
         if let Some(a_mut) = self.bodies.get_mut(&contact.body_a)
             && inv_mass_a > 0.0
@@ -1240,8 +1247,16 @@ mod tests {
         let report = rt.step_fixed();
         assert!(report.contacts.is_empty());
         assert!(report.collision_events.is_empty());
-        assert!(approx_eq(rt.get_body(id_a).unwrap().linear_velocity.x, 5.0, 1e-5));
-        assert!(approx_eq(rt.get_body(id_b).unwrap().linear_velocity.x, 0.0, 1e-5));
+        assert!(approx_eq(
+            rt.get_body(id_a).unwrap().linear_velocity.x,
+            5.0,
+            1e-5
+        ));
+        assert!(approx_eq(
+            rt.get_body(id_b).unwrap().linear_velocity.x,
+            0.0,
+            1e-5
+        ));
     }
 
     #[test]
@@ -1253,7 +1268,13 @@ mod tests {
         let mover_id = rt.add_body(b);
 
         let _ = rt.step_fixed();
-        assert_eq!(rt.query_aabb(&Aabb::from_center_half_extents(Vec3::ZERO, Vec3::splat(2.0)), 1 << 2), vec![mover_id]);
+        assert_eq!(
+            rt.query_aabb(
+                &Aabb::from_center_half_extents(Vec3::ZERO, Vec3::splat(2.0)),
+                1 << 2
+            ),
+            vec![mover_id]
+        );
         assert!(rt.remove_body(mover_id).is_some());
         assert_eq!(rt.body_count(), 1);
         assert!(rt.get_body(trigger_id).is_some());

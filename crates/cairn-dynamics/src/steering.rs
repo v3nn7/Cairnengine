@@ -221,11 +221,7 @@ pub fn arrive(agent: &SteeringAgent, target: Vec3, slowing_radius: f32) -> Vec3 
 }
 
 /// Estimates how far ahead in time to predict a moving target's position.
-fn prediction_time(
-    agent: &SteeringAgent,
-    other_position: Vec3,
-    max_prediction: f32,
-) -> f32 {
+fn prediction_time(agent: &SteeringAgent, other_position: Vec3, max_prediction: f32) -> f32 {
     if !max_prediction.is_finite() || max_prediction <= 0.0 {
         return 0.0;
     }
@@ -524,13 +520,19 @@ mod tests {
         assert_vec3_near(force, Vec3::new(-10.0, 0.0, 0.0), 1e-5);
         assert_eq!(flee(&agent, Vec3::ZERO), Vec3::ZERO);
 
-        assert_eq!(flee_within(&agent, Vec3::new(5.0, 0.0, 0.0), 4.0), Vec3::ZERO);
+        assert_eq!(
+            flee_within(&agent, Vec3::new(5.0, 0.0, 0.0), 4.0),
+            Vec3::ZERO
+        );
         assert_vec3_near(
             flee_within(&agent, Vec3::new(5.0, 0.0, 0.0), 5.0),
             Vec3::new(-10.0, 0.0, 0.0),
             1e-5,
         );
-        assert_eq!(flee_within(&agent, Vec3::new(1.0, 0.0, 0.0), -1.0), Vec3::ZERO);
+        assert_eq!(
+            flee_within(&agent, Vec3::new(1.0, 0.0, 0.0), -1.0),
+            Vec3::ZERO
+        );
     }
 
     #[test]
@@ -556,7 +558,11 @@ mod tests {
         );
         // At target with velocity: brakes opposite to velocity.
         let moving = agent_at(Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0));
-        assert_vec3_near(arrive(&moving, Vec3::ZERO, 5.0), Vec3::new(-4.0, 0.0, 0.0), 1e-5);
+        assert_vec3_near(
+            arrive(&moving, Vec3::ZERO, 5.0),
+            Vec3::new(-4.0, 0.0, 0.0),
+            1e-5,
+        );
     }
 
     #[test]
@@ -600,7 +606,10 @@ mod tests {
         let f2 = wander(&agent, &params, &mut s2, 0.8);
         assert_vec3_near(f1, f2, 1e-6);
         assert_eq!(s1, s2);
-        assert!(f1.y.abs() < 1e-5, "horizontal wander should stay in XZ plane");
+        assert!(
+            f1.y.abs() < 1e-5,
+            "horizontal wander should stay in XZ plane"
+        );
         assert!(f1.length() <= agent.max_force + 1e-5);
 
         // Vertical forward vector must not produce NaN.
@@ -624,7 +633,10 @@ mod tests {
         assert_vec3_near(force, Vec3::new(-10.0, 0.0, 0.0), 1e-5);
 
         // No neighbors in range => zero force.
-        assert_eq!(separation(&self_agent, &[self_agent, out_of_range], 5.0), Vec3::ZERO);
+        assert_eq!(
+            separation(&self_agent, &[self_agent, out_of_range], 5.0),
+            Vec3::ZERO
+        );
         assert_eq!(separation(&self_agent, &[close], 0.0), Vec3::ZERO);
     }
 
@@ -679,7 +691,10 @@ mod tests {
 
         let params = WanderParams::default();
         let p_json = serde_json::to_string(&params).unwrap();
-        assert_eq!(params, serde_json::from_str::<WanderParams>(&p_json).unwrap());
+        assert_eq!(
+            params,
+            serde_json::from_str::<WanderParams>(&p_json).unwrap()
+        );
 
         let state = WanderState::new(1.25);
         let s_json = serde_json::to_string(&state).unwrap();
@@ -687,6 +702,9 @@ mod tests {
 
         let weights = FlockWeights::default();
         let w_json = serde_json::to_string(&weights).unwrap();
-        assert_eq!(weights, serde_json::from_str::<FlockWeights>(&w_json).unwrap());
+        assert_eq!(
+            weights,
+            serde_json::from_str::<FlockWeights>(&w_json).unwrap()
+        );
     }
 }

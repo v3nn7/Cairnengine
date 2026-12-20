@@ -779,7 +779,8 @@ impl ReplayPlayer {
         }
 
         let duration = self.duration_secs();
-        let mut target_time = self.playhead_secs + f64::from(dt_secs) * f64::from(self.playback_speed);
+        let mut target_time =
+            self.playhead_secs + f64::from(dt_secs) * f64::from(self.playback_speed);
         let mut emitted = Vec::new();
 
         loop {
@@ -912,10 +913,7 @@ mod tests {
 
         assert_eq!(
             rec.commit_frame(-0.1),
-            Err(ReplayError::InvalidDeltaTime {
-                dt: -0.1,
-                at: None
-            })
+            Err(ReplayError::InvalidDeltaTime { dt: -0.1, at: None })
         );
         assert!(matches!(
             rec.commit_frame(f32::NAN),
@@ -1120,8 +1118,12 @@ mod tests {
         let mut rec = ReplayRecorder::new(ReplayHeader::new("roundtrip", 1.0 / 60.0));
         rec.start_with_state(&json!({"level": 1})).unwrap();
 
-        rec.record_input(InputEvent::KeyDown { key: "Space".into() });
-        rec.record_input(InputEvent::KeyUp { key: "Space".into() });
+        rec.record_input(InputEvent::KeyDown {
+            key: "Space".into(),
+        });
+        rec.record_input(InputEvent::KeyUp {
+            key: "Space".into(),
+        });
         rec.record_input(InputEvent::PointerMove {
             position: Vec2::new(120.0, 240.0),
             delta: Vec2::new(-3.5, 4.25),

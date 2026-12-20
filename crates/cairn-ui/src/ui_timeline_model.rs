@@ -235,9 +235,14 @@ impl TimelineTrack {
         let value = match k0.interpolation {
             InterpolationMode::Step => k0.value,
             InterpolationMode::Linear => k0.value + (k1.value - k0.value) * u,
-            InterpolationMode::Cubic => {
-                cubic_hermite(k0.value, k0.tangents.out_tangent, k1.value, k1.tangents.in_tangent, dt, u)
-            }
+            InterpolationMode::Cubic => cubic_hermite(
+                k0.value,
+                k0.tangents.out_tangent,
+                k1.value,
+                k1.tangents.in_tangent,
+                dt,
+                u,
+            ),
         };
         Some(value)
     }
@@ -280,7 +285,11 @@ impl LoopRange {
     /// Creates a new loop range, normalizing ordering if `end < start`.
     #[must_use]
     pub fn new(start: f64, end: f64, enabled: bool) -> Self {
-        let s = if start.is_finite() { start.max(0.0) } else { 0.0 };
+        let s = if start.is_finite() {
+            start.max(0.0)
+        } else {
+            0.0
+        };
         let e = if end.is_finite() { end.max(0.0) } else { s };
         let (start, end) = if e < s { (e, s) } else { (s, e) };
         Self {
@@ -575,7 +584,8 @@ impl TimelineModel {
     ) -> TrackId {
         let id = self.next_track_id;
         self.next_track_id += 1;
-        self.tracks.push(TimelineTrack::new(id, name, property_path));
+        self.tracks
+            .push(TimelineTrack::new(id, name, property_path));
         id
     }
 
@@ -1283,9 +1293,15 @@ mod tests {
         tl.set_keyframe_tangents(track, k1, CubicTangents::uniform(0.0))
             .expect("t1");
         assert!(approx_eq(tl.evaluate_track(track, 0.0).expect("v"), 0.0));
-        assert!(approx_eq(tl.evaluate_track(track, 0.25).expect("v"), 0.15625));
+        assert!(approx_eq(
+            tl.evaluate_track(track, 0.25).expect("v"),
+            0.15625
+        ));
         assert!(approx_eq(tl.evaluate_track(track, 0.5).expect("v"), 0.5));
-        assert!(approx_eq(tl.evaluate_track(track, 0.75).expect("v"), 0.84375));
+        assert!(approx_eq(
+            tl.evaluate_track(track, 0.75).expect("v"),
+            0.84375
+        ));
         assert!(approx_eq(tl.evaluate_track(track, 1.0).expect("v"), 1.0));
 
         // Unit slopes along a line from (0,0) to (1,1) reproduce linear motion exactly.
@@ -1314,10 +1330,22 @@ mod tests {
 
         tl.track_mut(track).expect("track").compute_auto_tangents();
         let tr = tl.track(track).expect("track");
-        assert!(approx_eq(tr.keyframe(k0).expect("k0").tangents.out_tangent, 0.0));
-        assert!(approx_eq(tr.keyframe(k1).expect("k1").tangents.in_tangent, 2.0));
-        assert!(approx_eq(tr.keyframe(k1).expect("k1").tangents.out_tangent, 2.0));
-        assert!(approx_eq(tr.keyframe(k2).expect("k2").tangents.in_tangent, 0.0));
+        assert!(approx_eq(
+            tr.keyframe(k0).expect("k0").tangents.out_tangent,
+            0.0
+        ));
+        assert!(approx_eq(
+            tr.keyframe(k1).expect("k1").tangents.in_tangent,
+            2.0
+        ));
+        assert!(approx_eq(
+            tr.keyframe(k1).expect("k1").tangents.out_tangent,
+            2.0
+        ));
+        assert!(approx_eq(
+            tr.keyframe(k2).expect("k2").tangents.in_tangent,
+            0.0
+        ));
     }
 
     #[test]
@@ -1420,8 +1448,14 @@ mod tests {
         assert_eq!(selected, vec![(t1, a1), (t2, b1)]);
 
         assert_eq!(tl.move_selected_keyframes(0.5, 2.0), 2);
-        assert!(approx_eq(tl.track(t1).expect("t1").keyframe(a1).expect("a1").time, 1.0));
-        assert!(approx_eq(tl.track(t2).expect("t2").keyframe(b1).expect("b1").value, 12.0));
+        assert!(approx_eq(
+            tl.track(t1).expect("t1").keyframe(a1).expect("a1").time,
+            1.0
+        ));
+        assert!(approx_eq(
+            tl.track(t2).expect("t2").keyframe(b1).expect("b1").value,
+            12.0
+        ));
 
         assert_eq!(tl.delete_selected_keyframes(), 2);
         assert_eq!(tl.keyframe_count(), 1);

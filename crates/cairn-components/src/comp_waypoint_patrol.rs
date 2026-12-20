@@ -450,10 +450,8 @@ mod tests {
 
     #[test]
     fn ping_pong_mode_with_two_waypoints() {
-        let mut patrol = WaypointPatrolComponent::new(
-            vec![Vec3::ZERO, Vec3::X],
-            PatrolMode::PingPong,
-        );
+        let mut patrol =
+            WaypointPatrolComponent::new(vec![Vec3::ZERO, Vec3::X], PatrolMode::PingPong);
         let expected = [1, 0, 1, 0];
         for idx in expected {
             assert!(patrol.advance_index());
@@ -473,7 +471,10 @@ mod tests {
 
         assert!(!patrol.advance_index());
         assert!(patrol.is_finished());
-        assert_eq!(patrol.advance_step(Vec3::new(2.0, 0.0, 0.0), 0.5), PatrolStep::Finished);
+        assert_eq!(
+            patrol.advance_step(Vec3::new(2.0, 0.0, 0.0), 0.5),
+            PatrolStep::Finished
+        );
 
         patrol.reset();
         assert_eq!(patrol.current_index, 0);
@@ -582,10 +583,8 @@ mod tests {
 
     #[test]
     fn non_positive_dt_and_speed_do_not_advance() {
-        let mut patrol = WaypointPatrolComponent::new(
-            vec![Vec3::new(10.0, 0.0, 0.0)],
-            PatrolMode::Loop,
-        );
+        let mut patrol =
+            WaypointPatrolComponent::new(vec![Vec3::new(10.0, 0.0, 0.0)], PatrolMode::Loop);
         patrol.speed = 5.0;
         let step_zero_dt = patrol.advance_step(Vec3::ZERO, 0.0);
         assert_eq!(

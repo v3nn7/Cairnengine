@@ -11,7 +11,9 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 /// Normalized keyboard modifier state.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct Modifiers {
     /// Control key (`Ctrl`, `Control`, `Ctl`).
     pub ctrl: bool,
@@ -687,7 +689,9 @@ impl ShortcutRegistry {
 
         for (id, label, category, context, spec, desc) in defaults {
             let chord = KeyChord::parse_with_platform(spec, false).ok();
-            let _ = reg.register(ShortcutAction::new(id, label, category, context, chord, desc));
+            let _ = reg.register(ShortcutAction::new(
+                id, label, category, context, chord, desc,
+            ));
         }
 
         reg
@@ -813,7 +817,8 @@ impl ShortcutRegistry {
             if other.id == id {
                 continue;
             }
-            if other.current_chord.as_ref() == Some(chord) && target.context.overlaps(&other.context)
+            if other.current_chord.as_ref() == Some(chord)
+                && target.context.overlaps(&other.context)
             {
                 conflicts.push(ShortcutConflict {
                     chord: chord.clone(),
@@ -1003,8 +1008,8 @@ impl ShortcutRegistry {
 
     /// Deserializes and applies binding overrides from JSON.
     pub fn apply_overrides_json(&mut self, json: &str) -> Result<(), String> {
-        let overrides: BTreeMap<String, Option<KeyChord>> =
-            serde_json::from_str(json).map_err(|e| format!("failed to parse overrides JSON: {e}"))?;
+        let overrides: BTreeMap<String, Option<KeyChord>> = serde_json::from_str(json)
+            .map_err(|e| format!("failed to parse overrides JSON: {e}"))?;
         self.apply_overrides(&overrides).map_err(|errs| {
             errs.into_iter()
                 .map(|e| e.to_string())
@@ -1050,7 +1055,9 @@ impl ShortcutRegistry {
             out.push_str("| --- | --- | --- | --- |\n");
             for action in actions {
                 let chord_text = match &action.current_chord {
-                    Some(chord) => format!("`{}`", escape_md(&chord.display_for_platform(is_macos))),
+                    Some(chord) => {
+                        format!("`{}`", escape_md(&chord.display_for_platform(is_macos)))
+                    }
                     None => "_Unbound_".to_string(),
                 };
                 out.push_str(&format!(
@@ -1131,7 +1138,10 @@ mod tests {
 
     #[test]
     fn rejects_invalid_specs() {
-        assert_eq!(KeyChord::parse_with_platform("   ", false), Err(ShortcutError::EmptySpec));
+        assert_eq!(
+            KeyChord::parse_with_platform("   ", false),
+            Err(ShortcutError::EmptySpec)
+        );
         assert!(matches!(
             KeyChord::parse_with_platform("Ctrl+Shift", false),
             Err(ShortcutError::MissingKey(_))
@@ -1196,15 +1206,21 @@ mod tests {
 
         // Lookup resolves per context and falls back to Global.
         assert_eq!(
-            reg.lookup(&chord("T"), &ShortcutContext::Viewport).unwrap().id,
+            reg.lookup(&chord("T"), &ShortcutContext::Viewport)
+                .unwrap()
+                .id,
             "viewport.tool"
         );
         assert_eq!(
-            reg.lookup(&chord("T"), &ShortcutContext::Timeline).unwrap().id,
+            reg.lookup(&chord("T"), &ShortcutContext::Timeline)
+                .unwrap()
+                .id,
             "timeline.tool"
         );
         assert_eq!(
-            reg.lookup(&chord("P"), &ShortcutContext::Console).unwrap().id,
+            reg.lookup(&chord("P"), &ShortcutContext::Console)
+                .unwrap()
+                .id,
             "global.ping"
         );
 
@@ -1219,7 +1235,9 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(
-            reg.lookup(&chord("P"), &ShortcutContext::Console).unwrap().id,
+            reg.lookup(&chord("P"), &ShortcutContext::Console)
+                .unwrap()
+                .id,
             "console.ping"
         );
         assert_eq!(reg.detect_conflicts().len(), 1);

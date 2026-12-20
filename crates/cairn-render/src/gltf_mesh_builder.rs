@@ -372,10 +372,7 @@ pub fn build_gltf_mesh(
     let mut total_indices = 0usize;
     for prim in primitives {
         total_vertices = total_vertices.saturating_add(prim.positions.len());
-        let idx_len = prim
-            .indices
-            .as_ref()
-            .map_or(prim.positions.len(), Vec::len);
+        let idx_len = prim.indices.as_ref().map_or(prim.positions.len(), Vec::len);
         total_indices = total_indices.saturating_add(idx_len);
     }
 
@@ -411,11 +408,7 @@ pub fn build_gltf_mesh(
         }
 
         let uvs = resolve_uvs(prim, options.flip_v);
-        let normals = resolve_normals(
-            prim,
-            &working_indices,
-            options.recompute_normals_if_missing,
-        );
+        let normals = resolve_normals(prim, &working_indices, options.recompute_normals_if_missing);
         let tangents = resolve_tangents(
             prim,
             &normals,
@@ -840,11 +833,8 @@ mod tests {
 
     #[test]
     fn preserves_and_orthogonalizes_supplied_normals_and_tangents() {
-        let mut prim = GltfPrimitiveInput::new(vec![
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ]);
+        let mut prim =
+            GltfPrimitiveInput::new(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
         prim.normals = Some(vec![[0.0, 0.0, 2.0], [0.0, 0.0, 3.0], [0.0, 0.0, 0.0]]);
         prim.tangents = Some(vec![
             [2.0, 0.0, 1.0, -3.0],
@@ -866,7 +856,11 @@ mod tests {
 
         let v2 = built.vertices[2];
         assert_eq!(v2.normal, DEFAULT_NORMAL.to_array());
-        assert!(approx_eq(Vec3::new(v2.tangent[0], v2.tangent[1], v2.tangent[2]).length(), 1.0, 1e-5));
+        assert!(approx_eq(
+            Vec3::new(v2.tangent[0], v2.tangent[1], v2.tangent[2]).length(),
+            1.0,
+            1e-5
+        ));
         assert_eq!(v2.tangent[3], -1.0);
     }
 

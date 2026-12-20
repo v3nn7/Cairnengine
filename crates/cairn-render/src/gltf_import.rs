@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use glam::Vec3;
 use serde::Deserialize;
 
@@ -143,7 +143,11 @@ struct Accessor {
     ty: String,
 }
 
-fn decode_mesh(json: &[u8], base_dir: Option<&Path>, glb_bin: Option<&[u8]>) -> Result<ImportedMesh> {
+fn decode_mesh(
+    json: &[u8],
+    base_dir: Option<&Path>,
+    glb_bin: Option<&[u8]>,
+) -> Result<ImportedMesh> {
     let doc: Doc = serde_json::from_slice(json).context("glTF JSON")?;
     let mesh = doc
         .meshes
@@ -152,7 +156,9 @@ fn decode_mesh(json: &[u8], base_dir: Option<&Path>, glb_bin: Option<&[u8]>) -> 
 
     let mut buffers: Vec<Option<Vec<u8>>> = Vec::with_capacity(doc.buffers.len());
     for (index, buffer) in doc.buffers.iter().enumerate() {
-        if index == 0 && let Some(bin) = glb_bin {
+        if index == 0
+            && let Some(bin) = glb_bin
+        {
             buffers.push(Some(bin[..buffer.byte_length.min(bin.len())].to_vec()));
             continue;
         }
@@ -303,7 +309,11 @@ fn view_bytes<'a>(
     Ok((&buffer[start..view_end], accessor, stride))
 }
 
-fn read_vec3(doc: &Doc, buffers: &[Option<Vec<u8>>], accessor_index: usize) -> Result<Vec<[f32; 3]>> {
+fn read_vec3(
+    doc: &Doc,
+    buffers: &[Option<Vec<u8>>],
+    accessor_index: usize,
+) -> Result<Vec<[f32; 3]>> {
     let (bytes, accessor, stride) = view_bytes(doc, buffers, accessor_index)?;
     if accessor.ty != "VEC3" || accessor.component_type != GL_FLOAT {
         bail!("POSITION/NORMAL accessors must be FLOAT VEC3");
@@ -334,7 +344,10 @@ fn read_indices(doc: &Doc, buffers: &[Option<Vec<u8>>], accessor_index: usize) -
     let width = match accessor.component_type {
         GL_UNSIGNED_SHORT => 2,
         GL_UNSIGNED_INT => 4,
-        _ => bail!("index component type {} is not u16 or u32", accessor.component_type),
+        _ => bail!(
+            "index component type {} is not u16 or u32",
+            accessor.component_type
+        ),
     };
     let stride = if stride == 0 { width } else { stride };
     if accessor.count % 3 != 0 {

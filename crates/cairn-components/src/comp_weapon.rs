@@ -425,9 +425,9 @@ impl WeaponComponent {
         let direction = apply_spread(forward, spread_deg, spread_sample);
 
         let max_bloom = (self.spread.max_spread_deg - self.spread.base_spread_deg).max(0.0);
-        self.spread.current_spread_deg =
-            (self.spread.current_spread_deg + self.spread.spread_per_shot_deg.max(0.0))
-                .min(max_bloom);
+        self.spread.current_spread_deg = (self.spread.current_spread_deg
+            + self.spread.spread_per_shot_deg.max(0.0))
+        .min(max_bloom);
 
         let kick = self.recoil.recoil_per_shot;
         let max_x = self.recoil.max_offset.x.abs();
@@ -527,11 +527,7 @@ fn apply_spread(forward: Vec3, spread_deg: f32, sample: Vec2) -> Vec3 {
         sample
     };
 
-    let ref_up = if dir.y.abs() > 0.99 {
-        Vec3::X
-    } else {
-        Vec3::Y
-    };
+    let ref_up = if dir.y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
     let right = dir.cross(ref_up).normalize();
     let up = right.cross(dir).normalize();
 

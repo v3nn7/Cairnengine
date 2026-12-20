@@ -631,10 +631,16 @@ mod tests {
             assert!(approx_eq(zone.attenuation_weight_at_distance(-3.0), 1.0));
             assert!(approx_eq(zone.attenuation_weight_at_distance(0.0), 1.0));
             assert!(approx_eq(zone.attenuation_weight_at_distance(10.0), 1.0));
-            assert!(approx_eq(zone.attenuation_weight_at_distance(15.0), expected_mid));
+            assert!(approx_eq(
+                zone.attenuation_weight_at_distance(15.0),
+                expected_mid
+            ));
             assert!(approx_eq(zone.attenuation_weight_at_distance(20.0), 0.0));
             assert!(approx_eq(zone.attenuation_weight_at_distance(25.0), 0.0));
-            assert!(approx_eq(zone.attenuation_weight_at_distance(f32::NAN), 0.0));
+            assert!(approx_eq(
+                zone.attenuation_weight_at_distance(f32::NAN),
+                0.0
+            ));
         }
     }
 
@@ -676,7 +682,10 @@ mod tests {
         assert!(approx_eq(wet_out, 0.0));
         assert!(approx_eq(dry_out, 1.0));
 
-        assert!(approx_eq(zone.attenuation_weight(center, Vec3::splat(f32::NAN)), 0.0));
+        assert!(approx_eq(
+            zone.attenuation_weight(center, Vec3::splat(f32::NAN)),
+            0.0
+        ));
     }
 
     #[test]
@@ -703,7 +712,10 @@ mod tests {
         let a = AudioReverbZoneComponent::from_preset(ReverbPreset::SmallRoom);
         let b = AudioReverbZoneComponent::from_preset(ReverbPreset::Cathedral);
         let mid = a.blend_parameters(&b, 0.5);
-        assert!(approx_eq(mid.decay_time, (a.decay_time + b.decay_time) * 0.5));
+        assert!(approx_eq(
+            mid.decay_time,
+            (a.decay_time + b.decay_time) * 0.5
+        ));
         assert!(approx_eq(mid.wet_mix, (a.wet_mix + b.wet_mix) * 0.5));
 
         let mut broken = AudioReverbZoneComponent {

@@ -182,15 +182,30 @@ impl FoliageWindConfig {
         let s = self.sanitized();
         let t = finite_or_zero(time);
         FoliageWindGpuUniform {
-            wind_dir_strength: [s.direction.x, s.direction.y, s.base_strength, s.gust_strength],
-            gust_params: [s.gust_speed, s.gust_wavelength, s.gust_sharpness, s.gust_turbulence],
+            wind_dir_strength: [
+                s.direction.x,
+                s.direction.y,
+                s.base_strength,
+                s.gust_strength,
+            ],
+            gust_params: [
+                s.gust_speed,
+                s.gust_wavelength,
+                s.gust_sharpness,
+                s.gust_turbulence,
+            ],
             freq_amp: [
                 s.trunk_frequency,
                 s.branch_frequency,
                 s.flutter_frequency,
                 s.branch_amplitude,
             ],
-            misc: [s.flutter_amplitude, s.vertical_bend_factor, s.max_displacement, t],
+            misc: [
+                s.flutter_amplitude,
+                s.vertical_bend_factor,
+                s.max_displacement,
+                t,
+            ],
         }
     }
 }
@@ -332,7 +347,8 @@ impl GustWave {
         let secondary_phase = (pos_xz.dot(cross_dir) - speed * 1.27 * time) / secondary_wavelength;
         let secondary_wave = smooth_triangle_wave(secondary_phase);
 
-        let combined = primary_wave * (1.0 - turbulence * 0.5) + secondary_wave * (turbulence * 0.5);
+        let combined =
+            primary_wave * (1.0 - turbulence * 0.5) + secondary_wave * (turbulence * 0.5);
         combined.clamp(0.0, 1.0).powf(sharpness)
     }
 }
@@ -706,7 +722,14 @@ impl FoliageWindEvaluator {
         instance_seed: f32,
         time: f32,
     ) -> Vec3 {
-        let sample = self.evaluate_vertex(local_pos, normal, weights, instance_origin, instance_seed, time);
+        let sample = self.evaluate_vertex(
+            local_pos,
+            normal,
+            weights,
+            instance_origin,
+            instance_seed,
+            time,
+        );
         sanitize_vec3(local_pos) + sample.displacement
     }
 
@@ -805,7 +828,11 @@ fn sanitize_dir2(dir: Vec2) -> Vec2 {
 
 #[inline]
 fn sanitize_vec3(v: Vec3) -> Vec3 {
-    Vec3::new(finite_or_zero(v.x), finite_or_zero(v.y), finite_or_zero(v.z))
+    Vec3::new(
+        finite_or_zero(v.x),
+        finite_or_zero(v.y),
+        finite_or_zero(v.z),
+    )
 }
 
 #[inline]
@@ -832,7 +859,10 @@ mod tests {
             let tri = triangle_wave(x);
             let stri = smooth_triangle_wave(x);
             assert!((0.0..=1.0).contains(&tri), "triangle_wave({x}) = {tri}");
-            assert!((0.0..=1.0).contains(&stri), "smooth_triangle_wave({x}) = {stri}");
+            assert!(
+                (0.0..=1.0).contains(&stri),
+                "smooth_triangle_wave({x}) = {stri}"
+            );
             assert!((stri - smooth_triangle_wave(x + 1.0)).abs() < 1.0e-4);
             assert!((stri - smooth_triangle_wave(x - 3.0)).abs() < 1.0e-4);
         }
@@ -928,7 +958,10 @@ mod tests {
         );
 
         assert!(high.trunk_sway.length() > low.trunk_sway.length());
-        assert!(high.trunk_sway.y < 0.0, "expected downward droop from arc bend");
+        assert!(
+            high.trunk_sway.y < 0.0,
+            "expected downward droop from arc bend"
+        );
         assert!(high.branch_sway == Vec3::ZERO);
         assert!(high.flutter == Vec3::ZERO);
     }
@@ -974,7 +1007,10 @@ mod tests {
         };
         let a = wave.evaluate(Vec3::new(2.0, 0.0, 0.0), 0.0);
         let b = wave.evaluate(Vec3::new(7.0, 0.0, 0.0), 1.0);
-        assert!((a.factor - b.factor).abs() < 1.0e-4, "wave should translate by speed * dt");
+        assert!(
+            (a.factor - b.factor).abs() < 1.0e-4,
+            "wave should translate by speed * dt"
+        );
         assert!((0.0..=1.0).contains(&a.factor));
         assert!(a.gradient.is_finite());
     }
@@ -1048,7 +1084,8 @@ mod tests {
 
     #[test]
     fn compute_vertex_weights_handles_empty_and_branched_skeletons() {
-        let trunk_only = compute_vertex_weights(Vec3::new(0.0, 2.0, 0.0), Vec3::ZERO, 4.0, &[], 1.0);
+        let trunk_only =
+            compute_vertex_weights(Vec3::new(0.0, 2.0, 0.0), Vec3::ZERO, 4.0, &[], 1.0);
         assert!((trunk_only.height_weight - 0.5).abs() < EPS);
         assert_eq!(trunk_only.branch_weight, 0.0);
         assert_eq!(trunk_only.flutter_weight, 0.0);
@@ -1069,7 +1106,8 @@ mod tests {
                 level: 1,
             },
         ];
-        let leaf = compute_vertex_weights(Vec3::new(2.2, 3.4, 0.0), Vec3::ZERO, 4.0, &branches, 1.0);
+        let leaf =
+            compute_vertex_weights(Vec3::new(2.2, 3.4, 0.0), Vec3::ZERO, 4.0, &branches, 1.0);
         assert!(leaf.height_weight > 0.7);
         assert!(leaf.branch_weight > 0.4);
         assert!(leaf.flutter_weight > 0.2);
@@ -1079,12 +1117,27 @@ mod tests {
     #[test]
     fn batch_evaluation_handles_mismatched_lengths() {
         let eval = FoliageWindEvaluator::new(FoliageWindConfig::breeze());
-        let positions = [Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 3.0, 0.0), Vec3::new(0.0, 5.0, 0.0)];
+        let positions = [
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 3.0, 0.0),
+            Vec3::new(0.0, 5.0, 0.0),
+        ];
         let normals = [Vec3::Y, Vec3::X];
-        let weights = [FoliageVertexWeights::trunk(0.2), FoliageVertexWeights::leaf(0.8, 0.5, 0.5, 0.1)];
+        let weights = [
+            FoliageVertexWeights::trunk(0.2),
+            FoliageVertexWeights::leaf(0.8, 0.5, 0.5, 0.1),
+        ];
         let mut out = [Vec3::ZERO; 4];
 
-        let processed = eval.evaluate_batch(&positions, &normals, &weights, Vec3::ZERO, 0.5, 1.0, &mut out);
+        let processed = eval.evaluate_batch(
+            &positions,
+            &normals,
+            &weights,
+            Vec3::ZERO,
+            0.5,
+            1.0,
+            &mut out,
+        );
         assert_eq!(processed, 2);
         assert!(out[0].is_finite());
         assert!(out[1].is_finite());
@@ -1095,13 +1148,15 @@ mod tests {
     fn config_and_uniform_serialize_round_trip() {
         let cfg = FoliageWindConfig::strong_wind();
         let json = serde_json::to_string(&cfg).expect("serialize FoliageWindConfig");
-        let back: FoliageWindConfig = serde_json::from_str(&json).expect("deserialize FoliageWindConfig");
+        let back: FoliageWindConfig =
+            serde_json::from_str(&json).expect("deserialize FoliageWindConfig");
         assert_eq!(cfg, back);
 
         let uniform = cfg.to_gpu_uniform(3.25);
         assert_eq!(uniform.misc[3], 3.25);
         let u_json = serde_json::to_string(&uniform).expect("serialize GPU uniform");
-        let u_back: FoliageWindGpuUniform = serde_json::from_str(&u_json).expect("deserialize GPU uniform");
+        let u_back: FoliageWindGpuUniform =
+            serde_json::from_str(&u_json).expect("deserialize GPU uniform");
         assert_eq!(uniform, u_back);
     }
 }

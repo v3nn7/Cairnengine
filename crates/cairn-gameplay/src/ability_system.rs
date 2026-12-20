@@ -322,7 +322,11 @@ pub struct GameplayEffectDef {
 
 impl GameplayEffectDef {
     /// Creates a minimal effect definition with sensible defaults.
-    pub fn new(id: impl Into<String>, display_name: impl Into<String>, duration: Option<f32>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        display_name: impl Into<String>,
+        duration: Option<f32>,
+    ) -> Self {
         Self {
             id: id.into(),
             display_name: display_name.into(),
@@ -876,7 +880,8 @@ impl AbilitySystemComponent {
     pub fn purge_effects_by_tag(&mut self, tag_query: &str) -> usize {
         let query = GameplayTag::new(tag_query);
         let before = self.effects.len();
-        self.effects.retain(|e| !e.def.granted_tags.has_matching(&query));
+        self.effects
+            .retain(|e| !e.def.granted_tags.has_matching(&query));
         before - self.effects.len()
     }
 
@@ -1148,7 +1153,12 @@ mod tests {
             ability_id: "fireball".to_string()
         }));
         assert_approx(asc.resource("mana").expect("mana").current, 0.0);
-        assert!(asc.ability("fireball").expect("ability").state.is_on_cooldown());
+        assert!(
+            asc.ability("fireball")
+                .expect("ability")
+                .state
+                .is_on_cooldown()
+        );
 
         // Cannot re-activate while on cooldown.
         assert!(matches!(
@@ -1217,9 +1227,11 @@ mod tests {
         let mut might = GameplayEffectDef::new("might", "Might", Some(4.0));
         might.max_stacks = 3;
         might.stack_policy = StackPolicy::RefreshDuration;
-        might.modifiers
+        might
+            .modifiers
             .push(StatModifier::new("attack", ModifierOp::Add, 5.0));
-        might.modifiers
+        might
+            .modifiers
             .push(StatModifier::new("attack", ModifierOp::Multiply, 1.1));
 
         // Stack up to 4 times; should cap at 3.

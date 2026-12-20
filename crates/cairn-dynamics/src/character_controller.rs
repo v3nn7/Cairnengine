@@ -211,7 +211,12 @@ pub trait CollisionWorld {
     /// Sweeps `capsule` along unit `direction` up to `max_distance`.
     ///
     /// Returns the closest hit with `distance` in `[0.0, max_distance]`, or `None` if clear.
-    fn cast_capsule(&self, capsule: &CapsuleShape, direction: Vec3, max_distance: f32) -> Option<SweepHit>;
+    fn cast_capsule(
+        &self,
+        capsule: &CapsuleShape,
+        direction: Vec3,
+        max_distance: f32,
+    ) -> Option<SweepHit>;
 
     /// Optionally computes a minimum translation vector to push `capsule` out of overlap.
     ///
@@ -402,7 +407,8 @@ impl CharacterController {
                 let horiz = horizontalize(remaining, up);
                 let horiz_len = horiz.length();
                 if horiz_len > min_dist
-                    && let Some(step_result) = self.try_step_up(world, horiz / horiz_len, horiz_len, up)
+                    && let Some(step_result) =
+                        self.try_step_up(world, horiz / horiz_len, horiz_len, up)
                 {
                     self.position = step_result.position;
                     report.stepped_up = true;
@@ -476,7 +482,8 @@ impl CharacterController {
                         GroundState::SteepSlope
                     };
                     self.ground_normal = Some(normal);
-                } else if self.was_grounded && walkable && contact_dist <= self.config.snap_distance {
+                } else if self.was_grounded && walkable && contact_dist <= self.config.snap_distance
+                {
                     self.position -= up * contact_dist;
                     report.snapped_to_ground = true;
                     self.ground_state = GroundState::Grounded;

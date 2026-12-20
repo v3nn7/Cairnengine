@@ -151,12 +151,7 @@ impl BuoyancyComponent {
 
     /// Evaluates buoyancy across all `sample_points`, returning `(net_force, net_torque)`
     /// about `world_pos`.
-    pub fn sample_forces(
-        &self,
-        world_pos: Vec3,
-        velocity: Vec3,
-        half_height: f32,
-    ) -> (Vec3, Vec3) {
+    pub fn sample_forces(&self, world_pos: Vec3, velocity: Vec3, half_height: f32) -> (Vec3, Vec3) {
         if !self.enabled || self.sample_points.is_empty() {
             return (Vec3::ZERO, Vec3::ZERO);
         }
@@ -394,7 +389,12 @@ impl GravityZoneComponent {
 
     /// Creates a radial attracting gravity well (planet/black-hole style).
     pub fn radial_attract(radius: f32, strength: f32) -> Self {
-        Self::new(GravityZoneMode::RadialAttract, Vec3::NEG_Y, strength, radius)
+        Self::new(
+            GravityZoneMode::RadialAttract,
+            Vec3::NEG_Y,
+            strength,
+            radius,
+        )
     }
 
     /// Creates a radial repelling gravity zone.
@@ -404,7 +404,12 @@ impl GravityZoneComponent {
 
     /// Computes the attenuation factor in `[0.0, 1.0]` at the given `distance`.
     pub fn falloff_factor(&self, distance: f32) -> f32 {
-        radial_falloff(distance, self.inner_radius, self.radius, self.falloff_exponent)
+        radial_falloff(
+            distance,
+            self.inner_radius,
+            self.radius,
+            self.falloff_exponent,
+        )
     }
 
     /// Returns `true` if `point` lies within `radius` of `zone_origin`.
@@ -669,8 +674,8 @@ impl ConveyorBeltComponent {
             return;
         }
         let sign = if self.reverse { -1.0 } else { 1.0 };
-        self.uv_offset =
-            (self.uv_offset + self.speed.max(0.0) * self.uv_scroll_scale * dt * sign).rem_euclid(1.0);
+        self.uv_offset = (self.uv_offset + self.speed.max(0.0) * self.uv_scroll_scale * dt * sign)
+            .rem_euclid(1.0);
     }
 
     /// Computes the surface drive force needed to accelerate an item toward `belt_velocity()`.
@@ -827,8 +832,8 @@ impl SpringConstraintComponent {
         let extension = dist - self.rest_length;
         let rel_vel_along_axis = (target_vel - anchor_vel).dot(dir);
 
-        let raw_mag = -(self.stiffness.max(0.0) * extension)
-            - (self.damping.max(0.0) * rel_vel_along_axis);
+        let raw_mag =
+            -(self.stiffness.max(0.0) * extension) - (self.damping.max(0.0) * rel_vel_along_axis);
 
         let mag = if self.max_force > 0.0 {
             raw_mag.clamp(-self.max_force, self.max_force)
@@ -914,7 +919,10 @@ mod tests {
         let s = WindZoneComponent::spherical(10.0, 8.0);
         assert!(s.is_in_range(Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0)));
         assert!(!s.is_in_range(Vec3::ZERO, Vec3::new(15.0, 0.0, 0.0)));
-        assert_eq!(s.sample_force(Vec3::ZERO, Vec3::new(15.0, 0.0, 0.0)), Vec3::ZERO);
+        assert_eq!(
+            s.sample_force(Vec3::ZERO, Vec3::new(15.0, 0.0, 0.0)),
+            Vec3::ZERO
+        );
 
         let json = serde_json::to_string(&s).expect("serialize wind zone");
         let rt: WindZoneComponent = serde_json::from_str(&json).expect("deserialize wind zone");
@@ -929,7 +937,14 @@ mod tests {
 
         let acc_in = attract.sample_acceleration(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0));
         assert!((acc_in.x + 20.0).abs() < EPS);
-        assert!((attract.compute_force(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), 3.0).x + 60.0).abs() < EPS);
+        assert!(
+            (attract
+                .compute_force(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), 3.0)
+                .x
+                + 60.0)
+                .abs()
+                < EPS
+        );
 
         let repel = GravityZoneComponent::radial_repel(10.0, 15.0);
         let acc_out = repel.sample_acceleration(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0));
@@ -952,8 +967,7 @@ mod tests {
         assert!((f.x - 20.0).abs() < EPS);
 
         radial.max_force = 8.0;
-        let clamped =
-            radial.compute_force(Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0), Vec3::ZERO, 1.0);
+        let clamped = radial.compute_force(Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0), Vec3::ZERO, 1.0);
         assert!((clamped.length() - 8.0).abs() < EPS);
 
         let vortex = ForceFieldComponent::vortex(Vec3::Y, 10.0, 10.0);
@@ -966,8 +980,7 @@ mod tests {
         assert!((df.x + 8.0).abs() < EPS);
 
         let json = serde_json::to_string(&vortex).expect("serialize force field");
-        let rt: ForceFieldComponent =
-            serde_json::from_str(&json).expect("deserialize force field");
+        let rt: ForceFieldComponent = serde_json::from_str(&json).expect("deserialize force field");
         assert_eq!(rt.field_type, ForceFieldType::Vortex);
     }
 
@@ -993,8 +1006,7 @@ mod tests {
         assert_eq!(belt.uv_offset, 0.0);
 
         let json = serde_json::to_string(&belt).expect("serialize conveyor");
-        let rt: ConveyorBeltComponent =
-            serde_json::from_str(&json).expect("deserialize conveyor");
+        let rt: ConveyorBeltComponent = serde_json::from_str(&json).expect("deserialize conveyor");
         assert!(rt.reverse);
     }
 

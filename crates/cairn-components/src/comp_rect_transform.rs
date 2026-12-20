@@ -198,10 +198,7 @@ impl ResolvedRect {
     pub fn apply_pivot_transform(&self, point: Vec2) -> Vec2 {
         let local = (point - self.pivot_position) * self.scale;
         let (sin, cos) = self.rotation.sin_cos();
-        let rotated = Vec2::new(
-            local.x * cos - local.y * sin,
-            local.x * sin + local.y * cos,
-        );
+        let rotated = Vec2::new(local.x * cos - local.y * sin, local.x * sin + local.y * cos);
         self.pivot_position + rotated
     }
 
@@ -213,10 +210,7 @@ impl ResolvedRect {
         }
         let rel = point - self.pivot_position;
         let (sin, cos) = (-self.rotation).sin_cos();
-        let unrotated = Vec2::new(
-            rel.x * cos - rel.y * sin,
-            rel.x * sin + rel.y * cos,
-        );
+        let unrotated = Vec2::new(rel.x * cos - rel.y * sin, rel.x * sin + rel.y * cos);
         Some(self.pivot_position + unrotated / self.scale)
     }
 
@@ -259,7 +253,10 @@ impl fmt::Display for RectLayoutError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidParentIndex { node, parent } => {
-                write!(f, "rect node {node} references invalid parent index {parent}")
+                write!(
+                    f,
+                    "rect node {node} references invalid parent index {parent}"
+                )
             }
             Self::CycleDetected { node } => {
                 write!(f, "cycle detected in rect hierarchy involving node {node}")
@@ -558,7 +555,10 @@ mod tests {
         let comp = RectTransformComponent::default();
 
         let rect = comp.resolve(parent);
-        approx_rect(rect, Rect2D::new(Vec2::new(350.0, 250.0), Vec2::new(450.0, 350.0)));
+        approx_rect(
+            rect,
+            Rect2D::new(Vec2::new(350.0, 250.0), Vec2::new(450.0, 350.0)),
+        );
         approx_vec2(comp.pivot_position(parent), Vec2::new(400.0, 300.0));
         assert!(!comp.is_stretched_x());
         assert!(!comp.is_stretched_y());

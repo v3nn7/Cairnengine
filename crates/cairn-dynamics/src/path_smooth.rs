@@ -375,12 +375,18 @@ pub fn deduplicate_path(path: &[Vec2], epsilon: f32) -> Vec<Vec2> {
     let mut out = Vec::with_capacity(path.len());
     out.push(path[0]);
     for &pt in &path[1..path.len() - 1] {
-        if out.last().is_some_and(|&prev| prev.distance_squared(pt) > eps_sq) {
+        if out
+            .last()
+            .is_some_and(|&prev| prev.distance_squared(pt) > eps_sq)
+        {
             out.push(pt);
         }
     }
     let last = path[path.len() - 1];
-    if out.last().is_some_and(|&prev| prev.distance_squared(last) > eps_sq) {
+    if out
+        .last()
+        .is_some_and(|&prev| prev.distance_squared(last) > eps_sq)
+    {
         out.push(last);
     } else if out.len() > 1 {
         // Keep exact final endpoint coordinate.
@@ -811,7 +817,10 @@ mod tests {
         let pulled = grid.string_pull(&path);
         assert!(pulled.len() >= 3);
         assert_eq!(pulled[0], path[0]);
-        assert_eq!(*pulled.last().expect("non-empty"), *path.last().expect("non-empty"));
+        assert_eq!(
+            *pulled.last().expect("non-empty"),
+            *path.last().expect("non-empty")
+        );
         for w in pulled.windows(2) {
             assert!(grid.has_line_of_sight(w[0], w[1]));
         }

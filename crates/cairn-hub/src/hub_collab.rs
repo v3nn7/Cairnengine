@@ -437,7 +437,10 @@ mod tests {
             store.get("Studio Main").unwrap().server_addr,
             "192.168.1.42:7878"
         );
-        assert_eq!(store.get("Studio Main").unwrap().last_joined_epoch, 1_700_000_200);
+        assert_eq!(
+            store.get("Studio Main").unwrap().last_joined_epoch,
+            1_700_000_200
+        );
 
         // JSON round-trip.
         let json = serde_json::to_string_pretty(&store).unwrap();

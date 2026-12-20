@@ -159,10 +159,9 @@ impl ExperienceComponent {
     pub fn xp_required_for_level(&self, level: u32) -> u64 {
         let lvl = level.max(1);
         match self.curve {
-            XpCurve::Linear { base, step } => {
-                base.saturating_add(step.saturating_mul((lvl - 1) as u64))
-                    .max(1)
-            }
+            XpCurve::Linear { base, step } => base
+                .saturating_add(step.saturating_mul((lvl - 1) as u64))
+                .max(1),
             XpCurve::Exponential { base, factor } => {
                 let safe_factor = if factor.is_finite() && factor >= 1.0 {
                     factor
@@ -995,11 +994,7 @@ impl Default for CraftStationComponent {
 
 impl CraftStationComponent {
     /// Creates a new crafting station with the given ID, type, and tier.
-    pub fn new(
-        station_id: impl Into<String>,
-        station_type: impl Into<String>,
-        tier: u32,
-    ) -> Self {
+    pub fn new(station_id: impl Into<String>, station_type: impl Into<String>, tier: u32) -> Self {
         Self {
             station_id: station_id.into(),
             station_type: station_type.into(),
@@ -1059,7 +1054,8 @@ impl CraftStationComponent {
 
     /// Advances active crafting jobs by `dt` seconds and returns completed `(item_id, qty)` pairs.
     pub fn tick(&mut self, dt: f32) -> Vec<(String, u32)> {
-        let mut remaining_dt = sanitize_non_negative(dt) * sanitize_non_negative(self.speed_multiplier);
+        let mut remaining_dt =
+            sanitize_non_negative(dt) * sanitize_non_negative(self.speed_multiplier);
         let mut completed = Vec::new();
 
         while let Some(front) = self.queue.first_mut() {
@@ -1105,7 +1101,9 @@ impl CraftStationComponent {
 // ---------------------------------------------------------------------------
 
 /// Rarity classification for loot entries and rolled drops.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
 pub enum LootRarity {
     /// Standard drop.
     #[default]
@@ -1301,7 +1299,12 @@ impl LootTableComponent {
             }
             let (item_id, min_q, max_q, rarity) = {
                 let entry = &self.entries[chosen_idx];
-                (entry.item_id.clone(), entry.min_qty, entry.max_qty, entry.rarity)
+                (
+                    entry.item_id.clone(),
+                    entry.min_qty,
+                    entry.max_qty,
+                    entry.rarity,
+                )
             };
             let quantity = self.roll_quantity(min_q, max_q);
             if quantity > 0 {
@@ -1363,13 +1366,7 @@ mod tests {
 
     #[test]
     fn experience_multiplier_and_reset() {
-        let mut xp = ExperienceComponent::new(
-            10,
-            XpCurve::Linear {
-                base: 100,
-                step: 0,
-            },
-        );
+        let mut xp = ExperienceComponent::new(10, XpCurve::Linear { base: 100, step: 0 });
         xp.xp_multiplier = 2.0;
         let res = xp.add_xp(30);
         assert_eq!(res.xp_gained, 60);
@@ -1427,8 +1424,7 @@ mod tests {
         assert_eq!(tree.unlocked_count(), 0);
 
         let json = serde_json::to_string(&tree).expect("serialize skill tree");
-        let back: SkillTreeComponent =
-            serde_json::from_str(&json).expect("deserialize skill tree");
+        let back: SkillTreeComponent = serde_json::from_str(&json).expect("deserialize skill tree");
         assert_eq!(back.tree_id, "mage");
     }
 
@@ -1477,7 +1473,11 @@ mod tests {
             Err(EquipmentError::SlotLocked)
         );
         eq.unlock_slot(EquipmentSlot::MainHand);
-        assert!(eq.unequip(EquipmentSlot::MainHand).expect("unequip").is_some());
+        assert!(
+            eq.unequip(EquipmentSlot::MainHand)
+                .expect("unequip")
+                .is_some()
+        );
 
         let json = serde_json::to_string(&eq).expect("serialize equipment");
         let _back: EquipmentSlotsComponent =
@@ -1616,8 +1616,7 @@ mod tests {
         assert!((table.total_weight() - 130.0).abs() < 1e-3);
 
         let json = serde_json::to_string(&table).expect("serialize loot table");
-        let back: LootTableComponent =
-            serde_json::from_str(&json).expect("deserialize loot table");
+        let back: LootTableComponent = serde_json::from_str(&json).expect("deserialize loot table");
         assert_eq!(back.table_id, "goblin_chest");
     }
 }

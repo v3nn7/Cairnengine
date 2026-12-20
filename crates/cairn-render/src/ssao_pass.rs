@@ -139,7 +139,10 @@ impl SsaoCameraParams {
     ///
     /// `u = 0` is left, `u = 1` is right, `v = 0` is top, `v = 1` is bottom.
     pub fn reconstruct_view_pos(&self, u: f32, v: f32, linear_depth: f32, aspect: f32) -> Vec3 {
-        let tan_half_fov = (self.fov_y_radians.clamp(1.0e-3, std::f32::consts::PI - 1.0e-3) * 0.5)
+        let tan_half_fov = (self
+            .fov_y_radians
+            .clamp(1.0e-3, std::f32::consts::PI - 1.0e-3)
+            * 0.5)
             .tan();
         let ndc_x = u * 2.0 - 1.0;
         let ndc_y = 1.0 - v * 2.0;
@@ -158,7 +161,10 @@ impl SsaoCameraParams {
         if !depth.is_finite() || depth <= self.near.max(1.0e-5) {
             return None;
         }
-        let tan_half_fov = (self.fov_y_radians.clamp(1.0e-3, std::f32::consts::PI - 1.0e-3) * 0.5)
+        let tan_half_fov = (self
+            .fov_y_radians
+            .clamp(1.0e-3, std::f32::consts::PI - 1.0e-3)
+            * 0.5)
             .tan();
         let safe_aspect = aspect.max(1.0e-4);
         let ndc_x = view_pos.x / (depth * tan_half_fov * safe_aspect);
@@ -200,7 +206,12 @@ impl DepthNormalBuffer {
 
     /// Constructs a buffer from existing row-major depth and normal arrays if their lengths match
     /// `width * height`.
-    pub fn from_vecs(width: u32, height: u32, depths: Vec<f32>, normals: Vec<Vec3>) -> Option<Self> {
+    pub fn from_vecs(
+        width: u32,
+        height: u32,
+        depths: Vec<f32>,
+        normals: Vec<Vec3>,
+    ) -> Option<Self> {
         let expected = (width as usize).checked_mul(height as usize)?;
         if depths.len() != expected || normals.len() != expected {
             return None;
@@ -264,12 +275,7 @@ impl DepthNormalBuffer {
     }
 
     /// Reconstructs the view-space position at pixel center `(x + 0.5, y + 0.5)`.
-    pub fn reconstruct_view_pos(
-        &self,
-        x: u32,
-        y: u32,
-        camera: &SsaoCameraParams,
-    ) -> Option<Vec3> {
+    pub fn reconstruct_view_pos(&self, x: u32, y: u32, camera: &SsaoCameraParams) -> Option<Vec3> {
         let depth = self.get_depth(x, y)?;
         if !Self::is_valid_depth(depth, camera.far) {
             return None;
@@ -793,7 +799,10 @@ mod tests {
         let uv = cam.project_to_uv(pos, aspect).expect("in front of camera");
         assert!((uv.x - u).abs() < 1.0e-5);
         assert!((uv.y - v).abs() < 1.0e-5);
-        assert!(cam.project_to_uv(Vec3::new(0.0, 0.0, 1.0), aspect).is_none());
+        assert!(
+            cam.project_to_uv(Vec3::new(0.0, 0.0, 1.0), aspect)
+                .is_none()
+        );
     }
 
     #[test]

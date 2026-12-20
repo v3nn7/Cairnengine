@@ -145,7 +145,9 @@ impl LocaleId {
     /// For example, `"zh-Hant-TW"` -> `Some("zh-Hant")`, `"zh-Hant"` -> `Some("zh")`,
     /// and `"zh"` -> `None`.
     pub fn parent(&self) -> Option<Self> {
-        self.0.rsplit_once('-').map(|(prefix, _)| Self(prefix.to_string()))
+        self.0
+            .rsplit_once('-')
+            .map(|(prefix, _)| Self(prefix.to_string()))
     }
 }
 
@@ -395,7 +397,11 @@ impl StringTable {
     }
 
     /// Inserts a simple string message, returning the previous entry if one existed.
-    pub fn insert(&mut self, key: impl Into<String>, value: impl Into<String>) -> Option<MessageEntry> {
+    pub fn insert(
+        &mut self,
+        key: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Option<MessageEntry> {
         self.entries
             .insert(key.into(), MessageEntry::Simple(value.into()))
     }
@@ -806,9 +812,7 @@ impl LocalizationRegistry {
     ///
     /// Returns `key` itself if no translation is found in any fallback table.
     pub fn get_for(&self, locale: &LocaleId, key: &str) -> String {
-        self.try_get(locale, key)
-            .unwrap_or(key)
-            .to_string()
+        self.try_get(locale, key).unwrap_or(key).to_string()
     }
 
     /// Formats a localized message for `key` using the active locale and `params`.
@@ -1044,7 +1048,10 @@ mod tests {
         let table = StringTable::from_json(loc("en"), json).unwrap();
         assert_eq!(table.len(), 2);
         assert_eq!(
-            table.get("greeting").unwrap().resolve(PluralCategory::Other),
+            table
+                .get("greeting")
+                .unwrap()
+                .resolve(PluralCategory::Other),
             Some("Hello, {name}!")
         );
         assert_eq!(
@@ -1086,7 +1093,10 @@ mod tests {
             "apples",
             BTreeMap::from([
                 (PluralCategory::One, "{count} apple for {name}".to_string()),
-                (PluralCategory::Other, "{count} apples for {name}".to_string()),
+                (
+                    PluralCategory::Other,
+                    "{count} apples for {name}".to_string(),
+                ),
             ]),
         );
 

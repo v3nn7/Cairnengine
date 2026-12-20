@@ -435,7 +435,9 @@ impl DayNightHookComponent {
 // ---------------------------------------------------------------------------
 
 /// Streaming priority assigned to a [`StreamingAnchorComponent`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
 pub enum StreamingPriority {
     Low,
     #[default]
@@ -715,9 +717,7 @@ impl SaveAnchorComponent {
 
     /// Returns `true` if this anchor is currently eligible to perform a save.
     pub fn can_save(&self) -> bool {
-        self.enabled
-            && self.cooldown_remaining <= 0.0
-            && !(self.one_shot && self.save_count > 0)
+        self.enabled && self.cooldown_remaining <= 0.0 && !(self.one_shot && self.save_count > 0)
     }
 
     /// Attempts to trigger a save at `timestamp`.
@@ -1114,8 +1114,8 @@ impl SecretAreaComponent {
     pub fn update(&mut self, dt: f32, area_center: Vec3, actor_pos: Vec3) {
         self.hint_intensity = self.compute_hint_strength(area_center, actor_pos);
         if self.discovered && self.reveal_fade < 1.0 {
-            self.reveal_fade = (self.reveal_fade + dt.max(0.0) * self.reveal_speed.max(0.0))
-                .clamp(0.0, 1.0);
+            self.reveal_fade =
+                (self.reveal_fade + dt.max(0.0) * self.reveal_speed.max(0.0)).clamp(0.0, 1.0);
         }
     }
 
@@ -1144,7 +1144,9 @@ mod tests {
         let sphere = ZoneVolumeShape::Sphere { radius: 5.0 };
         assert!(sphere.contains_point(Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)));
         assert!(!sphere.contains_point(Vec3::ZERO, Vec3::new(6.0, 0.0, 0.0)));
-        assert!((sphere.blend_weight_at(Vec3::ZERO, Vec3::new(7.5, 0.0, 0.0), 5.0) - 0.5).abs() < 1e-5);
+        assert!(
+            (sphere.blend_weight_at(Vec3::ZERO, Vec3::new(7.5, 0.0, 0.0), 5.0) - 0.5).abs() < 1e-5
+        );
 
         let bx = ZoneVolumeShape::Box {
             half_extents: Vec3::new(2.0, 3.0, 4.0),

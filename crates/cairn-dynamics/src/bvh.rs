@@ -170,7 +170,13 @@ impl BvhAabb {
     /// Returns the entry parameter `t` (clamped to `t_min` when the ray origin
     /// lies inside the box), or `None` if there is no intersection.
     #[inline]
-    pub fn intersect_ray(&self, origin: Vec3, inv_dir: Vec3, mut t_min: f32, mut t_max: f32) -> Option<f32> {
+    pub fn intersect_ray(
+        &self,
+        origin: Vec3,
+        inv_dir: Vec3,
+        mut t_min: f32,
+        mut t_max: f32,
+    ) -> Option<f32> {
         if self.is_empty() || t_min > t_max {
             return None;
         }
@@ -483,8 +489,10 @@ impl Bvh {
 
             let left_idx = bvh.nodes.len();
             let right_idx = left_idx + 1;
-            bvh.nodes.push(BvhNode::leaf(BvhAabb::EMPTY, start, mid - start));
-            bvh.nodes.push(BvhNode::leaf(BvhAabb::EMPTY, mid, end - mid));
+            bvh.nodes
+                .push(BvhNode::leaf(BvhAabb::EMPTY, start, mid - start));
+            bvh.nodes
+                .push(BvhNode::leaf(BvhAabb::EMPTY, mid, end - mid));
 
             bvh.nodes[node_idx].left_first = left_idx;
             bvh.nodes[node_idx].count = 0;
@@ -640,10 +648,12 @@ impl Bvh {
             if node.is_leaf() {
                 let end = node.left_first + node.count;
                 for item in &self.items[node.left_first..end] {
-                    if let Some(t) = item
-                        .bounds
-                        .intersect_ray(ray.origin, ray.inv_direction, ray.t_min, ray.t_max)
-                    {
+                    if let Some(t) = item.bounds.intersect_ray(
+                        ray.origin,
+                        ray.inv_direction,
+                        ray.t_min,
+                        ray.t_max,
+                    ) {
                         out.push(BvhRayHit {
                             id: item.id,
                             distance: t,
@@ -695,9 +705,9 @@ impl Bvh {
             if node.is_leaf() {
                 let end = node.left_first + node.count;
                 for item in &self.items[node.left_first..end] {
-                    if let Some(t) = item
-                        .bounds
-                        .intersect_ray(ray.origin, ray.inv_direction, ray.t_min, best_t)
+                    if let Some(t) =
+                        item.bounds
+                            .intersect_ray(ray.origin, ray.inv_direction, ray.t_min, best_t)
                     {
                         if t < best_t || best.is_none() {
                             best_t = t;
@@ -995,7 +1005,10 @@ mod tests {
     use super::*;
 
     fn unit_box(id: u32, center: Vec3) -> BvhItem {
-        BvhItem::new(id, BvhAabb::from_center_half_extents(center, Vec3::splat(0.5)))
+        BvhItem::new(
+            id,
+            BvhAabb::from_center_half_extents(center, Vec3::splat(0.5)),
+        )
     }
 
     fn make_grid_items(side: i32, spacing: f32) -> Vec<BvhItem> {
@@ -1122,7 +1135,12 @@ mod tests {
         // Ray starting inside box returns t_min.
         let inside = BvhRay::new(Vec3::ZERO, Vec3::Z, 0.25, 10.0);
         assert_eq!(
-            box_aabb.intersect_ray(inside.origin, inside.inv_direction, inside.t_min, inside.t_max),
+            box_aabb.intersect_ray(
+                inside.origin,
+                inside.inv_direction,
+                inside.t_min,
+                inside.t_max
+            ),
             Some(0.25)
         );
 
@@ -1169,10 +1187,8 @@ mod tests {
         assert_eq!(closest_aabb.id, expected_ids[0]);
 
         // Custom exact callback matching a sphere inside each unit box.
-        let items_by_id: std::collections::HashMap<u32, Vec3> = items
-            .iter()
-            .map(|i| (i.id, i.bounds.center()))
-            .collect();
+        let items_by_id: std::collections::HashMap<u32, Vec3> =
+            items.iter().map(|i| (i.id, i.bounds.center())).collect();
         let closest_exact = bvh.query_ray_closest(&ray, |id, r| {
             let c = items_by_id[&id];
             let oc = r.origin - c;
@@ -1233,7 +1249,10 @@ mod tests {
             items.push(unit_box(i, Vec3::new(i as f32 * 0.2, 0.0, 0.0)));
         }
         for i in 0..8 {
-            items.push(unit_box(100 + i, Vec3::new(1000.0 + i as f32 * 0.2, 0.0, 0.0)));
+            items.push(unit_box(
+                100 + i,
+                Vec3::new(1000.0 + i as f32 * 0.2, 0.0, 0.0),
+            ));
         }
         let bvh = Bvh::build(&items);
         let root = bvh.nodes()[0];

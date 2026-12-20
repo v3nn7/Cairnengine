@@ -195,8 +195,10 @@ impl Default for ScriptHostDelta {
 pub type ScriptStartFn = extern "C" fn(ctx: *const ScriptHostContext) -> ScriptHostStatus;
 
 /// Function signature for per-frame entity update.
-pub type ScriptUpdateFn =
-    extern "C" fn(ctx: *const ScriptHostContext, out_delta: *mut ScriptHostDelta) -> ScriptHostStatus;
+pub type ScriptUpdateFn = extern "C" fn(
+    ctx: *const ScriptHostContext,
+    out_delta: *mut ScriptHostDelta,
+) -> ScriptHostStatus;
 
 /// Function signature for entity teardown or pre-reload cleanup.
 pub type ScriptShutdownFn = extern "C" fn(entity_id: u64);
@@ -672,12 +674,12 @@ impl ScriptDispatchTable {
         module_id: &str,
         ctx: &ScriptHostContext,
     ) -> Result<ScriptHostStatus, ScriptHostError> {
-        let entry = self
-            .entries
-            .get_mut(module_id)
-            .ok_or_else(|| ScriptHostError::ModuleNotFound {
-                module_id: module_id.to_string(),
-            })?;
+        let entry =
+            self.entries
+                .get_mut(module_id)
+                .ok_or_else(|| ScriptHostError::ModuleNotFound {
+                    module_id: module_id.to_string(),
+                })?;
 
         if entry.started_entities.contains(&ctx.entity_id) {
             return Ok(ScriptHostStatus::Ok);
@@ -710,12 +712,12 @@ impl ScriptDispatchTable {
     ) -> Result<ScriptHostDelta, ScriptHostError> {
         self.dispatch_start(module_id, ctx)?;
 
-        let entry = self
-            .entries
-            .get_mut(module_id)
-            .ok_or_else(|| ScriptHostError::ModuleNotFound {
-                module_id: module_id.to_string(),
-            })?;
+        let entry =
+            self.entries
+                .get_mut(module_id)
+                .ok_or_else(|| ScriptHostError::ModuleNotFound {
+                    module_id: module_id.to_string(),
+                })?;
 
         let mut delta = ScriptHostDelta::default();
         let status = match entry.vtable.on_update {
@@ -944,7 +946,12 @@ mod tests {
             ReloadChangeKind::Unchanged
         );
         assert_eq!(
-            tracker.get("gameplay").unwrap().fingerprint.unwrap().modified_ns,
+            tracker
+                .get("gameplay")
+                .unwrap()
+                .fingerprint
+                .unwrap()
+                .modified_ns,
             200
         );
 

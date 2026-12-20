@@ -14,18 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// Logical grouping used by the Inspector and "Add Component" menu.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ComponentCategory {
     /// Fundamental entity components such as transforms and tags.
     Core,
@@ -771,10 +760,9 @@ impl fmt::Display for RegistryError {
             Self::DuplicateField { component, field } => {
                 write!(f, "component '{component}' has duplicate field '{field}'")
             }
-            Self::DefaultTypeMismatch { component, field } => write!(
-                f,
-                "default value mismatch for '{component}.{field}'"
-            ),
+            Self::DefaultTypeMismatch { component, field } => {
+                write!(f, "default value mismatch for '{component}.{field}'")
+            }
             Self::InvalidRange { component, field } => {
                 write!(f, "invalid range constraint for '{component}.{field}'")
             }
@@ -783,7 +771,10 @@ impl fmt::Display for RegistryError {
                 "non-finite or non-positive numeric constraint for '{component}.{field}'"
             ),
             Self::EmptyEnumVariants { component, field } => {
-                write!(f, "enum field '{component}.{field}' must declare non-empty variants")
+                write!(
+                    f,
+                    "enum field '{component}.{field}' must declare non-empty variants"
+                )
             }
             Self::UnknownComponent(id) => write!(f, "unknown component '{id}'"),
             Self::InvalidEnumVariant {
@@ -1113,26 +1104,30 @@ fn builtin_schemas() -> Vec<ComponentSchema> {
                 FieldType::bool(),
                 FieldValue::Bool(true),
             )),
-        ComponentSchema::new("physics.box_collider", "Box Collider", ComponentCategory::Physics)
-            .with_description("Axis-aligned box collision shape.")
-            .with_icon("collider")
-            .allow_multiple(true)
-            .with_field(FieldSchema::new(
-                "half_extents",
-                "Half Extents",
-                FieldType::Vec3 {
-                    min: Some(0.001),
-                    max: None,
-                    step: 0.05,
-                },
-                FieldValue::from_vec3(Vec3::splat(0.5)),
-            ))
-            .with_field(FieldSchema::new(
-                "is_trigger",
-                "Is Trigger",
-                FieldType::bool(),
-                FieldValue::Bool(false),
-            )),
+        ComponentSchema::new(
+            "physics.box_collider",
+            "Box Collider",
+            ComponentCategory::Physics,
+        )
+        .with_description("Axis-aligned box collision shape.")
+        .with_icon("collider")
+        .allow_multiple(true)
+        .with_field(FieldSchema::new(
+            "half_extents",
+            "Half Extents",
+            FieldType::Vec3 {
+                min: Some(0.001),
+                max: None,
+                step: 0.05,
+            },
+            FieldValue::from_vec3(Vec3::splat(0.5)),
+        ))
+        .with_field(FieldSchema::new(
+            "is_trigger",
+            "Is Trigger",
+            FieldType::bool(),
+            FieldValue::Bool(false),
+        )),
         ComponentSchema::new("audio.source", "Audio Source", ComponentCategory::Audio)
             .with_description("3D or 2D audio clip emitter.")
             .with_icon("audio")
@@ -1332,13 +1327,10 @@ mod tests {
             })
         );
 
-        let non_finite = ComponentSchema::new("x.nan", "NaN", ComponentCategory::Custom)
-            .with_field(FieldSchema::new(
-                "f",
-                "F",
-                FieldType::float(),
-                FieldValue::Float(f32::NAN),
-            ));
+        let non_finite =
+            ComponentSchema::new("x.nan", "NaN", ComponentCategory::Custom).with_field(
+                FieldSchema::new("f", "F", FieldType::float(), FieldValue::Float(f32::NAN)),
+            );
         assert_eq!(
             registry.register(non_finite),
             Err(RegistryError::DefaultTypeMismatch {
@@ -1427,7 +1419,10 @@ mod tests {
         );
 
         let int_t = FieldType::int_range(1, 5, 1);
-        assert_eq!(FieldValue::Int(99).clamp_to_type(&int_t), FieldValue::Int(5));
+        assert_eq!(
+            FieldValue::Int(99).clamp_to_type(&int_t),
+            FieldValue::Int(5)
+        );
 
         let rgb_t = FieldType::color_rgb();
         assert_eq!(

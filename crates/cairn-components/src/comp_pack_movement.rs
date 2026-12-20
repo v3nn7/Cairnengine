@@ -93,8 +93,7 @@ impl LadderComponent {
     /// Evaluates a point along the ladder centerline for normalized parameter `t` in `0.0..=1.0`.
     #[must_use]
     pub fn point_at(&self, t: f32) -> Vec3 {
-        self.bottom_offset
-            .lerp(self.top_offset, t.clamp(0.0, 1.0))
+        self.bottom_offset.lerp(self.top_offset, t.clamp(0.0, 1.0))
     }
 
     /// Returns the normalized parameter `t` and closest point on the ladder centerline to `local_pos`.
@@ -257,7 +256,9 @@ impl GrapplePointComponent {
     /// Computes the pull velocity vector from `from_pos` toward `world_anchor`.
     #[must_use]
     pub fn pull_velocity(&self, from_pos: Vec3, world_anchor: Vec3) -> Vec3 {
-        let dir = (world_anchor - from_pos).try_normalize().unwrap_or(Vec3::ZERO);
+        let dir = (world_anchor - from_pos)
+            .try_normalize()
+            .unwrap_or(Vec3::ZERO);
         dir * self.pull_speed.max(0.0)
     }
 
@@ -527,12 +528,7 @@ impl TeleporterComponent {
 
     /// Checks whether an entity can trigger this teleporter right now.
     #[must_use]
-    pub fn can_teleport(
-        &self,
-        teleporter_pos: Vec3,
-        entity_pos: Vec3,
-        interacting: bool,
-    ) -> bool {
+    pub fn can_teleport(&self, teleporter_pos: Vec3, entity_pos: Vec3, interacting: bool) -> bool {
         self.is_ready()
             && self.is_in_range(teleporter_pos, entity_pos)
             && (!self.requires_interact || interacting)
@@ -548,12 +544,7 @@ impl TeleporterComponent {
 
     /// Transforms an entity's incoming velocity according to teleport velocity settings.
     #[must_use]
-    pub fn transform_velocity(
-        &self,
-        velocity: Vec3,
-        source_rot: Quat,
-        dest_rot: Quat,
-    ) -> Vec3 {
+    pub fn transform_velocity(&self, velocity: Vec3, source_rot: Quat, dest_rot: Quat) -> Vec3 {
         if !self.preserve_velocity {
             return Vec3::ZERO;
         }
@@ -899,7 +890,11 @@ impl MovingPlatformComponent {
     /// Evaluates an eased position between waypoint indices `from` and `to` at `t`.
     #[must_use]
     pub fn evaluate_segment_position(&self, from: usize, to: usize, t: f32) -> Vec3 {
-        let a = self.waypoints.get(from).copied().unwrap_or(self.current_position);
+        let a = self
+            .waypoints
+            .get(from)
+            .copied()
+            .unwrap_or(self.current_position);
         let b = self.waypoints.get(to).copied().unwrap_or(a);
         a.lerp(b, self.easing.apply(t))
     }
@@ -941,7 +936,10 @@ impl MovingPlatformComponent {
 
     /// Advances the platform by `dt` seconds and returns the world/local displacement delta.
     pub fn update(&mut self, dt: f32) -> Vec3 {
-        if !self.active || self.mode == PlatformMode::Manual || dt <= 0.0 || self.waypoints.len() < 2
+        if !self.active
+            || self.mode == PlatformMode::Manual
+            || dt <= 0.0
+            || self.waypoints.len() < 2
         {
             self.last_delta = Vec3::ZERO;
             self.velocity = Vec3::ZERO;
@@ -1113,7 +1111,11 @@ mod tests {
             ..Default::default()
         };
         let v = pad
-            .try_launch(Vec3::ZERO, Vec3::new(0.5, 0.0, 0.0), Vec3::new(6.0, -5.0, 0.0))
+            .try_launch(
+                Vec3::ZERO,
+                Vec3::new(0.5, 0.0, 0.0),
+                Vec3::new(6.0, -5.0, 0.0),
+            )
             .unwrap();
         assert!((v.x - 3.0).abs() < 1e-4);
         assert!((v.y - 10.0).abs() < 1e-4);
@@ -1158,9 +1160,10 @@ mod tests {
                 .unwrap();
         assert!((ladder.climb_speed - 3.0).abs() < 1e-4);
 
-        let grapple: GrapplePointComponent =
-            serde_json::from_str(&serde_json::to_string(&GrapplePointComponent::default()).unwrap())
-                .unwrap();
+        let grapple: GrapplePointComponent = serde_json::from_str(
+            &serde_json::to_string(&GrapplePointComponent::default()).unwrap(),
+        )
+        .unwrap();
         assert!((grapple.max_range - 18.0).abs() < 1e-4);
 
         let zip: ZiplineComponent =

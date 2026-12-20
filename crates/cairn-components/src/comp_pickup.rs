@@ -398,25 +398,29 @@ mod tests {
         let target = Vec3::new(0.0, 0.0, 0.0);
 
         // Outside magnet radius: no movement.
-        let (pos, active, collect) = pickup.compute_magnet_step(Vec3::new(10.0, 0.0, 0.0), target, 0.5);
+        let (pos, active, collect) =
+            pickup.compute_magnet_step(Vec3::new(10.0, 0.0, 0.0), target, 0.5);
         assert_eq!(pos, Vec3::new(10.0, 0.0, 0.0));
         assert!(!active);
         assert!(!collect);
 
         // Inside magnet radius: partial move toward target.
-        let (pos, active, collect) = pickup.compute_magnet_step(Vec3::new(4.0, 0.0, 0.0), target, 0.5);
+        let (pos, active, collect) =
+            pickup.compute_magnet_step(Vec3::new(4.0, 0.0, 0.0), target, 0.5);
         approx_eq(pos.x, 2.0);
         assert!(active);
         assert!(!collect);
 
         // Overshoot snaps to target and flags collection.
-        let (pos, active, collect) = pickup.compute_magnet_step(Vec3::new(1.0, 0.0, 0.0), target, 1.0);
+        let (pos, active, collect) =
+            pickup.compute_magnet_step(Vec3::new(1.0, 0.0, 0.0), target, 1.0);
         assert_eq!(pos, target);
         assert!(active);
         assert!(collect);
 
         // Already within collect radius snaps immediately.
-        let (pos, active, collect) = pickup.compute_magnet_step(Vec3::new(0.4, 0.0, 0.0), target, 0.0);
+        let (pos, active, collect) =
+            pickup.compute_magnet_step(Vec3::new(0.4, 0.0, 0.0), target, 0.0);
         assert_eq!(pos, target);
         assert!(active);
         assert!(collect);
@@ -429,12 +433,14 @@ mod tests {
             .with_collect_radius(0.5);
         let target = Vec3::ZERO;
 
-        let (pos, active, collect) = pickup.compute_magnet_step(Vec3::new(2.0, 0.0, 0.0), target, 1.0);
+        let (pos, active, collect) =
+            pickup.compute_magnet_step(Vec3::new(2.0, 0.0, 0.0), target, 1.0);
         assert_eq!(pos, Vec3::new(2.0, 0.0, 0.0));
         assert!(!active);
         assert!(!collect);
 
-        let (pos, active, collect) = pickup.compute_magnet_step(Vec3::new(0.5, 0.0, 0.0), target, 1.0);
+        let (pos, active, collect) =
+            pickup.compute_magnet_step(Vec3::new(0.5, 0.0, 0.0), target, 1.0);
         assert_eq!(pos, Vec3::ZERO);
         assert!(active);
         assert!(collect);

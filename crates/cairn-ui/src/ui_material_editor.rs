@@ -199,12 +199,14 @@ impl PbrParameters {
     /// non-finite values with safe defaults.
     pub fn clamp_in_place(&mut self) {
         let def = Self::default();
-        self.base_color = sanitize_vec4(self.base_color, def.base_color).clamp(Vec4::ZERO, Vec4::ONE);
+        self.base_color =
+            sanitize_vec4(self.base_color, def.base_color).clamp(Vec4::ZERO, Vec4::ONE);
         self.metallic = sanitize_f32(self.metallic, def.metallic).clamp(0.0, 1.0);
         self.roughness = sanitize_f32(self.roughness, def.roughness).clamp(0.04, 1.0);
         self.normal_scale = sanitize_f32(self.normal_scale, def.normal_scale).clamp(0.0, 2.0);
         self.ao_strength = sanitize_f32(self.ao_strength, def.ao_strength).clamp(0.0, 1.0);
-        self.emissive_color = sanitize_vec3(self.emissive_color, def.emissive_color).max(Vec3::ZERO);
+        self.emissive_color =
+            sanitize_vec3(self.emissive_color, def.emissive_color).max(Vec3::ZERO);
         self.emissive_intensity =
             sanitize_f32(self.emissive_intensity, def.emissive_intensity).max(0.0);
         self.ior = sanitize_f32(self.ior, def.ior).clamp(1.0, 3.0);
@@ -508,7 +510,12 @@ impl ValidationReport {
             .filter(|issue| issue.severity == ValidationSeverity::Warning)
     }
 
-    fn push(&mut self, field: impl Into<String>, severity: ValidationSeverity, message: impl Into<String>) {
+    fn push(
+        &mut self,
+        field: impl Into<String>,
+        severity: ValidationSeverity,
+        message: impl Into<String>,
+    ) {
         self.issues.push(ValidationIssue {
             field: field.into(),
             severity,
@@ -786,7 +793,10 @@ impl MaterialEditorModel {
             if let Some(deg) = indegree.get_mut(&edge.to_node) {
                 *deg += 1;
             }
-            outgoing.entry(edge.from_node).or_default().push(edge.to_node);
+            outgoing
+                .entry(edge.from_node)
+                .or_default()
+                .push(edge.to_node);
         }
 
         let mut queue: VecDeque<NodeId> = self
@@ -1098,9 +1108,7 @@ impl MaterialEditorModel {
                 MaterialNodeKind::Lerp { t } => {
                     let a = get_input(ports::A).unwrap_or(Vec4::ZERO);
                     let b = get_input(ports::B).unwrap_or(Vec4::ONE);
-                    let factor = get_input(ports::T)
-                        .map_or(*t, |v| v.x)
-                        .clamp(0.0, 1.0);
+                    let factor = get_input(ports::T).map_or(*t, |v| v.x).clamp(0.0, 1.0);
                     a.lerp(b, factor)
                 }
                 MaterialNodeKind::Clamp { min, max } => {
@@ -1293,11 +1301,8 @@ impl MaterialEditorModel {
 
                 match &node.kind {
                     MaterialNodeKind::ConstantFloat { value } => {
-                        let _ = writeln!(
-                            out,
-                            "    let n{node_id} = vec4<f32>({});",
-                            fmt_f32(*value)
-                        );
+                        let _ =
+                            writeln!(out, "    let n{node_id} = vec4<f32>({});", fmt_f32(*value));
                         emitted.insert(node_id);
                     }
                     MaterialNodeKind::ConstantColor { value } => {
@@ -1324,34 +1329,29 @@ impl MaterialEditorModel {
                         emitted.insert(node_id);
                     }
                     MaterialNodeKind::Multiply { factor } => {
-                        let a = src_var(ports::A)
-                            .unwrap_or_else(|| "vec4<f32>(1.0)".to_string());
+                        let a = src_var(ports::A).unwrap_or_else(|| "vec4<f32>(1.0)".to_string());
                         let b = src_var(ports::B)
                             .unwrap_or_else(|| format!("vec4<f32>({})", fmt_f32(*factor)));
                         let _ = writeln!(out, "    let n{node_id} = {a} * {b};");
                         emitted.insert(node_id);
                     }
                     MaterialNodeKind::Add => {
-                        let a = src_var(ports::A)
-                            .unwrap_or_else(|| "vec4<f32>(0.0)".to_string());
-                        let b = src_var(ports::B)
-                            .unwrap_or_else(|| "vec4<f32>(0.0)".to_string());
+                        let a = src_var(ports::A).unwrap_or_else(|| "vec4<f32>(0.0)".to_string());
+                        let b = src_var(ports::B).unwrap_or_else(|| "vec4<f32>(0.0)".to_string());
                         let _ = writeln!(out, "    let n{node_id} = {a} + {b};");
                         emitted.insert(node_id);
                     }
                     MaterialNodeKind::Lerp { t } => {
-                        let a = src_var(ports::A)
-                            .unwrap_or_else(|| "vec4<f32>(0.0)".to_string());
-                        let b = src_var(ports::B)
-                            .unwrap_or_else(|| "vec4<f32>(1.0)".to_string());
+                        let a = src_var(ports::A).unwrap_or_else(|| "vec4<f32>(0.0)".to_string());
+                        let b = src_var(ports::B).unwrap_or_else(|| "vec4<f32>(1.0)".to_string());
                         let factor = src_var(ports::T)
                             .map_or_else(|| fmt_f32(*t), |v| format!("clamp({v}.x, 0.0, 1.0)"));
                         let _ = writeln!(out, "    let n{node_id} = mix({a}, {b}, {factor});");
                         emitted.insert(node_id);
                     }
                     MaterialNodeKind::Clamp { min, max } => {
-                        let input = src_var(ports::IN)
-                            .unwrap_or_else(|| "vec4<f32>(0.0)".to_string());
+                        let input =
+                            src_var(ports::IN).unwrap_or_else(|| "vec4<f32>(0.0)".to_string());
                         let lo = min.min(*max);
                         let hi = min.max(*max);
                         let _ = writeln!(
@@ -1363,8 +1363,8 @@ impl MaterialEditorModel {
                         emitted.insert(node_id);
                     }
                     MaterialNodeKind::Saturate => {
-                        let input = src_var(ports::IN)
-                            .unwrap_or_else(|| "vec4<f32>(0.0)".to_string());
+                        let input =
+                            src_var(ports::IN).unwrap_or_else(|| "vec4<f32>(0.0)".to_string());
                         let _ = writeln!(
                             out,
                             "    let n{node_id} = clamp({input}, vec4<f32>(0.0), vec4<f32>(1.0));"
@@ -1379,10 +1379,7 @@ impl MaterialEditorModel {
                             fmt_f32(*bias),
                             fmt_f32(power.max(0.01))
                         );
-                        let _ = writeln!(
-                            out,
-                            "    let n{node_id} = vec4<f32>(n{node_id}_f);"
-                        );
+                        let _ = writeln!(out, "    let n{node_id} = vec4<f32>(n{node_id}_f);");
                         emitted.insert(node_id);
                     }
                     MaterialNodeKind::PbrOutput => {
@@ -1402,16 +1399,11 @@ impl MaterialEditorModel {
                             let _ = writeln!(out, "    mat.ao = clamp({v}.x, 0.0, 1.0);");
                         }
                         if let Some(v) = src_var(ports::EMISSIVE) {
-                            let _ = writeln!(
-                                out,
-                                "    mat.emissive = max({v}.xyz, vec3<f32>(0.0));"
-                            );
+                            let _ =
+                                writeln!(out, "    mat.emissive = max({v}.xyz, vec3<f32>(0.0));");
                         }
                         if let Some(v) = src_var(ports::ALPHA) {
-                            let _ = writeln!(
-                                out,
-                                "    mat.base_color.w = clamp({v}.x, 0.0, 1.0);"
-                            );
+                            let _ = writeln!(out, "    mat.base_color.w = clamp({v}.x, 0.0, 1.0);");
                         }
                         if let Some(v) = src_var(ports::CLEARCOAT) {
                             let _ = writeln!(out, "    mat.clearcoat = clamp({v}.x, 0.0, 1.0);");
@@ -1769,7 +1761,9 @@ mod tests {
             MaterialNodeKind::ConstantFloat { value: 0.42 },
         );
         let out_id = model.output_node_id().unwrap();
-        model.connect(a, ports::OUT, out_id, ports::ROUGHNESS).unwrap();
+        model
+            .connect(a, ports::OUT, out_id, ports::ROUGHNESS)
+            .unwrap();
         model.mark_clean();
 
         let json = model.to_json().unwrap();

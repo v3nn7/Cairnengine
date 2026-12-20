@@ -1,8 +1,8 @@
+use anyhow::{Context, Result};
 use cairn_components::comp_checkpoint::CheckpointComponent;
 use cairn_components::comp_health::HealthComponent;
 use cairn_components::comp_spawner::SpawnerComponent;
 use cairn_components::comp_trigger::TriggerVolumeComponent;
-use anyhow::{Context, Result};
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::fs;

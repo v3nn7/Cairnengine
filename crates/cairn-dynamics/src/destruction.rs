@@ -673,7 +673,8 @@ mod tests {
 
     #[test]
     fn voronoi_fragments_do_not_overlap() {
-        let bounds = FractureAabb::from_center_half_extents(Vec3::new(2.0, 3.0, -1.0), Vec3::splat(2.0));
+        let bounds =
+            FractureAabb::from_center_half_extents(Vec3::new(2.0, 3.0, -1.0), Vec3::splat(2.0));
         let cfg = FractureConfig {
             cell_count: 12,
             seed: 7,

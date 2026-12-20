@@ -41,4 +41,3 @@ pub mod comp_trigger;
 pub mod comp_waypoint_patrol;
 pub mod comp_weapon;
 pub mod component_registry;
-

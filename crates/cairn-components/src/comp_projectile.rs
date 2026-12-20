@@ -219,7 +219,8 @@ impl ProjectileComponent {
 
     /// Returns `true` if the projectile is inactive or has reached its finite lifetime.
     pub fn is_expired(&self) -> bool {
-        !self.active || (self.lifetime.is_finite() && self.lifetime > 0.0 && self.age >= self.lifetime)
+        !self.active
+            || (self.lifetime.is_finite() && self.lifetime > 0.0 && self.age >= self.lifetime)
     }
 
     /// Returns the remaining lifetime in seconds, or [`f32::INFINITY`] if lifetime is disabled.

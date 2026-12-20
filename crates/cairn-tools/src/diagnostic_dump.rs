@@ -207,7 +207,8 @@ impl EntityRecord {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.components.extend(components.into_iter().map(Into::into));
+        self.components
+            .extend(components.into_iter().map(Into::into));
         self
     }
 
@@ -667,7 +668,8 @@ fn check_hierarchy(
     config: &DiagnosticConfig,
     issues: &mut Vec<DiagnosticIssue>,
 ) {
-    let mut parent_map: HashMap<EntityId, Option<EntityId>> = HashMap::with_capacity(entities.len());
+    let mut parent_map: HashMap<EntityId, Option<EntityId>> =
+        HashMap::with_capacity(entities.len());
     let mut name_map: HashMap<EntityId, &str> = HashMap::with_capacity(entities.len());
     for entity in entities {
         parent_map.entry(entity.id).or_insert(entity.parent);
@@ -734,7 +736,9 @@ fn check_hierarchy(
                                 "Parent hierarchy cycle detected involving entity IDs: {:?}",
                                 cycle
                             ),
-                            suggestion: Some("Break the cycle by clearing one parent link".to_owned()),
+                            suggestion: Some(
+                                "Break the cycle by clearing one parent link".to_owned(),
+                            ),
                         });
                     }
                 }
@@ -843,9 +847,7 @@ mod tests {
         let mut scene = SceneSnapshot::new("TestScene");
         scene.frame = 42;
         scene.timestamp_secs = 1.5;
-        scene.add_entity(
-            EntityRecord::new(1, "Root").with_components(["Transform", "Name"]),
-        );
+        scene.add_entity(EntityRecord::new(1, "Root").with_components(["Transform", "Name"]));
         scene.add_entity(
             EntityRecord::new(2, "Camera")
                 .with_parent(1)
@@ -890,24 +892,34 @@ mod tests {
     #[test]
     fn detects_nan_and_inf_transforms() {
         let mut scene = SceneSnapshot::new("BadTransforms");
-        scene.add_entity(EntityRecord::new(1, "NaNPos").with_transform(TransformSample {
-            translation: Vec3::new(f32::NAN, 0.0, 0.0),
-            ..TransformSample::default()
-        }));
-        scene.add_entity(EntityRecord::new(2, "InfRot").with_transform(TransformSample {
-            rotation: Quat::from_xyzw(0.0, f32::INFINITY, 0.0, 1.0),
-            ..TransformSample::default()
-        }));
-        scene.add_entity(EntityRecord::new(3, "NegInfScale").with_transform(TransformSample {
-            scale: Vec3::new(1.0, 1.0, f32::NEG_INFINITY),
-            ..TransformSample::default()
-        }));
+        scene.add_entity(
+            EntityRecord::new(1, "NaNPos").with_transform(TransformSample {
+                translation: Vec3::new(f32::NAN, 0.0, 0.0),
+                ..TransformSample::default()
+            }),
+        );
+        scene.add_entity(
+            EntityRecord::new(2, "InfRot").with_transform(TransformSample {
+                rotation: Quat::from_xyzw(0.0, f32::INFINITY, 0.0, 1.0),
+                ..TransformSample::default()
+            }),
+        );
+        scene.add_entity(
+            EntityRecord::new(3, "NegInfScale").with_transform(TransformSample {
+                scale: Vec3::new(1.0, 1.0, f32::NEG_INFINITY),
+                ..TransformSample::default()
+            }),
+        );
 
         let report = run_diagnostics(&scene);
         assert!(!report.is_healthy());
         assert_eq!(report.count_by_kind(DiagnosticKind::NonFiniteTransform), 3);
         assert_eq!(report.issues_for_entity(1).len(), 1);
-        assert!(report.issues_for_entity(1)[0].message.contains("translation"));
+        assert!(
+            report.issues_for_entity(1)[0]
+                .message
+                .contains("translation")
+        );
         assert!(report.issues_for_entity(2)[0].message.contains("rotation"));
         assert!(report.issues_for_entity(3)[0].message.contains("scale"));
     }
@@ -915,14 +927,18 @@ mod tests {
     #[test]
     fn detects_zero_scale_and_unnormalized_rotation() {
         let mut scene = SceneSnapshot::new("TransformWarnings");
-        scene.add_entity(EntityRecord::new(1, "Flat").with_transform(TransformSample {
-            scale: Vec3::new(1.0, 0.0, 1.0),
-            ..TransformSample::default()
-        }));
-        scene.add_entity(EntityRecord::new(2, "ScaledQuat").with_transform(TransformSample {
-            rotation: Quat::from_xyzw(0.0, 0.0, 0.0, 2.0),
-            ..TransformSample::default()
-        }));
+        scene.add_entity(
+            EntityRecord::new(1, "Flat").with_transform(TransformSample {
+                scale: Vec3::new(1.0, 0.0, 1.0),
+                ..TransformSample::default()
+            }),
+        );
+        scene.add_entity(
+            EntityRecord::new(2, "ScaledQuat").with_transform(TransformSample {
+                rotation: Quat::from_xyzw(0.0, 0.0, 0.0, 2.0),
+                ..TransformSample::default()
+            }),
+        );
 
         let report = run_diagnostics(&scene);
         assert!(report.is_healthy()); // warnings only
@@ -1023,8 +1039,7 @@ mod tests {
         assert!(md.contains("Lost (#99)"));
 
         let json = report.to_json().expect("json serialization failed");
-        let parsed: DiagnosticReport =
-            serde_json::from_str(&json).expect("json round-trip failed");
+        let parsed: DiagnosticReport = serde_json::from_str(&json).expect("json round-trip failed");
         assert_eq!(parsed, report);
 
         let pretty = report

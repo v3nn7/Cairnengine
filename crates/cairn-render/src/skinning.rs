@@ -51,7 +51,10 @@ impl fmt::Display for SkinningError {
                 field,
                 expected,
                 actual,
-            } => write!(f, "length mismatch for {field}: expected {expected}, got {actual}"),
+            } => write!(
+                f,
+                "length mismatch for {field}: expected {expected}, got {actual}"
+            ),
             Self::InvalidParentIndex {
                 bone,
                 parent,
@@ -163,7 +166,11 @@ impl BoneTransform {
 
     /// Converts this TRS transform to a column-major 4x4 matrix.
     pub fn to_matrix(&self) -> Mat4 {
-        Mat4::from_scale_rotation_translation(self.scale, self.rotation.normalize(), self.translation)
+        Mat4::from_scale_rotation_translation(
+            self.scale,
+            self.rotation.normalize(),
+            self.translation,
+        )
     }
 
     /// Returns `true` if all components are finite.
@@ -274,7 +281,8 @@ pub fn build_global_poses(
         let local_mat = local_transforms[bone].to_matrix();
         let global_mat = match parent_indices[bone] {
             Some(parent) => {
-                let parent_global = resolve(parent, parent_indices, local_transforms, state, globals)?;
+                let parent_global =
+                    resolve(parent, parent_indices, local_transforms, state, globals)?;
                 parent_global * local_mat
             }
             None => local_mat,
@@ -285,7 +293,13 @@ pub fn build_global_poses(
     }
 
     for bone in 0..bone_count {
-        resolve(bone, parent_indices, local_transforms, &mut state, &mut globals)?;
+        resolve(
+            bone,
+            parent_indices,
+            local_transforms,
+            &mut state,
+            &mut globals,
+        )?;
     }
 
     Ok(globals)
@@ -364,7 +378,10 @@ pub fn skin_vertex_lbs(
     }
 
     let inv_w = 1.0 / total_weight;
-    Ok((blended_pos * inv_w, (blended_nrm * inv_w).normalize_or_zero()))
+    Ok((
+        blended_pos * inv_w,
+        (blended_nrm * inv_w).normalize_or_zero(),
+    ))
 }
 
 /// Unit dual quaternion representing a rigid 3D transform (rotation + translation).
@@ -551,10 +568,7 @@ pub fn skin_vertex_dlb(
     validate_skin_influence(&joint_indices, &weights, palette.len())?;
 
     let mut dqs = [DualQuat::IDENTITY; MAX_BONE_INFLUENCES];
-    for (slot, (&joint, &weight)) in dqs
-        .iter_mut()
-        .zip(joint_indices.iter().zip(weights.iter()))
-    {
+    for (slot, (&joint, &weight)) in dqs.iter_mut().zip(joint_indices.iter().zip(weights.iter())) {
         if weight > 0.0 {
             *slot = palette[joint as usize];
         }
@@ -711,7 +725,10 @@ mod tests {
         let point = Vec3::new(1.0, 2.0, 3.0);
         assert_vec3_approx(dq.transform_point(point), rot * point + trans, 1e-5);
 
-        let dq2 = DualQuat::from_rotation_translation(Quat::from_rotation_x(0.4), Vec3::new(0.0, 1.0, -2.0));
+        let dq2 = DualQuat::from_rotation_translation(
+            Quat::from_rotation_x(0.4),
+            Vec3::new(0.0, 1.0, -2.0),
+        );
         let composed = dq.mul_dq(dq2);
         let mat_composed = dq.to_matrix() * dq2.to_matrix();
         assert_vec3_approx(
@@ -757,14 +774,8 @@ mod tests {
         let palette = BonePalette {
             matrices: vec![id.to_matrix(), twist.to_matrix()],
         };
-        let (lbs_pos, _) = skin_vertex_lbs(
-            point,
-            normal,
-            [0, 1, 0, 0],
-            [0.5, 0.5, 0.0, 0.0],
-            &palette,
-        )
-        .unwrap();
+        let (lbs_pos, _) =
+            skin_vertex_lbs(point, normal, [0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0], &palette).unwrap();
         assert!(lbs_pos.length() < 1e-4);
     }
 
@@ -776,7 +787,11 @@ mod tests {
         );
         let json = serde_json::to_string(&dq).unwrap();
         let decoded: DualQuat = serde_json::from_str(&json).unwrap();
-        assert_vec3_approx(decoded.transform_point(Vec3::ONE), dq.transform_point(Vec3::ONE), 1e-5);
+        assert_vec3_approx(
+            decoded.transform_point(Vec3::ONE),
+            dq.transform_point(Vec3::ONE),
+            1e-5,
+        );
     }
 
     #[test]

@@ -295,8 +295,7 @@ impl SphSimulation {
 
             let clamped_density = density.max(Self::MIN_DENSITY);
             self.particles[i].density = clamped_density;
-            self.particles[i].pressure =
-                (gas_constant * (clamped_density - rest_density)).max(0.0);
+            self.particles[i].pressure = (gas_constant * (clamped_density - rest_density)).max(0.0);
         }
     }
 
@@ -341,7 +340,8 @@ impl SphSimulation {
 
                 // Viscosity force: mu * m * (v_j - v_i) / rho_j * laplacian W_visc(|r|)
                 let vel_diff = self.particles[j].velocity - vel_i;
-                let visc_term = viscosity * mass / density_j * self.kernels.viscosity_laplacian(r_len);
+                let visc_term =
+                    viscosity * mass / density_j * self.kernels.viscosity_laplacian(r_len);
                 f_viscosity += vel_diff * visc_term;
             }
 
@@ -559,8 +559,14 @@ mod tests {
 
         let f0 = sim.particles()[0].force;
         let f1 = sim.particles()[1].force;
-        assert!(f0.x < 0.0, "left particle should be pushed left, got {f0:?}");
-        assert!(f1.x > 0.0, "right particle should be pushed right, got {f1:?}");
+        assert!(
+            f0.x < 0.0,
+            "left particle should be pushed left, got {f0:?}"
+        );
+        assert!(
+            f1.x > 0.0,
+            "right particle should be pushed right, got {f1:?}"
+        );
         assert!(
             (f0 + f1).length() < 1e-4,
             "pressure forces must be equal and opposite: {f0:?} vs {f1:?}"
@@ -639,15 +645,15 @@ mod tests {
         sim.spawn_grid(Vec3::new(-0.2, 0.5, -0.2), [3, 2, 3], 0.1);
         assert_eq!(sim.particles().len(), 18);
 
-        let initial_avg_y: f32 =
-            sim.particles().iter().map(|p| p.position.y).sum::<f32>() / sim.particles().len() as f32;
+        let initial_avg_y: f32 = sim.particles().iter().map(|p| p.position.y).sum::<f32>()
+            / sim.particles().len() as f32;
 
         for _ in 0..80 {
             sim.step(0.01);
         }
 
-        let final_avg_y: f32 =
-            sim.particles().iter().map(|p| p.position.y).sum::<f32>() / sim.particles().len() as f32;
+        let final_avg_y: f32 = sim.particles().iter().map(|p| p.position.y).sum::<f32>()
+            / sim.particles().len() as f32;
 
         assert!(
             final_avg_y < initial_avg_y,
@@ -671,8 +677,7 @@ mod tests {
 
         let particle = SphParticle::with_velocity(Vec3::new(1.0, 2.0, 3.0), Vec3::X);
         let p_json = serde_json::to_string(&particle).expect("serialize SphParticle");
-        let p_back: SphParticle =
-            serde_json::from_str(&p_json).expect("deserialize SphParticle");
+        let p_back: SphParticle = serde_json::from_str(&p_json).expect("deserialize SphParticle");
         assert_eq!(particle, p_back);
     }
 }

@@ -1214,7 +1214,11 @@ mod tests {
         let a = sys.evaluate_at(0.0);
         let b = sys.evaluate_at(12.0);
         let mid = WeatherState::blend(&a, &b, 0.5);
-        approx(mid.sun_intensity, 0.5 * (a.sun_intensity + b.sun_intensity), EPS);
+        approx(
+            mid.sun_intensity,
+            0.5 * (a.sun_intensity + b.sun_intensity),
+            EPS,
+        );
         approx(mid.sun_direction.length(), 1.0, EPS);
     }
 }

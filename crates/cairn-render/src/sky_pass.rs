@@ -487,7 +487,8 @@ impl EquirectSkyLut {
         let h = self.height as usize;
 
         let fx = u.rem_euclid(1.0) * self.width as f32 - 0.5;
-        let fy = (v.clamp(0.0, 1.0) * (self.height - 1) as f32).clamp(0.0, (self.height - 1) as f32);
+        let fy =
+            (v.clamp(0.0, 1.0) * (self.height - 1) as f32).clamp(0.0, (self.height - 1) as f32);
 
         let x0_i = fx.floor() as isize;
         let x0 = x0_i.rem_euclid(w as isize) as usize;
@@ -606,7 +607,8 @@ pub fn evaluate_sky_radiance(dir: Vec3, config: &SkyPassConfig) -> Vec3 {
             false,
         );
         let sun_wrap = (sun_dir.y * 0.8 + 0.2).clamp(0.05, 1.0);
-        let ground = config.ground_albedo * config.sun_color * (sun_wrap * config.sun_intensity * 0.08);
+        let ground =
+            config.ground_albedo * config.sun_color * (sun_wrap * config.sun_intensity * 0.08);
         let t = (-view_dir.y * 4.0).clamp(0.0, 1.0);
         return horizon_sample.lerp(ground * config.exposure, t);
     }
@@ -676,7 +678,11 @@ fn evaluate_upper_sky(
     let tau_view = beta_r * od_r_view + beta_m * od_m_view * 1.11 + beta_o * od_r_view;
     let tau_sun = beta_r * od_r_sun + beta_m * od_m_sun * 1.11 + beta_o * od_r_sun;
 
-    let t_view = Vec3::new((-tau_view.x).exp(), (-tau_view.y).exp(), (-tau_view.z).exp());
+    let t_view = Vec3::new(
+        (-tau_view.x).exp(),
+        (-tau_view.y).exp(),
+        (-tau_view.z).exp(),
+    );
     let t_sun = Vec3::new((-tau_sun.x).exp(), (-tau_sun.y).exp(), (-tau_sun.z).exp());
 
     let p_r = rayleigh_phase(cos_theta);
@@ -695,7 +701,8 @@ fn evaluate_upper_sky(
         * sun_fade;
 
     // Subtle twilight/zenith ambient floor so the sky never collapses to hard zero.
-    radiance += Vec3::new(0.008, 0.014, 0.028) * (0.3 + 0.7 * view_dir.y.max(0.0)) * (0.2 + 0.8 * sun_fade);
+    radiance +=
+        Vec3::new(0.008, 0.014, 0.028) * (0.3 + 0.7 * view_dir.y.max(0.0)) * (0.2 + 0.8 * sun_fade);
 
     // Limb-darkened solar disc when sun is above the horizon.
     if include_sun_disc && sun_dir.y > -config.sun_angular_radius_rad {
@@ -714,12 +721,7 @@ fn evaluate_upper_sky(
 
 #[inline]
 fn is_finite_non_neg_vec3(v: Vec3) -> bool {
-    v.x.is_finite()
-        && v.y.is_finite()
-        && v.z.is_finite()
-        && v.x >= 0.0
-        && v.y >= 0.0
-        && v.z >= 0.0
+    v.x.is_finite() && v.y.is_finite() && v.z.is_finite() && v.x >= 0.0 && v.y >= 0.0 && v.z >= 0.0
 }
 
 #[inline]
@@ -761,7 +763,12 @@ mod tests {
 
         let read_f32 = |idx: usize| -> f32 {
             let start = idx * 4;
-            f32::from_le_bytes([bytes[start], bytes[start + 1], bytes[start + 2], bytes[start + 3]])
+            f32::from_le_bytes([
+                bytes[start],
+                bytes[start + 1],
+                bytes[start + 2],
+                bytes[start + 3],
+            ])
         };
 
         let expected_sun = cfg.normalized_sun_dir();
@@ -926,7 +933,10 @@ mod tests {
     fn clear_day_zenith_is_bluer_and_sun_dir_is_brighter() {
         let cfg = SkyPassConfig::clear_day();
         let zenith = evaluate_sky_radiance(Vec3::Y, &cfg);
-        assert!(zenith.z > zenith.x, "zenith should be bluer than red: {zenith:?}");
+        assert!(
+            zenith.z > zenith.x,
+            "zenith should be bluer than red: {zenith:?}"
+        );
 
         let sun_dir = cfg.normalized_sun_dir();
         let sun_rad = evaluate_sky_radiance(sun_dir, &cfg);
@@ -943,7 +953,10 @@ mod tests {
 
         let s_pos = lut.sample_bilinear(near_seam_pos);
         let s_neg = lut.sample_bilinear(near_seam_neg);
-        assert!((s_pos - s_neg).length() < 0.05, "seam mismatch: {s_pos:?} vs {s_neg:?}");
+        assert!(
+            (s_pos - s_neg).length() < 0.05,
+            "seam mismatch: {s_pos:?} vs {s_neg:?}"
+        );
 
         let n = lut.sample_nearest(Vec3::Y);
         assert!(n.is_finite());
@@ -961,7 +974,9 @@ mod tests {
         assert!(packer.take_dirty_bytes().is_none());
 
         // Identical update should not flip dirty or increment revision.
-        let changed = packer.update(SkyPassConfig::clear_day()).expect("same update");
+        let changed = packer
+            .update(SkyPassConfig::clear_day())
+            .expect("same update");
         assert!(!changed);
         assert!(!packer.is_dirty());
         assert_eq!(packer.revision(), 1);

@@ -628,9 +628,7 @@ impl HierarchyTree {
         }
 
         let siblings = self.siblings_mut(new_parent);
-        let idx = insert_index
-            .unwrap_or(siblings.len())
-            .min(siblings.len());
+        let idx = insert_index.unwrap_or(siblings.len()).min(siblings.len());
         siblings.insert(idx, node);
         Ok(())
     }
@@ -701,7 +699,11 @@ impl HierarchyTree {
     }
 
     /// Moves `node` according to a drag-and-drop [`DropPosition`].
-    pub fn move_drop(&mut self, node: NodeId, position: DropPosition) -> Result<(), HierarchyError> {
+    pub fn move_drop(
+        &mut self,
+        node: NodeId,
+        position: DropPosition,
+    ) -> Result<(), HierarchyError> {
         if !self.nodes.contains_key(&node) {
             return Err(HierarchyError::NodeNotFound(node));
         }
@@ -901,7 +903,15 @@ impl HierarchyTree {
                 } else {
                     src.name.clone()
                 };
-                cloned_nodes.push((old_id, new_id, name, src.parent, src.visible, src.locked, src.expanded));
+                cloned_nodes.push((
+                    old_id,
+                    new_id,
+                    name,
+                    src.parent,
+                    src.visible,
+                    src.locked,
+                    src.expanded,
+                ));
             }
         }
 
@@ -925,9 +935,7 @@ impl HierarchyTree {
             self.nodes.insert(new_id, new_node);
             if old_id == root_id {
                 let siblings = self.siblings_mut(target_parent);
-                let idx = insert_index
-                    .unwrap_or(siblings.len())
-                    .min(siblings.len());
+                let idx = insert_index.unwrap_or(siblings.len()).min(siblings.len());
                 siblings.insert(idx, new_id);
             } else if let Some(pid) = new_parent
                 && let Some(p) = self.nodes.get_mut(&pid)
@@ -1151,7 +1159,10 @@ mod tests {
         assert_eq!(tree.depth(root_a), Some(0));
         assert_eq!(tree.depth(child_1), Some(1));
         assert_eq!(tree.depth(grand_1), Some(2));
-        assert_eq!(tree.all_order(), vec![root_a, child_1, grand_1, child_2, root_b]);
+        assert_eq!(
+            tree.all_order(),
+            vec![root_a, child_1, grand_1, child_2, root_b]
+        );
         tree.validate().unwrap();
     }
 
@@ -1272,13 +1283,16 @@ mod tests {
     #[test]
     fn move_drop_before_after_inside() {
         let (mut tree, root_a, child_1, _grand_1, child_2, root_b) = sample_tree();
-        tree.move_drop(root_b, DropPosition::Before(child_2)).unwrap();
+        tree.move_drop(root_b, DropPosition::Before(child_2))
+            .unwrap();
         assert_eq!(tree.children_of(Some(root_a)), &[child_1, root_b, child_2]);
 
-        tree.move_drop(child_1, DropPosition::After(child_2)).unwrap();
+        tree.move_drop(child_1, DropPosition::After(child_2))
+            .unwrap();
         assert_eq!(tree.children_of(Some(root_a)), &[root_b, child_2, child_1]);
 
-        tree.move_drop(child_2, DropPosition::Inside(root_b)).unwrap();
+        tree.move_drop(child_2, DropPosition::Inside(root_b))
+            .unwrap();
         assert_eq!(tree.children_of(Some(root_b)), &[child_2]);
         tree.validate().unwrap();
     }
@@ -1325,16 +1339,8 @@ mod tests {
         assert_eq!(tree.roots(), &[root_a, cloned_root, root_b]);
         assert_eq!(tree.get(cloned_root).unwrap().name, "RootA (Copy)");
 
-        let cloned_child_1 = remap
-            .iter()
-            .find(|(old, _)| *old == child_1)
-            .unwrap()
-            .1;
-        let cloned_grand_1 = remap
-            .iter()
-            .find(|(old, _)| *old == grand_1)
-            .unwrap()
-            .1;
+        let cloned_child_1 = remap.iter().find(|(old, _)| *old == child_1).unwrap().1;
+        let cloned_grand_1 = remap.iter().find(|(old, _)| *old == grand_1).unwrap().1;
         assert_eq!(tree.get(cloned_child_1).unwrap().name, "Child1");
         assert!(!tree.get(cloned_child_1).unwrap().visible);
         assert!(tree.get(cloned_grand_1).unwrap().locked);

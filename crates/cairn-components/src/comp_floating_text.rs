@@ -284,7 +284,10 @@ impl FloatingTextComponent {
 
     /// Returns `true` if the popup is inactive or has reached/exceeded its lifetime.
     pub fn is_expired(&self) -> bool {
-        !self.active || !self.lifetime.is_finite() || self.lifetime <= 0.0 || self.age >= self.lifetime
+        !self.active
+            || !self.lifetime.is_finite()
+            || self.lifetime <= 0.0
+            || self.age >= self.lifetime
     }
 
     /// Returns the evaluated world-space scale at the current age.
@@ -501,7 +504,11 @@ mod tests {
         assert!(approx_eq(ScaleCurve::Pulse.sample(1.0), 1.0, 1e-5));
 
         // Non-finite inputs clamp cleanly.
-        assert!(approx_eq(ScaleCurve::LinearShrink.sample(f32::NAN), 1.0, 1e-6));
+        assert!(approx_eq(
+            ScaleCurve::LinearShrink.sample(f32::NAN),
+            1.0,
+            1e-6
+        ));
         assert!(approx_eq(
             ScaleCurve::LinearShrink.sample(f32::INFINITY),
             0.0,
@@ -594,7 +601,10 @@ mod tests {
         assert!(pool.is_empty());
 
         // Expired entry is rejected.
-        assert!(pool.spawn(FloatingTextComponent::new("dead", Vec3::ZERO, 0.0)).is_none());
+        assert!(
+            pool.spawn(FloatingTextComponent::new("dead", Vec3::ZERO, 0.0))
+                .is_none()
+        );
         assert_eq!(pool.len(), 0);
 
         pool.spawn_damage("10", Vec3::new(0.0, 0.0, 0.0));

@@ -573,7 +573,10 @@ impl SceneRenderer {
         self.mesh_cache.insert(path.to_string(), loaded);
     }
 
-    fn mesh_buffers(&self, path: &Option<String>) -> (wgpu::Buffer, wgpu::Buffer, u32, wgpu::IndexFormat) {
+    fn mesh_buffers(
+        &self,
+        path: &Option<String>,
+    ) -> (wgpu::Buffer, wgpu::Buffer, u32, wgpu::IndexFormat) {
         if let Some(path) = path
             && let Some(Some(mesh)) = self.mesh_cache.get(path)
         {
@@ -775,7 +778,11 @@ impl SceneRenderer {
                 for draw in &prepared {
                     shadow_pass.set_vertex_buffer(0, draw.vertices.slice(..));
                     shadow_pass.set_index_buffer(draw.indices.slice(..), draw.format);
-                    shadow_pass.draw_indexed(0..draw.index_count, 0, draw.start..draw.start + draw.count);
+                    shadow_pass.draw_indexed(
+                        0..draw.index_count,
+                        0,
+                        draw.start..draw.start + draw.count,
+                    );
                 }
             }
         }

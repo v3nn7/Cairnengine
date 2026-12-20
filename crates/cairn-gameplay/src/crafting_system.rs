@@ -1048,13 +1048,13 @@ fn aggregate_requirements(
 
     for ing in &recipe.ingredients {
         if ing.consumed {
-            let scaled = ing
-                .quantity
-                .checked_mul(batches)
-                .ok_or_else(|| CraftingError::Overflow {
-                    recipe: recipe.id.clone(),
-                    context: format!("ingredient '{}' quantity overflow", ing.item_id),
-                })?;
+            let scaled =
+                ing.quantity
+                    .checked_mul(batches)
+                    .ok_or_else(|| CraftingError::Overflow {
+                        recipe: recipe.id.clone(),
+                        context: format!("ingredient '{}' quantity overflow", ing.item_id),
+                    })?;
             let entry = consumed.entry(ing.item_id.clone()).or_insert(0);
             *entry = entry
                 .checked_add(scaled)
@@ -1523,8 +1523,9 @@ mod tests {
             Err(CraftingError::InvalidRecipe { .. })
         ));
 
-        let zero_batch = CraftingRecipe::new("bad2", "Bad2", vec![], vec![CraftOutput::new("x", 1)])
-            .with_max_batch(0);
+        let zero_batch =
+            CraftingRecipe::new("bad2", "Bad2", vec![], vec![CraftOutput::new("x", 1)])
+                .with_max_batch(0);
         assert!(matches!(
             reg.register(zero_batch),
             Err(CraftingError::InvalidRecipe { .. })
@@ -1586,20 +1587,38 @@ mod tests {
         .unwrap();
 
         let mut unlocks = UnlockState::with_level(3);
-        assert!(!unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("a")).unwrap(), &reg));
-        assert!(!unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("b")).unwrap(), &reg));
-        assert!(!unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("c")).unwrap(), &reg));
-        assert!(!unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("d")).unwrap(), &reg));
+        assert!(
+            !unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("a")).unwrap(), &reg)
+        );
+        assert!(
+            !unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("b")).unwrap(), &reg)
+        );
+        assert!(
+            !unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("c")).unwrap(), &reg)
+        );
+        assert!(
+            !unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("d")).unwrap(), &reg)
+        );
         // Cycle must terminate cleanly as false.
-        assert!(!unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("e")).unwrap(), &reg));
+        assert!(
+            !unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("e")).unwrap(), &reg)
+        );
 
         unlocks.unlock_recipe("a");
         unlocks.set_level(5);
         unlocks.grant_tag("master");
-        assert!(unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("a")).unwrap(), &reg));
-        assert!(unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("b")).unwrap(), &reg));
-        assert!(unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("c")).unwrap(), &reg));
-        assert!(unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("d")).unwrap(), &reg));
+        assert!(
+            unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("a")).unwrap(), &reg)
+        );
+        assert!(
+            unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("b")).unwrap(), &reg)
+        );
+        assert!(
+            unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("c")).unwrap(), &reg)
+        );
+        assert!(
+            unlocks.is_recipe_unlocked_with_registry(reg.get(&RecipeId::new("d")).unwrap(), &reg)
+        );
     }
 
     #[test]
@@ -1677,11 +1696,7 @@ mod tests {
         let reg = sample_registry();
         let unlocks = UnlockState::new();
         let forge = StationContext::with_speed("forge", 2, 2.0);
-        let mut stock = SimpleStock::from_items([
-            ("iron_ingot", 10),
-            ("wood", 5),
-            ("hammer", 1),
-        ]);
+        let mut stock = SimpleStock::from_items([("iron_ingot", 10), ("wood", 5), ("hammer", 1)]);
 
         let result = execute_craft(
             &reg,
@@ -1775,9 +1790,24 @@ mod tests {
         assert!(!check.can_craft);
         assert_eq!(check.max_craftable, 0);
         assert_eq!(check.errors.len(), 3);
-        assert!(check.errors.iter().any(|e| matches!(e, CraftingError::RecipeLocked(_))));
-        assert!(check.errors.iter().any(|e| matches!(e, CraftingError::WrongStation { .. })));
-        assert!(check.errors.iter().any(|e| matches!(e, CraftingError::InsufficientIngredients { .. })));
+        assert!(
+            check
+                .errors
+                .iter()
+                .any(|e| matches!(e, CraftingError::RecipeLocked(_)))
+        );
+        assert!(
+            check
+                .errors
+                .iter()
+                .any(|e| matches!(e, CraftingError::WrongStation { .. }))
+        );
+        assert!(
+            check
+                .errors
+                .iter()
+                .any(|e| matches!(e, CraftingError::InsufficientIngredients { .. }))
+        );
     }
 
     #[test]
@@ -1785,11 +1815,7 @@ mod tests {
         let reg = sample_registry();
         let unlocks = UnlockState::new();
         let forge = StationContext::new("forge", 2);
-        let mut stock = SimpleStock::from_items([
-            ("iron_ore", 12),
-            ("wood", 4),
-            ("hammer", 1),
-        ]);
+        let mut stock = SimpleStock::from_items([("iron_ore", 12), ("wood", 4), ("hammer", 1)]);
 
         let mut executor = BatchCraftExecutor::new();
         let orders = vec![

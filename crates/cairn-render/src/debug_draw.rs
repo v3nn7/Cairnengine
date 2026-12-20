@@ -381,9 +381,21 @@ impl DebugDrawBatch {
             return false;
         }
         let mut all_ok = true;
-        all_ok &= self.line(origin, origin + Vec3::X * scale, Vec4::new(1.0, 0.0, 0.0, 1.0));
-        all_ok &= self.line(origin, origin + Vec3::Y * scale, Vec4::new(0.0, 1.0, 0.0, 1.0));
-        all_ok &= self.line(origin, origin + Vec3::Z * scale, Vec4::new(0.0, 0.0, 1.0, 1.0));
+        all_ok &= self.line(
+            origin,
+            origin + Vec3::X * scale,
+            Vec4::new(1.0, 0.0, 0.0, 1.0),
+        );
+        all_ok &= self.line(
+            origin,
+            origin + Vec3::Y * scale,
+            Vec4::new(0.0, 1.0, 0.0, 1.0),
+        );
+        all_ok &= self.line(
+            origin,
+            origin + Vec3::Z * scale,
+            Vec4::new(0.0, 0.0, 1.0, 1.0),
+        );
         all_ok
     }
 
@@ -533,9 +545,19 @@ mod tests {
         assert_eq!(batch.line_count(), 9);
 
         batch.clear();
-        assert!(batch.sphere(Vec3::new(1.0, 2.0, 3.0), 2.5, DEFAULT_SPHERE_SEGMENTS, WHITE));
+        assert!(batch.sphere(
+            Vec3::new(1.0, 2.0, 3.0),
+            2.5,
+            DEFAULT_SPHERE_SEGMENTS,
+            WHITE
+        ));
         assert_eq!(batch.line_count(), 3 * DEFAULT_SPHERE_SEGMENTS);
-        assert!(batch.vertices().iter().all(|v| v.position_vec3().is_finite()));
+        assert!(
+            batch
+                .vertices()
+                .iter()
+                .all(|v| v.position_vec3().is_finite())
+        );
     }
 
     #[test]
@@ -548,7 +570,12 @@ mod tests {
         let view = Mat4::look_at_rh(Vec3::new(0.0, 2.0, 5.0), Vec3::ZERO, Vec3::Y);
         assert!(batch.frustum(proj * view, WHITE));
         assert_eq!(batch.line_count(), 12);
-        assert!(batch.vertices().iter().all(|v| v.position_vec3().is_finite()));
+        assert!(
+            batch
+                .vertices()
+                .iter()
+                .all(|v| v.position_vec3().is_finite())
+        );
     }
 
     #[test]
@@ -560,7 +587,12 @@ mod tests {
         // Straight up along +Y exercises the alternate reference axis.
         assert!(batch.arrow(Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0), 5.0, WHITE));
         assert_eq!(batch.line_count(), 5);
-        assert!(batch.vertices().iter().all(|v| v.position_vec3().is_finite()));
+        assert!(
+            batch
+                .vertices()
+                .iter()
+                .all(|v| v.position_vec3().is_finite())
+        );
 
         batch.clear();
         // Zero head length emits only the shaft.

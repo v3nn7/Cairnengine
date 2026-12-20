@@ -511,9 +511,7 @@ struct ListenerList(Vec<EventCallback>);
 
 impl fmt::Debug for ListenerList {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("ListenerList")
-            .field(&self.0.len())
-            .finish()
+        f.debug_tuple("ListenerList").field(&self.0.len()).finish()
     }
 }
 
@@ -1148,9 +1146,15 @@ mod tests {
         log.start_quest("q_herbs").unwrap();
         let q = log.get("q_herbs").unwrap();
         assert_eq!(q.state, QuestState::Active);
-        assert_eq!(q.objective("collect").unwrap().state, ObjectiveState::Active);
+        assert_eq!(
+            q.objective("collect").unwrap().state,
+            ObjectiveState::Active
+        );
         assert_eq!(q.objective("bonus").unwrap().state, ObjectiveState::Active);
-        assert_eq!(q.objective("deliver").unwrap().state, ObjectiveState::Locked);
+        assert_eq!(
+            q.objective("deliver").unwrap().state,
+            ObjectiveState::Locked
+        );
 
         // Locked objective rejects progress.
         assert!(matches!(
@@ -1163,8 +1167,16 @@ mod tests {
 
         // Progress clamping + saturating add.
         log.advance_objective("q_herbs", "collect", 2).unwrap();
-        assert_eq!(log.get("q_herbs").unwrap().objective("collect").unwrap().current, 2);
-        log.advance_objective("q_herbs", "collect", u32::MAX).unwrap();
+        assert_eq!(
+            log.get("q_herbs")
+                .unwrap()
+                .objective("collect")
+                .unwrap()
+                .current,
+            2
+        );
+        log.advance_objective("q_herbs", "collect", u32::MAX)
+            .unwrap();
 
         let q = log.get("q_herbs").unwrap();
         assert_eq!(
@@ -1172,7 +1184,10 @@ mod tests {
             ObjectiveState::Completed
         );
         assert_eq!(q.objective("collect").unwrap().current, 3);
-        assert_eq!(q.objective("deliver").unwrap().state, ObjectiveState::Active);
+        assert_eq!(
+            q.objective("deliver").unwrap().state,
+            ObjectiveState::Active
+        );
         assert_eq!(q.required_progress(), (1, 2));
 
         // Completing the last required objective finishes the quest even though
@@ -1207,7 +1222,11 @@ mod tests {
         // Failing optional objective keeps quest active.
         log.fail_objective("q_herbs", "bonus").unwrap();
         assert_eq!(
-            log.get("q_herbs").unwrap().objective("bonus").unwrap().state,
+            log.get("q_herbs")
+                .unwrap()
+                .objective("bonus")
+                .unwrap()
+                .state,
             ObjectiveState::Failed
         );
         assert_eq!(log.get("q_herbs").unwrap().state, QuestState::Active);
@@ -1220,7 +1239,10 @@ mod tests {
         log.reset_quest("q_herbs").unwrap();
         let q = log.get("q_herbs").unwrap();
         assert_eq!(q.state, QuestState::Available);
-        assert_eq!(q.objective("collect").unwrap().state, ObjectiveState::Locked);
+        assert_eq!(
+            q.objective("collect").unwrap().state,
+            ObjectiveState::Locked
+        );
         assert_eq!(q.objective("collect").unwrap().current, 0);
     }
 
@@ -1228,8 +1250,7 @@ mod tests {
     fn repeatable_and_non_repeatable_resets() {
         let mut log = QuestLog::new();
         log.add_quest(
-            Quest::new("once", "One-Shot")
-                .with_objective(Objective::new("o", "Do it", 1)),
+            Quest::new("once", "One-Shot").with_objective(Objective::new("o", "Do it", 1)),
         )
         .unwrap();
         log.add_quest(
@@ -1295,8 +1316,7 @@ mod tests {
     fn set_objective_progress_supports_decrease_and_no_op() {
         let mut log = QuestLog::new();
         log.add_quest(
-            Quest::new("hold", "Hold Charge")
-                .with_objective(Objective::new("charge", "Charge", 5)),
+            Quest::new("hold", "Hold Charge").with_objective(Objective::new("charge", "Charge", 5)),
         )
         .unwrap();
         log.start_quest("hold").unwrap();
@@ -1401,10 +1421,8 @@ mod tests {
             .unwrap();
         assert_eq!(log.get("step2").unwrap().state, QuestState::Locked);
 
-        log.add_quest(
-            Quest::new("step1", "Step 1").with_objective(Objective::new("go", "Go", 1)),
-        )
-        .unwrap();
+        log.add_quest(Quest::new("step1", "Step 1").with_objective(Objective::new("go", "Go", 1)))
+            .unwrap();
         log.validate_graph().unwrap();
 
         log.start_quest("step1").unwrap();

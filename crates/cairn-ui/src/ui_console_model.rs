@@ -470,8 +470,13 @@ impl ConsoleModel {
         if self.entries.len() >= self.max_entries {
             self.entries.pop_front();
         }
-        self.entries
-            .push_back(ConsoleEntry::new(id, timestamp_secs, level, source, message));
+        self.entries.push_back(ConsoleEntry::new(
+            id,
+            timestamp_secs,
+            level,
+            source,
+            message,
+        ));
         id
     }
 

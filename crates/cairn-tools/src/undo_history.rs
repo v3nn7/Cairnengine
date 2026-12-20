@@ -20,13 +20,18 @@ fn estimate_json_value_bytes(value: &Value) -> usize {
         }
         Value::String(s) => std::mem::size_of::<Value>().saturating_add(s.len()),
         Value::Array(items) => items.iter().fold(
-            std::mem::size_of::<Value>()
-                .saturating_add(items.capacity().saturating_mul(std::mem::size_of::<Value>())),
+            std::mem::size_of::<Value>().saturating_add(
+                items
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<Value>()),
+            ),
             |acc, item| acc.saturating_add(estimate_json_value_bytes(item)),
         ),
         Value::Object(map) => map.iter().fold(
-            std::mem::size_of::<Value>()
-                .saturating_add(map.len().saturating_mul(std::mem::size_of::<(String, Value)>())),
+            std::mem::size_of::<Value>().saturating_add(
+                map.len()
+                    .saturating_mul(std::mem::size_of::<(String, Value)>()),
+            ),
             |acc, (k, v)| {
                 acc.saturating_add(k.len())
                     .saturating_add(estimate_json_value_bytes(v))
@@ -159,9 +164,11 @@ impl UndoEntry {
         }
         // Without an explicit merge key, coalesce only when every incoming change
         // targets a field already present in the top entry.
-        changes
-            .iter()
-            .all(|incoming| self.changes.iter().any(|existing| existing.same_field(incoming)))
+        changes.iter().all(|incoming| {
+            self.changes
+                .iter()
+                .any(|existing| existing.same_field(incoming))
+        })
     }
 }
 
@@ -353,7 +360,9 @@ impl UndoHistory {
     /// Cancels any open group and returns its accumulated net changes so the caller
     /// can revert them manually.
     pub fn cancel_group(&mut self) -> Vec<FieldChange> {
-        self.active_group.take().map_or_else(Vec::new, |g| g.changes)
+        self.active_group
+            .take()
+            .map_or_else(Vec::new, |g| g.changes)
     }
 
     /// Returns `true` if a group transaction is currently open.
@@ -608,10 +617,20 @@ mod tests {
         assert!(!history.is_dirty());
 
         let id1 = history
-            .record_change("Move X", fchange(1, "pos.x", json!(0.0), json!(1.0)), 100, None)
+            .record_change(
+                "Move X",
+                fchange(1, "pos.x", json!(0.0), json!(1.0)),
+                100,
+                None,
+            )
             .unwrap();
         let id2 = history
-            .record_change("Move Y", fchange(1, "pos.y", json!(0.0), json!(2.0)), 200, None)
+            .record_change(
+                "Move Y",
+                fchange(1, "pos.y", json!(0.0), json!(2.0)),
+                200,
+                None,
+            )
             .unwrap();
 
         assert_ne!(id1, id2);
@@ -664,13 +683,12 @@ mod tests {
 
         // Redo then drag back to the original value inside window -> becomes no-op and drops entry.
         history.redo();
-        let after_seal = history
-            .record_change(
-                "Drag Intensity",
-                fchange(7, "light.intensity", json!(5.0), json!(1.0)),
-                1_400,
-                None,
-            );
+        let after_seal = history.record_change(
+            "Drag Intensity",
+            fchange(7, "light.intensity", json!(5.0), json!(1.0)),
+            1_400,
+            None,
+        );
         // Undo/redo sealed the entry, so this records as a new entry rather than dropping.
         assert!(after_seal.is_some());
         assert_eq!(history.undo_len(), 2);
@@ -678,7 +696,8 @@ mod tests {
         // Now verify net no-op coalescing on an unsealed entry.
         history.clear();
         history.record_change("Slide", fchange(2, "a", json!(10), json!(20)), 100, None);
-        let dropped = history.record_change("Slide", fchange(2, "a", json!(20), json!(10)), 200, None);
+        let dropped =
+            history.record_change("Slide", fchange(2, "a", json!(20), json!(10)), 200, None);
         assert_eq!(dropped, None);
         assert_eq!(history.undo_len(), 0);
         assert_eq!(history.used_bytes(), 0);
@@ -715,10 +734,20 @@ mod tests {
         let key = Some("gizmo-drag-42".to_string());
 
         let id1 = history
-            .record_change("Move X", fchange(42, "pos.x", json!(0), json!(1)), 10, key.clone())
+            .record_change(
+                "Move X",
+                fchange(42, "pos.x", json!(0), json!(1)),
+                10,
+                key.clone(),
+            )
             .unwrap();
         let id2 = history
-            .record_change("Move Y", fchange(42, "pos.y", json!(0), json!(2)), 50, key.clone())
+            .record_change(
+                "Move Y",
+                fchange(42, "pos.y", json!(0), json!(2)),
+                50,
+                key.clone(),
+            )
             .unwrap();
         let id3 = history
             .record_change("Move X", fchange(42, "pos.x", json!(1), json!(9)), 90, key)
@@ -845,8 +874,18 @@ mod tests {
     #[test]
     fn set_max_bytes_evicts_both_undo_and_redo() {
         let mut history = UndoHistory::default();
-        history.record_change("A", fchange(1, "x", json!(""), json!("a".repeat(200))), 10, None);
-        history.record_change("B", fchange(2, "y", json!(""), json!("b".repeat(200))), 20, None);
+        history.record_change(
+            "A",
+            fchange(1, "x", json!(""), json!("a".repeat(200))),
+            10,
+            None,
+        );
+        history.record_change(
+            "B",
+            fchange(2, "y", json!(""), json!("b".repeat(200))),
+            20,
+            None,
+        );
         history.undo();
         assert_eq!(history.undo_len(), 1);
         assert_eq!(history.redo_len(), 1);
@@ -860,9 +899,19 @@ mod tests {
     #[test]
     fn serde_roundtrip_preserves_history_state() {
         let mut history = UndoHistory::default();
-        history.record_change("Move", fchange(1, "pos.x", json!(0.0), json!(3.5)), 100, None);
+        history.record_change(
+            "Move",
+            fchange(1, "pos.x", json!(0.0), json!(3.5)),
+            100,
+            None,
+        );
         history.mark_saved();
-        history.record_change("Scale", fchange(1, "scale", json!(1.0), json!(2.0)), 200, None);
+        history.record_change(
+            "Scale",
+            fchange(1, "scale", json!(1.0), json!(2.0)),
+            200,
+            None,
+        );
         history.undo();
 
         let serialized = serde_json::to_string(&history).unwrap();

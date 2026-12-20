@@ -857,7 +857,10 @@ impl fmt::Display for DialogueValidationError {
                 write!(f, "entry node '{entry}' does not exist")
             }
             Self::DanglingNodeNext { node_id, target } => {
-                write!(f, "node '{node_id}' references missing next node '{target}'")
+                write!(
+                    f,
+                    "node '{node_id}' references missing next node '{target}'"
+                )
             }
             Self::DanglingChoiceTarget {
                 node_id,
@@ -1253,10 +1256,7 @@ impl DialogueRunner {
         choice_id: &str,
         vars: &mut DialogueVariables,
     ) -> Result<DialogueStepResult, DialogueError> {
-        let node_id = self
-            .current_node
-            .clone()
-            .ok_or(DialogueError::NotActive)?;
+        let node_id = self.current_node.clone().ok_or(DialogueError::NotActive)?;
         let node = graph
             .get_node(&node_id)
             .ok_or_else(|| DialogueError::NodeNotFound(node_id.clone()))?;
@@ -1303,10 +1303,7 @@ impl DialogueRunner {
         graph: &DialogueGraph,
         vars: &mut DialogueVariables,
     ) -> Result<DialogueStepResult, DialogueError> {
-        let node_id = self
-            .current_node
-            .clone()
-            .ok_or(DialogueError::NotActive)?;
+        let node_id = self.current_node.clone().ok_or(DialogueError::NotActive)?;
         let node = graph
             .get_node(&node_id)
             .ok_or_else(|| DialogueError::NodeNotFound(node_id.clone()))?;
@@ -1340,7 +1337,11 @@ impl DialogueRunner {
         choice: &DialogueChoice,
         vars: &DialogueVariables,
     ) -> bool {
-        if choice.once && self.chosen_once.contains(&(node_id.to_owned(), choice.id.clone())) {
+        if choice.once
+            && self
+                .chosen_once
+                .contains(&(node_id.to_owned(), choice.id.clone()))
+        {
             return false;
         }
         vars.evaluate_all(&choice.conditions)
@@ -1435,11 +1436,17 @@ mod tests {
 
         let mut check_met = DialogueNode::branch("check_met")
             .with_choice(
-                DialogueChoice::new("returning", DialogueText::plain(""), Some("welcome_back".into()))
-                    .with_condition(DialogueCondition::is_true("met_merchant")),
+                DialogueChoice::new(
+                    "returning",
+                    DialogueText::plain(""),
+                    Some("welcome_back".into()),
+                )
+                .with_condition(DialogueCondition::is_true("met_merchant")),
             )
             .with_next("greet_new");
-        check_met.on_enter.push(DialogueMutation::emit("dialogue_opened"));
+        check_met
+            .on_enter
+            .push(DialogueMutation::emit("dialogue_opened"));
         graph.add_node(check_met);
 
         let greet_new = DialogueNode::line(
@@ -1543,22 +1550,32 @@ mod tests {
         let mut vars = DialogueVariables::new();
 
         // Unset initialization semantics.
-        assert!(vars.apply_mutation(&DialogueMutation::add("coins", 5)).unwrap().is_none());
+        assert!(
+            vars.apply_mutation(&DialogueMutation::add("coins", 5))
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(vars.get_int("coins"), Some(5));
 
-        vars.apply_mutation(&DialogueMutation::add_float("coins", 2.5)).unwrap();
+        vars.apply_mutation(&DialogueMutation::add_float("coins", 2.5))
+            .unwrap();
         assert_eq!(vars.get_float("coins"), Some(7.5));
 
-        vars.apply_mutation(&DialogueMutation::add("coins", 2)).unwrap();
+        vars.apply_mutation(&DialogueMutation::add("coins", 2))
+            .unwrap();
         assert_eq!(vars.get_float("coins"), Some(9.5));
 
-        vars.apply_mutation(&DialogueMutation::toggle("flag")).unwrap();
+        vars.apply_mutation(&DialogueMutation::toggle("flag"))
+            .unwrap();
         assert_eq!(vars.get_bool("flag"), Some(true));
-        vars.apply_mutation(&DialogueMutation::toggle("flag")).unwrap();
+        vars.apply_mutation(&DialogueMutation::toggle("flag"))
+            .unwrap();
         assert_eq!(vars.get_bool("flag"), Some(false));
 
-        vars.apply_mutation(&DialogueMutation::append("log", "a")).unwrap();
-        vars.apply_mutation(&DialogueMutation::append("log", "b")).unwrap();
+        vars.apply_mutation(&DialogueMutation::append("log", "a"))
+            .unwrap();
+        vars.apply_mutation(&DialogueMutation::append("log", "b"))
+            .unwrap();
         assert_eq!(vars.get_str("log"), Some("ab"));
 
         let evt = vars
@@ -1581,7 +1598,8 @@ mod tests {
             } if key == "log"
         ));
 
-        vars.apply_mutation(&DialogueMutation::unset("log")).unwrap();
+        vars.apply_mutation(&DialogueMutation::unset("log"))
+            .unwrap();
         assert!(!vars.contains("log"));
     }
 
@@ -1690,15 +1708,19 @@ mod tests {
             node_id: "start".into(),
             target: "missing_next".into(),
         }));
-        assert!(errors.contains(&DialogueValidationError::DuplicateChoiceId {
-            node_id: "start".into(),
-            choice_id: "dup".into(),
-        }));
-        assert!(errors.contains(&DialogueValidationError::DanglingChoiceTarget {
-            node_id: "start".into(),
-            choice_id: "dup".into(),
-            target: "missing_target".into(),
-        }));
+        assert!(
+            errors.contains(&DialogueValidationError::DuplicateChoiceId {
+                node_id: "start".into(),
+                choice_id: "dup".into(),
+            })
+        );
+        assert!(
+            errors.contains(&DialogueValidationError::DanglingChoiceTarget {
+                node_id: "start".into(),
+                choice_id: "dup".into(),
+                target: "missing_target".into(),
+            })
+        );
         assert!(errors.contains(&DialogueValidationError::UnreachableNode {
             node_id: "orphan".into(),
         }));

@@ -3,7 +3,7 @@
 //! Stereo files are mixed down to mono. Playback devices resample with
 //! [`resample_mono`] when the clip rate does not match the output device.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 /// Decoded mono PCM in the `-1.0..=1.0` range, at the file's sample rate.
 #[derive(Debug, Clone, PartialEq)]
@@ -108,7 +108,8 @@ pub fn resample_mono(samples: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> 
     if samples.is_empty() || from_rate == 0 || to_rate == 0 || from_rate == to_rate {
         return samples.to_vec();
     }
-    let out_len = ((samples.len() as u64 * u64::from(to_rate)) / u64::from(from_rate)).max(1) as usize;
+    let out_len =
+        ((samples.len() as u64 * u64::from(to_rate)) / u64::from(from_rate)).max(1) as usize;
     let mut out = Vec::with_capacity(out_len);
     let last = samples.len() - 1;
     for i in 0..out_len {

@@ -306,7 +306,10 @@ mod tests {
         let partial: InputPrefs =
             serde_json::from_str(r#"{"fly_speed": 12.0}"#).expect("deserialize partial InputPrefs");
         assert_eq!(partial.fly_speed, 12.0);
-        assert_eq!(partial.boost_multiplier, InputPrefs::default().boost_multiplier);
+        assert_eq!(
+            partial.boost_multiplier,
+            InputPrefs::default().boost_multiplier
+        );
         assert_eq!(partial.keybinds, InputPrefs::default().keybinds);
     }
 }

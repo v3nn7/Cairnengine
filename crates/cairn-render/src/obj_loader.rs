@@ -1030,7 +1030,10 @@ mod tests {
         assert!((mat.opacity - 0.75).abs() < 1e-5);
         assert!((mat.ior - 1.45).abs() < 1e-5);
         assert_eq!(mat.illum, 2);
-        assert_eq!(mat.diffuse_map.as_deref(), Some("textures/stone_albedo.png"));
+        assert_eq!(
+            mat.diffuse_map.as_deref(),
+            Some("textures/stone_albedo.png")
+        );
         assert_eq!(mat.normal_map.as_deref(), Some("textures/stone_normal.png"));
         assert_eq!(
             mat.roughness_map.as_deref(),

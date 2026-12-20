@@ -431,7 +431,11 @@ impl McpEngineState {
             .ok_or_else(|| anyhow!("Entity with id={id} not found"))?;
         let target = self.scene.world_position(ent.id);
         let extent = ent.scale.abs().max_element().max(1.0);
-        let dist = if distance > 0.1 { distance } else { extent * 2.8 };
+        let dist = if distance > 0.1 {
+            distance
+        } else {
+            extent * 2.8
+        };
         let fwd = self.agent_camera.forward();
         self.agent_camera.position = target - fwd * dist;
         Ok(self.agent_camera_get())
@@ -545,7 +549,9 @@ impl McpEngineState {
             "trigger" | "trigger volume" => ent.trigger = None,
             "checkpoint" => ent.checkpoint = None,
             "spawner" => ent.spawner = None,
-            _ => ent.extra_components.retain(|c| !c.eq_ignore_ascii_case(comp)),
+            _ => ent
+                .extra_components
+                .retain(|c| !c.eq_ignore_ascii_case(comp)),
         }
         Ok(json!({
             "id": ent.id,
@@ -788,7 +794,8 @@ impl McpEngineState {
         let mut nan_transforms = Vec::new();
         let mut orphan_parents = Vec::new();
         let mut zero_scales = Vec::new();
-        let ids: std::collections::HashSet<u64> = self.scene.entities.iter().map(|e| e.id).collect();
+        let ids: std::collections::HashSet<u64> =
+            self.scene.entities.iter().map(|e| e.id).collect();
         let mut total_extra_components = 0usize;
         for e in &self.scene.entities {
             if !e.position.is_finite() || !e.rotation_deg.is_finite() || !e.scale.is_finite() {

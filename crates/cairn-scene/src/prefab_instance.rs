@@ -279,10 +279,8 @@ impl PrefabAsset {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("prefab");
-        let tmp_path = path.with_file_name(format!(
-            ".{file_name}.{}.{seq}.tmp",
-            std::process::id()
-        ));
+        let tmp_path =
+            path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
         if let Err(err) = fs::write(&tmp_path, json.as_bytes()) {
             let _ = fs::remove_file(&tmp_path);
             return Err(PrefabError::Io(err.to_string()));
@@ -970,7 +968,11 @@ fn diff_node_fields(
     Ok(())
 }
 
-fn revert_single_field(base: &PrefabNode, spawned: &mut SpawnedNode, field: &PropertyField) -> bool {
+fn revert_single_field(
+    base: &PrefabNode,
+    spawned: &mut SpawnedNode,
+    field: &PropertyField,
+) -> bool {
     match field {
         PropertyField::Name if spawned.name != base.name => {
             spawned.name = base.name.clone();
@@ -988,9 +990,7 @@ fn revert_single_field(base: &PrefabNode, spawned: &mut SpawnedNode, field: &Pro
             spawned.transform.rotation_deg = base.transform.rotation_deg;
             true
         }
-        PropertyField::Scale
-            if !vec3_approx_eq(spawned.transform.scale, base.transform.scale) =>
-        {
+        PropertyField::Scale if !vec3_approx_eq(spawned.transform.scale, base.transform.scale) => {
             spawned.transform.scale = base.transform.scale;
             true
         }
@@ -1097,10 +1097,8 @@ mod tests {
     #[test]
     fn file_save_and_load_round_trip() {
         let prefab = sample_turret_prefab();
-        let dir = std::env::temp_dir().join(format!(
-            "cairn_prefab_instance_test_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("cairn_prefab_instance_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("nested/turret.prefab.json");
 
@@ -1276,14 +1274,23 @@ mod tests {
             1
         );
         assert_eq!(prefab.version, 2);
-        assert_eq!(prefab.node(2).unwrap().properties.get("damage"), Some(&json!(40)));
+        assert_eq!(
+            prefab.node(2).unwrap().properties.get("damage"),
+            Some(&json!(40))
+        );
         assert_eq!(inst.override_count(), 2);
 
-        assert_eq!(apply_all_overrides_to_prefab(&mut prefab, &mut inst).unwrap(), 2);
+        assert_eq!(
+            apply_all_overrides_to_prefab(&mut prefab, &mut inst).unwrap(),
+            2
+        );
         assert_eq!(prefab.version, 3);
         assert_eq!(inst.base_version, 3);
         assert_eq!(inst.override_count(), 0);
-        assert_eq!(prefab.node(1).unwrap().properties.get("hp"), Some(&json!(500)));
+        assert_eq!(
+            prefab.node(1).unwrap().properties.get("hp"),
+            Some(&json!(500))
+        );
         assert!(!prefab.node(1).unwrap().properties.contains_key("team"));
     }
 
@@ -1357,7 +1364,8 @@ mod tests {
         );
         assert_eq!(inst.override_count(), 2);
 
-        let wrong_prefab = PrefabAsset::single(999, "Other", PrefabNode::new(1, "Other", None)).unwrap();
+        let wrong_prefab =
+            PrefabAsset::single(999, "Other", PrefabNode::new(1, "Other", None)).unwrap();
         assert_eq!(
             diff_instance(&wrong_prefab, &inst),
             Err(PrefabError::PrefabIdMismatch {

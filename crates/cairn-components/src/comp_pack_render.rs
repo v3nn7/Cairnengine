@@ -144,12 +144,13 @@ impl WaterVolumeComponent {
         }
         let dir = safe_normalize_2d(self.wave_direction, Vec2::X);
         let rel = world_xz - Vec2::new(center.x, center.z);
-        let primary_phase = rel.dot(dir) * self.wave_frequency + self.elapsed_time * self.wave_speed;
+        let primary_phase =
+            rel.dot(dir) * self.wave_frequency + self.elapsed_time * self.wave_speed;
         let perp = Vec2::new(-dir.y, dir.x);
-        let secondary_phase =
-            rel.dot(perp) * (self.wave_frequency * 1.37) + self.elapsed_time * (self.wave_speed * 0.73);
-        let displacement = (primary_phase.sin() * 0.75 + secondary_phase.sin() * 0.25)
-            * self.wave_amplitude;
+        let secondary_phase = rel.dot(perp) * (self.wave_frequency * 1.37)
+            + self.elapsed_time * (self.wave_speed * 0.73);
+        let displacement =
+            (primary_phase.sin() * 0.75 + secondary_phase.sin() * 0.25) * self.wave_amplitude;
         base_surface + displacement
     }
 
@@ -213,11 +214,13 @@ impl WaterVolumeComponent {
     pub fn sanitize(&mut self) {
         let defaults = Self::default();
         self.half_extents = sanitize_vec3_min(self.half_extents, defaults.half_extents, 0.0);
-        self.surface_color = sanitize_vec3_clamped(self.surface_color, defaults.surface_color, 0.0, 16.0);
+        self.surface_color =
+            sanitize_vec3_clamped(self.surface_color, defaults.surface_color, 0.0, 16.0);
         self.deep_color = sanitize_vec3_clamped(self.deep_color, defaults.deep_color, 0.0, 16.0);
         self.opacity = sanitize_clamped(self.opacity, defaults.opacity, 0.0, 1.0);
         self.ior = sanitize_clamped(self.ior, defaults.ior, 1.0, 2.5);
-        self.absorption_depth = sanitize_min(self.absorption_depth, defaults.absorption_depth, 0.01);
+        self.absorption_depth =
+            sanitize_min(self.absorption_depth, defaults.absorption_depth, 0.01);
         self.wave_amplitude = sanitize_min(self.wave_amplitude, defaults.wave_amplitude, 0.0);
         self.wave_frequency = sanitize_min(self.wave_frequency, defaults.wave_frequency, 0.0);
         self.wave_speed = sanitize_finite(self.wave_speed, defaults.wave_speed);
@@ -225,8 +228,10 @@ impl WaterVolumeComponent {
         self.flow_velocity = sanitize_vec2_finite(self.flow_velocity, defaults.flow_velocity);
         self.density = sanitize_min(self.density, defaults.density, 0.0);
         self.drag = sanitize_min(self.drag, defaults.drag, 0.0);
-        self.caustics_intensity = sanitize_min(self.caustics_intensity, defaults.caustics_intensity, 0.0);
-        self.foam_threshold = sanitize_clamped(self.foam_threshold, defaults.foam_threshold, 0.0, 1.0);
+        self.caustics_intensity =
+            sanitize_min(self.caustics_intensity, defaults.caustics_intensity, 0.0);
+        self.foam_threshold =
+            sanitize_clamped(self.foam_threshold, defaults.foam_threshold, 0.0, 1.0);
         self.elapsed_time = sanitize_min(self.elapsed_time, 0.0, 0.0);
     }
 }
@@ -381,19 +386,32 @@ impl VolumetricFogComponent {
     pub fn sanitize(&mut self) {
         let defaults = Self::default();
         self.color = sanitize_vec3_clamped(self.color, defaults.color, 0.0, 16.0);
-        self.ambient_color = sanitize_vec3_clamped(self.ambient_color, defaults.ambient_color, 0.0, 16.0);
+        self.ambient_color =
+            sanitize_vec3_clamped(self.ambient_color, defaults.ambient_color, 0.0, 16.0);
         self.density = sanitize_min(self.density, defaults.density, 0.0);
         self.start_distance = sanitize_min(self.start_distance, defaults.start_distance, 0.0);
-        self.end_distance = sanitize_min(self.end_distance, defaults.end_distance, self.start_distance);
+        self.end_distance = sanitize_min(
+            self.end_distance,
+            defaults.end_distance,
+            self.start_distance,
+        );
         self.base_height = sanitize_finite(self.base_height, defaults.base_height);
         self.height_falloff = sanitize_min(self.height_falloff, defaults.height_falloff, 0.0);
         self.anisotropy = sanitize_clamped(self.anisotropy, defaults.anisotropy, -0.99, 0.99);
-        self.scattering_intensity = sanitize_min(self.scattering_intensity, defaults.scattering_intensity, 0.0);
+        self.scattering_intensity = sanitize_min(
+            self.scattering_intensity,
+            defaults.scattering_intensity,
+            0.0,
+        );
         self.extinction_scale = sanitize_min(self.extinction_scale, defaults.extinction_scale, 0.0);
         self.max_opacity = sanitize_clamped(self.max_opacity, defaults.max_opacity, 0.0, 1.0);
         self.ray_march_steps = self.ray_march_steps.clamp(4, 256);
-        self.temporal_reprojection =
-            sanitize_clamped(self.temporal_reprojection, defaults.temporal_reprojection, 0.0, 1.0);
+        self.temporal_reprojection = sanitize_clamped(
+            self.temporal_reprojection,
+            defaults.temporal_reprojection,
+            0.0,
+            1.0,
+        );
         self.wind_velocity = sanitize_vec3_finite(self.wind_velocity, defaults.wind_velocity);
         self.noise_scale = sanitize_min(self.noise_scale, defaults.noise_scale, 0.0001);
         self.noise_offset = sanitize_vec3_finite(self.noise_offset, defaults.noise_offset);
@@ -530,16 +548,28 @@ impl SkyBoxComponent {
     /// Clamps parameters to valid ranges and replaces non-finite values with defaults.
     pub fn sanitize(&mut self) {
         let defaults = Self::default();
-        self.zenith_color = sanitize_vec3_clamped(self.zenith_color, defaults.zenith_color, 0.0, 64.0);
-        self.horizon_color = sanitize_vec3_clamped(self.horizon_color, defaults.horizon_color, 0.0, 64.0);
-        self.ground_color = sanitize_vec3_clamped(self.ground_color, defaults.ground_color, 0.0, 64.0);
+        self.zenith_color =
+            sanitize_vec3_clamped(self.zenith_color, defaults.zenith_color, 0.0, 64.0);
+        self.horizon_color =
+            sanitize_vec3_clamped(self.horizon_color, defaults.horizon_color, 0.0, 64.0);
+        self.ground_color =
+            sanitize_vec3_clamped(self.ground_color, defaults.ground_color, 0.0, 64.0);
         self.exposure = sanitize_clamped(self.exposure, defaults.exposure, -16.0, 16.0);
-        self.rotation_deg = sanitize_finite(self.rotation_deg, defaults.rotation_deg).rem_euclid(360.0);
+        self.rotation_deg =
+            sanitize_finite(self.rotation_deg, defaults.rotation_deg).rem_euclid(360.0);
         self.tint = sanitize_vec3_clamped(self.tint, defaults.tint, 0.0, 16.0);
-        self.horizon_exponent = sanitize_clamped(self.horizon_exponent, defaults.horizon_exponent, 0.1, 16.0);
-        self.sun_disc_intensity = sanitize_min(self.sun_disc_intensity, defaults.sun_disc_intensity, 0.0);
-        self.sun_disc_size_deg = sanitize_clamped(self.sun_disc_size_deg, defaults.sun_disc_size_deg, 0.05, 15.0);
-        self.cloud_coverage = sanitize_clamped(self.cloud_coverage, defaults.cloud_coverage, 0.0, 1.0);
+        self.horizon_exponent =
+            sanitize_clamped(self.horizon_exponent, defaults.horizon_exponent, 0.1, 16.0);
+        self.sun_disc_intensity =
+            sanitize_min(self.sun_disc_intensity, defaults.sun_disc_intensity, 0.0);
+        self.sun_disc_size_deg = sanitize_clamped(
+            self.sun_disc_size_deg,
+            defaults.sun_disc_size_deg,
+            0.05,
+            15.0,
+        );
+        self.cloud_coverage =
+            sanitize_clamped(self.cloud_coverage, defaults.cloud_coverage, 0.0, 1.0);
         self.cloud_speed = sanitize_finite(self.cloud_speed, defaults.cloud_speed);
         self.cloud_phase = sanitize_finite(self.cloud_phase, 0.0);
     }
@@ -622,7 +652,8 @@ impl SunMoonComponent {
         self.time_of_day = total_hours.rem_euclid(24.0);
         if self.lunar_cycle_days > 0.0 {
             let delta_days = delta_hours / 24.0;
-            self.moon_phase = (self.moon_phase + delta_days / self.lunar_cycle_days).rem_euclid(1.0);
+            self.moon_phase =
+                (self.moon_phase + delta_days / self.lunar_cycle_days).rem_euclid(1.0);
         }
     }
 
@@ -729,17 +760,26 @@ impl SunMoonComponent {
     pub fn sanitize(&mut self) {
         let defaults = Self::default();
         self.time_of_day = sanitize_finite(self.time_of_day, defaults.time_of_day).rem_euclid(24.0);
-        self.cycle_duration_seconds =
-            sanitize_min(self.cycle_duration_seconds, defaults.cycle_duration_seconds, 0.0);
+        self.cycle_duration_seconds = sanitize_min(
+            self.cycle_duration_seconds,
+            defaults.cycle_duration_seconds,
+            0.0,
+        );
         self.latitude_deg = sanitize_clamped(self.latitude_deg, defaults.latitude_deg, -90.0, 90.0);
-        self.axial_tilt_deg = sanitize_clamped(self.axial_tilt_deg, defaults.axial_tilt_deg, -45.0, 45.0);
+        self.axial_tilt_deg =
+            sanitize_clamped(self.axial_tilt_deg, defaults.axial_tilt_deg, -45.0, 45.0);
         self.azimuth_offset_deg =
             sanitize_finite(self.azimuth_offset_deg, defaults.azimuth_offset_deg).rem_euclid(360.0);
         self.sun_intensity = sanitize_min(self.sun_intensity, defaults.sun_intensity, 0.0);
         self.moon_intensity = sanitize_min(self.moon_intensity, defaults.moon_intensity, 0.0);
-        self.sun_color_day = sanitize_vec3_clamped(self.sun_color_day, defaults.sun_color_day, 0.0, 16.0);
-        self.sun_color_horizon =
-            sanitize_vec3_clamped(self.sun_color_horizon, defaults.sun_color_horizon, 0.0, 16.0);
+        self.sun_color_day =
+            sanitize_vec3_clamped(self.sun_color_day, defaults.sun_color_day, 0.0, 16.0);
+        self.sun_color_horizon = sanitize_vec3_clamped(
+            self.sun_color_horizon,
+            defaults.sun_color_horizon,
+            0.0,
+            16.0,
+        );
         self.moon_color = sanitize_vec3_clamped(self.moon_color, defaults.moon_color, 0.0, 16.0);
         self.moon_phase = sanitize_finite(self.moon_phase, defaults.moon_phase).rem_euclid(1.0);
         self.lunar_cycle_days = sanitize_min(self.lunar_cycle_days, defaults.lunar_cycle_days, 0.0);
@@ -865,7 +905,9 @@ impl ScreenShakeComponent {
         }
 
         let t = self.elapsed_time * self.frequency.max(0.0);
-        let n = |channel: u32| smooth_noise_1d(t, self.seed.wrapping_add(channel.wrapping_mul(0x9E37_79B9)));
+        let n = |channel: u32| {
+            smooth_noise_1d(t, self.seed.wrapping_add(channel.wrapping_mul(0x9E37_79B9)))
+        };
         self.current_offset = Vec3::new(
             n(0) * self.max_translation.x * amp,
             n(1) * self.max_translation.y * amp,
@@ -885,8 +927,10 @@ impl ScreenShakeComponent {
         self.trauma_power = sanitize_clamped(self.trauma_power, defaults.trauma_power, 0.1, 8.0);
         self.decay_rate = sanitize_min(self.decay_rate, defaults.decay_rate, 0.0);
         self.frequency = sanitize_min(self.frequency, defaults.frequency, 0.0);
-        self.max_translation = sanitize_vec3_min(self.max_translation, defaults.max_translation, 0.0);
-        self.max_rotation_deg = sanitize_vec3_min(self.max_rotation_deg, defaults.max_rotation_deg, 0.0);
+        self.max_translation =
+            sanitize_vec3_min(self.max_translation, defaults.max_translation, 0.0);
+        self.max_rotation_deg =
+            sanitize_vec3_min(self.max_rotation_deg, defaults.max_rotation_deg, 0.0);
         self.elapsed_time = sanitize_min(self.elapsed_time, 0.0, 0.0);
         self.current_offset = sanitize_vec3_finite(self.current_offset, Vec3::ZERO);
         self.current_rotation_deg = sanitize_vec3_finite(self.current_rotation_deg, Vec3::ZERO);
@@ -1016,7 +1060,8 @@ impl DepthOfFieldComponent {
         } else {
             self.far_blur_scale.max(0.0)
         };
-        (coc.abs() * self.max_blur_radius.max(0.0) * scale).clamp(0.0, self.max_blur_radius.max(0.0))
+        (coc.abs() * self.max_blur_radius.max(0.0) * scale)
+            .clamp(0.0, self.max_blur_radius.max(0.0))
     }
 
     /// Returns `true` when `depth` is within `tolerance` meters of `focus_distance`.
@@ -1048,11 +1093,16 @@ impl DepthOfFieldComponent {
     pub fn sanitize(&mut self) {
         let defaults = Self::default();
         self.focus_distance = sanitize_min(self.focus_distance, defaults.focus_distance, 0.01);
-        self.target_focus_distance =
-            sanitize_min(self.target_focus_distance, defaults.target_focus_distance, 0.01);
+        self.target_focus_distance = sanitize_min(
+            self.target_focus_distance,
+            defaults.target_focus_distance,
+            0.01,
+        );
         self.focus_speed = sanitize_min(self.focus_speed, defaults.focus_speed, 0.0);
-        self.aperture_f_stop = sanitize_clamped(self.aperture_f_stop, defaults.aperture_f_stop, 0.7, 64.0);
-        self.focal_length_mm = sanitize_clamped(self.focal_length_mm, defaults.focal_length_mm, 8.0, 600.0);
+        self.aperture_f_stop =
+            sanitize_clamped(self.aperture_f_stop, defaults.aperture_f_stop, 0.7, 64.0);
+        self.focal_length_mm =
+            sanitize_clamped(self.focal_length_mm, defaults.focal_length_mm, 8.0, 600.0);
         self.sensor_height_mm =
             sanitize_clamped(self.sensor_height_mm, defaults.sensor_height_mm, 4.0, 70.0);
         self.max_blur_radius = sanitize_min(self.max_blur_radius, defaults.max_blur_radius, 0.0);

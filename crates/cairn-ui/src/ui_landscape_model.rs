@@ -670,7 +670,8 @@ impl LandscapeSculptorModel {
                         let idx = z * self.width + x;
                         let before_target = self.layer_weights[target_layer][idx];
                         let blend = (strength * dt * w).clamp(0.0, 1.0);
-                        let new_target = (before_target + (1.0 - before_target) * blend).clamp(0.0, 1.0);
+                        let new_target =
+                            (before_target + (1.0 - before_target) * blend).clamp(0.0, 1.0);
                         if (new_target - before_target).abs() <= CHANGE_EPSILON {
                             continue;
                         }
@@ -963,14 +964,16 @@ mod tests {
 
     #[test]
     fn raise_and_lower_with_radial_falloff_and_bounds_clamp() {
-        let mut model = LandscapeSculptorModel::new(11, 11, 1.0)
-            .with_bounds(HeightBounds::new(-1.0, 2.0));
+        let mut model =
+            LandscapeSculptorModel::new(11, 11, 1.0).with_bounds(HeightBounds::new(-1.0, 2.0));
         model.brush.mode = BrushMode::Raise;
         model.brush.radius = 3.0;
         model.brush.strength = 4.0;
         model.brush.falloff = BrushFalloff::Smoothstep;
 
-        let snap = model.apply_stroke(Vec2::new(5.0, 5.0), 0.25).expect("snapshot");
+        let snap = model
+            .apply_stroke(Vec2::new(5.0, 5.0), 0.25)
+            .expect("snapshot");
         assert_eq!(snap.mode, BrushMode::Raise);
         assert!(model.is_dirty());
 
@@ -1001,7 +1004,9 @@ mod tests {
         model.brush.strength = 1.0;
         model.brush.falloff = BrushFalloff::Constant;
 
-        let snap = model.apply_stroke(Vec2::new(4.0, 4.0), 0.5).expect("snapshot");
+        let snap = model
+            .apply_stroke(Vec2::new(4.0, 4.0), 0.5)
+            .expect("snapshot");
         assert!(!snap.is_empty());
         assert!(model.height_at(4, 4).unwrap() < initial_peak);
         assert!(model.height_at(4, 3).unwrap() > 0.0);
@@ -1036,7 +1041,9 @@ mod tests {
         model.brush.strength = 1.0;
         model.brush.falloff = BrushFalloff::Linear;
 
-        let snap = model.apply_stroke(Vec2::new(3.0, 3.0), 0.8).expect("snapshot");
+        let snap = model
+            .apply_stroke(Vec2::new(3.0, 3.0), 0.8)
+            .expect("snapshot");
         assert!(!snap.weight_deltas.is_empty());
         assert_eq!(model.dominant_layer_at(3, 3), Some(1));
 
@@ -1111,8 +1118,14 @@ mod tests {
     fn world_bounds_clamp_and_json_roundtrip() {
         let mut model = LandscapeSculptorModel::new(6, 6, 2.0);
         assert_eq!(model.world_bounds_max(), Vec2::new(10.0, 10.0));
-        assert_eq!(model.clamp_world_pos(Vec2::new(-5.0, 42.0)), Vec2::new(0.0, 10.0));
-        assert_eq!(model.clamp_world_pos(Vec2::new(f32::NAN, f32::INFINITY)), Vec2::new(0.0, 0.0));
+        assert_eq!(
+            model.clamp_world_pos(Vec2::new(-5.0, 42.0)),
+            Vec2::new(0.0, 10.0)
+        );
+        assert_eq!(
+            model.clamp_world_pos(Vec2::new(f32::NAN, f32::INFINITY)),
+            Vec2::new(0.0, 0.0)
+        );
 
         // Out-of-bounds brush center clamps to corner (10.0, 10.0).
         model.brush.mode = BrushMode::Raise;

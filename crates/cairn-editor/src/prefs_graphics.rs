@@ -152,12 +152,7 @@ impl GraphicsPrefs {
         if self.target_fps != 0 {
             self.target_fps = self.target_fps.clamp(MIN_TARGET_FPS, MAX_TARGET_FPS);
         }
-        self.exposure = sanitize_f32(
-            self.exposure,
-            MIN_EXPOSURE,
-            MAX_EXPOSURE,
-            defaults.exposure,
-        );
+        self.exposure = sanitize_f32(self.exposure, MIN_EXPOSURE, MAX_EXPOSURE, defaults.exposure);
         self.field_of_view_deg = sanitize_f32(
             self.field_of_view_deg,
             MIN_FOV_DEG,
@@ -263,7 +258,10 @@ mod tests {
         assert_eq!(prefs.grid_major_step, MIN_GRID_MAJOR_STEP);
         assert_eq!(prefs.target_fps, 0);
         assert_eq!(prefs.exposure, MIN_EXPOSURE);
-        assert_eq!(prefs.field_of_view_deg, GraphicsPrefs::default().field_of_view_deg);
+        assert_eq!(
+            prefs.field_of_view_deg,
+            GraphicsPrefs::default().field_of_view_deg
+        );
 
         prefs.target_fps = 1000;
         prefs.validate();

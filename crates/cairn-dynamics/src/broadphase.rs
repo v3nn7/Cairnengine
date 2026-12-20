@@ -247,10 +247,7 @@ fn run_sap(entries: &[SapEntry]) -> (Vec<(u64, u64)>, usize) {
     for entry in entries {
         let aabb = Aabb::new(entry.aabb.min, entry.aabb.max);
         if aabb.is_finite() {
-            normalized.push(SapEntry {
-                id: entry.id,
-                aabb,
-            });
+            normalized.push(SapEntry { id: entry.id, aabb });
         }
     }
 
@@ -348,9 +345,18 @@ mod tests {
     fn disjoint_boxes_on_each_axis_produce_no_pairs() {
         let entries = [
             SapEntry::new(1, Aabb::new(Vec3::ZERO, Vec3::ONE)),
-            SapEntry::new(2, Aabb::new(Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 1.0, 1.0))),
-            SapEntry::new(3, Aabb::new(Vec3::new(0.0, 2.0, 0.0), Vec3::new(1.0, 3.0, 1.0))),
-            SapEntry::new(4, Aabb::new(Vec3::new(0.0, 0.0, 2.0), Vec3::new(1.0, 1.0, 3.0))),
+            SapEntry::new(
+                2,
+                Aabb::new(Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 1.0, 1.0)),
+            ),
+            SapEntry::new(
+                3,
+                Aabb::new(Vec3::new(0.0, 2.0, 0.0), Vec3::new(1.0, 3.0, 1.0)),
+            ),
+            SapEntry::new(
+                4,
+                Aabb::new(Vec3::new(0.0, 0.0, 2.0), Vec3::new(1.0, 1.0, 3.0)),
+            ),
         ];
         assert!(sweep_and_prune_pairs(&entries).is_empty());
     }

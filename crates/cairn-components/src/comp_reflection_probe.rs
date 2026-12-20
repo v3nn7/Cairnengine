@@ -438,8 +438,7 @@ pub fn select_dominant_probe(
         let is_better = match best {
             None => true,
             Some((_, best_prio, best_weight)) => {
-                probe.priority > best_prio
-                    || (probe.priority == best_prio && weight > best_weight)
+                probe.priority > best_prio || (probe.priority == best_prio && weight > best_weight)
             }
         };
         if is_better {
@@ -551,9 +550,15 @@ mod tests {
         // Midpoint of blend margin (distance 1 from wall) -> 0.5
         assert!((probe.compute_weight(Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0)) - 0.5).abs() < EPS);
         // On outer boundary -> 0.0
-        assert_eq!(probe.compute_weight(Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0)), 0.0);
+        assert_eq!(
+            probe.compute_weight(Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0)),
+            0.0
+        );
         // Outside boundary -> 0.0
-        assert_eq!(probe.compute_weight(Vec3::ZERO, Vec3::new(6.0, 0.0, 0.0)), 0.0);
+        assert_eq!(
+            probe.compute_weight(Vec3::ZERO, Vec3::new(6.0, 0.0, 0.0)),
+            0.0
+        );
     }
 
     #[test]
@@ -573,8 +578,14 @@ mod tests {
     #[test]
     fn zero_blend_distance_is_hard_cutoff() {
         let probe = ReflectionProbeComponent::new_box(Vec3::splat(3.0)).with_blend_distance(0.0);
-        assert_eq!(probe.compute_weight(Vec3::ZERO, Vec3::new(2.99, 0.0, 0.0)), 1.0);
-        assert_eq!(probe.compute_weight(Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)), 0.0);
+        assert_eq!(
+            probe.compute_weight(Vec3::ZERO, Vec3::new(2.99, 0.0, 0.0)),
+            1.0
+        );
+        assert_eq!(
+            probe.compute_weight(Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)),
+            0.0
+        );
     }
 
     #[test]
@@ -594,7 +605,8 @@ mod tests {
 
     #[test]
     fn refresh_modes_and_dirty_lifecycle() {
-        let mut baked = ReflectionProbeComponent::default().with_refresh_mode(ProbeRefreshMode::Baked);
+        let mut baked =
+            ReflectionProbeComponent::default().with_refresh_mode(ProbeRefreshMode::Baked);
         assert!(baked.should_refresh(false));
         baked.mark_refreshed(12.5);
         assert!(!baked.dirty);

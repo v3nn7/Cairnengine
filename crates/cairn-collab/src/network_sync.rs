@@ -342,7 +342,10 @@ impl WorldSnapshot {
 
     /// Returns a quantized view of all entities in this snapshot.
     #[must_use]
-    pub fn quantize(&self, config: &QuantizationConfig) -> BTreeMap<NetworkEntityId, QuantizedEntityState> {
+    pub fn quantize(
+        &self,
+        config: &QuantizationConfig,
+    ) -> BTreeMap<NetworkEntityId, QuantizedEntityState> {
         self.entities
             .iter()
             .map(|(&id, state)| (id, state.quantize(config)))
@@ -425,13 +428,19 @@ impl EntityDelta {
     /// Applies this delta onto `state`, returning the updated quantized state.
     pub fn apply(&self, state: &mut QuantizedEntityState) -> Result<(), DeltaError> {
         if self.mask & DELTA_POSITION != 0 {
-            state.position = self.position.ok_or(DeltaError::MissingDeltaField("position"))?;
+            state.position = self
+                .position
+                .ok_or(DeltaError::MissingDeltaField("position"))?;
         }
         if self.mask & DELTA_ROTATION != 0 {
-            state.rotation = self.rotation.ok_or(DeltaError::MissingDeltaField("rotation"))?;
+            state.rotation = self
+                .rotation
+                .ok_or(DeltaError::MissingDeltaField("rotation"))?;
         }
         if self.mask & DELTA_VELOCITY != 0 {
-            state.velocity = self.velocity.ok_or(DeltaError::MissingDeltaField("velocity"))?;
+            state.velocity = self
+                .velocity
+                .ok_or(DeltaError::MissingDeltaField("velocity"))?;
         }
         if self.mask & DELTA_SCALE != 0 {
             state.scale = self.scale.ok_or(DeltaError::MissingDeltaField("scale"))?;
@@ -490,14 +499,23 @@ impl fmt::Display for DeltaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidQuantizationConfig => {
-                write!(f, "quantization ranges must be finite and strictly positive")
+                write!(
+                    f,
+                    "quantization ranges must be finite and strictly positive"
+                )
             }
             Self::BaseTickMismatch { expected, actual } => {
-                write!(f, "baseline tick mismatch: expected {expected}, got {actual}")
+                write!(
+                    f,
+                    "baseline tick mismatch: expected {expected}, got {actual}"
+                )
             }
             Self::UnknownEntity(id) => write!(f, "delta updated unknown entity {id}"),
             Self::MissingDeltaField(field) => {
-                write!(f, "delta mask set for '{field}' but field payload is missing")
+                write!(
+                    f,
+                    "delta mask set for '{field}' but field payload is missing"
+                )
             }
         }
     }
@@ -598,9 +616,7 @@ pub fn decode_delta(
     }
 
     for (&id, entity_delta) in &delta.updated {
-        let state = entities
-            .get_mut(&id)
-            .ok_or(DeltaError::UnknownEntity(id))?;
+        let state = entities.get_mut(&id).ok_or(DeltaError::UnknownEntity(id))?;
         entity_delta.apply(state)?;
     }
 
@@ -950,12 +966,20 @@ mod tests {
 
         let mid = 123.45;
         let roundtrip = dequantize_scalar_i16(quantize_scalar_i16(mid, range), range);
-        assert!(approx_eq(roundtrip, mid, range / f32::from(i16::MAX) + 1e-4));
+        assert!(approx_eq(
+            roundtrip,
+            mid,
+            range / f32::from(i16::MAX) + 1e-4
+        ));
 
         assert_eq!(quantize_unit_u16(-1.0), 0);
         assert_eq!(quantize_unit_u16(2.0), u16::MAX);
         assert_eq!(quantize_unit_u16(f32::NAN), 0);
-        assert!(approx_eq(dequantize_unit_u16(quantize_unit_u16(0.37)), 0.37, 1e-4));
+        assert!(approx_eq(
+            dequantize_unit_u16(quantize_unit_u16(0.37)),
+            0.37,
+            1e-4
+        ));
     }
 
     #[test]
@@ -1001,11 +1025,23 @@ mod tests {
         let mut base = WorldSnapshot::new(10);
         base.insert(
             1,
-            EntityState::new(Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY, Vec3::ZERO, Vec3::ONE, 0),
+            EntityState::new(
+                Vec3::new(1.0, 2.0, 3.0),
+                Quat::IDENTITY,
+                Vec3::ZERO,
+                Vec3::ONE,
+                0,
+            ),
         );
         base.insert(
             2,
-            EntityState::new(Vec3::new(5.0, 0.0, 0.0), Quat::IDENTITY, Vec3::ZERO, Vec3::ONE, 7),
+            EntityState::new(
+                Vec3::new(5.0, 0.0, 0.0),
+                Quat::IDENTITY,
+                Vec3::ZERO,
+                Vec3::ONE,
+                7,
+            ),
         );
         base.insert(3, EntityState::default());
 
@@ -1055,7 +1091,11 @@ mod tests {
         assert_eq!(reconstructed.entities.len(), 3);
         assert!(!reconstructed.entities.contains_key(&3));
         assert_eq!(reconstructed.entities[&1].flags, 0xAA);
-        assert!(approx_eq(reconstructed.entities[&1].position[0], 10.0, 0.05));
+        assert!(approx_eq(
+            reconstructed.entities[&1].position[0],
+            10.0,
+            0.05
+        ));
         assert_eq!(reconstructed.entities[&4].flags, 3);
     }
 

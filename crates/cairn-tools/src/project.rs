@@ -253,11 +253,7 @@ fn playground_scene() -> Scene {
     let spawner_id = scene.add_empty("Cube Spawner", None);
     if let Some(ent) = scene.entities.iter_mut().find(|e| e.id == spawner_id) {
         ent.position = spawner_pos;
-        ent.spawner = Some(spawner_for_prefab(
-            PLAYGROUND_CUBE_PREFAB,
-            3,
-            spawner_pos,
-        ));
+        ent.spawner = Some(spawner_for_prefab(PLAYGROUND_CUBE_PREFAB, 3, spawner_pos));
     }
 
     scene
@@ -374,7 +370,11 @@ mod tests {
                 ..PlayInput::default()
             },
         );
-        assert!(spawned.iter().any(|e| matches!(e, PlayEvent::Spawned { count } if *count > 0)));
+        assert!(
+            spawned
+                .iter()
+                .any(|e| matches!(e, PlayEvent::Spawned { count } if *count > 0))
+        );
         assert!(
             scene
                 .entities
@@ -401,8 +401,14 @@ mod tests {
                 min_hp = min_hp.min(hp);
             }
         }
-        assert!(min_hp < 100.0, "player should take damage from the volume, hp={min_hp}");
-        assert!(saw_checkpoint, "player should be able to reach the checkpoint");
+        assert!(
+            min_hp < 100.0,
+            "player should take damage from the volume, hp={min_hp}"
+        );
+        assert!(
+            saw_checkpoint,
+            "player should be able to reach the checkpoint"
+        );
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

@@ -67,39 +67,24 @@ pub const LMS_TO_RGB: Mat3 = mat3_from_rows(
 );
 
 /// LMS-space simulation matrix for protanopia (missing L cones).
-pub const LMS_SIM_PROTANOPIA: Mat3 = mat3_from_rows(
-    [0.0, 2.02344, -2.52581],
-    [0.0, 1.0, 0.0],
-    [0.0, 0.0, 1.0],
-);
+pub const LMS_SIM_PROTANOPIA: Mat3 =
+    mat3_from_rows([0.0, 2.02344, -2.52581], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
 
 /// LMS-space simulation matrix for deuteranopia (missing M cones).
-pub const LMS_SIM_DEUTERANOPIA: Mat3 = mat3_from_rows(
-    [1.0, 0.0, 0.0],
-    [0.494207, 0.0, 1.24827],
-    [0.0, 0.0, 1.0],
-);
+pub const LMS_SIM_DEUTERANOPIA: Mat3 =
+    mat3_from_rows([1.0, 0.0, 0.0], [0.494207, 0.0, 1.24827], [0.0, 0.0, 1.0]);
 
 /// LMS-space simulation matrix for tritanopia (missing S cones).
-pub const LMS_SIM_TRITANOPIA: Mat3 = mat3_from_rows(
-    [1.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0],
-    [-0.395913, 0.801109, 0.0],
-);
+pub const LMS_SIM_TRITANOPIA: Mat3 =
+    mat3_from_rows([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-0.395913, 0.801109, 0.0]);
 
 /// Error-redistribution matrix used to shift lost red/green detail into visible channels.
-const DALTONIZE_ERROR_RED_GREEN: Mat3 = mat3_from_rows(
-    [0.0, 0.0, 0.0],
-    [0.7, 1.0, 0.0],
-    [0.7, 0.0, 1.0],
-);
+const DALTONIZE_ERROR_RED_GREEN: Mat3 =
+    mat3_from_rows([0.0, 0.0, 0.0], [0.7, 1.0, 0.0], [0.7, 0.0, 1.0]);
 
 /// Error-redistribution matrix used to shift lost blue/yellow detail into visible channels.
-const DALTONIZE_ERROR_TRITAN: Mat3 = mat3_from_rows(
-    [1.0, 0.0, 0.7],
-    [0.0, 1.0, 0.7],
-    [0.0, 0.0, 0.0],
-);
+const DALTONIZE_ERROR_TRITAN: Mat3 =
+    mat3_from_rows([1.0, 0.0, 0.7], [0.0, 1.0, 0.7], [0.0, 0.0, 0.0]);
 
 /// Rec. 709 linear-RGB luminance matrix for achromatopsia (monochromacy).
 const ACHROMATOPSIA_MATRIX: Mat3 = mat3_from_rows(
@@ -800,7 +785,10 @@ mod tests {
     #[test]
     fn colorblind_mode_none_and_zero_strength_are_identity() {
         assert_eq!(ColorblindMode::None.rgb_simulation_matrix(), Mat3::IDENTITY);
-        assert_eq!(ColorblindMode::None.rgb_daltonization_matrix(), Mat3::IDENTITY);
+        assert_eq!(
+            ColorblindMode::None.rgb_daltonization_matrix(),
+            Mat3::IDENTITY
+        );
         assert_eq!(
             ColorblindMode::Achromatopsia.rgb_daltonization_matrix(),
             Mat3::IDENTITY
@@ -886,7 +874,10 @@ mod tests {
         assert_eq!(settings.colorblind.strength, 0.0);
         assert_eq!(settings.subtitles.font_scale, MIN_SUBTITLE_FONT_SCALE);
         assert_eq!(settings.subtitles.background_opacity, 1.0);
-        assert_eq!(settings.subtitles.max_chars_per_line, MAX_SUBTITLE_CHARS_PER_LINE);
+        assert_eq!(
+            settings.subtitles.max_chars_per_line,
+            MAX_SUBTITLE_CHARS_PER_LINE
+        );
         assert_eq!(
             settings.subtitles.duration_multiplier,
             DEFAULT_SUBTITLE_DURATION_MULTIPLIER

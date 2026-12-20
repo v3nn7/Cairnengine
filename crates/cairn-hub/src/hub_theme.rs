@@ -384,8 +384,12 @@ pub fn apply_hub_theme(ctx: &mut Context, preset: HubThemePreset) {
     s.colors[Col::TreeLines.index()] = p.border_subtle;
     s.colors[Col::DragDropTarget.index()] = p.accent_bright;
     s.colors[Col::NavCursor.index()] = p.accent_bright;
-    s.colors[Col::NavWindowingHighlight.index()] =
-        Vec4::new(p.accent_bright.x, p.accent_bright.y, p.accent_bright.z, 0.70);
+    s.colors[Col::NavWindowingHighlight.index()] = Vec4::new(
+        p.accent_bright.x,
+        p.accent_bright.y,
+        p.accent_bright.z,
+        0.70,
+    );
     s.colors[Col::NavWindowingDimBg.index()] = Vec4::new(0.0, 0.0, 0.0, 0.35);
     s.colors[Col::ModalWindowDimBg.index()] = Vec4::new(0.0, 0.0, 0.0, 0.55);
 }
@@ -545,9 +549,18 @@ mod tests {
             let vr = (v.x * 255.0).round() as i16;
             let vg = (v.y * 255.0).round() as i16;
             let vb = (v.z * 255.0).round() as i16;
-            assert!((vr - im_col32_r(packed) as i16).abs() <= 1, "{name} R mismatch");
-            assert!((vg - im_col32_g(packed) as i16).abs() <= 1, "{name} G mismatch");
-            assert!((vb - im_col32_b(packed) as i16).abs() <= 1, "{name} B mismatch");
+            assert!(
+                (vr - im_col32_r(packed) as i16).abs() <= 1,
+                "{name} R mismatch"
+            );
+            assert!(
+                (vg - im_col32_g(packed) as i16).abs() <= 1,
+                "{name} G mismatch"
+            );
+            assert!(
+                (vb - im_col32_b(packed) as i16).abs() <= 1,
+                "{name} B mismatch"
+            );
         }
 
         for preset in HubThemePreset::all() {

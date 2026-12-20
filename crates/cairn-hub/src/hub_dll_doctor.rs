@@ -196,7 +196,12 @@ mod tests {
         assert_eq!(report.missing_count(), EXPECTED_RUNTIME_DLLS.len());
         assert!(!report.has_std_runtime);
         assert!(!report.is_healthy());
-        assert!(report.items.iter().all(|item| !item.present && item.size_bytes == 0));
+        assert!(
+            report
+                .items
+                .iter()
+                .all(|item| !item.present && item.size_bytes == 0)
+        );
 
         let summary = report.summary_line();
         assert!(summary.contains("WARNING"));

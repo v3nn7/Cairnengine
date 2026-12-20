@@ -351,15 +351,15 @@ mod tests {
         // Displace horizontally while preserving unit length.
         bone.current_tip = Vec3::X;
         bone.prev_tip = Vec3::X;
-        let initial_err = (bone.current_tip - bone.rest_tip_position(Vec3::ZERO, Quat::IDENTITY))
-            .length();
+        let initial_err =
+            (bone.current_tip - bone.rest_tip_position(Vec3::ZERO, Quat::IDENTITY)).length();
 
         for _ in 0..60 {
             bone.step(Vec3::ZERO, Quat::IDENTITY, &[], 1.0 / 60.0);
         }
 
-        let final_err = (bone.current_tip - bone.rest_tip_position(Vec3::ZERO, Quat::IDENTITY))
-            .length();
+        let final_err =
+            (bone.current_tip - bone.rest_tip_position(Vec3::ZERO, Quat::IDENTITY)).length();
         assert!(final_err < initial_err * 0.25);
     }
 

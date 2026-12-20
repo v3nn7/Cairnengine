@@ -375,10 +375,19 @@ impl CrashReport {
     pub fn to_markdown(&self) -> String {
         let mut out = String::new();
         out.push_str("# Crash Report\n\n");
-        out.push_str(&format!("- **Report ID:** `{}`\n", escape_inline_code(&self.report_id)));
-        out.push_str(&format!("- **Schema Version:** `{}`\n", self.schema_version));
+        out.push_str(&format!(
+            "- **Report ID:** `{}`\n",
+            escape_inline_code(&self.report_id)
+        ));
+        out.push_str(&format!(
+            "- **Schema Version:** `{}`\n",
+            self.schema_version
+        ));
         out.push_str(&format!("- **Severity:** `{}`\n", self.severity));
-        out.push_str(&format!("- **Created (Unix s):** `{}`\n", self.created_at_unix_secs));
+        out.push_str(&format!(
+            "- **Created (Unix s):** `{}`\n",
+            self.created_at_unix_secs
+        ));
         out.push_str(&format!(
             "- **Redactions:** {} total ({} secrets, {} paths, {} emails, {} ips, {} literals)\n",
             self.redaction_report.total(),
@@ -395,9 +404,15 @@ impl CrashReport {
 
         if let Some(panic) = &self.panic {
             out.push_str("\n## Panic Details\n\n");
-            out.push_str(&format!("- **Message:** {}\n", escape_table_cell(&panic.message)));
+            out.push_str(&format!(
+                "- **Message:** {}\n",
+                escape_table_cell(&panic.message)
+            ));
             if let Some(location) = &panic.location {
-                out.push_str(&format!("- **Location:** `{}`\n", escape_inline_code(location)));
+                out.push_str(&format!(
+                    "- **Location:** `{}`\n",
+                    escape_inline_code(location)
+                ));
             }
             if let Some(thread) = &panic.thread_name {
                 out.push_str(&format!("- **Thread:** `{}`\n", escape_inline_code(thread)));
@@ -860,7 +875,11 @@ impl CrashReportBundle {
 
     /// Returns the relative paths listed in the manifest.
     pub fn file_names(&self) -> Vec<&str> {
-        self.manifest.files.iter().map(|f| f.path.as_str()).collect()
+        self.manifest
+            .files
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect()
     }
 
     /// Writes `manifest.json`, `report.json`, `summary.md`, and `attachments/*`
@@ -1176,7 +1195,10 @@ fn find_path_segment_end(slice: &str, sep: char) -> usize {
             || ch == '/'
             || ch == '\\'
             || ch.is_whitespace()
-            || matches!(ch, '"' | '\'' | ':' | ',' | ';' | ')' | ']' | '}' | '>' | '`')
+            || matches!(
+                ch,
+                '"' | '\'' | ':' | ',' | ';' | ')' | ']' | '}' | '>' | '`'
+            )
         {
             return idx;
         }
@@ -1327,9 +1349,11 @@ fn redact_token_prefixes(input: &str) -> (String, usize) {
     while i < bytes.len() {
         let prev_ok = i == 0 || !is_token_char(bytes[i - 1]);
         if prev_ok {
-            if let Some(prefix) = TOKEN_PREFIXES.iter().copied().find(|p| {
-                bytes.len() >= i + p.len() && &bytes[i..i + p.len()] == p.as_bytes()
-            }) {
+            if let Some(prefix) = TOKEN_PREFIXES
+                .iter()
+                .copied()
+                .find(|p| bytes.len() >= i + p.len() && &bytes[i..i + p.len()] == p.as_bytes())
+            {
                 let mut end = i + prefix.len();
                 while end < bytes.len() && is_token_char(bytes[end]) {
                     end += 1;
@@ -1672,7 +1696,8 @@ mod tests {
         let redactor = Redactor::new(RedactionConfig::default());
         let mut stats = RedactionReport::default();
 
-        let input = "Authorization: Bearer my.jwt.token123 ghp_1234567890abcdef AKIAIOSFODNN7EXAMPLE";
+        let input =
+            "Authorization: Bearer my.jwt.token123 ghp_1234567890abcdef AKIAIOSFODNN7EXAMPLE";
         let once = redactor.redact_text(input, &mut stats);
         assert!(!once.contains("my.jwt.token123"));
         assert!(!once.contains("ghp_1234567890abcdef"));

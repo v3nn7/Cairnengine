@@ -265,7 +265,10 @@ impl SpawnerComponent {
 
     /// Returns true if the spawner is enabled, incomplete, has waves, and is below `max_active`.
     pub fn can_spawn(&self) -> bool {
-        self.enabled && !self.completed && !self.waves.is_empty() && self.active_count < self.max_active
+        self.enabled
+            && !self.completed
+            && !self.waves.is_empty()
+            && self.active_count < self.max_active
     }
 
     /// Returns true if all waves have finished (only reachable in [`SpawnerMode::Once`]).
@@ -317,7 +320,8 @@ impl SpawnerComponent {
                 continue;
             }
             if idx == self.current_entry {
-                remaining = remaining.saturating_add(entry.count.saturating_sub(self.spawned_in_entry));
+                remaining =
+                    remaining.saturating_add(entry.count.saturating_sub(self.spawned_in_entry));
             } else {
                 remaining = remaining.saturating_add(entry.count);
             }
@@ -391,7 +395,11 @@ impl SpawnerComponent {
             let entry_index = self.current_entry;
             let (prefab_id, entry_interval, entry_count) = {
                 let entry = &self.waves[wave_index].entries[entry_index];
-                (entry.prefab_id.clone(), sanitize_non_negative(entry.interval), entry.count)
+                (
+                    entry.prefab_id.clone(),
+                    sanitize_non_negative(entry.interval),
+                    entry.count,
+                )
             };
 
             let offset = self.sample_radial_offset();
@@ -552,10 +560,7 @@ mod tests {
         vec![
             SpawnWave::new(
                 "Wave 1",
-                vec![
-                    SpawnEntry::new("goblin", 2),
-                    SpawnEntry::new("archer", 1),
-                ],
+                vec![SpawnEntry::new("goblin", 2), SpawnEntry::new("archer", 1)],
             )
             .with_delay_after(2.0),
             SpawnWave::new("Wave 2", vec![SpawnEntry::new("ogre", 2)]),
@@ -733,8 +738,7 @@ mod tests {
 
     #[test]
     fn negative_and_nan_dt_are_ignored() {
-        let mut s = SpawnerComponent::new(sample_waves(), 5, 1.0, 2.0, 3)
-            .with_initial_delay(1.0);
+        let mut s = SpawnerComponent::new(sample_waves(), 5, 1.0, 2.0, 3).with_initial_delay(1.0);
         assert!(s.tick(-2.0).is_empty());
         assert!(s.tick(f32::NAN).is_empty());
         assert!(s.tick(f32::INFINITY).is_empty());
@@ -767,8 +771,8 @@ mod tests {
 
     #[test]
     fn serde_round_trip_preserves_determinism() {
-        let mut s = SpawnerComponent::new(sample_waves(), 10, 0.5, 4.0, 777)
-            .with_scatter_annulus(1.0, 4.0);
+        let mut s =
+            SpawnerComponent::new(sample_waves(), 10, 0.5, 4.0, 777).with_scatter_annulus(1.0, 4.0);
         let _ = s.tick(0.5);
 
         let json = serde_json::to_string(&s).expect("serialize spawner");

@@ -524,7 +524,11 @@ impl BenchmarkReport {
             };
             out.push_str(&format!(
                 "{},{},{},{:.6},{:.6}",
-                escaped_name, sample.frame_index, phase_str, sample.frame_time_ms, sample.sim_time_secs
+                escaped_name,
+                sample.frame_index,
+                phase_str,
+                sample.frame_time_ms,
+                sample.sim_time_secs
             ));
             for key in &sorted_keys {
                 out.push(',');
@@ -659,7 +663,10 @@ impl BenchmarkRunner {
     }
 
     /// Records a single [`Duration`] frame sample and returns the new phase.
-    pub fn record_frame_duration(&mut self, duration: Duration) -> Result<FramePhase, BenchmarkError> {
+    pub fn record_frame_duration(
+        &mut self,
+        duration: Duration,
+    ) -> Result<FramePhase, BenchmarkError> {
         self.record_frame_ms(duration.as_secs_f64() * 1000.0)
     }
 
@@ -903,7 +910,10 @@ mod tests {
     #[test]
     fn config_validation_rejects_invalid_values() {
         let empty = BenchmarkConfig::new("   ");
-        assert!(matches!(empty.validate(), Err(BenchmarkError::InvalidConfig(_))));
+        assert!(matches!(
+            empty.validate(),
+            Err(BenchmarkError::InvalidConfig(_))
+        ));
 
         let zero_measured = BenchmarkConfig::new("ok").with_measured(0);
         assert!(matches!(
@@ -912,13 +922,22 @@ mod tests {
         ));
 
         let bad_dt = BenchmarkConfig::new("ok").with_fixed_dt(0.0);
-        assert!(matches!(bad_dt.validate(), Err(BenchmarkError::InvalidConfig(_))));
+        assert!(matches!(
+            bad_dt.validate(),
+            Err(BenchmarkError::InvalidConfig(_))
+        ));
 
         let nan_dt = BenchmarkConfig::new("ok").with_fixed_dt(f64::NAN);
-        assert!(matches!(nan_dt.validate(), Err(BenchmarkError::InvalidConfig(_))));
+        assert!(matches!(
+            nan_dt.validate(),
+            Err(BenchmarkError::InvalidConfig(_))
+        ));
 
         let bad_fps = BenchmarkConfig::new("ok").with_target_fps(Some(-10.0));
-        assert!(matches!(bad_fps.validate(), Err(BenchmarkError::InvalidConfig(_))));
+        assert!(matches!(
+            bad_fps.validate(),
+            Err(BenchmarkError::InvalidConfig(_))
+        ));
 
         let valid = BenchmarkConfig::new("valid")
             .with_warmup(0)
@@ -966,7 +985,9 @@ mod tests {
 
     #[test]
     fn rejects_invalid_frame_samples() {
-        let cfg = BenchmarkConfig::new("bad_samples").with_warmup(0).with_measured(2);
+        let cfg = BenchmarkConfig::new("bad_samples")
+            .with_warmup(0)
+            .with_measured(2);
         let mut runner = BenchmarkRunner::new(cfg).unwrap();
 
         assert!(matches!(
@@ -986,7 +1007,9 @@ mod tests {
 
     #[test]
     fn zero_frame_time_produces_zero_fps_instead_of_infinity() {
-        let cfg = BenchmarkConfig::new("zero_ms").with_warmup(0).with_measured(3);
+        let cfg = BenchmarkConfig::new("zero_ms")
+            .with_warmup(0)
+            .with_measured(3);
         let mut runner = BenchmarkRunner::new(cfg).unwrap();
         let report = runner.run_deterministic(|_, _, _| 0.0).unwrap();
 
@@ -1074,12 +1097,16 @@ mod tests {
 
     #[test]
     fn counter_aggregation_works() {
-        let cfg = BenchmarkConfig::new("counters").with_warmup(1).with_measured(2);
+        let cfg = BenchmarkConfig::new("counters")
+            .with_warmup(1)
+            .with_measured(2);
         let mut runner = BenchmarkRunner::new(cfg).unwrap();
 
         let mut warmup_c = BTreeMap::new();
         warmup_c.insert("entities".to_string(), 9999.0);
-        runner.record_frame_ms_with_counters(10.0, warmup_c).unwrap();
+        runner
+            .record_frame_ms_with_counters(10.0, warmup_c)
+            .unwrap();
 
         let mut c1 = BTreeMap::new();
         c1.insert("entities".to_string(), 100.0);
@@ -1105,7 +1132,9 @@ mod tests {
 
     #[test]
     fn regression_check_detects_pass_and_fail() {
-        let base_cfg = BenchmarkConfig::new("base").with_warmup(0).with_measured(10);
+        let base_cfg = BenchmarkConfig::new("base")
+            .with_warmup(0)
+            .with_measured(10);
         let mut base_runner = BenchmarkRunner::new(base_cfg).unwrap();
         let baseline = base_runner.run_deterministic(|_, _, _| 10.0).unwrap();
 
@@ -1120,7 +1149,9 @@ mod tests {
         assert!(pass_res.summary.starts_with("PASS"));
 
         // Regressed (+25% mean_ms).
-        let slow_cfg = BenchmarkConfig::new("slow").with_warmup(0).with_measured(10);
+        let slow_cfg = BenchmarkConfig::new("slow")
+            .with_warmup(0)
+            .with_measured(10);
         let mut slow_runner = BenchmarkRunner::new(slow_cfg).unwrap();
         let slow_candidate = slow_runner.run_deterministic(|_, _, _| 12.5).unwrap();
 
@@ -1143,11 +1174,15 @@ mod tests {
 
     #[test]
     fn regression_check_ignores_sub_threshold_absolute_noise() {
-        let base_cfg = BenchmarkConfig::new("tiny_base").with_warmup(0).with_measured(5);
+        let base_cfg = BenchmarkConfig::new("tiny_base")
+            .with_warmup(0)
+            .with_measured(5);
         let mut base_runner = BenchmarkRunner::new(base_cfg).unwrap();
         let baseline = base_runner.run_deterministic(|_, _, _| 0.10).unwrap();
 
-        let cand_cfg = BenchmarkConfig::new("tiny_cand").with_warmup(0).with_measured(5);
+        let cand_cfg = BenchmarkConfig::new("tiny_cand")
+            .with_warmup(0)
+            .with_measured(5);
         let mut cand_runner = BenchmarkRunner::new(cand_cfg).unwrap();
         // +20% relative, but only +0.02ms absolute (< default 0.05ms floor).
         let candidate = cand_runner.run_deterministic(|_, _, _| 0.12).unwrap();

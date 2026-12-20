@@ -482,9 +482,7 @@ impl RespawnState {
     /// Returns the first enabled checkpoint in progression order that has not
     /// been activated yet.
     pub fn next_unactivated(&self) -> Option<&CheckpointComponent> {
-        self.checkpoints
-            .iter()
-            .find(|c| c.enabled && !c.activated)
+        self.checkpoints.iter().find(|c| c.enabled && !c.activated)
     }
 
     /// Resets all checkpoints and respawn bookkeeping back to the initial state.
@@ -545,7 +543,10 @@ mod tests {
         assert!(a.is_valid());
         assert!((a.forward() - Vec3::NEG_Z).length() < 1e-5);
 
-        let b = SpawnTransform::from_position_yaw(Vec3::new(10.0, 0.0, 0.0), std::f32::consts::FRAC_PI_2);
+        let b = SpawnTransform::from_position_yaw(
+            Vec3::new(10.0, 0.0, 0.0),
+            std::f32::consts::FRAC_PI_2,
+        );
         let mid = a.lerp(&b, 0.5);
         assert!((mid.position - Vec3::new(5.0, 0.0, 0.0)).length() < 1e-5);
 
@@ -740,7 +741,10 @@ mod tests {
         assert_eq!(reset_state.respawn_count, 0);
         assert_eq!(reset_state.last_respawn_time, None);
         assert_eq!(reset_state.activated_count(), 0);
-        assert_eq!(reset_state.active_spawn_transform(), spawn_at(0.0, 1.0, 0.0));
+        assert_eq!(
+            reset_state.active_spawn_transform(),
+            spawn_at(0.0, 1.0, 0.0)
+        );
 
         assert!(reset_state.reset_to_checkpoint(100));
         assert_eq!(reset_state.active_checkpoint_id, Some(100));

@@ -110,10 +110,11 @@ impl PinSpec {
     /// data inputs and exec outputs are single-link; data outputs and exec inputs allow multiple.
     #[must_use]
     pub fn new(name: impl Into<String>, direction: PinDirection, pin_type: PinType) -> Self {
-        let allow_multiple_links = matches!(
-            (direction, &pin_type),
-            (PinDirection::Output, t) if *t != PinType::Exec
-        ) || matches!((direction, &pin_type), (PinDirection::Input, PinType::Exec));
+        let allow_multiple_links =
+            matches!(
+                (direction, &pin_type),
+                (PinDirection::Output, t) if *t != PinType::Exec
+            ) || matches!((direction, &pin_type), (PinDirection::Input, PinType::Exec));
         Self {
             name: name.into(),
             direction,
@@ -781,7 +782,12 @@ impl GraphEditorModel {
             .pending_connection
             .take()
             .ok_or(GraphError::PinNotFound(target_node, target_pin))?;
-        self.connect(pending.start_node, pending.start_pin, target_node, target_pin)
+        self.connect(
+            pending.start_node,
+            pending.start_pin,
+            target_node,
+            target_pin,
+        )
     }
 
     /// Normalizes a pair of pin endpoints so the first is always `Output` and the second `Input`.
@@ -838,9 +844,7 @@ impl GraphEditorModel {
             return Err(GraphError::DuplicateLink);
         }
 
-        if !from_meta.allow_multiple_links
-            && self.links.values().any(|l| l.from_pin == from_pin)
-        {
+        if !from_meta.allow_multiple_links && self.links.values().any(|l| l.from_pin == from_pin) {
             return Err(GraphError::PinAlreadyLinked(from_pin));
         }
 
@@ -1262,7 +1266,11 @@ impl GraphEditorModel {
 mod tests {
     use super::*;
 
-    fn make_float_node(model: &mut GraphEditorModel, title: &str, pos: Vec2) -> (GraphNodeId, GraphPinId, GraphPinId) {
+    fn make_float_node(
+        model: &mut GraphEditorModel,
+        title: &str,
+        pos: Vec2,
+    ) -> (GraphNodeId, GraphPinId, GraphPinId) {
         let id = model.add_node(
             title,
             "Math",
@@ -1360,11 +1368,15 @@ mod tests {
         ));
 
         // Any accepts non-Exec data pins.
-        let any_link = model.connect(a, a_out, c, c_any).expect("any pin accepts float");
+        let any_link = model
+            .connect(a, a_out, c, c_any)
+            .expect("any pin accepts float");
         assert!(model.links().contains_key(&any_link));
 
         // Connecting Input -> Output normalizes to Output -> Input.
-        let norm_link = model.connect(b, b_in, a, a_out).expect("reversed order should normalize");
+        let norm_link = model
+            .connect(b, b_in, a, a_out)
+            .expect("reversed order should normalize");
         let link = model.links().get(&norm_link).expect("link exists");
         assert_eq!(link.from_node, a);
         assert_eq!(link.to_node, b);
@@ -1425,7 +1437,10 @@ mod tests {
         let pasted_link = other.links().values().next().expect("internal link");
         assert!(pasted.contains(&pasted_link.from_node));
         assert!(pasted.contains(&pasted_link.to_node));
-        assert_eq!(other.get_node(pasted[0]).expect("node").position, Vec2::new(60.0, 80.0));
+        assert_eq!(
+            other.get_node(pasted[0]).expect("node").position,
+            Vec2::new(60.0, 80.0)
+        );
     }
 
     #[test]

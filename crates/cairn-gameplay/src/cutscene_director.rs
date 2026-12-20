@@ -149,7 +149,12 @@ pub struct CameraCut {
 impl CameraCut {
     /// Creates a hard camera cut with a static shot.
     #[must_use]
-    pub fn hard_cut(id: impl Into<String>, start_time: f32, duration: f32, shot: CameraShot) -> Self {
+    pub fn hard_cut(
+        id: impl Into<String>,
+        start_time: f32,
+        duration: f32,
+        shot: CameraShot,
+    ) -> Self {
         Self {
             id: id.into(),
             start_time: start_time.max(0.0),
@@ -1033,7 +1038,10 @@ mod tests {
         // Inside first cut.
         let mid_a = director.evaluate_at(3.0);
         assert_eq!(mid_a.active_cut_id.as_deref(), Some("cut_a"));
-        assert_eq!(mid_a.camera.expect("camera expected").position, shot_a.position);
+        assert_eq!(
+            mid_a.camera.expect("camera expected").position,
+            shot_a.position
+        );
 
         // Halfway through 2s linear blend into cut_b.
         let mid_blend = director.evaluate_at(6.0);

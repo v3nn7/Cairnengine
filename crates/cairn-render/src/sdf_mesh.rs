@@ -104,10 +104,8 @@ where
     const K2: Vec3 = Vec3::new(-1.0, 1.0, -1.0);
     const K3: Vec3 = Vec3::new(1.0, 1.0, 1.0);
 
-    let grad = K0 * sdf(p + K0 * e)
-        + K1 * sdf(p + K1 * e)
-        + K2 * sdf(p + K2 * e)
-        + K3 * sdf(p + K3 * e);
+    let grad =
+        K0 * sdf(p + K0 * e) + K1 * sdf(p + K1 * e) + K2 * sdf(p + K2 * e) + K3 * sdf(p + K3 * e);
     grad.normalize_or_zero()
 }
 
@@ -174,9 +172,7 @@ impl SdfNode {
             } => sd_torus(p, *major_radius, *minor_radius),
             Self::Capsule { a, b, radius } => sd_capsule(p, *a, *b, *radius),
             Self::Translate { offset, child } => child.evaluate(p - *offset),
-            Self::SmoothUnion { k, a, b } => {
-                op_smooth_union(a.evaluate(p), b.evaluate(p), *k)
-            }
+            Self::SmoothUnion { k, a, b } => op_smooth_union(a.evaluate(p), b.evaluate(p), *k),
             Self::SmoothSubtract { k, base, cutout } => {
                 op_smooth_subtract(base.evaluate(p), cutout.evaluate(p), *k)
             }
@@ -236,11 +232,7 @@ mod tests {
         // Outside face.
         assert_near(sd_box(Vec3::new(2.5, 0.0, 0.0), half), 1.5, TOL);
         // Outside corner: delta = (1, 1, 1), length = sqrt(3).
-        assert_near(
-            sd_box(Vec3::new(2.0, 3.0, 4.0), half),
-            3.0_f32.sqrt(),
-            TOL,
-        );
+        assert_near(sd_box(Vec3::new(2.0, 3.0, 4.0), half), 3.0_f32.sqrt(), TOL);
         // Negative half_extents behave symmetrically.
         assert_near(sd_box(Vec3::new(2.5, 0.0, 0.0), -half), 1.5, TOL);
         // Degenerate zero box equals distance to origin.
@@ -254,8 +246,16 @@ mod tests {
         // Origin lies in the hole; nearest tube surface is major - minor.
         assert_near(sd_torus(Vec3::ZERO, major, minor), major - minor, TOL);
         // Centerline of tube is inside at -minor.
-        assert_near(sd_torus(Vec3::new(major, 0.0, 0.0), major, minor), -minor, TOL);
-        assert_near(sd_torus(Vec3::new(0.0, 0.0, -major), major, minor), -minor, TOL);
+        assert_near(
+            sd_torus(Vec3::new(major, 0.0, 0.0), major, minor),
+            -minor,
+            TOL,
+        );
+        assert_near(
+            sd_torus(Vec3::new(0.0, 0.0, -major), major, minor),
+            -minor,
+            TOL,
+        );
         // Outer equator surface.
         assert_near(
             sd_torus(Vec3::new(major + minor, 0.0, 0.0), major, minor),
@@ -269,7 +269,11 @@ mod tests {
             TOL,
         );
         // Top of tube above centerline.
-        assert_near(sd_torus(Vec3::new(major, minor, 0.0), major, minor), 0.0, TOL);
+        assert_near(
+            sd_torus(Vec3::new(major, minor, 0.0), major, minor),
+            0.0,
+            TOL,
+        );
         // Outside above tube.
         assert_near(
             sd_torus(Vec3::new(major, minor + 1.25, 0.0), major, minor),
@@ -355,8 +359,7 @@ mod tests {
         // Exact symmetry center has zero gradient -> ZERO vector (no NaN).
         let n_origin = evaluate_normal(|q| sd_sphere(q, 1.5), Vec3::ZERO, 1.0e-3);
         assert_eq!(n_origin, Vec3::ZERO);
-        let n_origin_cen =
-            evaluate_normal_central(|q| sd_sphere(q, 1.5), Vec3::ZERO, 1.0e-3);
+        let n_origin_cen = evaluate_normal_central(|q| sd_sphere(q, 1.5), Vec3::ZERO, 1.0e-3);
         assert_eq!(n_origin_cen, Vec3::ZERO);
     }
 

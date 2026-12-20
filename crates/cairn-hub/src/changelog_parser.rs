@@ -379,10 +379,7 @@ fn parse_date_suffix(rest: &str) -> Option<String> {
         return non_empty_owned(date);
     }
 
-    if let Some(inner) = trimmed
-        .strip_prefix('(')
-        .and_then(|s| s.strip_suffix(')'))
-    {
+    if let Some(inner) = trimmed.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
         return non_empty_owned(inner);
     }
 
@@ -418,9 +415,7 @@ fn is_link_reference_definition(trimmed: &str) -> bool {
         return false;
     };
     let target = after_bracket.trim();
-    target.starts_with("http://")
-        || target.starts_with("https://")
-        || target.starts_with('<')
+    target.starts_with("http://") || target.starts_with("https://") || target.starts_with('<')
 }
 
 #[cfg(test)]
@@ -489,7 +484,10 @@ The format is based on Keep a Changelog.
         let unreleased = log.unreleased().expect("unreleased section should exist");
         assert!(unreleased.is_unreleased());
         assert_eq!(unreleased.date, None);
-        assert_eq!(unreleased.added, vec!["GPU-driven occlusion culling prototype"]);
+        assert_eq!(
+            unreleased.added,
+            vec!["GPU-driven occlusion culling prototype"]
+        );
 
         let latest = log.latest_release().expect("latest release should exist");
         assert_eq!(latest.version, "0.3.0");
@@ -509,10 +507,16 @@ The format is based on Keep a Changelog.
             ]
         );
         assert_eq!(r.changed, vec!["Upgraded asset pipeline cache key format"]);
-        assert_eq!(r.fixed, vec!["Shadow cascade seam artifacts near far plane"]);
+        assert_eq!(
+            r.fixed,
+            vec!["Shadow cascade seam artifacts near far plane"]
+        );
         assert_eq!(r.removed, vec!["Legacy immediate-mode debug drawer"]);
         assert_eq!(r.deprecated, vec!["Old TOML manifest v1 field names"]);
-        assert_eq!(r.security, vec!["Validate zip extraction paths against traversal"]);
+        assert_eq!(
+            r.security,
+            vec!["Validate zip extraction paths against traversal"]
+        );
         assert_eq!(r.total_entries(), 7);
         assert_eq!(r.entries(ChangeCategory::Fixed).len(), 1);
     }

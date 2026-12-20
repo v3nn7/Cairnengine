@@ -319,7 +319,8 @@ impl LightProbeGroupComponent {
             return None;
         }
         let idx = (x as usize)
-            + (self.dimensions.x as usize) * ((y as usize) + (self.dimensions.y as usize) * (z as usize));
+            + (self.dimensions.x as usize)
+                * ((y as usize) + (self.dimensions.y as usize) * (z as usize));
         (idx < self.probes.len()).then_some(idx)
     }
 
@@ -478,7 +479,12 @@ impl LightProbeGroupComponent {
 /// Computes the lower/upper probe indices and interpolation factor along one grid axis.
 #[inline]
 fn axis_cell(coord: f32, origin: f32, spacing: f32, dim: u32) -> (u32, u32, f32) {
-    if dim <= 1 || !coord.is_finite() || !origin.is_finite() || !spacing.is_finite() || spacing == 0.0 {
+    if dim <= 1
+        || !coord.is_finite()
+        || !origin.is_finite()
+        || !spacing.is_finite()
+        || spacing == 0.0
+    {
         return (0, 0, 0.0);
     }
     let max_idx = (dim - 1) as f32;
@@ -569,8 +575,14 @@ mod tests {
         assert_eq!(group.probe_count(), 8);
         assert_eq!(group.probes.len(), 8);
 
-        assert_eq!(group.get_probe(0, 0, 0).unwrap().position, Vec3::new(-1.0, -1.0, -1.0));
-        assert_eq!(group.get_probe(1, 1, 1).unwrap().position, Vec3::new(1.0, 1.0, 1.0));
+        assert_eq!(
+            group.get_probe(0, 0, 0).unwrap().position,
+            Vec3::new(-1.0, -1.0, -1.0)
+        );
+        assert_eq!(
+            group.get_probe(1, 1, 1).unwrap().position,
+            Vec3::new(1.0, 1.0, 1.0)
+        );
         assert!(group.get_probe(2, 0, 0).is_none());
 
         let (min, max) = group.world_bounds();
@@ -580,11 +592,8 @@ mod tests {
 
     #[test]
     fn trilinear_sampling_interpolates_accurately() {
-        let mut group = LightProbeGroupComponent::new(
-            Vec3::ZERO,
-            Vec3::splat(1.0),
-            UVec3::splat(2),
-        );
+        let mut group =
+            LightProbeGroupComponent::new(Vec3::ZERO, Vec3::splat(1.0), UVec3::splat(2));
 
         // Set corner ambient values equal to their grid coordinates.
         for z in 0..2 {
@@ -641,7 +650,10 @@ mod tests {
         group.origin = Vec3::new(10.0, 20.0, 30.0);
         group.rebuild_grid();
 
-        assert_eq!(group.get_probe(0, 0, 0).unwrap().position, Vec3::new(10.0, 20.0, 30.0));
+        assert_eq!(
+            group.get_probe(0, 0, 0).unwrap().position,
+            Vec3::new(10.0, 20.0, 30.0)
+        );
         assert!(group.get_probe(0, 0, 0).unwrap().baked);
         assert_vec3_approx(
             group.sample_irradiance(Vec3::new(11.0, 21.0, 31.0), Vec3::Y),

@@ -619,7 +619,9 @@ impl ArcLengthTable {
             1 => vec![0.0],
             n => {
                 let denom = (n - 1) as f32;
-                (0..n).map(|i| self.fraction_to_t(i as f32 / denom)).collect()
+                (0..n)
+                    .map(|i| self.fraction_to_t(i as f32 / denom))
+                    .collect()
             }
         }
     }

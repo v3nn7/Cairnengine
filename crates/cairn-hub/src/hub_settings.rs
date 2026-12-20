@@ -125,8 +125,7 @@ mod tests {
         };
 
         let json = serde_json::to_string_pretty(&original).expect("serialize should succeed");
-        let decoded: HubSettings =
-            serde_json::from_str(&json).expect("deserialize should succeed");
+        let decoded: HubSettings = serde_json::from_str(&json).expect("deserialize should succeed");
         assert_eq!(decoded, original);
 
         let partial: HubSettings =

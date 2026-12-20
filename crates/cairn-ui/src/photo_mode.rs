@@ -68,8 +68,8 @@ impl PhotoModeConfig {
     pub fn sanitized(mut self) -> Self {
         self.min_radius = finite_or(self.min_radius, 1.0).max(0.05);
         self.max_radius = finite_or(self.max_radius, 20.0).max(self.min_radius);
-        self.default_radius = finite_or(self.default_radius, self.min_radius)
-            .clamp(self.min_radius, self.max_radius);
+        self.default_radius =
+            finite_or(self.default_radius, self.min_radius).clamp(self.min_radius, self.max_radius);
 
         let hard_pitch_limit = 89.0_f32.to_radians();
         self.min_pitch_rad = finite_or(self.min_pitch_rad, -85.0_f32.to_radians())
@@ -79,8 +79,8 @@ impl PhotoModeConfig {
 
         self.min_fov_deg = finite_or(self.min_fov_deg, 15.0).clamp(1.0, 170.0);
         self.max_fov_deg = finite_or(self.max_fov_deg, 110.0).clamp(self.min_fov_deg, 170.0);
-        self.default_fov_deg = finite_or(self.default_fov_deg, 55.0)
-            .clamp(self.min_fov_deg, self.max_fov_deg);
+        self.default_fov_deg =
+            finite_or(self.default_fov_deg, 55.0).clamp(self.min_fov_deg, self.max_fov_deg);
 
         self.max_roll_deg = finite_or(self.max_roll_deg, 45.0).clamp(0.0, 180.0);
         self.near = finite_or(self.near, 0.1).max(0.001);
@@ -372,11 +372,7 @@ impl PhotoTimeState {
     /// Effective time scale to apply to the simulation (`0.0` when paused).
     #[must_use]
     pub const fn effective_time_scale(&self) -> f32 {
-        if self.paused {
-            0.0
-        } else {
-            self.time_scale
-        }
+        if self.paused { 0.0 } else { self.time_scale }
     }
 }
 
@@ -524,8 +520,8 @@ impl PhotoModeController {
 
     /// Sets and clamps the vertical FOV in degrees, returning the clamped value.
     pub fn set_fov_deg(&mut self, fov_deg: f32) -> f32 {
-        let clamped =
-            finite_or(fov_deg, self.fov_deg).clamp(self.config.min_fov_deg, self.config.max_fov_deg);
+        let clamped = finite_or(fov_deg, self.fov_deg)
+            .clamp(self.config.min_fov_deg, self.config.max_fov_deg);
         self.fov_deg = clamped;
         clamped
     }
@@ -582,11 +578,15 @@ impl PhotoModeController {
 
         if input.orbit_delta.is_finite() {
             self.set_yaw_rad(self.yaw_rad + input.orbit_delta.x * self.config.orbit_sensitivity);
-            self.set_pitch_rad(self.pitch_rad + input.orbit_delta.y * self.config.orbit_sensitivity);
+            self.set_pitch_rad(
+                self.pitch_rad + input.orbit_delta.y * self.config.orbit_sensitivity,
+            );
         }
 
         if input.zoom_delta.is_finite() && input.zoom_delta != 0.0 {
-            self.set_orbit_radius(self.orbit_radius + input.zoom_delta * self.config.zoom_sensitivity);
+            self.set_orbit_radius(
+                self.orbit_radius + input.zoom_delta * self.config.zoom_sensitivity,
+            );
         }
 
         if input.fov_delta_deg.is_finite() && input.fov_delta_deg != 0.0 {
@@ -610,8 +610,8 @@ impl PhotoModeController {
     pub fn camera_position(&self) -> Vec3 {
         let (sin_yaw, cos_yaw) = self.yaw_rad.sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch_rad.sin_cos();
-        let offset = Vec3::new(cos_pitch * sin_yaw, sin_pitch, cos_pitch * cos_yaw)
-            * self.orbit_radius;
+        let offset =
+            Vec3::new(cos_pitch * sin_yaw, sin_pitch, cos_pitch * cos_yaw) * self.orbit_radius;
         self.target + offset
     }
 
@@ -679,11 +679,7 @@ impl PhotoModeController {
 }
 
 fn finite_or(value: f32, fallback: f32) -> f32 {
-    if value.is_finite() {
-        value
-    } else {
-        fallback
-    }
+    if value.is_finite() { value } else { fallback }
 }
 
 fn wrap_angle_pi(angle: f32) -> f32 {

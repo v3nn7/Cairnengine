@@ -1,7 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 use cairn_scene::{FlyCamera, Scene};
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ShadingMode {
     #[default]
@@ -194,7 +193,6 @@ impl CameraUniform {
 mod tests {
     use super::{CameraUniform, ShadingMode};
     use cairn_scene::{FlyCamera, Scene};
-
 
     #[test]
     fn light_view_proj_frames_world_origin_inside_ndc_and_depth_bounds() {

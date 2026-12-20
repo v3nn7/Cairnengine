@@ -200,8 +200,8 @@ impl SaveEnvelope {
     /// Computes the canonical FNV-1a 64-bit checksum over `metadata` and
     /// `payload`.
     pub fn compute_checksum(&self) -> Result<u64, SaveError> {
-        let metadata_value =
-            serde_json::to_value(&self.metadata).map_err(|e| SaveError::Serialization(e.to_string()))?;
+        let metadata_value = serde_json::to_value(&self.metadata)
+            .map_err(|e| SaveError::Serialization(e.to_string()))?;
         let mut bytes = Vec::with_capacity(256);
         write_canonical_json(&metadata_value, &mut bytes)?;
         bytes.push(0x1f); // ASCII unit separator between metadata and payload
@@ -312,7 +312,10 @@ impl fmt::Debug for MigrationPipeline {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MigrationPipeline")
             .field("current_version", &self.current_version)
-            .field("registered_from_versions", &self.steps.keys().collect::<Vec<_>>())
+            .field(
+                "registered_from_versions",
+                &self.steps.keys().collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -491,11 +494,7 @@ impl SaveSlotManager {
 
     /// Creates or replaces a slot from metadata and payload, computing its
     /// FNV-1a checksum and returning the computed checksum.
-    pub fn save(
-        &mut self,
-        metadata: SaveSlotMetadata,
-        payload: Value,
-    ) -> Result<u64, SaveError> {
+    pub fn save(&mut self, metadata: SaveSlotMetadata, payload: Value) -> Result<u64, SaveError> {
         let envelope = SaveEnvelope::new(metadata, payload)?;
         self.save_envelope(envelope)
     }
@@ -628,16 +627,21 @@ mod tests {
             obj.entry("stamina").or_insert_with(|| json!(100));
             Ok(())
         });
-        pipeline.register(2, "Rename hp to health and tag migrated", |meta, payload| {
-            let obj = payload
-                .as_object_mut()
-                .ok_or_else(|| "payload must be a JSON object".to_owned())?;
-            if let Some(hp) = obj.remove("hp") {
-                obj.insert("health".to_owned(), hp);
-            }
-            meta.tags.insert("migrated_from".to_owned(), "v2".to_owned());
-            Ok(())
-        });
+        pipeline.register(
+            2,
+            "Rename hp to health and tag migrated",
+            |meta, payload| {
+                let obj = payload
+                    .as_object_mut()
+                    .ok_or_else(|| "payload must be a JSON object".to_owned())?;
+                if let Some(hp) = obj.remove("hp") {
+                    obj.insert("health".to_owned(), hp);
+                }
+                meta.tags
+                    .insert("migrated_from".to_owned(), "v2".to_owned());
+                Ok(())
+            },
+        );
         pipeline
     }
 
@@ -653,7 +657,10 @@ mod tests {
     fn slot_id_validation() {
         assert!(validate_slot_id("slot-01_auto").is_ok());
         assert!(validate_slot_id("A").is_ok());
-        assert!(matches!(validate_slot_id(""), Err(SaveError::InvalidSlotId(_))));
+        assert!(matches!(
+            validate_slot_id(""),
+            Err(SaveError::InvalidSlotId(_))
+        ));
         assert!(matches!(
             validate_slot_id("slot 1"),
             Err(SaveError::InvalidSlotId(_))
@@ -687,8 +694,8 @@ mod tests {
     fn envelope_round_trip_and_tamper_detection() {
         let mut meta = SaveSlotMetadata::new("slot_main", "Main Save", 3, "ruins_01");
         meta.playtime_secs = 420;
-        let envelope = SaveEnvelope::new(meta, json!({"health": 80, "stamina": 95}))
-            .expect("envelope");
+        let envelope =
+            SaveEnvelope::new(meta, json!({"health": 80, "stamina": 95})).expect("envelope");
         let json_str = envelope.to_json().expect("serialize");
         let decoded = SaveEnvelope::from_json_verified(&json_str).expect("verify round-trip");
         assert_eq!(decoded, envelope);
@@ -738,7 +745,11 @@ mod tests {
         assert_eq!(envelope.payload["stamina"], json!(100));
         assert!(envelope.payload.get("hp").is_none());
         assert_eq!(
-            envelope.metadata.tags.get("migrated_from").map(String::as_str),
+            envelope
+                .metadata
+                .tags
+                .get("migrated_from")
+                .map(String::as_str),
             Some("v2")
         );
         assert!(envelope.verify_checksum().is_ok());
@@ -780,9 +791,7 @@ mod tests {
 
         // Failing step reports MigrationFailed.
         let mut failing = MigrationPipeline::new(2);
-        failing.register(1, "Always fails", |_meta, _payload| {
-            Err("boom".to_owned())
-        });
+        failing.register(1, "Always fails", |_meta, _payload| Err("boom".to_owned()));
         let fail_meta = SaveSlotMetadata::new("fail", "Fail", 1, "pit");
         let mut fail_env = SaveEnvelope::new(fail_meta, json!({})).expect("fail env");
         assert_eq!(
@@ -803,9 +812,7 @@ mod tests {
 
         let mut old_meta = SaveSlotMetadata::new("slot_b", "Old Slot", 1, "crypt");
         old_meta.updated_at_unix_secs = 100;
-        manager
-            .save(old_meta, json!({"hp": 40}))
-            .expect("save old");
+        manager.save(old_meta, json!({"hp": 40})).expect("save old");
 
         let mut new_meta = SaveSlotMetadata::new("slot_a", "New Slot", 3, "citadel");
         new_meta.updated_at_unix_secs = 200;
@@ -838,7 +845,11 @@ mod tests {
             .expect("import auto migrate");
         assert_eq!(imported_id, "slot_b");
         assert_eq!(
-            manager.load_raw("slot_b").expect("load_raw").metadata.schema_version,
+            manager
+                .load_raw("slot_b")
+                .expect("load_raw")
+                .metadata
+                .schema_version,
             3
         );
 
@@ -850,10 +861,7 @@ mod tests {
         let failures = manager.verify_all();
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].0, "slot_a");
-        assert!(matches!(
-            failures[0].1,
-            SaveError::ChecksumMismatch { .. }
-        ));
+        assert!(matches!(failures[0].1, SaveError::ChecksumMismatch { .. }));
 
         // Delete removes the slot.
         let removed = manager.delete("slot_a").expect("delete");

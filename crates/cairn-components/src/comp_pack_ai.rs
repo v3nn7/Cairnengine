@@ -102,13 +102,7 @@ impl PerceptionSensorComponent {
     /// Returns whether `target_pos` falls within the sight cone or peripheral radius.
     ///
     /// `visibility` scales effective sight range (`0.0` invisible .. `1.0` fully exposed).
-    pub fn can_see(
-        &self,
-        origin: Vec3,
-        forward: Vec3,
-        target_pos: Vec3,
-        visibility: f32,
-    ) -> bool {
+    pub fn can_see(&self, origin: Vec3, forward: Vec3, target_pos: Vec3, visibility: f32) -> bool {
         if !self.enabled {
             return false;
         }
@@ -132,7 +126,11 @@ impl PerceptionSensorComponent {
             return false;
         };
         let dir = to_target / dist;
-        let cos_threshold = self.sight_half_angle_deg.clamp(0.0, 180.0).to_radians().cos();
+        let cos_threshold = self
+            .sight_half_angle_deg
+            .clamp(0.0, 180.0)
+            .to_radians()
+            .cos();
         fwd.dot(dir) >= cos_threshold
     }
 
@@ -154,7 +152,8 @@ impl PerceptionSensorComponent {
         if !self.enabled {
             return;
         }
-        let delta = clamp_non_neg(dt) * clamp_non_neg(self.awareness_gain_rate) * clamp_unit(visibility);
+        let delta =
+            clamp_non_neg(dt) * clamp_non_neg(self.awareness_gain_rate) * clamp_unit(visibility);
         self.awareness = clamp_unit(self.awareness + delta);
         self.time_since_last_stimulus = 0.0;
         self.last_known_target_pos = Some(target_pos);
@@ -330,7 +329,12 @@ impl StealthCoverComponent {
         if !self.is_usable() {
             return 0.0;
         }
-        clamp_unit(self.concealment) * if self.destructible { clamp_unit(self.integrity) } else { 1.0 }
+        clamp_unit(self.concealment)
+            * if self.destructible {
+                clamp_unit(self.integrity)
+            } else {
+                1.0
+            }
     }
 
     /// Registers an occupying entity if capacity allows and it is not already present.
@@ -877,7 +881,9 @@ impl FleeZoneComponent {
 // ============================================================================
 
 /// Severity tier of an alert beacon broadcast.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
 pub enum AlertLevel {
     /// No active alert.
     #[default]

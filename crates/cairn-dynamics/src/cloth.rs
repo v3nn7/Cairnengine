@@ -923,14 +923,7 @@ mod tests {
     fn sphere_collider_prevents_penetration_and_handles_center_singularity() {
         let center = Vec3::new(1.0, -1.0, 1.0);
         let radius = 0.8;
-        let mut cloth = ClothSolver::new_grid(
-            5,
-            5,
-            0.5,
-            Vec3::ZERO,
-            1.0,
-            ClothConfig::default(),
-        );
+        let mut cloth = ClothSolver::new_grid(5, 5, 0.5, Vec3::ZERO, 1.0, ClothConfig::default());
         cloth.add_sphere_collider(SphereCollider::new(center, radius, 0.4));
 
         for _ in 0..120 {
@@ -946,10 +939,17 @@ mod tests {
         }
 
         // Exact center singularity falls back deterministically to +Y.
-        let mut single = ClothSolver::new_grid(1, 1, 1.0, center, 1.0, ClothConfig {
-            gravity: Vec3::ZERO,
-            ..ClothConfig::default()
-        });
+        let mut single = ClothSolver::new_grid(
+            1,
+            1,
+            1.0,
+            center,
+            1.0,
+            ClothConfig {
+                gravity: Vec3::ZERO,
+                ..ClothConfig::default()
+            },
+        );
         single.add_sphere_collider(SphereCollider::new(center, 1.0, 0.0));
         single.step(1.0 / 60.0);
         assert!((single.particles[0].position - (center + Vec3::Y)).length() < 1e-5);
@@ -961,7 +961,11 @@ mod tests {
         let indices = cloth.triangle_indices();
         // 2x2 quads = 4 quads = 8 triangles = 24 indices.
         assert_eq!(indices.len(), 24);
-        assert!(indices.iter().all(|&i| (i as usize) < cloth.particles.len()));
+        assert!(
+            indices
+                .iter()
+                .all(|&i| (i as usize) < cloth.particles.len())
+        );
 
         let normals = cloth.compute_normals();
         assert_eq!(normals.len(), cloth.particles.len());

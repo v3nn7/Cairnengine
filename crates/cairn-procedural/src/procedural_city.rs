@@ -185,7 +185,8 @@ impl ZoningWeights {
     }
 
     fn sample(&self, normalized_dist: f32, noise01: f32) -> ZoneType {
-        let boost = (1.0 - normalized_dist.clamp(0.0, 1.0)) * self.downtown_commercial_boost.max(0.0);
+        let boost =
+            (1.0 - normalized_dist.clamp(0.0, 1.0)) * self.downtown_commercial_boost.max(0.0);
         let w_com = self.commercial + boost;
         let w_res = self.residential;
         let w_park = self.park;
@@ -407,7 +408,10 @@ impl fmt::Display for CityConfigError {
                 write!(f, "zoning weights must be non-negative with positive sum")
             }
             Self::InvalidHeightProfile => {
-                write!(f, "height profile must satisfy 0 < min_height <= max_height")
+                write!(
+                    f,
+                    "height profile must satisfy 0 < min_height <= max_height"
+                )
             }
         }
     }
@@ -540,10 +544,13 @@ impl CityLayout {
             height_sum / self.buildings.len() as f32
         };
 
-        let total_buildable_area: f32 =
-            self.blocks.iter().map(|b| b.buildable_bounds.area()).sum();
+        let total_buildable_area: f32 = self.blocks.iter().map(|b| b.buildable_bounds.area()).sum();
         let total_road_area: f32 = self.roads.iter().map(|r| r.bounds.area()).sum::<f32>()
-            + self.intersections.iter().map(|i| i.bounds.area()).sum::<f32>();
+            + self
+                .intersections
+                .iter()
+                .map(|i| i.bounds.area())
+                .sum::<f32>();
 
         CityStats {
             total_blocks: self.blocks.len(),
@@ -756,8 +763,8 @@ pub fn generate_city(config: &CityConfig) -> Result<CityLayout, CityConfigError>
                 x_road_starts[rx] + x_road_widths[rx],
                 z_road_starts[rz] + z_road_widths[rz],
             );
-            let is_major = x_road_classes[rx] == RoadClass::Avenue
-                || z_road_classes[rz] == RoadClass::Avenue;
+            let is_major =
+                x_road_classes[rx] == RoadClass::Avenue || z_road_classes[rz] == RoadClass::Avenue;
             intersections.push(Intersection {
                 id: intersection_id,
                 grid_x: rx,
@@ -834,9 +841,7 @@ pub fn generate_city(config: &CityConfig) -> Result<CityLayout, CityConfigError>
             let min = Vec2::new(x_block_starts[bx], z_block_starts[bz]);
             let max = min + config.block_size;
             let bounds = Rect2D::new(min, max);
-            let buildable_bounds = bounds
-                .inset(config.sidewalk_width)
-                .unwrap_or(bounds);
+            let buildable_bounds = bounds.inset(config.sidewalk_width).unwrap_or(bounds);
 
             let block_norm_dist = (bounds.center() - center).length() / max_radius;
             let dominant_zone = config
@@ -890,11 +895,10 @@ pub fn generate_city(config: &CityConfig) -> Result<CityLayout, CityConfigError>
                         && fp_bounds.width() >= 2.0
                         && fp_bounds.depth() >= 2.0
                     {
-                        let height = config.height_profile.evaluate(
-                            p_norm_dist,
-                            zone,
-                            rng.next_f32(),
-                        );
+                        let height =
+                            config
+                                .height_profile
+                                .evaluate(p_norm_dist, zone, rng.next_f32());
                         let floors = (height / config.floor_height).round().max(1.0) as u32;
                         let has_podium = zone == ZoneType::Commercial && floors >= 8;
                         let roof_style = match zone {
@@ -1087,9 +1091,7 @@ mod tests {
             for i in 0..block_parcels.len() {
                 for j in (i + 1)..block_parcels.len() {
                     assert!(
-                        !block_parcels[i]
-                            .bounds
-                            .intersects(&block_parcels[j].bounds),
+                        !block_parcels[i].bounds.intersects(&block_parcels[j].bounds),
                         "overlapping parcels {} and {}",
                         block_parcels[i].id,
                         block_parcels[j].id
@@ -1182,8 +1184,8 @@ mod tests {
                 + stats.plaza_parcels,
             stats.total_parcels
         );
-        let total_area = stats.total_road_area
-            + city.blocks.iter().map(|b| b.bounds.area()).sum::<f32>();
+        let total_area =
+            stats.total_road_area + city.blocks.iter().map(|b| b.bounds.area()).sum::<f32>();
         assert!((total_area - city.bounds.area()).abs() < 0.1);
 
         if let Some(p) = city.parcels.first() {

@@ -1056,7 +1056,10 @@ mod tests {
 
         let mesh = extrude_chain(&[c1, c2], &profile, &opts);
         assert!(mesh.validate());
-        assert_eq!(mesh.triangle_count(), 16 * profile.segment_count() * 2 + profile.vertices.len() * 2);
+        assert_eq!(
+            mesh.triangle_count(),
+            16 * profile.segment_count() * 2 + profile.vertices.len() * 2
+        );
     }
 
     #[test]
@@ -1077,7 +1080,10 @@ mod tests {
         // Last ring should be rotated 90 degrees around +Z and scaled to width 4.0.
         let last_start = mesh.vertex_count() - 2;
         let width = mesh.positions[last_start].distance(mesh.positions[last_start + 1]);
-        assert!((width - 4.0).abs() < 1e-3, "expected tapered width 4.0, got {width}");
+        assert!(
+            (width - 4.0).abs() < 1e-3,
+            "expected tapered width 4.0, got {width}"
+        );
         assert!(
             mesh.normals[last_start].dot(Vec3::Y).abs() < 0.05,
             "expected twisted normal perpendicular to +Y, got {:?}",

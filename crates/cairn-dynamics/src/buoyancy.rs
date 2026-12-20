@@ -532,7 +532,8 @@ impl BuoyancyAccumulator {
 
         let omega_len = body.angular_velocity.length();
         if omega_len > 1e-8 && omega_len.is_finite() {
-            let delta_rot = Quat::from_axis_angle(body.angular_velocity / omega_len, omega_len * dt);
+            let delta_rot =
+                Quat::from_axis_angle(body.angular_velocity / omega_len, omega_len * dt);
             body.rotation = (delta_rot * body.rotation).normalize();
         }
 
@@ -769,7 +770,11 @@ mod tests {
         let out = acc.accumulate(&body, &FlatWaterSurface::new(0.0));
         assert!(out.buoyancy_force.y > 0.0);
         // Bow at +Z is deeper, so righting torque must be negative around +X (lifting +Z toward +Y).
-        assert!(out.torque.x < 0.0, "expected negative X righting torque, got {}", out.torque.x);
+        assert!(
+            out.torque.x < 0.0,
+            "expected negative X righting torque, got {}",
+            out.torque.x
+        );
         assert!(approx_eq(out.torque.y, 0.0, 1e-4));
         assert!(approx_eq(out.torque.z, 0.0, 1e-4));
     }
@@ -914,14 +919,24 @@ mod tests {
         assert_eq!(samples.len(), 4);
         assert_eq!(out_sampled, out_direct);
         let sum_buoy: Vec3 = samples.iter().map(|s| s.buoyancy_force).sum();
-        assert!(approx_eq((sum_buoy - out_sampled.buoyancy_force).length(), 0.0, 1e-3));
+        assert!(approx_eq(
+            (sum_buoy - out_sampled.buoyancy_force).length(),
+            0.0,
+            1e-3
+        ));
     }
 
     #[test]
     fn handles_empty_and_invalid_inputs_gracefully() {
         let empty = BuoyancyAccumulator::new(FluidProperties::fresh_water());
         let mut body = FloatingBodyState::default();
-        let out = empty.step_body_euler(&mut body, &FlatWaterSurface::new(0.0), 100.0, Vec3::ONE, 0.0);
+        let out = empty.step_body_euler(
+            &mut body,
+            &FlatWaterSurface::new(0.0),
+            100.0,
+            Vec3::ONE,
+            0.0,
+        );
         assert_eq!(out, BuoyancyForceOutput::default());
         assert_eq!(body.position, Vec3::ZERO);
 

@@ -282,7 +282,11 @@ impl fmt::Display for RebindError {
         match self {
             Self::EmptyChord => write!(f, "cannot bind an empty input chord"),
             Self::Conflict(conflicts) => {
-                write!(f, "binding conflicts with {} existing binding(s)", conflicts.len())
+                write!(
+                    f,
+                    "binding conflicts with {} existing binding(s)",
+                    conflicts.len()
+                )
             }
             Self::UnknownAxis(name) => write!(f, "unknown axis '{name}'"),
         }
@@ -457,10 +461,7 @@ impl InputBindingMap {
 
     /// Returns all bindings registered for `action`.
     pub fn action_bindings(&self, action: &str) -> &[ActionBinding] {
-        self.actions
-            .get(action)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        self.actions.get(action).map(Vec::as_slice).unwrap_or(&[])
     }
 
     /// Returns all registered action names in sorted order.
@@ -508,7 +509,9 @@ impl InputBindingMap {
                 }
                 let mut found = self.find_chord_conflicts(negative, None);
                 found.extend(self.find_chord_conflicts(positive, None));
-                found.retain(|c| !matches!(c, BindingConflict::CompositeAxis { axis: a, .. } if a == axis));
+                found.retain(
+                    |c| !matches!(c, BindingConflict::CompositeAxis { axis: a, .. } if a == axis),
+                );
                 found
             }
         };
@@ -861,7 +864,10 @@ mod tests {
 
         // Analog axis conflict check.
         let stick = InputCode::gamepad_axis("LeftX");
-        map.bind_axis("move_x", AxisBinding::new(vec![AxisSource::analog(stick.clone())]));
+        map.bind_axis(
+            "move_x",
+            AxisBinding::new(vec![AxisSource::analog(stick.clone())]),
+        );
         map.bind_axis("look_x", AxisBinding::new(vec![]));
         let err = map
             .rebind_axis_source("look_x", 0, AxisSource::analog(stick.clone()))
@@ -874,7 +880,11 @@ mod tests {
             }])
         );
         assert_eq!(
-            map.rebind_axis_source("missing", 0, AxisSource::analog(InputCode::mouse_axis("DeltaX"))),
+            map.rebind_axis_source(
+                "missing",
+                0,
+                AxisSource::analog(InputCode::mouse_axis("DeltaX"))
+            ),
             Err(RebindError::UnknownAxis("missing".into()))
         );
     }

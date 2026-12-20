@@ -759,7 +759,8 @@ mod tests {
 
     #[test]
     fn armor_mitigation_models() {
-        let mut h = HealthComponent::new(200.0).with_armor(100.0, ArmorModel::Rating { scale: 100.0 });
+        let mut h =
+            HealthComponent::new(200.0).with_armor(100.0, ArmorModel::Rating { scale: 100.0 });
         assert!(approx_eq(
             h.compute_mitigated_damage(40.0, DamageKind::Physical, false),
             20.0
@@ -858,7 +859,8 @@ mod tests {
         assert!(blocked.blocked_by_invulnerability);
         assert!(approx_eq(h.hp, 90.0));
 
-        let pierced = h.apply_damage(DamageRequest::physical(15.0).with_ignore_invulnerability(true));
+        let pierced =
+            h.apply_damage(DamageRequest::physical(15.0).with_ignore_invulnerability(true));
         assert!(!pierced.blocked_by_invulnerability);
         assert!(approx_eq(h.hp, 75.0));
 

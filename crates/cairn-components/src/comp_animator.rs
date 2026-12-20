@@ -228,7 +228,10 @@ impl AnimatorComponent {
     /// Returns the value of a boolean parameter, or `None` if missing or of another type.
     #[must_use]
     pub fn get_bool(&self, name: &str) -> Option<bool> {
-        self.parameters.get(name).copied().and_then(AnimatorParam::as_bool)
+        self.parameters
+            .get(name)
+            .copied()
+            .and_then(AnimatorParam::as_bool)
     }
 
     /// Sets an integer parameter.
@@ -240,7 +243,10 @@ impl AnimatorComponent {
     /// Returns the value of an integer parameter, or `None` if missing or of another type.
     #[must_use]
     pub fn get_int(&self, name: &str) -> Option<i32> {
-        self.parameters.get(name).copied().and_then(AnimatorParam::as_int)
+        self.parameters
+            .get(name)
+            .copied()
+            .and_then(AnimatorParam::as_int)
     }
 
     /// Sets a floating-point parameter.
@@ -252,7 +258,10 @@ impl AnimatorComponent {
     /// Returns the value of a floating-point parameter, or `None` if missing or of another type.
     #[must_use]
     pub fn get_float(&self, name: &str) -> Option<f32> {
-        self.parameters.get(name).copied().and_then(AnimatorParam::as_float)
+        self.parameters
+            .get(name)
+            .copied()
+            .and_then(AnimatorParam::as_float)
     }
 
     /// Fires a trigger parameter by setting it to active (`Trigger(true)`).
@@ -374,7 +383,8 @@ impl AnimatorComponent {
     /// Returns the normalized crossfade progress (`0.0..=1.0`) for the named layer.
     #[must_use]
     pub fn crossfade_progress(&self, layer_name: &str) -> Option<f32> {
-        self.layer(layer_name).map(AnimatorLayer::crossfade_progress)
+        self.layer(layer_name)
+            .map(AnimatorLayer::crossfade_progress)
     }
 
     /// Advances all layers by `dt` seconds using [`Self::playback_speed`].

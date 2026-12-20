@@ -206,11 +206,7 @@ impl NetworkIdentityComponent {
     /// Transfers ownership and updates authority flags.
     ///
     /// Marks [`DIRTY_VISIBILITY`] so peers observe the ownership change.
-    pub fn transfer_ownership(
-        &mut self,
-        new_owner: Option<u64>,
-        new_authority: AuthorityFlags,
-    ) {
+    pub fn transfer_ownership(&mut self, new_owner: Option<u64>, new_authority: AuthorityFlags) {
         if self.owner_peer_id != new_owner || self.authority != new_authority {
             self.owner_peer_id = new_owner;
             self.authority = new_authority;

@@ -213,12 +213,21 @@ impl LookAtConstraintComponent {
     }
 
     fn normalized_yaw_limits(&self) -> (f32, f32) {
-        (self.min_yaw.min(self.max_yaw), self.min_yaw.max(self.max_yaw))
+        (
+            self.min_yaw.min(self.max_yaw),
+            self.min_yaw.max(self.max_yaw),
+        )
     }
 
     fn normalized_pitch_limits(&self) -> (f32, f32) {
-        let lo = self.min_pitch.min(self.max_pitch).clamp(-FRAC_PI_2, FRAC_PI_2);
-        let hi = self.min_pitch.max(self.max_pitch).clamp(-FRAC_PI_2, FRAC_PI_2);
+        let lo = self
+            .min_pitch
+            .min(self.max_pitch)
+            .clamp(-FRAC_PI_2, FRAC_PI_2);
+        let hi = self
+            .min_pitch
+            .max(self.max_pitch)
+            .clamp(-FRAC_PI_2, FRAC_PI_2);
         (lo, hi)
     }
 }
@@ -284,7 +293,11 @@ mod tests {
         let json = serde_json::to_string(&comp).expect("serialize");
         let decoded: LookAtConstraintComponent = serde_json::from_str(&json).expect("deserialize");
         assert!(decoded.enabled);
-        assert!(vec_approx_eq(decoded.target_offset, comp.target_offset, 1e-6));
+        assert!(vec_approx_eq(
+            decoded.target_offset,
+            comp.target_offset,
+            1e-6
+        ));
         assert!(approx_eq(decoded.min_yaw, -0.5, 1e-6));
         assert!(approx_eq(decoded.max_yaw, 0.75, 1e-6));
         assert!(approx_eq(decoded.min_pitch, -0.3, 1e-6));
@@ -305,9 +318,15 @@ mod tests {
         for (dir, expected_yaw, expected_pitch) in cases {
             let (yaw, pitch) = forward_to_angles(dir).expect("valid direction");
             assert!(approx_eq(yaw, expected_yaw, 1e-5), "dir={dir} yaw={yaw}");
-            assert!(approx_eq(pitch, expected_pitch, 1e-5), "dir={dir} pitch={pitch}");
+            assert!(
+                approx_eq(pitch, expected_pitch, 1e-5),
+                "dir={dir} pitch={pitch}"
+            );
             let reconstructed = angles_to_forward(yaw, pitch);
-            assert!(vec_approx_eq(reconstructed, dir, 1e-5), "dir={dir} got={reconstructed}");
+            assert!(
+                vec_approx_eq(reconstructed, dir, 1e-5),
+                "dir={dir} got={reconstructed}"
+            );
         }
 
         let back = angles_to_forward(PI, 0.0);
@@ -349,13 +368,19 @@ mod tests {
         let target = Vec3::new(10.0, 0.0, 0.0);
 
         let first = comp.update(Vec3::ZERO, target, 1.0 / 60.0);
-        assert!(first.x > 0.0 && first.x < 0.5, "should move partially, got {first}");
+        assert!(
+            first.x > 0.0 && first.x < 0.5,
+            "should move partially, got {first}"
+        );
 
         let mut latest = first;
         for _ in 0..120 {
             latest = comp.update(Vec3::ZERO, target, 1.0 / 60.0);
         }
-        assert!(vec_approx_eq(latest, Vec3::X, 1e-3), "expected convergence to +X, got {latest}");
+        assert!(
+            vec_approx_eq(latest, Vec3::X, 1e-3),
+            "expected convergence to +X, got {latest}"
+        );
     }
 
     #[test]
@@ -394,7 +419,11 @@ mod tests {
             .with_weight(0.5);
         let forward = comp.update(Vec3::ZERO, Vec3::X * 5.0, 1.0 / 60.0);
         assert!(approx_eq(comp.current_yaw, FRAC_PI_2 * 0.5, 1e-5));
-        assert!(vec_approx_eq(forward, angles_to_forward(FRAC_PI_2 * 0.5, 0.0), 1e-5));
+        assert!(vec_approx_eq(
+            forward,
+            angles_to_forward(FRAC_PI_2 * 0.5, 0.0),
+            1e-5
+        ));
 
         comp.weight = 0.0;
         let unchanged = comp.update(Vec3::ZERO, Vec3::NEG_X * 5.0, 1.0 / 60.0);
@@ -409,13 +438,33 @@ mod tests {
         let initial = comp.forward();
 
         comp.enabled = false;
-        assert!(vec_approx_eq(comp.update(Vec3::ZERO, Vec3::X, 0.1), initial, 1e-6));
+        assert!(vec_approx_eq(
+            comp.update(Vec3::ZERO, Vec3::X, 0.1),
+            initial,
+            1e-6
+        ));
 
         comp.enabled = true;
-        assert!(vec_approx_eq(comp.update(Vec3::ZERO, Vec3::ZERO, 0.1), initial, 1e-6));
-        assert!(vec_approx_eq(comp.update(Vec3::ZERO, Vec3::X, 0.0), initial, 1e-6));
-        assert!(vec_approx_eq(comp.update(Vec3::ZERO, Vec3::X, -1.0), initial, 1e-6));
-        assert!(vec_approx_eq(comp.update(Vec3::ZERO, Vec3::X, f32::NAN), initial, 1e-6));
+        assert!(vec_approx_eq(
+            comp.update(Vec3::ZERO, Vec3::ZERO, 0.1),
+            initial,
+            1e-6
+        ));
+        assert!(vec_approx_eq(
+            comp.update(Vec3::ZERO, Vec3::X, 0.0),
+            initial,
+            1e-6
+        ));
+        assert!(vec_approx_eq(
+            comp.update(Vec3::ZERO, Vec3::X, -1.0),
+            initial,
+            1e-6
+        ));
+        assert!(vec_approx_eq(
+            comp.update(Vec3::ZERO, Vec3::X, f32::NAN),
+            initial,
+            1e-6
+        ));
         assert!(comp.solve_angles(Vec3::splat(f32::NAN), Vec3::X).is_none());
         assert!(comp.solve_forward(Vec3::ONE, Vec3::ONE).is_none());
     }

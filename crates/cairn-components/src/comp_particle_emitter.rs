@@ -209,7 +209,10 @@ impl ScalarCurve {
     /// Creates a linear ramp from `start` (t=0) to `end` (t=1).
     pub fn linear(start: f32, end: f32) -> Self {
         Self {
-            keys: vec![ScalarCurveKey::new(0.0, start), ScalarCurveKey::new(1.0, end)],
+            keys: vec![
+                ScalarCurveKey::new(0.0, start),
+                ScalarCurveKey::new(1.0, end),
+            ],
         }
     }
 

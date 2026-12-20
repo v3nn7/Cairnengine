@@ -512,11 +512,14 @@ impl ConfigStore {
     pub fn try_get_bool(&self, key: &str) -> Result<Option<bool>, ConfigError> {
         match self.get(key) {
             None => Ok(None),
-            Some(v) => v.as_bool().map(Some).ok_or_else(|| ConfigError::TypeMismatch {
-                key: key.to_string(),
-                expected: "bool",
-                actual: v.type_name(),
-            }),
+            Some(v) => v
+                .as_bool()
+                .map(Some)
+                .ok_or_else(|| ConfigError::TypeMismatch {
+                    key: key.to_string(),
+                    expected: "bool",
+                    actual: v.type_name(),
+                }),
         }
     }
 
@@ -524,11 +527,14 @@ impl ConfigStore {
     pub fn try_get_i64(&self, key: &str) -> Result<Option<i64>, ConfigError> {
         match self.get(key) {
             None => Ok(None),
-            Some(v) => v.as_i64().map(Some).ok_or_else(|| ConfigError::TypeMismatch {
-                key: key.to_string(),
-                expected: "int",
-                actual: v.type_name(),
-            }),
+            Some(v) => v
+                .as_i64()
+                .map(Some)
+                .ok_or_else(|| ConfigError::TypeMismatch {
+                    key: key.to_string(),
+                    expected: "int",
+                    actual: v.type_name(),
+                }),
         }
     }
 
@@ -536,11 +542,14 @@ impl ConfigStore {
     pub fn try_get_f64(&self, key: &str) -> Result<Option<f64>, ConfigError> {
         match self.get(key) {
             None => Ok(None),
-            Some(v) => v.as_f64().map(Some).ok_or_else(|| ConfigError::TypeMismatch {
-                key: key.to_string(),
-                expected: "float",
-                actual: v.type_name(),
-            }),
+            Some(v) => v
+                .as_f64()
+                .map(Some)
+                .ok_or_else(|| ConfigError::TypeMismatch {
+                    key: key.to_string(),
+                    expected: "float",
+                    actual: v.type_name(),
+                }),
         }
     }
 
@@ -548,11 +557,14 @@ impl ConfigStore {
     pub fn try_get_str(&self, key: &str) -> Result<Option<&str>, ConfigError> {
         match self.get(key) {
             None => Ok(None),
-            Some(v) => v.as_str().map(Some).ok_or_else(|| ConfigError::TypeMismatch {
-                key: key.to_string(),
-                expected: "string",
-                actual: v.type_name(),
-            }),
+            Some(v) => v
+                .as_str()
+                .map(Some)
+                .ok_or_else(|| ConfigError::TypeMismatch {
+                    key: key.to_string(),
+                    expected: "string",
+                    actual: v.type_name(),
+                }),
         }
     }
 
@@ -560,11 +572,14 @@ impl ConfigStore {
     pub fn try_get_list(&self, key: &str) -> Result<Option<&[String]>, ConfigError> {
         match self.get(key) {
             None => Ok(None),
-            Some(v) => v.as_list().map(Some).ok_or_else(|| ConfigError::TypeMismatch {
-                key: key.to_string(),
-                expected: "list",
-                actual: v.type_name(),
-            }),
+            Some(v) => v
+                .as_list()
+                .map(Some)
+                .ok_or_else(|| ConfigError::TypeMismatch {
+                    key: key.to_string(),
+                    expected: "list",
+                    actual: v.type_name(),
+                }),
         }
     }
 
@@ -589,7 +604,11 @@ impl ConfigStore {
     ///
     /// Parsing is atomic: if any line fails to parse, `layer` is left unchanged.
     /// Returns the number of entries loaded.
-    pub fn load_layer_text(&mut self, layer: ConfigLayer, text: &str) -> Result<usize, ConfigError> {
+    pub fn load_layer_text(
+        &mut self,
+        layer: ConfigLayer,
+        text: &str,
+    ) -> Result<usize, ConfigError> {
         let parsed = parse_text(text)?;
         let count = parsed.len();
         let target = self.layer_map_mut(layer);
@@ -632,9 +651,10 @@ pub fn validate_key(key: &str) -> Result<(), ConfigError> {
     if key.starts_with('.') || key.ends_with('.') || key.contains("..") {
         return Err(invalid("key contains an empty dot-separated segment"));
     }
-    if key.chars().any(|c| {
-        c.is_whitespace() || matches!(c, '=' | '#' | ';' | '[' | ']')
-    }) {
+    if key
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '=' | '#' | ';' | '[' | ']'))
+    {
         return Err(invalid("key contains whitespace or reserved characters"));
     }
     Ok(())
@@ -695,10 +715,12 @@ pub fn parse_text(text: &str) -> Result<BTreeMap<String, ConfigValue>, ConfigErr
         }
 
         if let Some(rest) = line.strip_prefix('[') {
-            let section = rest.strip_suffix(']').ok_or_else(|| ConfigError::ParseError {
-                line: line_no,
-                message: "unclosed section header".to_string(),
-            })?;
+            let section = rest
+                .strip_suffix(']')
+                .ok_or_else(|| ConfigError::ParseError {
+                    line: line_no,
+                    message: "unclosed section header".to_string(),
+                })?;
             let section = section.trim();
             validate_key(section).map_err(|err| ConfigError::ParseError {
                 line: line_no,
@@ -708,10 +730,12 @@ pub fn parse_text(text: &str) -> Result<BTreeMap<String, ConfigValue>, ConfigErr
             continue;
         }
 
-        let (raw_key, raw_value) = line.split_once('=').ok_or_else(|| ConfigError::ParseError {
-            line: line_no,
-            message: "expected 'key = value'".to_string(),
-        })?;
+        let (raw_key, raw_value) = line
+            .split_once('=')
+            .ok_or_else(|| ConfigError::ParseError {
+                line: line_no,
+                message: "expected 'key = value'".to_string(),
+            })?;
         let leaf_key = raw_key.trim();
         validate_key(leaf_key).map_err(|err| ConfigError::ParseError {
             line: line_no,
@@ -792,12 +816,13 @@ fn parse_value(raw: &str, line: usize) -> Result<ConfigValue, ConfigError> {
     }
 
     if raw.starts_with('[') {
-        let inner = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']')).ok_or_else(|| {
-            ConfigError::ParseError {
+        let inner = raw
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .ok_or_else(|| ConfigError::ParseError {
                 line,
                 message: "unclosed list literal".to_string(),
-            }
-        })?;
+            })?;
         return parse_list_items(inner, line).map(ConfigValue::List);
     }
 
@@ -891,10 +916,12 @@ fn parse_list_items(inner: &str, line: usize) -> Result<Vec<String>, ConfigError
         if rest.is_empty() {
             break;
         }
-        rest = rest.strip_prefix(',').ok_or_else(|| ConfigError::ParseError {
-            line,
-            message: "expected ',' between list elements".to_string(),
-        })?;
+        rest = rest
+            .strip_prefix(',')
+            .ok_or_else(|| ConfigError::ParseError {
+                line,
+                message: "expected ',' between list elements".to_string(),
+            })?;
         rest = rest.trim();
     }
 
@@ -908,8 +935,12 @@ mod tests {
     #[test]
     fn layer_precedence_and_override_resolution() {
         let mut store = ConfigStore::new();
-        store.set(ConfigLayer::Engine, "render.vsync", true).unwrap();
-        store.set(ConfigLayer::Engine, "render.fps_cap", 60).unwrap();
+        store
+            .set(ConfigLayer::Engine, "render.vsync", true)
+            .unwrap();
+        store
+            .set(ConfigLayer::Engine, "render.fps_cap", 60)
+            .unwrap();
         store.set(ConfigLayer::Engine, "audio.volume", 0.5).unwrap();
 
         assert_eq!(store.get_bool("render.vsync"), Some(true));
@@ -918,7 +949,9 @@ mod tests {
             Some(ConfigSource::Layer(ConfigLayer::Engine))
         );
 
-        store.set(ConfigLayer::Project, "render.fps_cap", 120).unwrap();
+        store
+            .set(ConfigLayer::Project, "render.fps_cap", 120)
+            .unwrap();
         assert_eq!(store.get_i64("render.fps_cap"), Some(120));
         assert_eq!(
             store.effective_source("render.fps_cap"),
@@ -1006,7 +1039,9 @@ mod tests {
 
     #[test]
     fn key_validation_rejects_bad_keys() {
-        for bad in ["", ".a", "a.", "a..b", "a b", "a=b", "a#b", "a;b", "a[0]", "a]b"] {
+        for bad in [
+            "", ".a", "a.", "a..b", "a b", "a=b", "a#b", "a;b", "a[0]", "a]b",
+        ] {
             assert!(
                 matches!(validate_key(bad), Err(ConfigError::InvalidKey { .. })),
                 "expected key '{bad}' to be rejected"
@@ -1114,7 +1149,9 @@ mod tests {
         store.set(ConfigLayer::Project, "existing", 1).unwrap();
 
         let bad = "valid = 1\n[unclosed\n";
-        let err = store.load_layer_text(ConfigLayer::Project, bad).unwrap_err();
+        let err = store
+            .load_layer_text(ConfigLayer::Project, bad)
+            .unwrap_err();
         assert_eq!(
             err,
             ConfigError::ParseError {
@@ -1154,7 +1191,9 @@ mod tests {
     #[test]
     fn serde_json_round_trip() {
         let mut store = ConfigStore::new();
-        store.set(ConfigLayer::Engine, "render.scale", 1.25).unwrap();
+        store
+            .set(ConfigLayer::Engine, "render.scale", 1.25)
+            .unwrap();
         store.set(ConfigLayer::User, "profile", "default").unwrap();
         store.set_override("debug", true).unwrap();
 

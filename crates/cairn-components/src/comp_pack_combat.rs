@@ -561,8 +561,8 @@ impl ShieldComponent {
 
         let max_cap = sanitize_non_negative(self.max_capacity);
         if self.enabled && self.current < max_cap && self.recharge_rate > 0.0 {
-            self.current = (self.current + sanitize_non_negative(self.recharge_rate) * delta)
-                .min(max_cap);
+            self.current =
+                (self.current + sanitize_non_negative(self.recharge_rate) * delta).min(max_cap);
             if self.is_broken && self.current > 0.0 && self.break_stun_remaining <= 0.0 {
                 self.is_broken = false;
             }
@@ -1728,7 +1728,10 @@ mod tests {
     fn status_effect_stacking_tick_and_dispel() {
         let mut s = StatusEffectComponent::default();
         s.add_immunity(StatusKind::Freeze);
-        assert!(s.apply_effect(StatusKind::Freeze, 3.0, 0.0, 0.0, 1, None, true).is_none());
+        assert!(
+            s.apply_effect(StatusKind::Freeze, 3.0, 0.0, 0.0, 1, None, true)
+                .is_none()
+        );
 
         let id1 = s
             .apply_effect(StatusKind::Burn, 2.0, 5.0, 0.5, 3, Some(1), true)
@@ -1740,7 +1743,11 @@ mod tests {
         assert_eq!(s.total_magnitude(StatusKind::Burn), 10.0);
 
         let events = s.tick(1.0);
-        let tick_sum: f32 = events.iter().filter(|e| !e.expired).map(|e| e.magnitude).sum();
+        let tick_sum: f32 = events
+            .iter()
+            .filter(|e| !e.expired)
+            .map(|e| e.magnitude)
+            .sum();
         assert!((tick_sum - 20.0).abs() < 1e-4);
 
         // Non-dispellable stun survives dispel

@@ -1045,7 +1045,11 @@ mod tests {
         let (mut sys, guild, raiders, _) = setup_three_factions();
 
         // Zero and NaN deltas emit nothing.
-        assert!(sys.adjust_reputation(guild, raiders, 0.0).unwrap().is_none());
+        assert!(
+            sys.adjust_reputation(guild, raiders, 0.0)
+                .unwrap()
+                .is_none()
+        );
         assert!(
             sys.adjust_reputation(guild, raiders, f32::NAN)
                 .unwrap()
@@ -1071,7 +1075,10 @@ mod tests {
         assert_eq!(ev1.reason.as_deref(), Some("truce"));
 
         // Delta exceeding upper bound clamps.
-        let ev2 = sys.adjust_reputation(guild, raiders, 50.0).unwrap().unwrap();
+        let ev2 = sys
+            .adjust_reputation(guild, raiders, 50.0)
+            .unwrap()
+            .unwrap();
         assert!(approx_eq(ev2.new_value, 100.0));
         assert!(approx_eq(ev2.requested_delta, 50.0));
         assert!(approx_eq(ev2.applied_delta, 20.0));

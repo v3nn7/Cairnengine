@@ -597,11 +597,15 @@ impl DayNightScheduler {
     ///
     /// Does nothing when paused or when `delta_seconds <= 0.0` or non-finite.
     pub fn advance(&mut self, delta_seconds: f64) -> Vec<ClockEvent> {
-        if self.paused || !delta_seconds.is_finite() || delta_seconds <= 0.0 || self.time_scale == 0.0
+        if self.paused
+            || !delta_seconds.is_finite()
+            || delta_seconds <= 0.0
+            || self.time_scale == 0.0
         {
             return Vec::new();
         }
-        let delta_hours = (delta_seconds * self.time_scale / self.seconds_per_game_day) * HOURS_PER_DAY;
+        let delta_hours =
+            (delta_seconds * self.time_scale / self.seconds_per_game_day) * HOURS_PER_DAY;
         self.advance_hours(delta_hours)
     }
 
@@ -996,12 +1000,7 @@ mod tests {
         sched.advance_hours(36.0);
         assert_eq!(
             *log.lock().unwrap(),
-            vec![
-                "cb:dawn:0",
-                "global:dawn:0",
-                "cb:dawn:1",
-                "global:dawn:1",
-            ]
+            vec!["cb:dawn:0", "global:dawn:0", "cb:dawn:1", "global:dawn:1",]
         );
     }
 

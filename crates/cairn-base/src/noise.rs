@@ -716,10 +716,7 @@ mod tests {
         }
 
         // Different seeds produce different fields.
-        assert_ne!(
-            value_noise_2d(1.25, 3.75, 1),
-            value_noise_2d(1.25, 3.75, 2)
-        );
+        assert_ne!(value_noise_2d(1.25, 3.75, 1), value_noise_2d(1.25, 3.75, 2));
         assert_ne!(
             value_noise_3d(1.25, 3.75, 2.5, 1),
             value_noise_3d(1.25, 3.75, 2.5, 2)
@@ -731,7 +728,10 @@ mod tests {
         for iy in -5..=5 {
             for ix in -5..=5 {
                 let v2 = perlin_2d(ix as f32, iy as f32, 99);
-                assert!(v2.abs() < 1e-6, "expected 0 at lattice ({ix},{iy}), got {v2}");
+                assert!(
+                    v2.abs() < 1e-6,
+                    "expected 0 at lattice ({ix},{iy}), got {v2}"
+                );
 
                 for iz in -2..=2 {
                     let v3 = perlin_3d(ix as f32, iy as f32, iz as f32, 99);
@@ -759,8 +759,14 @@ mod tests {
             }
         }
 
-        assert!(min_v < -0.25 && max_v > 0.25, "perlin_2d range too narrow: [{min_v}, {max_v}]");
-        assert_eq!(perlin_vec2(Vec2::new(1.3, -2.7), 11), perlin_2d(1.3, -2.7, 11));
+        assert!(
+            min_v < -0.25 && max_v > 0.25,
+            "perlin_2d range too narrow: [{min_v}, {max_v}]"
+        );
+        assert_eq!(
+            perlin_vec2(Vec2::new(1.3, -2.7), 11),
+            perlin_2d(1.3, -2.7, 11)
+        );
         assert_eq!(
             perlin_vec3(Vec3::new(1.3, -2.7, 4.1), 11),
             perlin_3d(1.3, -2.7, 4.1, 11)
@@ -903,10 +909,18 @@ mod tests {
     fn noise_is_continuous_for_small_steps() {
         let a = perlin_2d(1.500, -2.250, 55);
         let b = perlin_2d(1.501, -2.250, 55);
-        assert!((a - b).abs() < 0.02, "expected continuity, delta = {}", (a - b).abs());
+        assert!(
+            (a - b).abs() < 0.02,
+            "expected continuity, delta = {}",
+            (a - b).abs()
+        );
 
         let va = value_noise_2d(1.500, -2.250, 55);
         let vb = value_noise_2d(1.501, -2.250, 55);
-        assert!((va - vb).abs() < 0.02, "expected continuity, delta = {}", (va - vb).abs());
+        assert!(
+            (va - vb).abs() < 0.02,
+            "expected continuity, delta = {}",
+            (va - vb).abs()
+        );
     }
 }

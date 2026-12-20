@@ -241,7 +241,9 @@ impl fmt::Display for AssetOpError {
         match self {
             Self::NotFound(id) => write!(f, "asset id {id} not found"),
             Self::EmptyName => f.write_str("asset name cannot be empty"),
-            Self::InvalidName { name, reason } => write!(f, "invalid asset name '{name}': {reason}"),
+            Self::InvalidName { name, reason } => {
+                write!(f, "invalid asset name '{name}': {reason}")
+            }
             Self::NameConflict { parent, name } => {
                 if parent.is_empty() {
                     write!(f, "an entry named '{name}' already exists at root")
@@ -252,7 +254,10 @@ impl fmt::Display for AssetOpError {
             Self::TargetFolderNotFound(path) => write!(f, "target folder '{path}' not found"),
             Self::TargetNotAFolder(path) => write!(f, "target path '{path}' is not a folder"),
             Self::CannotMoveIntoSelfOrDescendant { source, target } => {
-                write!(f, "cannot move '{source}' into itself or descendant '{target}'")
+                write!(
+                    f,
+                    "cannot move '{source}' into itself or descendant '{target}'"
+                )
             }
             Self::SamePath => f.write_str("source and destination paths are identical"),
         }
@@ -351,8 +356,10 @@ impl AssetBrowserState {
             });
         }
         if name.chars().any(|c| {
-            matches!(c, '/' | '\\' | '\0' | '<' | '>' | ':' | '"' | '|' | '?' | '*')
-                || c.is_control()
+            matches!(
+                c,
+                '/' | '\\' | '\0' | '<' | '>' | ':' | '"' | '|' | '?' | '*'
+            ) || c.is_control()
         }) {
             return Err(AssetOpError::InvalidName {
                 name: name.to_owned(),
@@ -465,7 +472,8 @@ impl AssetBrowserState {
         if target.is_folder() && is_same_or_descendant(&self.current_path, &target.path) {
             let fallback = parent_of(&target.path).to_owned();
             self.current_path = fallback;
-            self.history.retain(|h| !is_same_or_descendant(h, &target.path));
+            self.history
+                .retain(|h| !is_same_or_descendant(h, &target.path));
             if self.history.is_empty() {
                 self.history.push(String::new());
             }
@@ -523,7 +531,8 @@ impl AssetBrowserState {
             return false;
         }
         self.history_index -= 1;
-        self.current_path.clone_from(&self.history[self.history_index]);
+        self.current_path
+            .clone_from(&self.history[self.history_index]);
         true
     }
 
@@ -533,7 +542,8 @@ impl AssetBrowserState {
             return false;
         }
         self.history_index += 1;
-        self.current_path.clone_from(&self.history[self.history_index]);
+        self.current_path
+            .clone_from(&self.history[self.history_index]);
         true
     }
 
@@ -570,7 +580,11 @@ impl AssetBrowserState {
             .iter()
             .filter(|e| e.is_folder() && e.parent_path() == normalized)
             .collect();
-        folders.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+        folders.sort_by(|a, b| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        });
         folders
     }
 
@@ -620,18 +634,21 @@ impl AssetBrowserState {
                     .to_ascii_lowercase()
                     .cmp(&b.name.to_ascii_lowercase())
                     .then_with(|| a.name.cmp(&b.name)),
-                SortField::Kind => a
-                    .kind
-                    .cmp(&b.kind)
-                    .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())),
-                SortField::Size => a
-                    .size_bytes
-                    .cmp(&b.size_bytes)
-                    .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())),
-                SortField::Modified => a
-                    .modified_unix
-                    .cmp(&b.modified_unix)
-                    .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())),
+                SortField::Kind => a.kind.cmp(&b.kind).then_with(|| {
+                    a.name
+                        .to_ascii_lowercase()
+                        .cmp(&b.name.to_ascii_lowercase())
+                }),
+                SortField::Size => a.size_bytes.cmp(&b.size_bytes).then_with(|| {
+                    a.name
+                        .to_ascii_lowercase()
+                        .cmp(&b.name.to_ascii_lowercase())
+                }),
+                SortField::Modified => a.modified_unix.cmp(&b.modified_unix).then_with(|| {
+                    a.name
+                        .to_ascii_lowercase()
+                        .cmp(&b.name.to_ascii_lowercase())
+                }),
             };
 
             match sort_order {
@@ -769,7 +786,9 @@ impl AssetBrowserState {
         match self.entries.iter().find(|e| e.path == normalized_path) {
             Some(entry) if entry.is_folder() => Ok(()),
             Some(_) => Err(AssetOpError::TargetNotAFolder(normalized_path.to_owned())),
-            None => Err(AssetOpError::TargetFolderNotFound(normalized_path.to_owned())),
+            None => Err(AssetOpError::TargetFolderNotFound(
+                normalized_path.to_owned(),
+            )),
         }
     }
 
@@ -903,10 +922,7 @@ mod tests {
     fn normalize_path_handles_separators_and_relative_segments() {
         assert_eq!(AssetBrowserState::normalize_path(""), "");
         assert_eq!(AssetBrowserState::normalize_path("/"), "");
-        assert_eq!(
-            AssetBrowserState::normalize_path("  ").trim(),
-            ""
-        );
+        assert_eq!(AssetBrowserState::normalize_path("  ").trim(), "");
         assert_eq!(
             AssetBrowserState::normalize_path(r"\textures\\env\.\sky.hdr/"),
             "textures/env/sky.hdr"
@@ -986,25 +1002,41 @@ mod tests {
         let mut b = sample_browser();
 
         // Root non-recursive: folders first, then main.scene.
-        let names: Vec<&str> = b.visible_entries().iter().map(|e| e.name.as_str()).collect();
+        let names: Vec<&str> = b
+            .visible_entries()
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
         assert_eq!(names, vec!["models", "textures", "main.scene"]);
 
         // Recursive tag filter across entire tree.
         b.filter.recursive = true;
         b.filter.include_folders = false;
         b.filter.tags = vec!["WOOD".into()];
-        let wood: Vec<&str> = b.visible_entries().iter().map(|e| e.name.as_str()).collect();
+        let wood: Vec<&str> = b
+            .visible_entries()
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
         assert_eq!(wood, vec!["crate.glb", "wood.png"]);
 
         // Combine with kind filter.
         b.filter.kinds = vec![AssetKind::Texture];
-        let wood_tex: Vec<&str> = b.visible_entries().iter().map(|e| e.name.as_str()).collect();
+        let wood_tex: Vec<&str> = b
+            .visible_entries()
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
         assert_eq!(wood_tex, vec!["wood.png"]);
 
         // Query match on path segment.
         b.filter.clear();
         b.filter.query = "env/sky".into();
-        let env_sky: Vec<&str> = b.visible_entries().iter().map(|e| e.name.as_str()).collect();
+        let env_sky: Vec<&str> = b
+            .visible_entries()
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
         assert_eq!(env_sky, vec!["sky.hdr"]);
 
         assert_eq!(
@@ -1020,7 +1052,11 @@ mod tests {
         b.filter.include_folders = false;
         b.sort_field = SortField::Size;
         b.sort_order = SortOrder::Descending;
-        let names: Vec<&str> = b.visible_entries().iter().map(|e| e.name.as_str()).collect();
+        let names: Vec<&str> = b
+            .visible_entries()
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
         assert_eq!(names, vec!["stone.tga", "wood.png"]);
     }
 

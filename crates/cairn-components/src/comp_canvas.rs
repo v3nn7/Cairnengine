@@ -418,8 +418,10 @@ mod tests {
         let viewport = Vec2::new(2000.0, 2000.0);
 
         // width ratio = 2.0, height ratio = 4.0
-        let match_w = CanvasComponent::screen_space_overlay(ref_res).with_match_width_or_height(0.0);
-        let match_h = CanvasComponent::screen_space_overlay(ref_res).with_match_width_or_height(1.0);
+        let match_w =
+            CanvasComponent::screen_space_overlay(ref_res).with_match_width_or_height(0.0);
+        let match_h =
+            CanvasComponent::screen_space_overlay(ref_res).with_match_width_or_height(1.0);
         let match_mid =
             CanvasComponent::screen_space_overlay(ref_res).with_match_width_or_height(0.5);
 

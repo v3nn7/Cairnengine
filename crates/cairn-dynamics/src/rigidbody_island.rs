@@ -312,15 +312,9 @@ impl Island {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IslandEvent {
     /// All bodies in the island transitioned to sleep.
-    IslandSlept {
-        island: IslandId,
-        body_count: usize,
-    },
+    IslandSlept { island: IslandId, body_count: usize },
     /// At least one sleeping body in the island was woken up.
-    IslandWoken {
-        island: IslandId,
-        body_count: usize,
-    },
+    IslandWoken { island: IslandId, body_count: usize },
 }
 
 /// Summary statistics recorded after island sleep/wake evaluation.

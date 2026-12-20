@@ -325,8 +325,7 @@ impl NavMeshBaker {
     /// Returns `true` if `cell` is in bounds and marked walkable.
     #[inline]
     pub fn is_walkable(&self, cell: NavCellCoord) -> bool {
-        self.cell_index(cell)
-            .is_some_and(|idx| self.walkable[idx])
+        self.cell_index(cell).is_some_and(|idx| self.walkable[idx])
     }
 
     /// Bakes the grid into maximal rectangular [`NavRegion`]s and builds the portal
@@ -397,7 +396,14 @@ impl NavMeshBaker {
 
         for r in &regions {
             let out = &mut portals[r.id as usize];
-            self.collect_vertical_portals(r, PortalEdge::PosX, r.max_x, &cell_region, &centers, out);
+            self.collect_vertical_portals(
+                r,
+                PortalEdge::PosX,
+                r.max_x,
+                &cell_region,
+                &centers,
+                out,
+            );
             self.collect_vertical_portals(
                 r,
                 PortalEdge::NegX,
@@ -809,7 +815,9 @@ impl BakedNavMesh {
         g_score.insert(start, 0.0);
         open.push(RegionOpenNode {
             region: start,
-            f_score: start_region.world_center(&self.config).distance(goal_center),
+            f_score: start_region
+                .world_center(&self.config)
+                .distance(goal_center),
         });
 
         while let Some(RegionOpenNode { region: cur, .. }) = open.pop() {
@@ -947,7 +955,10 @@ mod tests {
 
         let r = mesh.regions()[0];
         assert_eq!((r.min_x, r.min_z, r.max_x, r.max_z), (0, 0, 8, 6));
-        assert_eq!(r.world_center(&NavBakeConfig::default()), Vec2::new(4.0, 3.0));
+        assert_eq!(
+            r.world_center(&NavBakeConfig::default()),
+            Vec2::new(4.0, 3.0)
+        );
     }
 
     #[test]
@@ -959,7 +970,10 @@ mod tests {
         assert!(mesh.regions().is_empty());
         assert_eq!(mesh.total_walkable_cells(), 0);
         assert_eq!(mesh.portal_count(), 0);
-        assert_eq!(mesh.nearest_walkable_cell(NavCellCoord::new(1, 1), None), None);
+        assert_eq!(
+            mesh.nearest_walkable_cell(NavCellCoord::new(1, 1), None),
+            None
+        );
         assert_eq!(mesh.region_at_world(Vec2::new(1.5, 1.5)), None);
         assert_eq!(mesh.find_region_path(0, 0), None);
     }

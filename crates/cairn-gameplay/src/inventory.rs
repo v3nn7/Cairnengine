@@ -198,7 +198,10 @@ impl fmt::Display for InventoryError {
             }
             Self::UnknownItem(id) => write!(f, "unknown item '{id}'"),
             Self::SlotOutOfBounds { index, capacity } => {
-                write!(f, "slot index {index} out of bounds for capacity {capacity}")
+                write!(
+                    f,
+                    "slot index {index} out of bounds for capacity {capacity}"
+                )
             }
             Self::EmptySlot(index) => write!(f, "slot {index} is empty"),
             Self::ZeroQuantity => write!(f, "quantity must be greater than zero"),
@@ -476,11 +479,7 @@ impl Inventory {
         self.slots
             .iter()
             .enumerate()
-            .filter_map(|(idx, slot)| {
-                slot.as_ref()
-                    .filter(|s| &s.item_id == item_id)
-                    .map(|_| idx)
-            })
+            .filter_map(|(idx, slot)| slot.as_ref().filter(|s| &s.item_id == item_id).map(|_| idx))
             .collect()
     }
 
@@ -766,7 +765,11 @@ impl Inventory {
         }
 
         let (item_id, available, metadata) = match self.slots[from].as_ref() {
-            Some(stack) => (stack.item_id.clone(), stack.quantity, stack.metadata.clone()),
+            Some(stack) => (
+                stack.item_id.clone(),
+                stack.quantity,
+                stack.metadata.clone(),
+            ),
             None => return Err(InventoryError::EmptySlot(from)),
         };
         if amount > available {
@@ -1234,11 +1237,17 @@ mod tests {
 
         bag.compact(&reg).unwrap();
         assert_eq!(bag.occupied_slots(), 3);
-        assert_eq!(bag.slot(0).unwrap().unwrap().item_id, ItemId::from("potion"));
+        assert_eq!(
+            bag.slot(0).unwrap().unwrap().item_id,
+            ItemId::from("potion")
+        );
         assert_eq!(bag.slot(0).unwrap().unwrap().quantity, 5);
         assert_eq!(bag.slot(1).unwrap().unwrap().item_id, ItemId::from("sword"));
         assert_eq!(bag.slot(1).unwrap().unwrap().quantity, 1);
-        assert_eq!(bag.slot(2).unwrap().unwrap().item_id, ItemId::from("potion"));
+        assert_eq!(
+            bag.slot(2).unwrap().unwrap().item_id,
+            ItemId::from("potion")
+        );
         assert_eq!(bag.slot(2).unwrap().unwrap().quantity, 1);
 
         // Transfer from bag[0] into a small chest that can only hold 3 potions.

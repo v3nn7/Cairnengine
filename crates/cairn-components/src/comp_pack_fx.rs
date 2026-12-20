@@ -603,7 +603,11 @@ impl LensFlareComponent {
 
     /// Projects a flare element into NDC screen space given the light's NDC position
     /// (where `(0.0, 0.0)` is the center of the viewport).
-    pub fn compute_element_screen_pos(&self, light_ndc: Vec2, element_index: usize) -> Option<Vec2> {
+    pub fn compute_element_screen_pos(
+        &self,
+        light_ndc: Vec2,
+        element_index: usize,
+    ) -> Option<Vec2> {
         let element = self.elements.get(element_index)?;
         Some(light_ndc * (1.0 - element.offset))
     }
@@ -936,10 +940,7 @@ mod tests {
         ]);
         assert_eq!(line.segment_count(), 2);
         assert!(approx(line.total_length(), 4.0));
-        assert_eq!(
-            line.bounds(),
-            Some((Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0)))
-        );
+        assert_eq!(line.bounds(), Some((Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0))));
         let mid = line.sample_point(0.5).unwrap();
         assert!(mid.distance(Vec3::new(2.0, 0.0, 0.0)) < 1e-4);
 
@@ -957,7 +958,10 @@ mod tests {
 
         assert!(approx(beam.length(), 5.0));
         assert_eq!(beam.direction(), Vec3::Z);
-        assert!(approx(beam.core_width(), beam.width * beam.core_width_ratio));
+        assert!(approx(
+            beam.core_width(),
+            beam.width * beam.core_width_ratio
+        ));
         assert_eq!(beam.sample_point(0.4), Vec3::new(0.0, 0.0, 2.0));
 
         // At quarter cycle sin(pi/2) = 1.0 => intensity = 2.0 * (1 + 0.5) = 3.0.
@@ -978,7 +982,9 @@ mod tests {
         assert!(approx(flare.effective_brightness(1.0), 1.0));
         assert!(approx(flare.effective_brightness(0.5), 0.25));
 
-        let pos = flare.compute_element_screen_pos(Vec2::new(0.5, 0.5), 1).unwrap();
+        let pos = flare
+            .compute_element_screen_pos(Vec2::new(0.5, 0.5), 1)
+            .unwrap();
         assert!(pos.distance(Vec2::new(0.2, 0.2)) < 1e-4);
         assert!(flare.compute_element_screen_pos(Vec2::ZERO, 99).is_none());
     }

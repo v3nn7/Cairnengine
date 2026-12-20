@@ -111,7 +111,10 @@ impl ScopeNode {
 
     /// Total inclusive time spent in direct child scopes.
     pub fn children_duration_ms(&self) -> f64 {
-        self.children.iter().map(|c| sanitize_ms(c.duration_ms)).sum()
+        self.children
+            .iter()
+            .map(|c| sanitize_ms(c.duration_ms))
+            .sum()
     }
 
     /// Exclusive (self) time spent in this scope excluding direct children.
@@ -155,8 +158,8 @@ impl ScopeNode {
         let has_children = !self.children.is_empty();
         let is_collapsed = collapsed.contains(&path);
 
-        let matches_self = filter_lower
-            .is_none_or(|needle| self.name.to_ascii_lowercase().contains(needle));
+        let matches_self =
+            filter_lower.is_none_or(|needle| self.name.to_ascii_lowercase().contains(needle));
 
         if let Some(needle) = filter_lower {
             let mut child_rows = Vec::new();
@@ -265,11 +268,7 @@ impl FrameProfile {
     /// Instantaneous frames per second derived from `total_ms`.
     pub fn fps(&self) -> f64 {
         let ms = sanitize_ms(self.total_ms);
-        if ms > 0.0 {
-            1000.0 / ms
-        } else {
-            0.0
-        }
+        if ms > 0.0 { 1000.0 / ms } else { 0.0 }
     }
 
     /// Returns the root scope with the highest inclusive duration, if any.
@@ -647,7 +646,11 @@ impl ProfilerModel {
             };
         }
 
-        let mut sorted: Vec<f64> = self.frames.iter().map(|f| sanitize_ms(f.total_ms)).collect();
+        let mut sorted: Vec<f64> = self
+            .frames
+            .iter()
+            .map(|f| sanitize_ms(f.total_ms))
+            .collect();
         sorted.sort_by(f64::total_cmp);
 
         let sample_count = sorted.len();
@@ -677,7 +680,10 @@ impl ProfilerModel {
 
     /// Returns frame durations from oldest to newest for sparkline/graph rendering.
     pub fn frame_times_ms(&self) -> Vec<f64> {
-        self.frames.iter().map(|f| sanitize_ms(f.total_ms)).collect()
+        self.frames
+            .iter()
+            .map(|f| sanitize_ms(f.total_ms))
+            .collect()
     }
 
     /// Evaluates whether `duration_ms` qualifies as a spike under the current config and history.
@@ -688,7 +694,10 @@ impl ProfilerModel {
         }
         let baseline = self.stats().p50_ms;
         let relative_threshold = baseline * self.spike_config.multiplier_vs_p50;
-        let threshold = self.spike_config.absolute_threshold_ms.max(relative_threshold);
+        let threshold = self
+            .spike_config
+            .absolute_threshold_ms
+            .max(relative_threshold);
         ms >= threshold && ms > 0.0
     }
 
@@ -699,7 +708,10 @@ impl ProfilerModel {
         }
         let baseline = self.stats().p50_ms;
         let relative_threshold = baseline * self.spike_config.multiplier_vs_p50;
-        let threshold = self.spike_config.absolute_threshold_ms.max(relative_threshold);
+        let threshold = self
+            .spike_config
+            .absolute_threshold_ms
+            .max(relative_threshold);
 
         let mut spikes = Vec::new();
         for frame in &self.frames {
@@ -730,13 +742,16 @@ impl ProfilerModel {
     ///
     /// Columns: `frame_index,total_ms,fps,dominant_scope,dominant_scope_ms,is_spike`.
     pub fn export_frames_csv(&self) -> String {
-        let mut out = String::from("frame_index,total_ms,fps,dominant_scope,dominant_scope_ms,is_spike\n");
-        let spikes: BTreeSet<u64> = self.detect_spikes().into_iter().map(|s| s.frame_index).collect();
+        let mut out =
+            String::from("frame_index,total_ms,fps,dominant_scope,dominant_scope_ms,is_spike\n");
+        let spikes: BTreeSet<u64> = self
+            .detect_spikes()
+            .into_iter()
+            .map(|s| s.frame_index)
+            .collect();
 
         for frame in &self.frames {
-            let dominant_name = frame
-                .dominant_scope()
-                .map_or("", |s| s.name.as_str());
+            let dominant_name = frame.dominant_scope().map_or("", |s| s.name.as_str());
             let dominant_ms = frame
                 .dominant_scope()
                 .map_or(0.0, |s| sanitize_ms(s.duration_ms));
@@ -993,7 +1008,11 @@ mod tests {
             .expect("recorded");
 
         let frames_csv = model.export_frames_csv();
-        assert!(frames_csv.starts_with("frame_index,total_ms,fps,dominant_scope,dominant_scope_ms,is_spike\n"));
+        assert!(
+            frames_csv.starts_with(
+                "frame_index,total_ms,fps,dominant_scope,dominant_scope_ms,is_spike\n"
+            )
+        );
         assert!(frames_csv.contains("\"Render, \"\"Main\"\"\""));
 
         let scopes_csv = model.export_scopes_csv(frame_idx).expect("frame exists");
@@ -1013,6 +1032,9 @@ mod tests {
         let decoded: ProfilerModel = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded.capacity(), 8);
-        assert_eq!(decoded.active_scope_breakdown().len(), model.active_scope_breakdown().len());
+        assert_eq!(
+            decoded.active_scope_breakdown().len(),
+            model.active_scope_breakdown().len()
+        );
     }
 }

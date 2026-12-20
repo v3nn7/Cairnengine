@@ -22,7 +22,9 @@ impl AudioOutput {
             return Self::silent("No default audio output device. Play Mode will stay silent.");
         };
         let Ok(default_config) = device.default_output_config() else {
-            return Self::silent("Audio device has no output configuration. Play Mode will stay silent.");
+            return Self::silent(
+                "Audio device has no output configuration. Play Mode will stay silent.",
+            );
         };
 
         let sample_rate = default_config.sample_rate().0;

@@ -3,11 +3,11 @@
 //! The session mutates a [`Scene`] in place. The editor keeps a backup taken
 //! before play and restores it on stop, so spawned entities do not persist.
 
+use crate::scene::{MeshKind, Scene};
 use cairn_components::comp_checkpoint::{CheckpointComponent, RespawnState, SpawnTransform};
 use cairn_components::comp_health::DamageRequest;
 use cairn_components::comp_spawner::{SpawnEntry, SpawnWave, SpawnerComponent};
 use cairn_components::comp_trigger::TriggerCandidate;
-use crate::scene::{MeshKind, Scene};
 use glam::{EulerRot, Quat, Vec3};
 
 const EYE_HEIGHT: f32 = 1.7;
@@ -72,11 +72,10 @@ pub struct PlaySession {
 impl PlaySession {
     /// Captures the main-camera entity as the player and records the entry spawn.
     pub fn begin(scene: &Scene) -> Self {
-        let player = scene.entities.iter().find(|e| {
-            e.camera_component
-                .as_ref()
-                .is_some_and(|c| c.is_main)
-        });
+        let player = scene
+            .entities
+            .iter()
+            .find(|e| e.camera_component.as_ref().is_some_and(|c| c.is_main));
         let (player_id, position, yaw, pitch) = if let Some(ent) = player {
             let (pos, rot) = world_pos_rot(scene, ent.id);
             let (yaw, pitch, _) = rot.to_euler(EulerRot::YXZ);
@@ -108,7 +107,12 @@ impl PlaySession {
     /// Reads the player health pool, if the player entity has one.
     pub fn player_hp(&self, scene: &Scene) -> Option<(f32, f32)> {
         let id = self.player_id?;
-        let health = scene.entities.iter().find(|e| e.id == id)?.health.as_ref()?;
+        let health = scene
+            .entities
+            .iter()
+            .find(|e| e.id == id)?
+            .health
+            .as_ref()?;
         Some((health.hp, health.max_hp))
     }
 
@@ -326,9 +330,9 @@ fn checkpoint_from_entity(scene: &Scene, id: u64) -> CheckpointComponent {
         .iter()
         .find(|e| e.id == id)
         .and_then(|e| e.checkpoint.as_ref());
-    let mut cp = source.cloned().unwrap_or_else(|| {
-        CheckpointComponent::new(id, 0, SpawnTransform::from_position(pos))
-    });
+    let mut cp = source
+        .cloned()
+        .unwrap_or_else(|| CheckpointComponent::new(id, 0, SpawnTransform::from_position(pos)));
     cp.id = id;
     if cp.name.is_empty() {
         if let Some(ent) = scene.entities.iter().find(|e| e.id == id) {
@@ -368,7 +372,14 @@ fn tick_spawners(scene: &mut Scene, dt: f32) -> u32 {
             spawner.tick(dt)
         };
         for event in events {
-            instantiate_spawn(scene, id, &event.prefab_id, event.world_position, event.yaw_radians, event.spawn_sequence);
+            instantiate_spawn(
+                scene,
+                id,
+                &event.prefab_id,
+                event.world_position,
+                event.yaw_radians,
+                event.spawn_sequence,
+            );
             spawned = spawned.saturating_add(1);
         }
     }
@@ -520,9 +531,9 @@ pub fn spawner_for_prefab(prefab_id: &str, count: u32, origin: Vec3) -> SpawnerC
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Scene;
     use cairn_components::comp_health::HealthComponent;
     use cairn_components::comp_trigger::{TriggerShape, TriggerVolumeComponent};
-    use crate::scene::Scene;
 
     fn bare_scene() -> Scene {
         let mut scene = Scene::default_demo();

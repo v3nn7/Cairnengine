@@ -139,7 +139,10 @@ impl fmt::Display for PakError {
             Self::InvalidMagic(m) => write!(f, "invalid pak magic bytes: {m:?}"),
             Self::UnsupportedVersion(v) => write!(f, "unsupported pak version: {v}"),
             Self::TruncatedArchive { expected, actual } => {
-                write!(f, "truncated pak archive: expected >= {expected} bytes, got {actual}")
+                write!(
+                    f,
+                    "truncated pak archive: expected >= {expected} bytes, got {actual}"
+                )
             }
             Self::OutOfBounds {
                 label,
@@ -619,7 +622,11 @@ impl PakBuilder {
     }
 
     /// Stages raw bytes at `path`, inferring [`AssetKind`] from the extension.
-    pub fn add_bytes(&mut self, path: impl AsRef<str>, bytes: Vec<u8>) -> Result<&mut Self, PakError> {
+    pub fn add_bytes(
+        &mut self,
+        path: impl AsRef<str>,
+        bytes: Vec<u8>,
+    ) -> Result<&mut Self, PakError> {
         let normalized = normalize_asset_path(path.as_ref())?;
         let kind = AssetKind::from_path(&normalized);
         self.add_asset(normalized, kind, bytes, Vec::new())
@@ -847,7 +854,8 @@ impl PakReader {
     pub fn from_bytes_unchecked(data: Vec<u8>) -> Result<Self, PakError> {
         let header = PakHeader::from_bytes(&data)?;
 
-        let toc_start = checked_range_start(header.toc_offset, header.toc_length, data.len(), "TOC")?;
+        let toc_start =
+            checked_range_start(header.toc_offset, header.toc_length, data.len(), "TOC")?;
         let toc_end = checked_range_end(toc_start, header.toc_length, data.len(), "TOC")?;
         if toc_start < PAK_HEADER_SIZE {
             return Err(PakError::OverlappingRegion {
@@ -877,8 +885,7 @@ impl PakReader {
             }
             prev_path = Some(entry.path.as_str());
 
-            let start =
-                checked_range_start(entry.offset, entry.size, data.len(), &entry.path)?;
+            let start = checked_range_start(entry.offset, entry.size, data.len(), &entry.path)?;
             let end = checked_range_end(start, entry.size, data.len(), &entry.path)?;
             if start < PAK_HEADER_SIZE {
                 return Err(PakError::OverlappingRegion {
@@ -1009,7 +1016,11 @@ impl PakReader {
     }
 
     /// Extracts all archive entries into `output_dir`, optionally verifying checksums.
-    pub fn extract_to_dir(&self, output_dir: impl AsRef<Path>, verify: bool) -> Result<usize, PakError> {
+    pub fn extract_to_dir(
+        &self,
+        output_dir: impl AsRef<Path>,
+        verify: bool,
+    ) -> Result<usize, PakError> {
         let root = output_dir.as_ref();
         fs::create_dir_all(root)?;
 
@@ -1083,12 +1094,14 @@ fn checked_range_end(
         size,
         archive_len,
     })?;
-    let end = start.checked_add(len).ok_or_else(|| PakError::OutOfBounds {
-        label: label.to_string(),
-        offset: start as u64,
-        size,
-        archive_len,
-    })?;
+    let end = start
+        .checked_add(len)
+        .ok_or_else(|| PakError::OutOfBounds {
+            label: label.to_string(),
+            offset: start as u64,
+            size,
+            archive_len,
+        })?;
     if end > archive_len {
         return Err(PakError::OutOfBounds {
             label: label.to_string(),
@@ -1164,7 +1177,10 @@ mod tests {
     fn dependency_closure_handles_cycles_diamonds_and_missing() {
         let mut graph = DependencyGraph::new();
         graph
-            .register_path("scenes/main.scene", &["prefabs/player.prefab", "missing.tex"])
+            .register_path(
+                "scenes/main.scene",
+                &["prefabs/player.prefab", "missing.tex"],
+            )
             .unwrap();
         graph
             .register_path(
@@ -1177,7 +1193,10 @@ mod tests {
             .unwrap();
         // Intentional cycle back to prefab.
         graph
-            .register_path("mats/player.mat", &["tex/player.png", "prefabs/player.prefab"])
+            .register_path(
+                "mats/player.mat",
+                &["tex/player.png", "prefabs/player.prefab"],
+            )
             .unwrap();
         graph.register_path("tex/player.png", &[]).unwrap();
         graph.register_path("scenes/unused.scene", &[]).unwrap();
@@ -1235,7 +1254,12 @@ mod tests {
         assert_eq!(reader.toc().alignment, 64);
         assert_eq!(reader.list_paths(), vec!["a.bin", "b.bin", "c.bin"]);
         for entry in &reader.toc().entries {
-            assert_eq!(entry.offset % 64, 0, "entry {} not 64-byte aligned", entry.path);
+            assert_eq!(
+                entry.offset % 64,
+                0,
+                "entry {} not 64-byte aligned",
+                entry.path
+            );
         }
 
         assert_eq!(reader.read_entry_verified("a.bin").unwrap(), &[0xAA; 17]);
@@ -1253,14 +1277,20 @@ mod tests {
     #[test]
     fn build_from_closure_excludes_unreferenced_assets() {
         let mut graph = DependencyGraph::new();
-        graph.register_path("scenes/boot.scene", &["tex/logo.png"]).unwrap();
+        graph
+            .register_path("scenes/boot.scene", &["tex/logo.png"])
+            .unwrap();
         graph.register_path("tex/logo.png", &[]).unwrap();
         graph.register_path("tex/unused.png", &[]).unwrap();
 
         let mut builder = PakBuilder::new();
-        builder.add_bytes("scenes/boot.scene", b"scene".to_vec()).unwrap();
+        builder
+            .add_bytes("scenes/boot.scene", b"scene".to_vec())
+            .unwrap();
         builder.add_bytes("tex/logo.png", b"logo".to_vec()).unwrap();
-        builder.add_bytes("tex/unused.png", b"unused".to_vec()).unwrap();
+        builder
+            .add_bytes("tex/unused.png", b"unused".to_vec())
+            .unwrap();
 
         let (archive, report) = builder
             .build_from_closure(&graph, &["scenes/boot.scene"], true)
@@ -1276,8 +1306,12 @@ mod tests {
     #[test]
     fn tamper_detection_reports_payload_and_header_errors() {
         let mut builder = PakBuilder::new();
-        builder.add_bytes("alpha.bin", b"alpha-payload".to_vec()).unwrap();
-        builder.add_bytes("beta.bin", b"beta-payload".to_vec()).unwrap();
+        builder
+            .add_bytes("alpha.bin", b"alpha-payload".to_vec())
+            .unwrap();
+        builder
+            .add_bytes("beta.bin", b"beta-payload".to_vec())
+            .unwrap();
         let original = builder.build_bytes().unwrap();
 
         // Corrupt magic bytes.
@@ -1358,8 +1392,12 @@ mod tests {
         fs::create_dir_all(&base_dir).unwrap();
 
         let mut builder = PakBuilder::new();
-        builder.add_bytes("scenes/start.scene", b"start".to_vec()).unwrap();
-        builder.add_bytes("shaders/unlit.wgsl", b"fn vs() {}".to_vec()).unwrap();
+        builder
+            .add_bytes("scenes/start.scene", b"start".to_vec())
+            .unwrap();
+        builder
+            .add_bytes("shaders/unlit.wgsl", b"fn vs() {}".to_vec())
+            .unwrap();
 
         let manifest = builder.write_to_file(&pak_path).unwrap();
         assert_eq!(manifest.entry_count, 2);
@@ -1367,8 +1405,14 @@ mod tests {
         let reader = PakReader::from_file(&pak_path).unwrap();
         let extracted = reader.extract_to_dir(&out_dir, true).unwrap();
         assert_eq!(extracted, 2);
-        assert_eq!(fs::read(out_dir.join("scenes/start.scene")).unwrap(), b"start");
-        assert_eq!(fs::read(out_dir.join("shaders/unlit.wgsl")).unwrap(), b"fn vs() {}");
+        assert_eq!(
+            fs::read(out_dir.join("scenes/start.scene")).unwrap(),
+            b"start"
+        );
+        assert_eq!(
+            fs::read(out_dir.join("shaders/unlit.wgsl")).unwrap(),
+            b"fn vs() {}"
+        );
 
         let _ = fs::remove_dir_all(&base_dir);
     }

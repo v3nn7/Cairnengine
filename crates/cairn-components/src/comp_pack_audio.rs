@@ -649,7 +649,9 @@ impl AmbienceEmitterComponent {
 // ============================================================================
 
 /// Priority tier for voice/dialogue lines.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
 pub enum VoicePriority {
     /// Background chatter or distant crowds.
     Background = 0,
@@ -1297,8 +1299,8 @@ mod tests {
 
     #[test]
     fn footstep_surface_volumes_and_variants() {
-        let mut surface = FootstepSurfaceComponent::new(SurfaceMaterial::Metal)
-            .with_sound_bank("sfx/metal", 4);
+        let mut surface =
+            FootstepSurfaceComponent::new(SurfaceMaterial::Metal).with_sound_bank("sfx/metal", 4);
         assert!(surface.is_noisy());
         let walk_v = surface.effective_volume(false, false);
         let crouch_v = surface.effective_volume(true, false);
@@ -1405,16 +1407,28 @@ mod tests {
         doppler.smoothing = 1.0;
         doppler.velocity = Vec3::new(34.3, 0.0, 0.0);
 
-        let approach = doppler.compute_pitch_ratio(Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO);
-        let recede = doppler.compute_pitch_ratio(Vec3::ZERO, Vec3::new(-10.0, 0.0, 0.0), Vec3::ZERO);
+        let approach =
+            doppler.compute_pitch_ratio(Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO);
+        let recede =
+            doppler.compute_pitch_ratio(Vec3::ZERO, Vec3::new(-10.0, 0.0, 0.0), Vec3::ZERO);
         assert!(approach > 1.0);
         assert!(recede < 1.0);
         assert!(doppler.is_approaching(Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO));
         assert!(doppler.is_receding(Vec3::ZERO, Vec3::new(-10.0, 0.0, 0.0), Vec3::ZERO));
 
-        let ratio = doppler.update(Vec3::new(1.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, 0.1);
+        let ratio = doppler.update(
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            Vec3::ZERO,
+            0.1,
+        );
         assert!(approx_eq(ratio, 1.0, 1e-4));
-        let ratio2 = doppler.update(Vec3::new(3.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, 0.1);
+        let ratio2 = doppler.update(
+            Vec3::new(3.0, 0.0, 0.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            Vec3::ZERO,
+            0.1,
+        );
         assert!(ratio2 > 1.0);
     }
 
@@ -1440,7 +1454,11 @@ mod tests {
         wall.set_portal_open(1.0);
         assert!(approx_eq(wall.effective_occlusion(), 0.0, 1e-4));
         assert!(approx_eq(wall.attenuation_gain(), 1.0, 1e-4));
-        assert!(approx_eq(wall.effective_low_pass_cutoff_hz(), 20_000.0, 1e-2));
+        assert!(approx_eq(
+            wall.effective_low_pass_cutoff_hz(),
+            20_000.0,
+            1e-2
+        ));
     }
 
     #[test]

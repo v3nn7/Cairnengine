@@ -24,11 +24,11 @@ pub mod uuid;
 pub use alloc::{ArenaAllocator, FrameAllocator, PoolAllocator, PoolHandle};
 pub use animation::{AnimatorStateMachine, StateTransition, TransitionCondition};
 pub use ik::{TwoBoneIkResult, solve_two_bone_ik};
-pub use job::{JobSystem};
-pub use lock_free::{LockFreeQueue};
+pub use job::JobSystem;
+pub use lock_free::LockFreeQueue;
 pub use runtime::{InputActions, Localization, SaveData};
-pub use time::{Time};
-pub use uuid::{Uuid};
+pub use time::Time;
+pub use uuid::Uuid;
 
 static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 

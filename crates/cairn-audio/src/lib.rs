@@ -537,12 +537,8 @@ impl AudioMixer {
     /// are split in voice order across worker threads into thread-local interleaved scratch
     /// buffers, summed deterministically in voice order, sanitized for NaN/inf, and clamped to
     /// `[-1.0, 1.0]`.
-    pub fn mix_interleaved_f32_parallel<F>(
-        &self,
-        output: &mut [f32],
-        threads: usize,
-        sample_fn: F,
-    ) where
+    pub fn mix_interleaved_f32_parallel<F>(&self, output: &mut [f32], threads: usize, sample_fn: F)
+    where
         F: Fn(&AudioVoice, usize) -> f32 + Sync,
     {
         if threads <= 1 || output.len() < 512 || self.voices.len() <= 1 || self.muted {
@@ -679,16 +675,44 @@ mod tests {
         mixer.set_bus_volume(AudioBusId::Music, -1.0); // clamped to 0.0
         mixer.set_bus_volume(AudioBusId::Voice, f32::NAN); // sanitized to 0.0
 
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Master), 0.5, EPS));
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Sfx), 0.2, EPS));
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Music), 0.0, EPS));
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Voice), 0.0, EPS));
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Ambient), 0.5, EPS));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Master),
+            0.5,
+            EPS
+        ));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Sfx),
+            0.2,
+            EPS
+        ));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Music),
+            0.0,
+            EPS
+        ));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Voice),
+            0.0,
+            EPS
+        ));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Ambient),
+            0.5,
+            EPS
+        ));
 
         // Individual bus mute
         mixer.set_bus_muted(AudioBusId::Sfx, true);
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Sfx), 0.0, EPS));
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Ambient), 0.5, EPS));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Sfx),
+            0.0,
+            EPS
+        ));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Ambient),
+            0.5,
+            EPS
+        ));
 
         // Non-spatial voice reflects bus attenuation
         let mut voice = AudioVoice::new(1, AudioBusId::Ambient);

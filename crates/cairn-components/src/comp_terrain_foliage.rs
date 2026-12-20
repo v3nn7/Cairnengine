@@ -385,7 +385,8 @@ impl FoliageScatterComponent {
         let mut rng = SplitMix64::new(self.seed);
         let x_bits = (chunk_x as u32) as u64;
         let z_bits = (chunk_z as u32) as u64;
-        let mixed = rng.next_u64() ^ x_bits.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        let mixed = rng.next_u64()
+            ^ x_bits.wrapping_mul(0x9E37_79B9_7F4A_7C15)
             ^ z_bits.wrapping_mul(0xBF58_476D_1CE4_E5B9);
         SplitMix64::new(mixed).next_u64()
     }
@@ -653,7 +654,11 @@ mod tests {
         assert!(!mask.contains(angle_45));
 
         let feathered = SlopeMask::new(0.0, 30.0, 20.0);
-        let mid_weight = feathered.evaluate(Vec3::new(0.0, 40.0_f32.to_radians().cos(), 40.0_f32.to_radians().sin()));
+        let mid_weight = feathered.evaluate(Vec3::new(
+            0.0,
+            40.0_f32.to_radians().cos(),
+            40.0_f32.to_radians().sin(),
+        ));
         assert!(mid_weight > 0.0 && mid_weight < 1.0);
     }
 
@@ -718,7 +723,11 @@ mod tests {
             density: 0.0,
             ..Default::default()
         };
-        assert!(zero_density.generate_instances(bounds, flat_terrain).is_empty());
+        assert!(
+            zero_density
+                .generate_instances(bounds, flat_terrain)
+                .is_empty()
+        );
 
         let capped = FoliageScatterComponent {
             density: 10.0,
@@ -796,7 +805,10 @@ mod tests {
             assert!(inst.position.z >= -10.0 && inst.position.z <= 0.0);
         }
         assert_ne!(comp.chunk_seed(0, 0), comp.chunk_seed(0, 1));
-        assert!(comp.generate_chunk_instances(0, 0, -5.0, flat_terrain).is_empty());
+        assert!(
+            comp.generate_chunk_instances(0, 0, -5.0, flat_terrain)
+                .is_empty()
+        );
     }
 
     #[test]

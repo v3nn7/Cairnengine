@@ -513,10 +513,7 @@ impl SoftLimiter {
         };
         self.last_gain = gain;
 
-        (
-            self.soft_clip(in_l * gain),
-            self.soft_clip(in_r * gain),
-        )
+        (self.soft_clip(in_l * gain), self.soft_clip(in_r * gain))
     }
 
     /// Processes an interleaved stereo frame buffer in place.
@@ -946,14 +943,26 @@ mod tests {
         assert_eq!(compute_distance_attenuation(1.0, &params), 1.0);
         assert_eq!(compute_distance_attenuation(10.0, &params), 0.0);
         assert_eq!(compute_distance_attenuation(20.0, &params), 0.0);
-        assert!(approx_eq(compute_distance_attenuation(6.0, &params), 0.5, 1e-5));
+        assert!(approx_eq(
+            compute_distance_attenuation(6.0, &params),
+            0.5,
+            1e-5
+        ));
 
         params.curve = AttenuationCurve::Smoothstep;
-        assert!(approx_eq(compute_distance_attenuation(6.0, &params), 0.5, 1e-5));
+        assert!(approx_eq(
+            compute_distance_attenuation(6.0, &params),
+            0.5,
+            1e-5
+        ));
         assert!(compute_distance_attenuation(4.0, &params) > 0.5);
 
         params.curve = AttenuationCurve::Exponential;
-        assert!(approx_eq(compute_distance_attenuation(6.0, &params), 0.25, 1e-5));
+        assert!(approx_eq(
+            compute_distance_attenuation(6.0, &params),
+            0.25,
+            1e-5
+        ));
 
         params.curve = AttenuationCurve::Inverse;
         let inv_mid = compute_distance_attenuation(6.0, &params);
@@ -978,10 +987,26 @@ mod tests {
     #[test]
     fn stereo_pan_from_listener() {
         let listener = MixerListener::new(Vec3::ZERO, Vec3::X);
-        assert!(approx_eq(compute_stereo_pan(&listener, Vec3::ZERO), 0.0, 1e-5));
-        assert!(approx_eq(compute_stereo_pan(&listener, Vec3::new(10.0, 0.0, 0.0)), 1.0, 1e-5));
-        assert!(approx_eq(compute_stereo_pan(&listener, Vec3::new(-10.0, 0.0, 0.0)), -1.0, 1e-5));
-        assert!(approx_eq(compute_stereo_pan(&listener, Vec3::new(0.0, 0.0, -5.0)), 0.0, 1e-5));
+        assert!(approx_eq(
+            compute_stereo_pan(&listener, Vec3::ZERO),
+            0.0,
+            1e-5
+        ));
+        assert!(approx_eq(
+            compute_stereo_pan(&listener, Vec3::new(10.0, 0.0, 0.0)),
+            1.0,
+            1e-5
+        ));
+        assert!(approx_eq(
+            compute_stereo_pan(&listener, Vec3::new(-10.0, 0.0, 0.0)),
+            -1.0,
+            1e-5
+        ));
+        assert!(approx_eq(
+            compute_stereo_pan(&listener, Vec3::new(0.0, 0.0, -5.0)),
+            0.0,
+            1e-5
+        ));
     }
 
     #[test]
@@ -1048,11 +1073,11 @@ mod tests {
         let mut out = vec![[0.0_f32; 2]; 4096];
         mixer.render_frames(&mut out);
 
-        let tail_energy: f32 = out[1000..]
-            .iter()
-            .map(|f| f[0].abs() + f[1].abs())
-            .sum();
-        assert!(tail_energy > 0.01, "expected audible reverb tail, got {tail_energy}");
+        let tail_energy: f32 = out[1000..].iter().map(|f| f[0].abs() + f[1].abs()).sum();
+        assert!(
+            tail_energy > 0.01,
+            "expected audible reverb tail, got {tail_energy}"
+        );
         assert_eq!(mixer.active_voice_count(), 0);
     }
 
@@ -1113,7 +1138,11 @@ mod tests {
 
         assert_eq!(restored.sample_rate(), 44_100);
         assert!(approx_eq(restored.bus(AudioBus::Music).gain, 0.4, 1e-5));
-        assert!(approx_eq(restored.bus(AudioBus::Sfx).reverb_send, 0.25, 1e-5));
+        assert!(approx_eq(
+            restored.bus(AudioBus::Sfx).reverb_send,
+            0.25,
+            1e-5
+        ));
     }
 
     #[test]

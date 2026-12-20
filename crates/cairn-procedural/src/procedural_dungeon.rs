@@ -945,7 +945,11 @@ mod tests {
                 "seed {seed} produced a disconnected dungeon:\n{}",
                 dungeon.to_ascii()
             );
-            assert!(dungeon.bfs_distance(dungeon.spawn_pos, dungeon.boss_pos).is_some());
+            assert!(
+                dungeon
+                    .bfs_distance(dungeon.spawn_pos, dungeon.boss_pos)
+                    .is_some()
+            );
         }
     }
 
@@ -965,8 +969,16 @@ mod tests {
             dungeon.tile(dungeon.boss_pos.0, dungeon.boss_pos.1),
             Some(Tile::Boss)
         );
-        assert!(dungeon.spawn_room().contains(dungeon.spawn_pos.0, dungeon.spawn_pos.1));
-        assert!(dungeon.boss_room().contains(dungeon.boss_pos.0, dungeon.boss_pos.1));
+        assert!(
+            dungeon
+                .spawn_room()
+                .contains(dungeon.spawn_pos.0, dungeon.spawn_pos.1)
+        );
+        assert!(
+            dungeon
+                .boss_room()
+                .contains(dungeon.boss_pos.0, dungeon.boss_pos.1)
+        );
         assert_eq!(
             dungeon
                 .rooms

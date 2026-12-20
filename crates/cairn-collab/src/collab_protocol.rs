@@ -608,8 +608,7 @@ mod tests {
             assert_eq!(decoded, env);
 
             let bytes = env.encode_json_bytes().expect("encode json bytes");
-            let decoded_bytes =
-                WireEnvelope::decode_json_bytes(&bytes).expect("decode json bytes");
+            let decoded_bytes = WireEnvelope::decode_json_bytes(&bytes).expect("decode json bytes");
             assert_eq!(decoded_bytes, env);
         }
     }
@@ -715,7 +714,8 @@ mod tests {
 
         let alice = PeerJoinPayload::new(10, "Alice", ParticipantRole::Host, [1.0, 0.0, 0.0, 1.0]);
         let bob = PeerJoinPayload::new(5, "Bob", ParticipantRole::Editor, [0.0, 1.0, 0.0, 1.0]);
-        let carol = PeerJoinPayload::new(20, "Carol", ParticipantRole::Viewer, [0.0, 0.0, 1.0, 1.0]);
+        let carol =
+            PeerJoinPayload::new(20, "Carol", ParticipantRole::Viewer, [0.0, 0.0, 1.0, 1.0]);
 
         tracker.register_peer(&alice, 100);
         tracker.register_peer(&bob, 100);
@@ -732,7 +732,10 @@ mod tests {
             fov_degrees: 70.0,
         };
         assert!(tracker.update_camera(pose.clone(), 800));
-        assert_eq!(tracker.get(20).and_then(|p| p.camera_pose.as_ref()), Some(&pose));
+        assert_eq!(
+            tracker.get(20).and_then(|p| p.camera_pose.as_ref()),
+            Some(&pose)
+        );
 
         // Exact timeout boundary (1100 - 100 == 1000) is NOT evicted yet.
         assert_eq!(tracker.is_timed_out(5, 1_100), Some(false));
