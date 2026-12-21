@@ -120,7 +120,7 @@ fn parse_glb(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
         let len = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
         let ty = &bytes[offset + 4..offset + 8];
         offset += 8;
-        if len > total - offset || len % 4 != 0 {
+        if len > total - offset || !len.is_multiple_of(4) {
             bail!("GLB chunk extends past the file length");
         }
         let chunk = &bytes[offset..offset + len];
@@ -554,7 +554,7 @@ fn append_primitive(
     ensure!(det.is_finite() && det != 0.0, "singular node transform");
     let normal_matrix = world.inverse().transpose();
     if det < 0.0 {
-        for t in idx.chunks_exact_mut(3) {
+        for t in idx.as_chunks_mut::<3>().0 {
             t.swap(1, 2);
         }
     }
