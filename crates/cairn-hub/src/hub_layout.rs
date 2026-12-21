@@ -121,9 +121,8 @@ pub fn truncate_middle(text: &str, max_chars: usize) -> String {
             .map_or(0, |(idx, _)| idx)
     };
 
-    let mut out = String::with_capacity(
-        head_end_byte + ELLIPSIS.len() + (text.len() - tail_start_byte),
-    );
+    let mut out =
+        String::with_capacity(head_end_byte + ELLIPSIS.len() + (text.len() - tail_start_byte));
     out.push_str(&text[..head_end_byte]);
     out.push_str(ELLIPSIS);
     out.push_str(&text[tail_start_byte..]);
@@ -207,7 +206,8 @@ mod tests {
 
     #[test]
     fn truncate_middle_preserves_windows_drive_and_leaf_name() {
-        let path = r"C:\Users\Developer\Documents\UnrealAndCairnProjects\MyAwesomeGame\cairn.project.json";
+        let path =
+            r"C:\Users\Developer\Documents\UnrealAndCairnProjects\MyAwesomeGame\cairn.project.json";
         let truncated = truncate_middle(path, 40);
         assert_eq!(truncated.chars().count(), 40);
         assert!(truncated.starts_with(r"C:\Users\"));

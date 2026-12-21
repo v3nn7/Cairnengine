@@ -67,7 +67,9 @@ impl ByteChunk {
 
     /// Byte offset where the next HTTP `Range` request should resume.
     pub fn resume_offset(&self) -> u64 {
-        self.start.saturating_add(self.downloaded).min(self.end_exclusive)
+        self.start
+            .saturating_add(self.downloaded)
+            .min(self.end_exclusive)
     }
 
     /// Returns `true` if all bytes in this chunk have been received.
@@ -110,7 +112,10 @@ pub enum DownloadStatus {
 impl DownloadStatus {
     /// Returns `true` for terminal states (`Completed`, `Failed`, `Cancelled`).
     pub fn is_terminal(&self) -> bool {
-        matches!(self, Self::Completed | Self::Failed { .. } | Self::Cancelled)
+        matches!(
+            self,
+            Self::Completed | Self::Failed { .. } | Self::Cancelled
+        )
     }
 
     /// Returns `true` if the download is currently active.
@@ -167,7 +172,8 @@ impl SpeedEma {
             self.bytes_per_sec = bytes_per_sec;
             self.initialized = true;
         } else {
-            self.bytes_per_sec = self.alpha * bytes_per_sec + (1.0 - self.alpha) * self.bytes_per_sec;
+            self.bytes_per_sec =
+                self.alpha * bytes_per_sec + (1.0 - self.alpha) * self.bytes_per_sec;
         }
         self.bytes_per_sec
     }
@@ -394,7 +400,9 @@ impl DownloadItem {
     pub fn is_resumable(&self) -> bool {
         self.downloaded_bytes > 0
             && !self.status.is_terminal()
-            && self.total_bytes.is_some_and(|total| self.downloaded_bytes < total)
+            && self
+                .total_bytes
+                .is_some_and(|total| self.downloaded_bytes < total)
     }
 
     fn record_speed_sample(&mut self, now_ms: u64, min_interval_ms: u64) {
@@ -550,7 +558,10 @@ impl DownloadQueue {
 
     /// Counts how many items are currently in the `Downloading` state.
     pub fn active_count(&self) -> usize {
-        self.items.iter().filter(|item| item.status.is_active()).count()
+        self.items
+            .iter()
+            .filter(|item| item.status.is_active())
+            .count()
     }
 
     /// Enqueues a new download described by `request` at timestamp `now_ms`.
@@ -839,7 +850,10 @@ impl DownloadQueue {
                 Ok(())
             }
             DownloadStatus::Paused => Ok(()),
-            _ => Err(QueueError::InvalidState { id, action: "pause" }),
+            _ => Err(QueueError::InvalidState {
+                id,
+                action: "pause",
+            }),
         }
     }
 
@@ -913,8 +927,12 @@ impl DownloadQueue {
     /// Removes all `Completed` and `Cancelled` items, returning how many were removed.
     pub fn clear_finished(&mut self) -> usize {
         let before = self.items.len();
-        self.items
-            .retain(|item| !matches!(item.status, DownloadStatus::Completed | DownloadStatus::Cancelled));
+        self.items.retain(|item| {
+            !matches!(
+                item.status,
+                DownloadStatus::Completed | DownloadStatus::Cancelled
+            )
+        });
         before - self.items.len()
     }
 
@@ -973,7 +991,9 @@ impl DownloadQueue {
                 }
             }
 
-            summary.downloaded_bytes = summary.downloaded_bytes.saturating_add(item.downloaded_bytes);
+            summary.downloaded_bytes = summary
+                .downloaded_bytes
+                .saturating_add(item.downloaded_bytes);
             match item.total_bytes {
                 Some(total) => known_total = known_total.saturating_add(total),
                 None => all_known_size = false,
@@ -1160,9 +1180,24 @@ mod tests {
     #[test]
     fn priority_and_concurrency_scheduling() {
         let mut q = DownloadQueue::new(test_config());
-        let low = q.enqueue(DownloadRequest::new("https://a/low", "low").with_priority(1).with_total_bytes(100), 0);
-        let high = q.enqueue(DownloadRequest::new("https://a/high", "high").with_priority(10).with_total_bytes(100), 0);
-        let mid = q.enqueue(DownloadRequest::new("https://a/mid", "mid").with_priority(5).with_total_bytes(100), 0);
+        let low = q.enqueue(
+            DownloadRequest::new("https://a/low", "low")
+                .with_priority(1)
+                .with_total_bytes(100),
+            0,
+        );
+        let high = q.enqueue(
+            DownloadRequest::new("https://a/high", "high")
+                .with_priority(10)
+                .with_total_bytes(100),
+            0,
+        );
+        let mid = q.enqueue(
+            DownloadRequest::new("https://a/mid", "mid")
+                .with_priority(5)
+                .with_total_bytes(100),
+            0,
+        );
 
         let started = q.start_next(0);
         assert_eq!(started, vec![high, mid]);
@@ -1300,13 +1335,19 @@ mod tests {
         // Pause resets InFlight chunk back to Pending
         restored.pause(id).unwrap();
         assert_eq!(restored.get(id).unwrap().status, DownloadStatus::Paused);
-        assert_eq!(restored.get(id).unwrap().chunks[0].status, ChunkStatus::Pending);
+        assert_eq!(
+            restored.get(id).unwrap().chunks[0].status,
+            ChunkStatus::Pending
+        );
     }
 
     #[test]
     fn unbounded_download_and_set_total_bytes() {
         let mut q = DownloadQueue::new(test_config());
-        let id = q.enqueue(DownloadRequest::new("https://example.com/stream", "stream"), 0);
+        let id = q.enqueue(
+            DownloadRequest::new("https://example.com/stream", "stream"),
+            0,
+        );
         q.start_next(0);
 
         q.record_unbounded_progress(id, 120, 1_000).unwrap();

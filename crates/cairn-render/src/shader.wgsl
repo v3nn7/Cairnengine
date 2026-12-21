@@ -22,6 +22,15 @@ var shadow_map: texture_depth_2d;
 @group(1) @binding(1)
 var shadow_sampler: sampler_comparison;
 
+@group(2) @binding(0) var color_map: texture_2d<f32>;
+@group(2) @binding(1) var mr_map: texture_2d<f32>;
+@group(2) @binding(2) var normal_map: texture_2d<f32>;
+@group(2) @binding(3) var color_sampler: sampler;
+@group(2) @binding(4) var mr_sampler: sampler;
+@group(2) @binding(5) var normal_sampler: sampler;
+// xyz indicate present maps, w is normalTexture.scale.
+@group(2) @binding(6) var<uniform> maps: vec4<f32>;
+
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -44,6 +53,8 @@ struct VertexOutput {
     @location(3) color: vec3<f32>,
     @location(4) light_clip_pos: vec4<f32>,
     @location(5) pbr: vec4<f32>,
+    @location(6) uv: vec2<f32>,
+    @location(7) tangent: vec4<f32>,
 };
 
 @vertex
@@ -58,7 +69,7 @@ fn vs_shadow(vert: VertexInput, inst: InstanceInput) -> @builtin(position) vec4<
 }
 
 @vertex
-fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
+fn vs_main(vert: VertexInput, inst: InstanceInput, @location(8) uv: vec2<f32>, @location(9) tangent: vec4<f32>) -> VertexOutput {
     let model = mat4x4<f32>(
         inst.model_0,
         inst.model_1,
@@ -67,7 +78,10 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     );
 
     let world_pos4 = model * vec4<f32>(vert.position, 1.0);
-    let world_normal = normalize((model * vec4<f32>(vert.normal, 0.0)).xyz);
+    let linear = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
+    let orientation = sign(determinant(linear));
+    let cofactors = mat3x3<f32>(cross(linear[1], linear[2]), cross(linear[2], linear[0]), cross(linear[0], linear[1]));
+    let world_normal = normalize((cofactors * vert.normal) * orientation);
 
     var out: VertexOutput;
     out.clip_position = camera.view_proj * world_pos4;
@@ -77,6 +91,8 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
     out.color = inst.color.rgb;
     out.light_clip_pos = camera.light_view_proj * world_pos4;
     out.pbr = inst.pbr;
+    out.uv = uv;
+    out.tangent = vec4<f32>(linear * tangent.xyz, tangent.w * orientation);
     return out;
 }
 
@@ -578,12 +594,39 @@ fn trace_scene_reflection(
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let geo_n = normalize(in.world_normal);
     var n = geo_n;
-    let roughness = clamp(in.pbr.x, 0.04, 1.0);
-    let metallic = clamp(in.pbr.y, 0.0, 1.0);
+    let albedo = in.color * select(vec3<f32>(1.0), textureSample(color_map, color_sampler, in.uv).rgb, maps.x > 0.5);
+    let mr = select(vec2<f32>(1.0), textureSample(mr_map, mr_sampler, in.uv).bg, maps.y > 0.5);
+    let roughness = clamp(in.pbr.x * mr.y, 0.04, 1.0);
+    let metallic = clamp(in.pbr.y * mr.x, 0.0, 1.0);
+    let sampled = textureSample(normal_map, normal_sampler, in.uv).xyz * 2.0 - 1.0;
+    let dx = dpdx(in.world_pos);
+    let dy = dpdy(in.world_pos);
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
+    if (maps.z > 0.5) {
+        var t = in.tangent.xyz;
+        var handedness = in.tangent.w;
+        if (abs(handedness) < 0.5) {
+            // Recover dP/du and dP/dv up to a common positive scale.
+            let orientation = sign(uv_dx.x * uv_dy.y - uv_dx.y * uv_dy.x);
+            t = (dx * uv_dy.y - dy * uv_dx.y) * orientation;
+            let b = (dy * uv_dx.x - dx * uv_dy.x) * orientation;
+            handedness = sign(dot(cross(geo_n, t), b));
+        }
+        t -= geo_n * dot(geo_n, t);
+        if (dot(t, t) > 1e-20 && abs(handedness) > 0.5) {
+            t = normalize(t);
+            let b = cross(geo_n, t) * sign(handedness);
+            let mapped = (t * sampled.x + b * sampled.y) * maps.w + geo_n * sampled.z;
+            if (dot(mapped, mapped) > 1e-10) {
+                n = normalize(mapped);
+            }
+        }
+    }
     let mat_ao = clamp(in.pbr.z, 0.0, 1.0);
     let use_normal_map = in.pbr.w > 0.5;
 
-    if (use_normal_map) {
+    if (use_normal_map && maps.z < 0.5) {
         // Procedural tangent-free micro-relief bump perturbation for stone/metal surfaces
         let p = in.world_pos * 14.0;
         let bump = vec3<f32>(
@@ -608,7 +651,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let horizon_col = camera.sky_color.rgb * 2.2 + vec3<f32>(0.16, 0.21, 0.30);
     let sky_fill = mix(vec3<f32>(0.06, 0.075, 0.10), horizon_col + vec3<f32>(0.12, 0.16, 0.24), hemi);
 
-    var base_color = in.color;
+    var base_color = albedo;
     let is_ground = abs(in.world_normal.y) > 0.95 && abs(in.world_pos.y) < 0.15;
 
     if (!is_ground) {
@@ -730,7 +773,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(n * 0.5 + 0.5, 1.0);
     } else if (mode > 2.5) {
         // Unlit albedo mode
-        return vec4<f32>(in.color, 1.0);
+        return vec4<f32>(albedo, 1.0);
     } else if (mode > 0.5) {
         let ap_w = abs(in.local_pos);
         let edge_d = max(max(min(ap_w.x, ap_w.y), min(ap_w.y, ap_w.z)), min(ap_w.x, ap_w.z));

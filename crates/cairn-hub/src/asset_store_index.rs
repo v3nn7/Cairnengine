@@ -141,9 +141,8 @@ fn parse_semver_component(part: Option<&str>, raw: &str, name: &str) -> Result<u
             "leading zero in {name} component '{text}' in '{raw}'"
         )));
     }
-    text.parse::<u64>().map_err(|_| {
-        IndexError::ParseError(format!("{name} component overflows u64 in '{raw}'"))
-    })
+    text.parse::<u64>()
+        .map_err(|_| IndexError::ParseError(format!("{name} component overflows u64 in '{raw}'")))
 }
 
 fn cmp_pre_release(a: Option<&str>, b: Option<&str>) -> Ordering {
@@ -184,7 +183,9 @@ impl Ord for SemVer {
             .cmp(&other.major)
             .then_with(|| self.minor.cmp(&other.minor))
             .then_with(|| self.patch.cmp(&other.patch))
-            .then_with(|| cmp_pre_release(self.pre_release.as_deref(), other.pre_release.as_deref()))
+            .then_with(|| {
+                cmp_pre_release(self.pre_release.as_deref(), other.pre_release.as_deref())
+            })
     }
 }
 
@@ -1146,7 +1147,9 @@ mod tests {
 
     #[test]
     fn semver_rejects_invalid_inputs() {
-        for bad in ["", "1.2", "1.2.3.4", "01.2.3", "1.2.3-", "1.2.3-01", "a.b.c"] {
+        for bad in [
+            "", "1.2", "1.2.3.4", "01.2.3", "1.2.3-", "1.2.3-01", "a.b.c",
+        ] {
             assert!(bad.parse::<SemVer>().is_err(), "expected error for '{bad}'");
         }
     }
@@ -1229,7 +1232,11 @@ mod tests {
         assert!(!pre_hits.is_empty());
 
         let no_copyleft = IndexFilter::new().with_license(LicenseFilter::ExcludeCopyleft);
-        let ids: Vec<&str> = index.search(&no_copyleft).iter().map(|p| p.id.as_str()).collect();
+        let ids: Vec<&str> = index
+            .search(&no_copyleft)
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect();
         assert_eq!(ids, vec!["nature.trees", "ui.icons"]);
 
         let query = IndexFilter::new().with_query("water");
@@ -1284,7 +1291,10 @@ mod tests {
         // Already installed at a version satisfying ^1.0.0 -> should Skip.
         installed.insert("base.textures".to_owned(), "1.0.0".parse().expect("v"));
         // Outdated version of env.shaders -> not present, should Install.
-        let roots = vec![("scene.forest".to_owned(), VersionReq::parse("^2.0.0").expect("req"))];
+        let roots = vec![(
+            "scene.forest".to_owned(),
+            VersionReq::parse("^2.0.0").expect("req"),
+        )];
         let plan = index
             .build_install_plan(&roots, &installed, false, false)
             .expect("plan");
@@ -1425,7 +1435,10 @@ mod tests {
 
         let plan = index
             .build_install_plan(
-                &[("core.mat".to_owned(), VersionReq::parse("^2.0.0").expect("req"))],
+                &[(
+                    "core.mat".to_owned(),
+                    VersionReq::parse("^2.0.0").expect("req"),
+                )],
                 &installed,
                 false,
                 false,

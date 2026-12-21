@@ -309,11 +309,7 @@ pub fn build_cylindrical_quad(
 ///
 /// For [`BillboardMode::Spherical`], `up` is treated as the camera's up vector.
 /// For [`BillboardMode::Cylindrical`], `up` is treated as the locked world up axis.
-pub fn build_billboard_quad(
-    params: &BillboardParams,
-    camera_pos: Vec3,
-    up: Vec3,
-) -> BillboardQuad {
+pub fn build_billboard_quad(params: &BillboardParams, camera_pos: Vec3, up: Vec3) -> BillboardQuad {
     let basis = match params.mode {
         BillboardMode::Spherical => spherical_basis(params.center, camera_pos, up),
         BillboardMode::Cylindrical => cylindrical_basis(params.center, camera_pos, up),
@@ -477,7 +473,8 @@ pub fn generate_grass_blade(params: &GrassBladeParams) -> GrassBladeArc {
             + right * (params.lean * t2);
         spine_points.push(spine);
 
-        let tangent_raw = up * height + forward * (2.0 * params.bend * t) + right * (2.0 * params.lean * t);
+        let tangent_raw =
+            up * height + forward * (2.0 * params.bend * t) + right * (2.0 * params.lean * t);
         let tangent = if tangent_raw.length_squared() > EPSILON * EPSILON {
             tangent_raw.normalize()
         } else {
@@ -750,7 +747,11 @@ mod tests {
     fn billboard_batch_rebases_indices() {
         let instances = [
             BillboardParams::new(Vec3::ZERO, Vec2::ONE, BillboardMode::Spherical),
-            BillboardParams::new(Vec3::new(2.0, 0.0, 0.0), Vec2::ONE, BillboardMode::Cylindrical),
+            BillboardParams::new(
+                Vec3::new(2.0, 0.0, 0.0),
+                Vec2::ONE,
+                BillboardMode::Cylindrical,
+            ),
         ];
         let mesh = build_billboard_batch(&instances, Vec3::new(0.0, 0.0, 5.0), Vec3::Y);
         assert_eq!(mesh.vertices.len(), 8);
@@ -789,7 +790,12 @@ mod tests {
         let tip_v = blade.vertices.last().unwrap();
         assert_eq!(tip_v.uv, Vec2::new(0.5, 1.0));
         // Every index must be in bounds.
-        assert!(blade.indices.iter().all(|&i| (i as usize) < blade.vertices.len()));
+        assert!(
+            blade
+                .indices
+                .iter()
+                .all(|&i| (i as usize) < blade.vertices.len())
+        );
     }
 
     #[test]

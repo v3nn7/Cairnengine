@@ -320,9 +320,21 @@ pub fn aces_fitted(color: Vec3) -> Vec3 {
     );
     if sanitized.x.is_infinite() || sanitized.y.is_infinite() || sanitized.z.is_infinite() {
         return Vec3::new(
-            if color.x.is_infinite() && color.x.is_sign_positive() { 1.0 } else { 0.0 },
-            if color.y.is_infinite() && color.y.is_sign_positive() { 1.0 } else { 0.0 },
-            if color.z.is_infinite() && color.z.is_sign_positive() { 1.0 } else { 0.0 },
+            if color.x.is_infinite() && color.x.is_sign_positive() {
+                1.0
+            } else {
+                0.0
+            },
+            if color.y.is_infinite() && color.y.is_sign_positive() {
+                1.0
+            } else {
+                0.0
+            },
+            if color.z.is_infinite() && color.z.is_sign_positive() {
+                1.0
+            } else {
+                0.0
+            },
         );
     }
 
@@ -333,11 +345,7 @@ pub fn aces_fitted(color: Vec3) -> Vec3 {
 
 #[inline]
 fn sanitize_non_negative_finite(v: f32) -> f32 {
-    if v.is_nan() || v <= 0.0 {
-        0.0
-    } else {
-        v
-    }
+    if v.is_nan() || v <= 0.0 { 0.0 } else { v }
 }
 
 #[inline]
@@ -648,14 +656,23 @@ mod tests {
         assert_vec3_approx(apply_white_balance(gray, 0.0, 0.0), gray, 1e-6);
 
         let warmer = apply_white_balance(gray, 0.6, 0.0);
-        assert!(warmer.x > warmer.z, "positive temperature should warm (R > B), got {warmer:?}");
+        assert!(
+            warmer.x > warmer.z,
+            "positive temperature should warm (R > B), got {warmer:?}"
+        );
 
         let cooler = apply_white_balance(gray, -0.6, 0.0);
-        assert!(cooler.z > cooler.x, "negative temperature should cool (B > R), got {cooler:?}");
+        assert!(
+            cooler.z > cooler.x,
+            "negative temperature should cool (B > R), got {cooler:?}"
+        );
 
         let magenta = apply_white_balance(gray, 0.0, 0.6);
         let green = apply_white_balance(gray, 0.0, -0.6);
-        assert!(magenta.y < green.y, "positive tint should reduce G relative to negative tint");
+        assert!(
+            magenta.y < green.y,
+            "positive tint should reduce G relative to negative tint"
+        );
     }
 
     #[test]
@@ -715,7 +732,10 @@ mod tests {
         assert_vec3_approx(gray, Vec3::splat(luma), 1e-6);
 
         let boosted = apply_saturation(c, 1.5);
-        assert!(boosted.x > c.x, "dominant channel should increase with saturation boost");
+        assert!(
+            boosted.x > c.x,
+            "dominant channel should increase with saturation boost"
+        );
     }
 
     #[test]
@@ -730,7 +750,10 @@ mod tests {
         for i in 0..=100 {
             let x = (i as f32) * 0.25;
             let y = aces_filmic_scalar(x);
-            assert!(y >= prev, "aces_filmic must be monotonic at x={x}: {y} < {prev}");
+            assert!(
+                y >= prev,
+                "aces_filmic must be monotonic at x={x}: {y} < {prev}"
+            );
             assert!((0.0..=1.0).contains(&y));
             prev = y;
         }
@@ -775,12 +798,7 @@ mod tests {
             Err(ColorGradingError::InvalidLutSize { .. })
         ));
         assert!(matches!(
-            Lut3D::generate_with_domain(
-                4,
-                Vec3::ONE,
-                Vec3::ZERO,
-                &ColorGradingParams::identity()
-            ),
+            Lut3D::generate_with_domain(4, Vec3::ONE, Vec3::ZERO, &ColorGradingParams::identity()),
             Err(ColorGradingError::InvalidDomain { .. })
         ));
     }

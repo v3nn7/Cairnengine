@@ -1,0 +1,20 @@
+[package]
+name = "cairn-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+cairn-base.workspace = true
+cairn-scene.workspace = true
+cairn-components.workspace = true
+miasma1024 = "0.1.1"

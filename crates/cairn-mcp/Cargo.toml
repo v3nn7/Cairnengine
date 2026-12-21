@@ -7,7 +7,9 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-cairn-core.workspace = true
+cairn-components.workspace = true
+cairn-scene.workspace = true
+cairn-tools.workspace = true
 cairn-render.workspace = true
 glam.workspace = true
 serde.workspace = true

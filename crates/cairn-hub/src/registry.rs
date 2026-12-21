@@ -72,11 +72,11 @@ impl EditorRegistry {
             .with_context(|| format!("Failed to parse editor registry JSON: {}", path.display()))
     }
 
-    /// Atomically persists the registry to `path` using [`cairn_core::atomic_write`].
+    /// Atomically persists the registry to `path` using [`cairn_base::atomic_write`].
     pub fn save(&self, path: &Path) -> Result<()> {
         let json = serde_json::to_string_pretty(self)
             .context("Failed to serialize editor registry to JSON")?;
-        cairn_core::atomic_write(path, json.as_bytes())
+        cairn_base::atomic_write(path, json.as_bytes())
     }
 
     /// Registers or replaces an installed editor entry.
@@ -400,7 +400,7 @@ mod tests {
     fn registry_load_corrupt_json_returns_error() {
         let dir = temp_test_dir("corrupt");
         let path = dir.join("editor_registry.json");
-        cairn_core::atomic_write(&path, b"{ not valid json").unwrap();
+        cairn_base::atomic_write(&path, b"{ not valid json").unwrap();
 
         let err = EditorRegistry::load(&path).unwrap_err();
         assert!(err.to_string().contains("parse editor registry JSON"));

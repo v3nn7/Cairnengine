@@ -180,10 +180,10 @@ impl PackedChart {
         let (bx0, by0, bx1, by1) = other.texel_rect();
         let gap = u64::from(min_gap_texels);
 
-        let separated_x = u64::from(ax1) + gap <= u64::from(bx0)
-            || u64::from(bx1) + gap <= u64::from(ax0);
-        let separated_y = u64::from(ay1) + gap <= u64::from(by0)
-            || u64::from(by1) + gap <= u64::from(ay0);
+        let separated_x =
+            u64::from(ax1) + gap <= u64::from(bx0) || u64::from(bx1) + gap <= u64::from(ax0);
+        let separated_y =
+            u64::from(ay1) + gap <= u64::from(by0) || u64::from(by1) + gap <= u64::from(ay0);
 
         !(separated_x || separated_y)
     }
@@ -273,10 +273,7 @@ pub enum LightmapPackError {
     /// Two or more input charts shared the same `id`.
     DuplicateChartId { id: u32 },
     /// Charts could not fit into the atlas without violating constraints.
-    AtlasOverflow {
-        chart_count: usize,
-        resolution: u32,
-    },
+    AtlasOverflow { chart_count: usize, resolution: u32 },
 }
 
 impl fmt::Display for LightmapPackError {
@@ -674,12 +671,8 @@ mod tests {
             max_downscale_iterations: 8,
             allow_rotation_90: false,
         };
-        let chart = LightmapChartInput::from_bounds(
-            7,
-            16.0,
-            Vec2::new(0.2, 0.1),
-            Vec2::new(0.6, 0.5),
-        );
+        let chart =
+            LightmapChartInput::from_bounds(7, 16.0, Vec2::new(0.2, 0.1), Vec2::new(0.6, 0.5));
         let atlas = pack_lightmap_charts(&[chart], &config).expect("single chart should fit");
         assert_eq!(atlas.charts.len(), 1);
         assert!(atlas.validate_no_overlaps());
@@ -778,7 +771,10 @@ mod tests {
 
         assert_eq!(atlas_a, atlas_b);
         assert!(atlas_a.validate_no_overlaps());
-        assert_eq!(atlas_a.charts.iter().map(|c| c.id).collect::<Vec<_>>(), vec![1, 3, 5, 7, 9, 10]);
+        assert_eq!(
+            atlas_a.charts.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![1, 3, 5, 7, 9, 10]
+        );
     }
 
     #[test]
@@ -966,11 +962,13 @@ mod tests {
         let atlas = pack_lightmap_charts(&charts, &config).expect("pack");
 
         let cfg_json = serde_json::to_string(&config).expect("serialize config");
-        let cfg_back: LightmapPackConfig = serde_json::from_str(&cfg_json).expect("deserialize config");
+        let cfg_back: LightmapPackConfig =
+            serde_json::from_str(&cfg_json).expect("deserialize config");
         assert_eq!(config, cfg_back);
 
         let atlas_json = serde_json::to_string(&atlas).expect("serialize atlas");
-        let atlas_back: LightmapAtlas = serde_json::from_str(&atlas_json).expect("deserialize atlas");
+        let atlas_back: LightmapAtlas =
+            serde_json::from_str(&atlas_json).expect("deserialize atlas");
         assert_eq!(atlas, atlas_back);
     }
 }

@@ -663,7 +663,9 @@ mod tests {
         );
 
         // Negative velocity scale behaves like zero.
-        assert!((velocity_rejection_weight(Vec2::new(10.0, 0.0), -2.0, 0.1, 0.95) - 0.1).abs() < EPS);
+        assert!(
+            (velocity_rejection_weight(Vec2::new(10.0, 0.0), -2.0, 0.1, 0.95) - 0.1).abs() < EPS
+        );
     }
 
     #[test]

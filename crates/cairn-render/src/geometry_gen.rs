@@ -143,7 +143,7 @@ impl GeneratedMesh {
     /// Positive values indicate outward-facing winding.
     pub fn signed_volume(&self) -> f32 {
         let mut sum = 0.0_f32;
-        for tri in self.indices.chunks_exact(3) {
+        for tri in self.indices.as_chunks::<3>().0 {
             let p0 = self.vertices[tri[0] as usize].position;
             let p1 = self.vertices[tri[1] as usize].position;
             let p2 = self.vertices[tri[2] as usize].position;
@@ -154,7 +154,7 @@ impl GeneratedMesh {
 
     /// Validates index integrity, finiteness, and unit-length normals.
     pub fn validate(&self) -> Result<(), GeometryError> {
-        if self.indices.len() % 3 != 0 {
+        if !self.indices.len().is_multiple_of(3) {
             return Err(GeometryError::InvalidIndexCount(self.indices.len()));
         }
 
@@ -169,9 +169,7 @@ impl GeneratedMesh {
         }
 
         for (i, vertex) in self.vertices.iter().enumerate() {
-            if !vertex.position.is_finite()
-                || !vertex.normal.is_finite()
-                || !vertex.uv.is_finite()
+            if !vertex.position.is_finite() || !vertex.normal.is_finite() || !vertex.uv.is_finite()
             {
                 return Err(GeometryError::NonFiniteVertex { vertex: i });
             }
@@ -189,7 +187,7 @@ impl GeneratedMesh {
     /// Vertices with zero accumulated area fall back to `Vec3::Y`.
     pub fn recompute_normals(&mut self) {
         let mut accum = vec![Vec3::ZERO; self.vertices.len()];
-        for tri in self.indices.chunks_exact(3) {
+        for tri in self.indices.as_chunks::<3>().0 {
             let i0 = tri[0] as usize;
             let i1 = tri[1] as usize;
             let i2 = tri[2] as usize;
@@ -358,8 +356,7 @@ pub fn generate_cone(
             let u = s as f32 / segments as f32;
             let theta = u * TAU;
             let (sin_theta, cos_theta) = theta.sin_cos();
-            let normal =
-                Vec3::new(cos_theta * slope_r, slope_y, sin_theta * slope_r).normalize();
+            let normal = Vec3::new(cos_theta * slope_r, slope_y, sin_theta * slope_r).normalize();
             let position = Vec3::new(cos_theta * ring_radius, y, sin_theta * ring_radius);
             mesh.push_vertex(position, normal, Vec2::new(u, v));
         }
@@ -631,7 +628,7 @@ mod tests {
     use super::*;
 
     fn assert_outward_winding(mesh: &GeneratedMesh, name: &str) {
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             let v0 = mesh.vertices[tri[0] as usize];
             let v1 = mesh.vertices[tri[1] as usize];
             let v2 = mesh.vertices[tri[2] as usize];
@@ -871,7 +868,10 @@ mod tests {
         let mut bad_count = GeneratedMesh::new();
         bad_count.push_vertex(Vec3::ZERO, Vec3::Y, Vec2::ZERO);
         bad_count.indices.push(0);
-        assert_eq!(bad_count.validate(), Err(GeometryError::InvalidIndexCount(1)));
+        assert_eq!(
+            bad_count.validate(),
+            Err(GeometryError::InvalidIndexCount(1))
+        );
 
         let mut oob = GeneratedMesh::new();
         oob.push_vertex(Vec3::ZERO, Vec3::Y, Vec2::ZERO);

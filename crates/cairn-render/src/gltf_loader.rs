@@ -197,6 +197,8 @@ pub struct GltfMaterial {
     pub name: Option<String>,
     #[serde(default)]
     pub pbr_metallic_roughness: GltfPbrMetallicRoughness,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_texture: Option<NormalTexture>,
     #[serde(default)]
     pub emissive_factor: [f32; 3],
     #[serde(default)]
@@ -212,6 +214,7 @@ impl Default for GltfMaterial {
         Self {
             name: None,
             pbr_metallic_roughness: GltfPbrMetallicRoughness::default(),
+            normal_texture: None,
             emissive_factor: [0.0, 0.0, 0.0],
             alpha_mode: GltfAlphaMode::Opaque,
             alpha_cutoff: default_alpha_cutoff(),
@@ -246,6 +249,14 @@ impl Default for GltfPbrMetallicRoughness {
             metallic_roughness_texture: None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NormalTexture {
+    #[serde(flatten)]
+    pub info: GltfTextureInfo,
+    #[serde(default = "default_unit_factor")]
+    pub scale: f32,
 }
 
 /// Reference to a texture index and UV channel.

@@ -577,7 +577,9 @@ impl JumpFloodField {
     #[must_use]
     pub fn distance_at(&self, x: u32, y: u32) -> f32 {
         match self.nearest_seed(x, y) {
-            Some([sx, sy]) => Vec2::new(x as f32, y as f32).distance(Vec2::new(sx as f32, sy as f32)),
+            Some([sx, sy]) => {
+                Vec2::new(x as f32, y as f32).distance(Vec2::new(sx as f32, sy as f32))
+            }
             None => f32::INFINITY,
         }
     }
@@ -773,21 +775,29 @@ fn compute_jump_flood_coverage(mask: &SelectionMask, cfg: &OutlineConfig) -> Vec
                     if is_inside {
                         f32::INFINITY
                     } else {
-                        outer.as_ref().map_or(f32::INFINITY, |f| f.distance_at(x, y))
+                        outer
+                            .as_ref()
+                            .map_or(f32::INFINITY, |f| f.distance_at(x, y))
                     }
                 }
                 OutlinePlacement::Inside => {
                     if !is_inside {
                         f32::INFINITY
                     } else {
-                        inner.as_ref().map_or(f32::INFINITY, |f| f.distance_at(x, y))
+                        inner
+                            .as_ref()
+                            .map_or(f32::INFINITY, |f| f.distance_at(x, y))
                     }
                 }
                 OutlinePlacement::Center => {
                     if is_inside {
-                        inner.as_ref().map_or(f32::INFINITY, |f| f.distance_at(x, y))
+                        inner
+                            .as_ref()
+                            .map_or(f32::INFINITY, |f| f.distance_at(x, y))
                     } else {
-                        outer.as_ref().map_or(f32::INFINITY, |f| f.distance_at(x, y))
+                        outer
+                            .as_ref()
+                            .map_or(f32::INFINITY, |f| f.distance_at(x, y))
                     }
                 }
             };
@@ -1150,11 +1160,19 @@ mod tests {
     fn empty_and_full_masks_produce_no_outline() {
         let empty = SelectionMask::new(8, 8);
         let cfg = OutlineConfig::default();
-        assert!(compute_outline_coverage(&empty, &cfg).iter().all(|&c| c == 0.0));
+        assert!(
+            compute_outline_coverage(&empty, &cfg)
+                .iter()
+                .all(|&c| c == 0.0)
+        );
 
         let mut full = SelectionMask::new(8, 8);
         full.fill_rect(0, 0, 8, 8, 255);
-        assert!(compute_outline_coverage(&full, &cfg).iter().all(|&c| c == 0.0));
+        assert!(
+            compute_outline_coverage(&full, &cfg)
+                .iter()
+                .all(|&c| c == 0.0)
+        );
     }
 
     #[test]
@@ -1215,8 +1233,8 @@ mod tests {
     fn composite_rgba_f32_rejects_zero_dims() {
         let mask = SelectionMask::new(0, 4);
         let mut buf = Vec::new();
-        let err = composite_outline_rgba_f32(&mut buf, &mask, &OutlineConfig::default())
-            .unwrap_err();
+        let err =
+            composite_outline_rgba_f32(&mut buf, &mask, &OutlineConfig::default()).unwrap_err();
         assert_eq!(err, OutlineError::ZeroDimensions);
     }
 

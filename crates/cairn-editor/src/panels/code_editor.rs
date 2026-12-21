@@ -1,6 +1,6 @@
 //! Godot/Unity-style Script Code Editor panel for native Rust `cdylib` scripts.
 
-use cairn_core::CAIRN_SCRIPT_ABI_VERSION;
+use cairn_script_core::CAIRN_SCRIPT_ABI_VERSION;
 
 // Cairn Graphite Dark Theme palette tokens (kept in sync with `main.rs`).
 const BG_BAR: egui::Color32 = egui::Color32::from_rgb(22, 26, 33); // #161A21
@@ -62,7 +62,7 @@ impl ScriptTemplate {
 //!
 //! Compile with `crate-type = ["cdylib"]` and hot-reload from the Cairn editor.
 
-use cairn_core::{{
+use cairn_sdk::{{
     CAIRN_SCRIPT_ABI_VERSION, ScriptTickContext, ScriptTransformDelta, ScriptVTable,
 }};
 
@@ -92,7 +92,7 @@ pub extern "C" fn cairn_script_vtable() -> ScriptVTable {{
             ScriptTemplate::SpinOscillator => format!(
                 r#"//! Cairn native Rust `cdylib` script: Spin & Oscillator (C-ABI v{abi}).
 
-use cairn_core::{{
+use cairn_sdk::{{
     CAIRN_SCRIPT_ABI_VERSION, ScriptTickContext, ScriptTransformDelta, ScriptVTable,
 }};
 
@@ -127,7 +127,7 @@ pub extern "C" fn cairn_script_vtable() -> ScriptVTable {{
             ScriptTemplate::LifecycleHooks => format!(
                 r#"//! Cairn native Rust `cdylib` script: Full Lifecycle Hooks (C-ABI v{abi}).
 
-use cairn_core::{{
+use cairn_sdk::{{
     CAIRN_SCRIPT_ABI_VERSION, ScriptTickContext, ScriptTransformDelta, ScriptVTable,
 }};
 

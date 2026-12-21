@@ -358,19 +358,11 @@ impl PbrTextureSet {
             ));
         }
 
-        validate_unit_slice(
-            &self.base_color_factor,
-            "base_color_factor",
-            &mut issues,
-        );
+        validate_unit_slice(&self.base_color_factor, "base_color_factor", &mut issues);
         validate_unit_scalar(self.metallic_factor, "metallic_factor", &mut issues);
         validate_unit_scalar(self.roughness_factor, "roughness_factor", &mut issues);
         validate_unit_scalar(self.ao_strength, "ao_strength", &mut issues);
-        validate_non_negative_slice(
-            &self.emissive_factor,
-            "emissive_factor",
-            &mut issues,
-        );
+        validate_non_negative_slice(&self.emissive_factor, "emissive_factor", &mut issues);
 
         let mut reference_dims: Option<(PbrTextureSlot, u32, u32)> = None;
 
@@ -399,10 +391,7 @@ impl PbrTextureSet {
             if !(1..=4).contains(&desc.channels) {
                 issues.push(ValidationIssue::error(
                     Some(slot),
-                    format!(
-                        "channel count must be in 1..=4, got {}",
-                        desc.channels
-                    ),
+                    format!("channel count must be in 1..=4, got {}", desc.channels),
                 ));
             }
 
@@ -446,7 +435,9 @@ impl PbrTextureSet {
 
                 match reference_dims {
                     None => reference_dims = Some((slot, desc.width, desc.height)),
-                    Some((ref_slot, ref_w, ref_h)) if (desc.width, desc.height) != (ref_w, ref_h) => {
+                    Some((ref_slot, ref_w, ref_h))
+                        if (desc.width, desc.height) != (ref_w, ref_h) =>
+                    {
                         issues.push(ValidationIssue::warning(
                             Some(slot),
                             format!(
@@ -947,12 +938,10 @@ mod tests {
     #[test]
     fn validate_detects_color_space_mismatch_and_invalid_fields() {
         let mut set = PbrTextureSet::new("   ");
-        set.albedo = Some(
-            TextureDescriptor::new("", 0, 64, ColorSpace::Linear, 5).with_mip_levels(0),
-        );
-        set.normal = Some(
-            TextureDescriptor::new("n.png", 64, 64, ColorSpace::Srgb, 1).with_mip_levels(99),
-        );
+        set.albedo =
+            Some(TextureDescriptor::new("", 0, 64, ColorSpace::Linear, 5).with_mip_levels(0));
+        set.normal =
+            Some(TextureDescriptor::new("n.png", 64, 64, ColorSpace::Srgb, 1).with_mip_levels(99));
         set.metallic_roughness = Some(TextureDescriptor::new(
             "mr.png",
             64,
@@ -967,14 +956,34 @@ mod tests {
         let report = set.validate();
         assert!(!report.is_valid());
         let error_msgs: Vec<&str> = report.errors().map(|e| e.message.as_str()).collect();
-        assert!(error_msgs.iter().any(|m| m.contains("name must not be empty")));
-        assert!(error_msgs.iter().any(|m| m.contains("URI must not be empty")));
-        assert!(error_msgs.iter().any(|m| m.contains("dimensions must be non-zero")));
+        assert!(
+            error_msgs
+                .iter()
+                .any(|m| m.contains("name must not be empty"))
+        );
+        assert!(
+            error_msgs
+                .iter()
+                .any(|m| m.contains("URI must not be empty"))
+        );
+        assert!(
+            error_msgs
+                .iter()
+                .any(|m| m.contains("dimensions must be non-zero"))
+        );
         assert!(error_msgs.iter().any(|m| m.contains("channel count")));
-        assert!(error_msgs.iter().any(|m| m.contains("color space mismatch")));
+        assert!(
+            error_msgs
+                .iter()
+                .any(|m| m.contains("color space mismatch"))
+        );
         assert!(error_msgs.iter().any(|m| m.contains("exceeds maximum")));
         assert!(error_msgs.iter().any(|m| m.contains("normal map requires")));
-        assert!(error_msgs.iter().any(|m| m.contains("metallic_roughness map requires")));
+        assert!(
+            error_msgs
+                .iter()
+                .any(|m| m.contains("metallic_roughness map requires"))
+        );
         assert!(error_msgs.iter().any(|m| m.contains("metallic_factor")));
         assert!(error_msgs.iter().any(|m| m.contains("roughness_factor")));
         assert!(error_msgs.iter().any(|m| m.contains("emissive_factor[0]")));
@@ -1040,10 +1049,7 @@ mod tests {
         assert!(!report.within_budget);
         assert_eq!(report.total_bytes, 1380);
         assert_eq!(report.overage_bytes, 980);
-        assert_eq!(
-            report.slots.iter().filter(|s| s.is_fallback).count(),
-            4
-        );
+        assert_eq!(report.slots.iter().filter(|s| s.is_fallback).count(), 4);
 
         let bias = tight.recommended_mip_bias(&set);
         assert_eq!(bias, Some(1));

@@ -68,11 +68,14 @@ mod workspace_launcher;
 mod zip_extractor;
 
 use anyhow::Result;
-use cairn_core::{
+use cairn_tools::{
     DEFAULT_UPDATE_MANIFEST_URL, ProjectManifest, ProjectTemplate, UpdateStatus, check_for_updates,
 };
+
 use cairn_render::{GpuContext, readback_texture_rgba};
-use hub_collab::{CollabBookmark, CollabSessionStore, build_editor_collab_args, validate_server_addr};
+use hub_collab::{
+    CollabBookmark, CollabSessionStore, build_editor_collab_args, validate_server_addr,
+};
 use hub_dialogs::{default_user_projects_dir, pick_folder};
 use hub_dll_doctor::{DllHealthReport, scan_dlls};
 use hub_git::inspect_repo;
@@ -90,8 +93,8 @@ use hub_theme::{HubThemePreset, apply_hub_theme, palette};
 use hub_updates_model::{HubUpdatesModel, format_changelog_lines};
 use hub_versions::{InstallsCatalog, ReleaseChannel};
 use rimgui::{
-    Col, Cond, Context, DrawFlags, Rect, StyleVar, Vec2, WindowFlags, button, checkbox,
-    im_col32, input_text_hint, separator, small_button, text, text_colored, text_disabled,
+    Col, Cond, Context, DrawFlags, Rect, StyleVar, Vec2, WindowFlags, button, checkbox, im_col32,
+    input_text_hint, separator, small_button, text, text_colored, text_disabled,
 };
 use rimgui_ttf::{FontRequest, POLISH_CHARS, build_multi_font_atlas};
 use rimgui_wgpu::Renderer as ImRenderer;
@@ -192,7 +195,7 @@ impl HubCatalog {
     fn save(&self) -> Result<()> {
         let path = catalog_file_path();
         let json = serde_json::to_string_pretty(self)?;
-        cairn_core::atomic_write(&path, json.as_bytes())
+        cairn_base::atomic_write(&path, json.as_bytes())
     }
 
     fn add_or_update(&mut self, entry: RecentProject) {
@@ -285,6 +288,15 @@ struct HubCliArgs {
 fn parse_template_flag(raw: &str) -> ProjectTemplate {
     match raw.to_ascii_lowercase().as_str() {
         "empty" | "empty3d" | "empty_3d_world" => ProjectTemplate::Empty3DWorld,
+        "playground" | "play" => ProjectTemplate::Playground,
+        _ => ProjectTemplate::Cairn3DDemo,
+    }
+}
+
+fn template_from_hub(tpl: &hub_templates::HubTemplateInfo) -> ProjectTemplate {
+    match tpl.id {
+        "empty-3d-world" => ProjectTemplate::Empty3DWorld,
+        "playground" => ProjectTemplate::Playground,
         _ => ProjectTemplate::Cairn3DDemo,
     }
 }
@@ -480,7 +492,11 @@ impl HubState {
         );
         ctx.push_style_color(Col::WindowBg, pal.bg_sidebar);
         ctx.push_style_var_vec2(StyleVar::WindowPadding, Vec2::new(14.0, 16.0));
-        if ctx.begin_ex("##hub_sidebar", None, panel_flags | WindowFlags::NO_SCROLLBAR) {
+        if ctx.begin_ex(
+            "##hub_sidebar",
+            None,
+            panel_flags | WindowFlags::NO_SCROLLBAR,
+        ) {
             let cur = ctx.get_cursor_screen_pos();
             draw_cairn_logo(
                 ctx.current_draw_list_mut(),
@@ -509,8 +525,8 @@ impl HubState {
                     Vec2::new(btn_w, 36.0),
                     rimgui::ButtonFlags::NONE,
                 );
-                let hovered = Rect::from_coords(p.x, p.y, p.x + btn_w, p.y + 36.0)
-                    .contains(ctx.io.mouse_pos);
+                let hovered =
+                    Rect::from_coords(p.x, p.y, p.x + btn_w, p.y + 36.0).contains(ctx.io.mouse_pos);
                 let dl = ctx.current_draw_list_mut();
                 if active {
                     dl.add_rect_filled_ex(
@@ -652,7 +668,12 @@ impl HubState {
                         2.0,
                         DrawFlags::NONE,
                     );
-                    draw_cairn_logo(dl, Vec2::new(bp.x + 48.0, bp.y + 43.0), 19.0, pal.col32_accent);
+                    draw_cairn_logo(
+                        dl,
+                        Vec2::new(bp.x + 48.0, bp.y + 43.0),
+                        19.0,
+                        pal.col32_accent,
+                    );
                     ctx.set_cursor_screen_pos(Vec2::new(bp.x + 82.0, bp.y + 16.0));
                     text_colored(
                         ctx,
@@ -673,7 +694,7 @@ impl HubState {
                     }
                     ctx.set_cursor_screen_pos(Vec2::new(bp.x, bp.y + bh + 14.0));
 
-                    // Starter Templates Grid (6 templates from hub_templates.rs)
+                    // Starter Templates Grid (templates from hub_templates.rs)
                     text_disabled(ctx, "STARTER TEMPLATES");
                     ctx.dummy(Vec2::new(0.0, 4.0));
                     let cols = layout.template_cols.clamp(1, 3);
@@ -703,12 +724,8 @@ impl HubState {
                             DrawFlags::NONE,
                             1.0,
                         );
-                        let accent = im_col32(
-                            tpl.accent_rgb[0],
-                            tpl.accent_rgb[1],
-                            tpl.accent_rgb[2],
-                            255,
-                        );
+                        let accent =
+                            im_col32(tpl.accent_rgb[0], tpl.accent_rgb[1], tpl.accent_rgb[2], 255);
                         dl.add_rect_filled_ex(
                             Vec2::new(cp.x, cp.y + 8.0),
                             Vec2::new(cp.x + 4.0, cp.y + card_h - 8.0),
@@ -729,11 +746,7 @@ impl HubState {
                             &truncate_middle(tpl.subtitle, 28),
                         );
                         ctx.set_cursor_screen_pos(Vec2::new(cp.x + 14.0, cp.y + 49.0));
-                        let pt = if tpl.is_empty_world {
-                            ProjectTemplate::Empty3DWorld
-                        } else {
-                            ProjectTemplate::Cairn3DDemo
-                        };
+                        let pt = template_from_hub(tpl);
                         if small_button(ctx, &format!("Launch##tpl_{idx}")) {
                             action_quick_create = Some((tpl.preset_name, pt));
                         }
@@ -875,8 +888,14 @@ impl HubState {
                     );
                     ctx.same_line_ex(0.0, 8.0);
                     let picking = self.folder_pick_rx.is_some();
-                    if button(ctx, if picking { "Opening...##loc" } else { "Browse...##loc" })
-                        && !picking
+                    if button(
+                        ctx,
+                        if picking {
+                            "Opening...##loc"
+                        } else {
+                            "Browse...##loc"
+                        },
+                    ) && !picking
                     {
                         action_browse_parent = true;
                     }
@@ -903,6 +922,17 @@ impl HubState {
                         },
                     ) {
                         self.new_project_template = ProjectTemplate::Empty3DWorld;
+                    }
+                    ctx.same_line_ex(0.0, 8.0);
+                    if button(
+                        ctx,
+                        if self.new_project_template == ProjectTemplate::Playground {
+                            "[Playground]"
+                        } else {
+                            "Playground"
+                        },
+                    ) {
+                        self.new_project_template = ProjectTemplate::Playground;
                     }
 
                     ctx.dummy(Vec2::new(0.0, 8.0));
@@ -1110,13 +1140,7 @@ impl HubState {
                     ctx.dummy(Vec2::new(0.0, 6.0));
                     text_disabled(ctx, "Display Name");
                     ctx.set_next_item_width(360.0);
-                    input_text_hint(
-                        ctx,
-                        "##collab_name",
-                        "Developer",
-                        &mut self.collab_name,
-                        48,
-                    );
+                    input_text_hint(ctx, "##collab_name", "Developer", &mut self.collab_name, 48);
 
                     ctx.dummy(Vec2::new(0.0, 6.0));
                     text_disabled(ctx, "Bookmark Label (optional)");
@@ -1166,7 +1190,10 @@ impl HubState {
 
                     text(
                         ctx,
-                        &format!("Installed Version: Cairn Engine v{}", env!("CARGO_PKG_VERSION")),
+                        &format!(
+                            "Installed Version: Cairn Engine v{}",
+                            env!("CARGO_PKG_VERSION")
+                        ),
                     );
                     ctx.dummy(Vec2::new(0.0, 6.0));
                     text_disabled(ctx, "Official Update Source (read-only)");
@@ -1188,7 +1215,10 @@ impl HubState {
                     ctx.dummy(Vec2::new(0.0, 12.0));
                     match &self.update_state {
                         UpdateCheckUiState::Idle => {
-                            text_disabled(ctx, "Click 'Check for Updates' to check GitHub Releases.");
+                            text_disabled(
+                                ctx,
+                                "Click 'Check for Updates' to check GitHub Releases.",
+                            );
                         }
                         UpdateCheckUiState::Checking => {}
                         UpdateCheckUiState::Result(Ok(UpdateStatus::UpToDate { current })) => {
@@ -1232,7 +1262,11 @@ impl HubState {
         ctx.set_next_window_size(Vec2::new(display.x, layout.status_h), Cond::ALWAYS);
         ctx.push_style_color(Col::WindowBg, pal.bg_sidebar);
         ctx.push_style_var_vec2(StyleVar::WindowPadding, Vec2::new(14.0, 5.0));
-        if ctx.begin_ex("##hub_status", None, panel_flags | WindowFlags::NO_SCROLLBAR) {
+        if ctx.begin_ex(
+            "##hub_status",
+            None,
+            panel_flags | WindowFlags::NO_SCROLLBAR,
+        ) {
             let cur = ctx.get_cursor_screen_pos();
             let dot_col = if self.dll_report.missing_count() == 0 {
                 im_col32(72, 198, 120, 255)
@@ -1300,7 +1334,10 @@ impl HubState {
             let (name, dir) = unique_project_dir(&parent, preset);
             match self.create_and_register_project(&dir, &name, tpl, true, None) {
                 Ok(()) => {
-                    self.notify(ToastLevel::Ok, format!("Created '{name}' (.git initialized)."));
+                    self.notify(
+                        ToastLevel::Ok,
+                        format!("Created '{name}' (.git initialized)."),
+                    );
                     if let Err(err) = spawn_binary("cairn-editor", Some(&dir)) {
                         self.notify(ToastLevel::Error, format!("Launch failed: {err}"));
                     }
@@ -1399,7 +1436,10 @@ impl HubState {
         {
             let removed = self.catalog.projects.remove(idx);
             let _ = self.catalog.save();
-            self.notify(ToastLevel::Info, format!("Removed '{}' from list.", removed.name));
+            self.notify(
+                ToastLevel::Info,
+                format!("Removed '{}' from list.", removed.name),
+            );
         }
         if let Some(path) = action_toggle_pin {
             self.meta.toggle_pin(&path);
@@ -1438,7 +1478,8 @@ impl HubState {
                         name.clone(),
                         current_epoch_secs(),
                     );
-                    let args = build_editor_collab_args(&bm.server_addr, &bm.room_id, &bm.display_name);
+                    let args =
+                        build_editor_collab_args(&bm.server_addr, &bm.room_id, &bm.display_name);
                     self.collab_store.add_or_update(bm);
                     let _ = self.collab_store.save(&CollabSessionStore::default_path());
                     self.settings.collab_display_name = name;
@@ -1605,9 +1646,10 @@ impl ApplicationHandler for CairnHubApp {
                     && let Ok(res) = rx.try_recv()
                 {
                     let msg = match &res {
-                        Ok(UpdateStatus::UpToDate { current }) => {
-                            (ToastLevel::Ok, format!("Cairn Engine v{current} is up to date."))
-                        }
+                        Ok(UpdateStatus::UpToDate { current }) => (
+                            ToastLevel::Ok,
+                            format!("Cairn Engine v{current} is up to date."),
+                        ),
                         Ok(UpdateStatus::UpdateAvailable { latest, .. }) => {
                             (ToastLevel::Info, format!("Update available: v{latest}!"))
                         }
@@ -1842,7 +1884,7 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{parse_hub_cli_args_from, unique_project_dir};
-    use cairn_core::ProjectTemplate;
+    use cairn_tools::ProjectTemplate;
     use std::path::PathBuf;
 
     #[test]
@@ -1859,6 +1901,9 @@ mod tests {
         assert_eq!(args.remove_path, Some(PathBuf::from("/tmp/OldGame")));
         assert_eq!(args.template, ProjectTemplate::Empty3DWorld);
         assert!(args.list_json);
+
+        let playground = parse_hub_cli_args_from(["--template=playground".to_string()]);
+        assert_eq!(playground.template, ProjectTemplate::Playground);
         assert_eq!(args.screenshot, Some(PathBuf::from("/tmp/hub.png")));
     }
 

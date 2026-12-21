@@ -41,7 +41,10 @@ pub enum TimerError {
     /// Provided timestamp slice was shorter than required by recorded queries.
     InvalidSlotCount { got: usize, expected: usize },
     /// Invalid slot index passed to [`GpuTimer::resolve_slot`].
-    InvalidSlotIndex { slot_index: usize, ring_depth: usize },
+    InvalidSlotIndex {
+        slot_index: usize,
+        ring_depth: usize,
+    },
     /// Configuration contained an invalid parameter.
     InvalidConfig { message: &'static str },
 }
@@ -797,11 +800,7 @@ impl GpuTimer {
                     .get_name(pass)
                     .unwrap_or("<unnamed>")
                     .to_owned();
-                let share_of_frame = if denom > 0.0 {
-                    st.ema_ms / denom
-                } else {
-                    0.0
-                };
+                let share_of_frame = if denom > 0.0 { st.ema_ms / denom } else { 0.0 };
                 Some(SmoothedPassStats {
                     pass,
                     name,

@@ -295,8 +295,10 @@ mod tests {
 
     #[test]
     fn serde_roundtrip_and_partial_defaults() {
-        let mut prefs = InputPrefs::default();
-        prefs.invert_y = true;
+        let mut prefs = InputPrefs {
+            invert_y: true,
+            ..Default::default()
+        };
         prefs.set_binding("Play", "F5");
 
         let json = serde_json::to_string(&prefs).expect("serialize InputPrefs");
@@ -306,7 +308,10 @@ mod tests {
         let partial: InputPrefs =
             serde_json::from_str(r#"{"fly_speed": 12.0}"#).expect("deserialize partial InputPrefs");
         assert_eq!(partial.fly_speed, 12.0);
-        assert_eq!(partial.boost_multiplier, InputPrefs::default().boost_multiplier);
+        assert_eq!(
+            partial.boost_multiplier,
+            InputPrefs::default().boost_multiplier
+        );
         assert_eq!(partial.keybinds, InputPrefs::default().keybinds);
     }
 }

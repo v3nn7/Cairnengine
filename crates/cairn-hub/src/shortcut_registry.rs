@@ -11,7 +11,9 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 /// Normalized keyboard modifier state.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct Modifiers {
     /// Control key (`Ctrl`, `Control`, `Ctl`).
     pub ctrl: bool,
@@ -474,18 +476,7 @@ pub enum ShortcutError {
     /// Attempted to register an action ID that already exists.
     DuplicateAction(String),
     /// Binding conflicts with an existing action in an overlapping context.
-    Conflict {
-        /// Conflicting chord.
-        chord: KeyChord,
-        /// Existing action holding the chord.
-        existing_action: String,
-        /// Context of the existing action.
-        existing_context: ShortcutContext,
-        /// Action being registered or rebound.
-        target_action: String,
-        /// Context of the target action.
-        target_context: ShortcutContext,
-    },
+    Conflict(Box<ShortcutConflict>),
     /// Swap rebind failed because more than one existing action conflicted.
     MultipleConflicts {
         /// Conflicting chord.
@@ -503,16 +494,19 @@ impl fmt::Display for ShortcutError {
             Self::UnknownModifier(tok) => write!(f, "unknown modifier token '{tok}'"),
             Self::ActionNotFound(id) => write!(f, "shortcut action '{id}' is not registered"),
             Self::DuplicateAction(id) => write!(f, "shortcut action '{id}' is already registered"),
-            Self::Conflict {
-                chord,
-                existing_action,
-                existing_context,
-                target_action,
-                target_context,
-            } => write!(
-                f,
-                "shortcut '{chord}' for '{target_action}' ({target_context}) conflicts with '{existing_action}' ({existing_context})"
-            ),
+            Self::Conflict(conflict) => {
+                let ShortcutConflict {
+                    chord,
+                    action_a,
+                    context_a,
+                    action_b,
+                    context_b,
+                } = &**conflict;
+                write!(
+                    f,
+                    "shortcut '{chord}' for '{action_b}' ({context_b}) conflicts with '{action_a}' ({context_a})"
+                )
+            }
             Self::MultipleConflicts {
                 chord,
                 conflicting_actions,
@@ -687,7 +681,9 @@ impl ShortcutRegistry {
 
         for (id, label, category, context, spec, desc) in defaults {
             let chord = KeyChord::parse_with_platform(spec, false).ok();
-            let _ = reg.register(ShortcutAction::new(id, label, category, context, chord, desc));
+            let _ = reg.register(ShortcutAction::new(
+                id, label, category, context, chord, desc,
+            ));
         }
 
         reg
@@ -715,13 +711,13 @@ impl ShortcutRegistry {
                 if existing.context.overlaps(&action.context)
                     && existing.current_chord.as_ref() == Some(chord)
                 {
-                    return Err(ShortcutError::Conflict {
+                    return Err(ShortcutError::Conflict(Box::new(ShortcutConflict {
                         chord: chord.clone(),
-                        existing_action: existing.id.clone(),
-                        existing_context: existing.context.clone(),
-                        target_action: action.id,
-                        target_context: action.context,
-                    });
+                        action_a: existing.id.clone(),
+                        context_a: existing.context.clone(),
+                        action_b: action.id,
+                        context_b: action.context,
+                    })));
                 }
             }
         }
@@ -813,7 +809,8 @@ impl ShortcutRegistry {
             if other.id == id {
                 continue;
             }
-            if other.current_chord.as_ref() == Some(chord) && target.context.overlaps(&other.context)
+            if other.current_chord.as_ref() == Some(chord)
+                && target.context.overlaps(&other.context)
             {
                 conflicts.push(ShortcutConflict {
                     chord: chord.clone(),
@@ -846,13 +843,13 @@ impl ShortcutRegistry {
                     && other.context.overlaps(&target_context)
                     && other.current_chord.as_ref() == Some(chord)
                 {
-                    return Err(ShortcutError::Conflict {
+                    return Err(ShortcutError::Conflict(Box::new(ShortcutConflict {
                         chord: chord.clone(),
-                        existing_action: other.id.clone(),
-                        existing_context: other.context.clone(),
-                        target_action: id.to_string(),
-                        target_context,
-                    });
+                        action_a: other.id.clone(),
+                        context_a: other.context.clone(),
+                        action_b: id.to_string(),
+                        context_b: target_context,
+                    })));
                 }
             }
         }
@@ -1003,8 +1000,8 @@ impl ShortcutRegistry {
 
     /// Deserializes and applies binding overrides from JSON.
     pub fn apply_overrides_json(&mut self, json: &str) -> Result<(), String> {
-        let overrides: BTreeMap<String, Option<KeyChord>> =
-            serde_json::from_str(json).map_err(|e| format!("failed to parse overrides JSON: {e}"))?;
+        let overrides: BTreeMap<String, Option<KeyChord>> = serde_json::from_str(json)
+            .map_err(|e| format!("failed to parse overrides JSON: {e}"))?;
         self.apply_overrides(&overrides).map_err(|errs| {
             errs.into_iter()
                 .map(|e| e.to_string())
@@ -1050,7 +1047,9 @@ impl ShortcutRegistry {
             out.push_str("| --- | --- | --- | --- |\n");
             for action in actions {
                 let chord_text = match &action.current_chord {
-                    Some(chord) => format!("`{}`", escape_md(&chord.display_for_platform(is_macos))),
+                    Some(chord) => {
+                        format!("`{}`", escape_md(&chord.display_for_platform(is_macos)))
+                    }
                     None => "_Unbound_".to_string(),
                 };
                 out.push_str(&format!(
@@ -1131,7 +1130,10 @@ mod tests {
 
     #[test]
     fn rejects_invalid_specs() {
-        assert_eq!(KeyChord::parse_with_platform("   ", false), Err(ShortcutError::EmptySpec));
+        assert_eq!(
+            KeyChord::parse_with_platform("   ", false),
+            Err(ShortcutError::EmptySpec)
+        );
         assert!(matches!(
             KeyChord::parse_with_platform("Ctrl+Shift", false),
             Err(ShortcutError::MissingKey(_))
@@ -1171,7 +1173,7 @@ mod tests {
             Some(chord("P")),
             "Viewport ping",
         ));
-        assert!(matches!(err, Err(ShortcutError::Conflict { .. })));
+        assert!(matches!(err, Err(ShortcutError::Conflict(_))));
 
         // Non-overlapping specific contexts may share a chord.
         reg.register(ShortcutAction::new(
@@ -1196,15 +1198,21 @@ mod tests {
 
         // Lookup resolves per context and falls back to Global.
         assert_eq!(
-            reg.lookup(&chord("T"), &ShortcutContext::Viewport).unwrap().id,
+            reg.lookup(&chord("T"), &ShortcutContext::Viewport)
+                .unwrap()
+                .id,
             "viewport.tool"
         );
         assert_eq!(
-            reg.lookup(&chord("T"), &ShortcutContext::Timeline).unwrap().id,
+            reg.lookup(&chord("T"), &ShortcutContext::Timeline)
+                .unwrap()
+                .id,
             "timeline.tool"
         );
         assert_eq!(
-            reg.lookup(&chord("P"), &ShortcutContext::Console).unwrap().id,
+            reg.lookup(&chord("P"), &ShortcutContext::Console)
+                .unwrap()
+                .id,
             "global.ping"
         );
 
@@ -1219,7 +1227,9 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(
-            reg.lookup(&chord("P"), &ShortcutContext::Console).unwrap().id,
+            reg.lookup(&chord("P"), &ShortcutContext::Console)
+                .unwrap()
+                .id,
             "console.ping"
         );
         assert_eq!(reg.detect_conflicts().len(), 1);
@@ -1250,7 +1260,7 @@ mod tests {
         // Strict rebind rejects conflict.
         assert!(matches!(
             reg.rebind("a", Some(chord("Ctrl+B"))),
-            Err(ShortcutError::Conflict { .. })
+            Err(ShortcutError::Conflict(_))
         ));
 
         // Self-rebind is allowed.

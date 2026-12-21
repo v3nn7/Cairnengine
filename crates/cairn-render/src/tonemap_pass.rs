@@ -329,9 +329,8 @@ pub fn compute_vignette_factor(u: f32, v: f32, aspect: f32, settings: &VignetteS
 #[inline]
 #[must_use]
 pub fn hash_grain(x: u32, y: u32, seed: u32) -> f32 {
-    let mut h = x.wrapping_mul(0x9E37_79B1)
-        ^ y.wrapping_mul(0x85EB_CA77)
-        ^ seed.wrapping_mul(0xC2B2_AE3D);
+    let mut h =
+        x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77) ^ seed.wrapping_mul(0xC2B2_AE3D);
     h ^= h >> 16;
     h = h.wrapping_mul(0x7FEB_352D);
     h ^= h >> 15;
@@ -363,7 +362,9 @@ pub fn tonemap_pixel(
     };
     if (sat - 1.0).abs() > f32::EPSILON {
         let luma = color.dot(LUMA_REC709);
-        color = Vec3::splat(luma).lerp(color, sat).clamp(Vec3::ZERO, Vec3::ONE);
+        color = Vec3::splat(luma)
+            .lerp(color, sat)
+            .clamp(Vec3::ZERO, Vec3::ONE);
     }
 
     if params.vignette.enabled && width > 0 && height > 0 {
@@ -479,7 +480,7 @@ pub fn apply_tonemap_flat_f32(
     }
 
     let w = width as usize;
-    for (idx, chunk) in buffer.chunks_exact_mut(4).enumerate() {
+    for (idx, chunk) in buffer.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (idx % w) as u32;
         let y = (idx / w) as u32;
         let out = tonemap_pixel(
@@ -521,10 +522,7 @@ mod tests {
 
         for op in all_operators() {
             let black = apply_tonemap_operator(Vec3::ZERO, op, 4.0);
-            assert!(
-                black.length() < 1e-4,
-                "{op:?} mapped black to {black:?}"
-            );
+            assert!(black.length() < 1e-4, "{op:?} mapped black to {black:?}");
             for sample in samples {
                 let out = apply_tonemap_operator(sample, op, 4.0);
                 for c in out.to_array() {
@@ -604,7 +602,10 @@ mod tests {
 
         let bright = tonemap_neutral(Vec3::new(100.0, 20.0, 5.0));
         assert!(bright.x > 0.98);
-        assert!(bright.z > 0.5, "bright highlights should desaturate toward white");
+        assert!(
+            bright.z > 0.5,
+            "bright highlights should desaturate toward white"
+        );
     }
 
     #[test]
@@ -702,7 +703,10 @@ mod tests {
 
         let mut flat = vec![0.5_f32; 2 * 2 * 4];
         apply_tonemap_flat_f32(&mut flat, 2, 2, &params).expect("valid flat buffer");
-        assert!(flat.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+        assert!(
+            flat.iter()
+                .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+        );
 
         let mut bad = vec![0.0_f32; 12];
         let err = apply_tonemap_flat_f32(&mut bad, 2, 2, &params).unwrap_err();

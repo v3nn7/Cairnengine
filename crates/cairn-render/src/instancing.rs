@@ -183,11 +183,7 @@ pub fn quantize_depth(distance: f32, max_distance: f32, back_to_front: bool) -> 
     }
     let normalized = (distance / max_distance).clamp(0.0, 1.0);
     let q = (normalized * (MAX_DEPTH_KEY as f32)).round() as u16;
-    if back_to_front {
-        MAX_DEPTH_KEY - q
-    } else {
-        q
-    }
+    if back_to_front { MAX_DEPTH_KEY - q } else { q }
 }
 
 /// A normalized half-space plane `dot(normal, p) + d >= 0` defining the inside
@@ -843,11 +839,20 @@ mod tests {
         assert_eq!(out.batch_count(), 3);
 
         // Batch 0: Opaque mat=1 mesh=2 lod=0, sorted front-to-back.
-        assert_eq!(out.batches[0].key, BatchKey::new(RenderQueue::Opaque, 1, 2, 0));
-        assert_eq!(out.batch_slice(&out.batches[0]), &["opaque-near", "opaque-far"]);
+        assert_eq!(
+            out.batches[0].key,
+            BatchKey::new(RenderQueue::Opaque, 1, 2, 0)
+        );
+        assert_eq!(
+            out.batch_slice(&out.batches[0]),
+            &["opaque-near", "opaque-far"]
+        );
 
         // Batch 1: Opaque mat=5 mesh=2 lod=0.
-        assert_eq!(out.batches[1].key, BatchKey::new(RenderQueue::Opaque, 5, 2, 0));
+        assert_eq!(
+            out.batches[1].key,
+            BatchKey::new(RenderQueue::Opaque, 5, 2, 0)
+        );
         assert_eq!(out.batch_slice(&out.batches[1]), &["opaque-mat5"]);
 
         // Batch 2: Transparent mat=1 mesh=2 lod=0, sorted back-to-front.
@@ -855,7 +860,10 @@ mod tests {
             out.batches[2].key,
             BatchKey::new(RenderQueue::Transparent, 1, 2, 0)
         );
-        assert_eq!(out.batch_slice(&out.batches[2]), &["trans-far", "trans-near"]);
+        assert_eq!(
+            out.batch_slice(&out.batches[2]),
+            &["trans-far", "trans-near"]
+        );
 
         assert!((out.draw_call_reduction_ratio() - 0.4).abs() < 1e-5);
     }

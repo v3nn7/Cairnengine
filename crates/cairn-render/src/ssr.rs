@@ -260,9 +260,7 @@ impl SsrSettings {
         {
             return Err(SsrConfigError::InvalidEdgeFadeMargin);
         }
-        if !self.grazing_fade_start.is_finite()
-            || !(0.0..=1.0).contains(&self.grazing_fade_start)
-        {
+        if !self.grazing_fade_start.is_finite() || !(0.0..=1.0).contains(&self.grazing_fade_start) {
             return Err(SsrConfigError::InvalidGrazingFadeStart);
         }
         if !self.facing_camera_fade_start.is_finite()
@@ -279,9 +277,7 @@ impl SsrSettings {
         if !self.jitter.is_finite() || !(0.0..=1.0).contains(&self.jitter) {
             return Err(SsrConfigError::InvalidJitter);
         }
-        if !self.temporal_stability.is_finite()
-            || !(0.0..=1.0).contains(&self.temporal_stability)
-        {
+        if !self.temporal_stability.is_finite() || !(0.0..=1.0).contains(&self.temporal_stability) {
             return Err(SsrConfigError::InvalidTemporalStability);
         }
         Ok(())
@@ -805,8 +801,10 @@ mod tests {
 
     #[test]
     fn validation_catches_invalid_values() {
-        let mut cfg = SsrSettings::default();
-        cfg.max_distance = 0.0;
+        let mut cfg = SsrSettings {
+            max_distance: 0.0,
+            ..Default::default()
+        };
         assert_eq!(cfg.validate(), Err(SsrConfigError::InvalidMaxDistance));
 
         cfg = SsrSettings::default();

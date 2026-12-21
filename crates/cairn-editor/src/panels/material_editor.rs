@@ -1,4 +1,4 @@
-use cairn_core::Entity;
+use cairn_scene::Entity;
 use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Mesh, Pos2, Rect, RichText,
     Sense, Shape, Slider, Stroke, StrokeKind, Ui, Vec2,
@@ -662,7 +662,7 @@ fn rgb_to_hex(rgb: [f32; 3]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cairn_core::MeshKind;
+    use cairn_scene::MeshKind;
     use glam::Vec3;
     use std::collections::HashSet;
 

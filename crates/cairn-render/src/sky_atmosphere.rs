@@ -159,8 +159,7 @@ impl AtmosphereParams {
         if !self.planet_radius_m.is_finite() || self.planet_radius_m <= 0.0 {
             return Err(AtmosphereError::InvalidPlanetRadius);
         }
-        if !self.atmosphere_radius_m.is_finite()
-            || self.atmosphere_radius_m <= self.planet_radius_m
+        if !self.atmosphere_radius_m.is_finite() || self.atmosphere_radius_m <= self.planet_radius_m
         {
             return Err(AtmosphereError::InvalidAtmosphereRadius);
         }
@@ -218,10 +217,10 @@ pub struct OpticalDepth {
     pub ozone: f32,
 }
 
-impl OpticalDepth {
-    /// Adds another optical depth contribution component-wise.
-    #[must_use]
-    pub fn add(self, other: Self) -> Self {
+impl std::ops::Add for OpticalDepth {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
         Self {
             rayleigh: self.rayleigh + other.rayleigh,
             mie: self.mie + other.mie,
@@ -310,7 +309,8 @@ impl SkyAtmosphere {
     /// Convenience wrapper returning only the combined RGB sky radiance.
     #[must_use]
     pub fn evaluate_radiance(&self, view_dir: Vec3, sun_dir: Vec3, altitude_m: f32) -> Vec3 {
-        self.evaluate(view_dir, sun_dir, altitude_m).total_radiance()
+        self.evaluate(view_dir, sun_dir, altitude_m)
+            .total_radiance()
     }
 
     /// Evaluates sky radiance from an arbitrary planet-centered origin (`Vec3::ZERO` = planet center).
@@ -347,11 +347,11 @@ impl SkyAtmosphere {
 
         if let Some((ground_near, _)) =
             ray_sphere_intersect(origin_planet_space, dir, p.planet_radius_m)
+            && ground_near > t_start
+            && ground_near < t_end
         {
-            if ground_near > t_start && ground_near < t_end {
-                t_end = ground_near;
-                hit_planet = true;
-            }
+            t_end = ground_near;
+            hit_planet = true;
         }
 
         let segment_len = t_end - t_start;
@@ -380,8 +380,7 @@ impl SkyAtmosphere {
 
             let d_r = rayleigh_density(alt, p.rayleigh_scale_height_m) * step_len;
             let d_m = mie_density(alt, p.mie_scale_height_m) * step_len;
-            let d_o =
-                ozone_density(alt, p.ozone_layer_height_m, p.ozone_layer_width_m) * step_len;
+            let d_o = ozone_density(alt, p.ozone_layer_height_m, p.ozone_layer_width_m) * step_len;
 
             // Accumulate half-step optical depth to the sample midpoint for better accuracy.
             let mid_od = OpticalDepth {
@@ -394,7 +393,7 @@ impl SkyAtmosphere {
             view_od.ozone += d_o;
 
             if let Some(sun_od) = sample_sun_optical_depth(p, sample_pos, sun) {
-                let total_od = mid_od.add(sun_od);
+                let total_od = mid_od + sun_od;
                 let attenuation =
                     transmittance_from_optical_depth_precomp(beta_r, beta_m_ext, beta_o, total_od);
                 sum_r += d_r * attenuation;
@@ -410,10 +409,9 @@ impl SkyAtmosphere {
         let irradiance = p.sun_irradiance.max(Vec3::ZERO) * exposure;
         let rayleigh_radiance = sanitize_vec3(sum_r * beta_r * phase_r * irradiance);
         let mie_radiance = sanitize_vec3(sum_m * beta_m_scat * phase_m * irradiance);
-        let transmittance =
-            sanitize_vec3(transmittance_from_optical_depth_precomp(
-                beta_r, beta_m_ext, beta_o, view_od,
-            ));
+        let transmittance = sanitize_vec3(transmittance_from_optical_depth_precomp(
+            beta_r, beta_m_ext, beta_o, view_od,
+        ));
 
         let solar_disc_radiance = if !hit_planet && p.sun_disc_intensity > 0.0 {
             let mask = solar_disc(dir, sun, p.sun_angular_radius_rad);
@@ -609,7 +607,11 @@ pub fn mie_density(altitude_m: f32, scale_height_m: f32) -> f32 {
 /// Triangular ozone density factor centered at `center_m` with half-width `half_width_m`.
 #[must_use]
 pub fn ozone_density(altitude_m: f32, center_m: f32, half_width_m: f32) -> f32 {
-    if !altitude_m.is_finite() || !center_m.is_finite() || !half_width_m.is_finite() || half_width_m <= 0.0 {
+    if !altitude_m.is_finite()
+        || !center_m.is_finite()
+        || !half_width_m.is_finite()
+        || half_width_m <= 0.0
+    {
         return 0.0;
     }
     (1.0 - (altitude_m.max(0.0) - center_m).abs() / half_width_m).max(0.0)
@@ -640,7 +642,8 @@ pub fn optical_depth(
         let alt = ((origin + unit_dir * t).length() - params.planet_radius_m).max(0.0);
         od.rayleigh += rayleigh_density(alt, params.rayleigh_scale_height_m) * step_len;
         od.mie += mie_density(alt, params.mie_scale_height_m) * step_len;
-        od.ozone += ozone_density(alt, params.ozone_layer_height_m, params.ozone_layer_width_m) * step_len;
+        od.ozone +=
+            ozone_density(alt, params.ozone_layer_height_m, params.ozone_layer_width_m) * step_len;
     }
 
     od
@@ -705,10 +708,10 @@ fn sample_sun_optical_depth(
     origin: Vec3,
     sun_dir: Vec3,
 ) -> Option<OpticalDepth> {
-    if let Some((ground_near, _)) = ray_sphere_intersect(origin, sun_dir, params.planet_radius_m) {
-        if ground_near > 0.0 {
-            return None;
-        }
+    if let Some((ground_near, _)) = ray_sphere_intersect(origin, sun_dir, params.planet_radius_m)
+        && ground_near > 0.0
+    {
+        return None;
     }
 
     let (_, atmo_far) = ray_sphere_intersect(origin, sun_dir, params.atmosphere_radius_m)?;
@@ -803,10 +806,7 @@ mod tests {
             mie_g: 1.0,
             ..Default::default()
         };
-        assert_eq!(
-            bad_g.validate(),
-            Err(AtmosphereError::InvalidMieAnisotropy)
-        );
+        assert_eq!(bad_g.validate(), Err(AtmosphereError::InvalidMieAnisotropy));
 
         let bad_steps = AtmosphereParams {
             light_steps: 0,
@@ -864,7 +864,11 @@ mod tests {
         assert!(approx_eq(mie_density(0.0, 1200.0), 1.0, 1.0e-6));
         assert!(mie_density(1200.0, 1200.0) < mie_density(0.0, 1200.0));
 
-        assert!(approx_eq(ozone_density(25_000.0, 25_000.0, 15_000.0), 1.0, 1.0e-6));
+        assert!(approx_eq(
+            ozone_density(25_000.0, 25_000.0, 15_000.0),
+            1.0,
+            1.0e-6
+        ));
         assert_eq!(ozone_density(0.0, 25_000.0, 15_000.0), 0.0);
         assert_eq!(ozone_density(50_000.0, 25_000.0, 15_000.0), 0.0);
     }

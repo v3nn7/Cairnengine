@@ -94,7 +94,10 @@ impl ColorGradient {
     pub fn linear(start: [f32; 4], end: [f32; 4]) -> Self {
         Self {
             stops: vec![
-                ColorStop { t: 0.0, color: start },
+                ColorStop {
+                    t: 0.0,
+                    color: start,
+                },
                 ColorStop { t: 1.0, color: end },
             ],
         }
@@ -347,11 +350,14 @@ pub fn sample_curl_noise(position: Vec3, time: f32) -> Vec3 {
 
 /// Smooth two-octave 3D vector potential used to construct curl noise.
 fn noise_potential(p: Vec3, t: f32) -> Vec3 {
-    let ax = (p.y * 1.13 + p.z * 0.71 + t * 0.63).sin() * (p.z * 0.89 - p.x * 0.47 - t * 0.41).cos()
+    let ax = (p.y * 1.13 + p.z * 0.71 + t * 0.63).sin()
+        * (p.z * 0.89 - p.x * 0.47 - t * 0.41).cos()
         + 0.5 * (p.x * 2.17 - p.y * 1.53 + t * 1.07).sin();
-    let ay = (p.z * 1.09 + p.x * 0.79 - t * 0.57).sin() * (p.x * 0.93 - p.y * 0.53 + t * 0.37).cos()
+    let ay = (p.z * 1.09 + p.x * 0.79 - t * 0.57).sin()
+        * (p.x * 0.93 - p.y * 0.53 + t * 0.37).cos()
         + 0.5 * (p.y * 2.09 - p.z * 1.61 - t * 0.97).sin();
-    let az = (p.x * 1.21 + p.y * 0.67 + t * 0.49).sin() * (p.y * 0.83 - p.z * 0.61 + t * 0.53).cos()
+    let az = (p.x * 1.21 + p.y * 0.67 + t * 0.49).sin()
+        * (p.y * 0.83 - p.z * 0.61 + t * 0.53).cos()
         + 0.5 * (p.z * 2.03 - p.x * 1.49 + t * 1.13).sin();
     Vec3::new(ax, ay, az)
 }
@@ -540,7 +546,10 @@ impl ParticleSim {
 
     /// Immediately spawns up to `count` particles (clamped to `max_particles`).
     pub fn burst(&mut self, count: usize) {
-        let available = self.config.max_particles.saturating_sub(self.particles.len());
+        let available = self
+            .config
+            .max_particles
+            .saturating_sub(self.particles.len());
         let spawn_count = count.min(available);
         self.particles.reserve(spawn_count);
         for _ in 0..spawn_count {
@@ -566,7 +575,10 @@ impl ParticleSim {
         };
 
         for p in &mut self.particles {
-            let turb_accel = self.config.turbulence.acceleration(p.position, self.elapsed_time);
+            let turb_accel = self
+                .config
+                .turbulence
+                .acceleration(p.position, self.elapsed_time);
             let total_accel = self.config.gravity + turb_accel;
 
             p.velocity += total_accel * dt;
@@ -641,12 +653,7 @@ impl ParticleSim {
             Vec2::new(1.0, 0.0), // top-right
             Vec2::new(0.0, 0.0), // top-left
         ];
-        const QUAD_OFFSETS: [(f32, f32); 4] = [
-            (-0.5, -0.5),
-            (0.5, -0.5),
-            (0.5, 0.5),
-            (-0.5, 0.5),
-        ];
+        const QUAD_OFFSETS: [(f32, f32); 4] = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)];
 
         for idx in order {
             let p = &self.particles[idx];
@@ -697,7 +704,10 @@ impl ParticleSim {
             return None;
         }
 
-        let (position, dir) = self.config.shape.sample_spawn(self.config.origin, &mut self.rng);
+        let (position, dir) = self
+            .config
+            .shape
+            .sample_spawn(self.config.origin, &mut self.rng);
         let speed = self
             .rng
             .range_f32(self.config.speed_min, self.config.speed_max);
@@ -705,9 +715,10 @@ impl ParticleSim {
         let rotation = self
             .rng
             .range_f32(self.config.rotation_min, self.config.rotation_max);
-        let angular_velocity = self
-            .rng
-            .range_f32(self.config.angular_velocity_min, self.config.angular_velocity_max);
+        let angular_velocity = self.rng.range_f32(
+            self.config.angular_velocity_min,
+            self.config.angular_velocity_max,
+        );
         let base_size = self.config.base_size.max(0.0);
         let color = self.config.color_over_life.sample(0.0);
         let size = (base_size * self.config.size_over_life.sample(0.0)).max(0.0);
@@ -776,7 +787,10 @@ mod tests {
         sphere_sim.burst(64);
         for p in sphere_sim.particles() {
             let dist = (p.position - Vec3::new(1.0, 2.0, 3.0)).length();
-            assert!((dist - 2.0).abs() < 1e-4, "expected surface dist 2.0, got {dist}");
+            assert!(
+                (dist - 2.0).abs() < 1e-4,
+                "expected surface dist 2.0, got {dist}"
+            );
         }
 
         let mut box_cfg = test_config();
@@ -803,7 +817,10 @@ mod tests {
         let min_cos = 0.4_f32.cos() - 1e-4;
         for p in cone_sim.particles() {
             let dir = p.velocity.normalize();
-            assert!(dir.y >= min_cos, "cone velocity outside half-angle: {dir:?}");
+            assert!(
+                dir.y >= min_cos,
+                "cone velocity outside half-angle: {dir:?}"
+            );
         }
     }
 
@@ -851,7 +868,10 @@ mod tests {
                 - sample_curl_noise(p - Vec3::Z * h, 0.75).z)
                 / (2.0 * h);
             let div = dvx_dx + dvy_dy + dvz_dz;
-            assert!(div.abs() < 0.1, "expected small divergence, got {div} at {p:?}");
+            assert!(
+                div.abs() < 0.1,
+                "expected small divergence, got {div} at {p:?}"
+            );
         }
     }
 

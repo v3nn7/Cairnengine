@@ -7,8 +7,15 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-cairn-core.workspace = true
+cairn-base.workspace = true
+cairn-components.workspace = true
+cairn-dynamics.workspace = true
+cairn-scene.workspace = true
+cairn-script-core.workspace = true
+cairn-sound.workspace = true
+cairn-tools.workspace = true
 cairn-render.workspace = true
+cairn-rimgui = { path = "../cairn-rimgui" }
 wgpu.workspace = true
 winit.workspace = true
 rimgui = "0.2.0"
@@ -22,3 +29,4 @@ env_logger.workspace = true
 image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+cpal = "0.15"

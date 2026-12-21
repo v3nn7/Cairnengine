@@ -22,7 +22,7 @@ pub struct HubTemplateInfo {
     pub is_empty_world: bool,
 }
 
-const TEMPLATES: [HubTemplateInfo; 6] = [
+const TEMPLATES: [HubTemplateInfo; 7] = [
     HubTemplateInfo {
         id: "cairn-3d-demo",
         title: "3D Cairn Demo",
@@ -77,6 +77,23 @@ const TEMPLATES: [HubTemplateInfo; 6] = [
         tags: &["multiplayer", "collab", "networking", "sync", "coop"],
         is_empty_world: false,
     },
+    HubTemplateInfo {
+        id: "playground",
+        title: "Playground",
+        subtitle: "100 HP camera, hazard, checkpoint, cube spawner.",
+        preset_name: "Playground",
+        accent_rgb: [72, 168, 112],
+        tags: &[
+            "playground",
+            "gameplay",
+            "health",
+            "trigger",
+            "checkpoint",
+            "spawner",
+            "prefab",
+        ],
+        is_empty_world: false,
+    },
 ];
 
 /// Returns all built-in starter templates in canonical display order.
@@ -101,7 +118,11 @@ pub fn filter_templates(query: &str) -> Vec<&'static HubTemplateInfo> {
 
     TEMPLATES
         .iter()
-        .filter(|tpl| tokens.iter().all(|token| template_matches_token(tpl, token)))
+        .filter(|tpl| {
+            tokens
+                .iter()
+                .all(|token| template_matches_token(tpl, token))
+        })
         .collect()
 }
 
@@ -126,9 +147,9 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_contains_six_valid_unique_templates() {
+    fn catalog_contains_seven_valid_unique_templates() {
         let templates = all_templates();
-        assert_eq!(templates.len(), 6);
+        assert_eq!(templates.len(), 7);
 
         let expected_titles = [
             "3D Cairn Demo",
@@ -137,6 +158,7 @@ mod tests {
             "FPS Arena Starter",
             "Rust Scripting Sandbox",
             "Multiplayer Collab Base",
+            "Playground",
         ];
         let actual_titles: Vec<&str> = templates.iter().map(|t| t.title).collect();
         assert_eq!(actual_titles, expected_titles);
@@ -170,8 +192,8 @@ mod tests {
 
     #[test]
     fn filter_empty_or_whitespace_returns_all() {
-        assert_eq!(filter_templates("").len(), 6);
-        assert_eq!(filter_templates("   \t\n  ").len(), 6);
+        assert_eq!(filter_templates("").len(), 7);
+        assert_eq!(filter_templates("   \t\n  ").len(), 7);
     }
 
     #[test]
@@ -195,6 +217,11 @@ mod tests {
         let by_tag = filter_templates("networking");
         assert_eq!(by_tag.len(), 1);
         assert_eq!(by_tag[0].title, "Multiplayer Collab Base");
+
+        let playground = filter_templates("checkpoint spawner");
+        assert_eq!(playground.len(), 1);
+        assert_eq!(playground[0].id, "playground");
+        assert_eq!(playground[0].preset_name, "Playground");
     }
 
     #[test]

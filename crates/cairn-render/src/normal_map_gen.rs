@@ -144,7 +144,10 @@ impl NormalMap {
     /// Panics if `x >= self.width` or `y >= self.height`.
     #[must_use]
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
-        assert!(x < self.width && y < self.height, "pixel coordinate out of bounds");
+        assert!(
+            x < self.width && y < self.height,
+            "pixel coordinate out of bounds"
+        );
         let idx = ((y as usize) * (self.width as usize) + (x as usize)) * 4;
         [
             self.data[idx],
@@ -167,7 +170,7 @@ impl NormalMap {
     /// Inverts the green (`Y`) channel in place to convert between OpenGL and
     /// DirectX tangent-space normal conventions.
     pub fn flip_green_channel(&mut self) {
-        for px in self.data.chunks_exact_mut(4) {
+        for px in self.data.as_chunks_mut::<4>().0 {
             px[1] = 255 - px[1];
         }
     }
@@ -419,7 +422,8 @@ mod tests {
             }
         }
 
-        let (sdx, sdy) = compute_gradient(&heights, w, h, 2, 2, FilterKernel::Sobel, WrapMode::Clamp);
+        let (sdx, sdy) =
+            compute_gradient(&heights, w, h, 2, 2, FilterKernel::Sobel, WrapMode::Clamp);
         let (cdx, cdy) =
             compute_gradient(&heights, w, h, 2, 2, FilterKernel::Scharr, WrapMode::Clamp);
 
@@ -497,9 +501,22 @@ mod tests {
     #[test]
     fn strength_scaling_steepens_normal() {
         let heights = vec![0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0];
-        let weak = evaluate_normal(&heights, 3, 3, 1, 1, &NormalMapConfig::new(FilterKernel::Sobel, 0.5));
-        let strong =
-            evaluate_normal(&heights, 3, 3, 1, 1, &NormalMapConfig::new(FilterKernel::Sobel, 4.0));
+        let weak = evaluate_normal(
+            &heights,
+            3,
+            3,
+            1,
+            1,
+            &NormalMapConfig::new(FilterKernel::Sobel, 0.5),
+        );
+        let strong = evaluate_normal(
+            &heights,
+            3,
+            3,
+            1,
+            1,
+            &NormalMapConfig::new(FilterKernel::Sobel, 4.0),
+        );
         assert!(strong.x.abs() > weak.x.abs());
         assert!(strong.z < weak.z);
         assert_approx(weak.length(), 1.0, 1e-6);
@@ -579,7 +596,12 @@ mod tests {
             })
         );
         assert_eq!(
-            generate_normal_map(&[0.0; 4], 2, 2, &NormalMapConfig::new(FilterKernel::Sobel, -1.0)),
+            generate_normal_map(
+                &[0.0; 4],
+                2,
+                2,
+                &NormalMapConfig::new(FilterKernel::Sobel, -1.0)
+            ),
             Err(NormalMapError::InvalidStrength(-1.0))
         );
         match generate_normal_map(

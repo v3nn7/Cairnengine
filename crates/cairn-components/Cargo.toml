@@ -1,0 +1,17 @@
+[package]
+name = "cairn-components"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+# rlib-only: the `cairn_components.dll` artifact is emitted by the thin shim
+# crate `crates/cairn-components-dll` (rationale in .cargo/config.toml).
+crate-type = ["rlib"]
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true

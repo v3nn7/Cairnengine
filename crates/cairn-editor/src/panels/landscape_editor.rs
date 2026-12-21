@@ -1,6 +1,6 @@
 //! Unreal-style Landscape Editor panel with live grayscale heightfield preview and direct brush sculpting.
 
-use cairn_core::Landscape;
+use cairn_procedural::Landscape;
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 // Cairn Graphite Dark Theme palette accents (matching cairn-editor)

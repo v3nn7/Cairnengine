@@ -371,7 +371,7 @@ impl QuadricAccumulator {
     #[must_use]
     pub fn from_mesh(positions: &[Vec3], indices: &[u32]) -> Self {
         let mut acc = Self::new(positions.len());
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             acc.add_triangle(tri[0], tri[1], tri[2], positions);
         }
         acc
@@ -381,7 +381,7 @@ impl QuadricAccumulator {
     #[must_use]
     pub fn from_mesh_area_weighted(positions: &[Vec3], indices: &[u32]) -> Self {
         let mut acc = Self::new(positions.len());
-        for tri in indices.chunks_exact(3) {
+        for tri in indices.as_chunks::<3>().0 {
             acc.add_triangle_area_weighted(tri[0], tri[1], tri[2], positions);
         }
         acc
@@ -495,7 +495,8 @@ impl QuadricAccumulator {
         positions: &[Vec3],
         weight: f64,
     ) -> bool {
-        let (Some(&p0), Some(&p1)) = (positions.get(v0 as usize), positions.get(v1 as usize)) else {
+        let (Some(&p0), Some(&p1)) = (positions.get(v0 as usize), positions.get(v1 as usize))
+        else {
             return false;
         };
         if v0 as usize >= self.quadrics.len() || v1 as usize >= self.quadrics.len() {
@@ -654,7 +655,7 @@ impl QuadricAccumulator {
 #[must_use]
 pub fn extract_unique_edges(indices: &[u32]) -> Vec<(u32, u32)> {
     let mut edges = Vec::with_capacity(indices.len());
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         for &(a, b) in &[(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
             if a != b {
                 edges.push((a.min(b), a.max(b)));
@@ -699,13 +700,21 @@ mod tests {
         let q1 = Quadric::from_plane(1.0, 0.0, 0.0, 0.0);
         let q2 = Quadric::from_plane(0.0, 1.0, 0.0, 0.0);
         let mut sum = q1 + q2;
-        assert!(approx_eq(sum.evaluate(Vec3::new(3.0, 4.0, 99.0)), 25.0, 1e-12));
+        assert!(approx_eq(
+            sum.evaluate(Vec3::new(3.0, 4.0, 99.0)),
+            25.0,
+            1e-12
+        ));
 
         sum -= q2;
         assert_eq!(sum, q1);
 
         let scaled = q1 * 3.0;
-        assert!(approx_eq(scaled.evaluate(Vec3::new(2.0, 0.0, 0.0)), 12.0, 1e-12));
+        assert!(approx_eq(
+            scaled.evaluate(Vec3::new(2.0, 0.0, 0.0)),
+            12.0,
+            1e-12
+        ));
 
         sum += q2;
         assert_eq!(sum, q1 + q2);
@@ -745,10 +754,7 @@ mod tests {
             ),
             Quadric::ZERO
         );
-        assert_eq!(
-            Quadric::from_triangle_area_weighted(p, p, p),
-            Quadric::ZERO
-        );
+        assert_eq!(Quadric::from_triangle_area_weighted(p, p, p), Quadric::ZERO);
         assert_eq!(Quadric::from_normal_point(Vec3::ZERO, p), Quadric::ZERO);
         assert_eq!(
             Quadric::from_normal_point(Vec3::new(f32::NAN, 0.0, 0.0), p),
@@ -777,7 +783,11 @@ mod tests {
         // Moving along the edge keeps zero error.
         assert!(approx_eq(q.evaluate(Vec3::new(1.0, 0.0, 0.0)), 0.0, 1e-12));
         // Moving perpendicular off the edge in the face plane incurs weighted squared error.
-        assert!(approx_eq(q.evaluate(Vec3::new(1.0, 1.0, 0.0)), 100.0, 1e-12));
+        assert!(approx_eq(
+            q.evaluate(Vec3::new(1.0, 1.0, 0.0)),
+            100.0,
+            1e-12
+        ));
         // Non-positive weight produces ZERO.
         assert_eq!(
             Quadric::from_boundary_edge(v0, v1, Vec3::Z, 0.0),
@@ -846,7 +856,11 @@ mod tests {
         let merged = acc.merge_vertices(0, 1).expect("in-bounds merge");
         assert_eq!(acc.quadric(0), Some(merged));
         assert_eq!(acc.quadric(1), Some(Quadric::ZERO));
-        assert!(approx_eq(merged.evaluate(Vec3::new(3.0, 4.0, 0.0)), 25.0, 1e-12));
+        assert!(approx_eq(
+            merged.evaluate(Vec3::new(3.0, 4.0, 0.0)),
+            25.0,
+            1e-12
+        ));
 
         // Self-merge is a no-op.
         assert_eq!(acc.merge_vertices(0, 0), Some(merged));

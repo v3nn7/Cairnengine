@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use cairn_core::Scene;
+use cairn_scene::Scene;
 use glam::Vec3;
 
 const QUANT_SCALE: f32 = 1024.0;

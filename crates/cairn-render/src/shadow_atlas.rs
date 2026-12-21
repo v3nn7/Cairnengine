@@ -169,7 +169,12 @@ pub struct ShadowRequest {
 impl ShadowRequest {
     /// Creates a new shadow tile allocation request.
     #[must_use]
-    pub const fn new(key: ShadowTileKey, desired_size: u32, priority: f32, is_dynamic: bool) -> Self {
+    pub const fn new(
+        key: ShadowTileKey,
+        desired_size: u32,
+        priority: f32,
+        is_dynamic: bool,
+    ) -> Self {
         Self {
             key,
             desired_size,
@@ -287,10 +292,16 @@ impl fmt::Display for ShadowAtlasError {
         match self {
             Self::InvalidConfig(msg) => write!(f, "invalid shadow atlas config: {msg}"),
             Self::InvalidFaceIndex(idx) => {
-                write!(f, "invalid point cubemap face index {idx}; expected 0..{CUBE_FACE_COUNT}")
+                write!(
+                    f,
+                    "invalid point cubemap face index {idx}; expected 0..{CUBE_FACE_COUNT}"
+                )
             }
             Self::OutOfSpace { key, size } => {
-                write!(f, "shadow atlas out of space for {key:?} (tile size {size})")
+                write!(
+                    f,
+                    "shadow atlas out of space for {key:?} (tile size {size})"
+                )
             }
         }
     }
@@ -529,7 +540,10 @@ impl ShadowAtlas {
     }
 
     /// Allocates or refreshes a shadow tile in the atlas.
-    pub fn allocate(&mut self, request: ShadowRequest) -> Result<AllocationResult, ShadowAtlasError> {
+    pub fn allocate(
+        &mut self,
+        request: ShadowRequest,
+    ) -> Result<AllocationResult, ShadowAtlasError> {
         if let ShadowKind::PointFace { face_index } = request.key.kind
             && face_index >= CUBE_FACE_COUNT
         {
@@ -838,7 +852,8 @@ impl ShadowAtlas {
         for mut tile in snapshot {
             if let Some(rect) = self.try_place_direct(tile.rect.size) {
                 tile.rect = rect;
-                tile.uv_rect = rect.uv_rect_with_gutter(self.config.atlas_size, self.config.tile_gutter);
+                tile.uv_rect =
+                    rect.uv_rect_with_gutter(self.config.atlas_size, self.config.tile_gutter);
                 tile.dirty = true;
                 let idx = self.tiles.len();
                 self.index.insert(tile.key, idx);
@@ -1295,12 +1310,7 @@ mod tests {
 
         for id in 0..4 {
             atlas
-                .allocate(ShadowRequest::new(
-                    ShadowTileKey::spot(id),
-                    256,
-                    1.0,
-                    false,
-                ))
+                .allocate(ShadowRequest::new(ShadowTileKey::spot(id), 256, 1.0, false))
                 .unwrap();
         }
 
@@ -1359,7 +1369,10 @@ mod tests {
         let restored = ShadowAtlas::from_json(&json).unwrap();
 
         assert_eq!(restored.current_frame(), atlas.current_frame());
-        assert_eq!(restored.stats().allocated_tiles, atlas.stats().allocated_tiles);
+        assert_eq!(
+            restored.stats().allocated_tiles,
+            atlas.stats().allocated_tiles
+        );
         assert_eq!(
             restored.get(ShadowTileKey::directional(1, 0)),
             atlas.get(ShadowTileKey::directional(1, 0))

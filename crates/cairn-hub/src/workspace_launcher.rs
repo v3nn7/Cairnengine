@@ -668,8 +668,7 @@ pub fn quote_powershell(arg: &str) -> String {
 }
 
 fn is_safe_unquoted_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
-        || matches!(byte, b'_' | b'.' | b'/' | b':' | b'=' | b'+' | b'-')
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'/' | b':' | b'=' | b'+' | b'-')
 }
 
 fn path_to_string(path: &Path) -> String {
@@ -793,8 +792,8 @@ mod tests {
 
     #[test]
     fn d3d12_backend_is_emitted() {
-        let cfg = EditorLaunchConfig::new("cairn-editor.exe", "proj")
-            .with_gpu_backend(GpuBackend::D3D12);
+        let cfg =
+            EditorLaunchConfig::new("cairn-editor.exe", "proj").with_gpu_backend(GpuBackend::D3D12);
         let cmd = cfg.build().expect("valid d3d12 config");
         assert_eq!(
             cmd.args,
@@ -877,7 +876,10 @@ mod tests {
     fn quote_windows_cmd_handles_edge_cases() {
         assert_eq!(quote_windows_cmd(""), "\"\"");
         assert_eq!(quote_windows_cmd("simple_arg"), "simple_arg");
-        assert_eq!(quote_windows_cmd("C:\\My Projects\\"), "\"C:\\My Projects\\\\\"");
+        assert_eq!(
+            quote_windows_cmd("C:\\My Projects\\"),
+            "\"C:\\My Projects\\\\\""
+        );
         assert_eq!(quote_windows_cmd("say \"hi\""), "\"say \\\"hi\\\"\"");
         assert_eq!(quote_windows_cmd("a\\\"b"), "\"a\\\\\\\"b\"");
     }

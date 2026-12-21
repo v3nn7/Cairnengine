@@ -7,17 +7,34 @@ A modular 2D/3D game engine ecosystem (focused on realistic 3D) written in **Rus
 ```text
 ├── Cargo.toml
 ├── crates/
-│   ├── cairn-core/       # Time (delta time), FlyCamera 3D (WASD + mouse, Z [0,1]), Scene, project.cairn manifest
-│   ├── cairn-render/     # GpuContext (wgpu), DepthTexture (Depth32Float), CameraUniform, SceneRenderer (swapchain & offscreen)
-│   ├── cairn-app/        # Standalone runtime launching a scene (--project <path>)
-│   ├── cairn-editor/     # Cairn Editor: egui panel UI (Scene Hierarchy, 3D Viewport, Inspector, Console)
-│   ├── cairn-hub/        # Cairn Hub: project launcher (recent projects, project creation, Open in Editor)
-│   └── cairn-mcp/        # Headless MCP server (stdio JSON-RPC 2.0) for AI coding agents
-└── docs/                 # Static GitHub Pages landing page (index.html, style.css)
+│   ├── cairn-base/          # Allocators, job system, logging, time, UUID, math helpers
+│   ├── cairn-base-dll/      # Thin shim emitting cairn_base.dll (base is rlib-only)
+│   ├── cairn-components/    # Plain-data entity components (health, triggers, gameplay packs)
+│   ├── cairn-components-dll/# Thin shim emitting cairn_components.dll (components is rlib-only)
+│   ├── cairn-scene/         # Scene graph, ECS, prefabs, timelines, FlyCamera, play sessions
+│   ├── cairn-dynamics/      # Physics, raycasts, navigation, cloth, ragdolls, vehicles
+│   ├── cairn-sound/         # Spatial audio world, WAV decoding, audio mixer
+│   ├── cairn-gameplay/      # Abilities, quests, inventory, crafting, dialogue, weather
+│   ├── cairn-procedural/    # Landscapes, procedural cities/dungeons, voxel chunks
+│   ├── cairn-collab/        # Collaboration sessions, protocol, network sync
+│   ├── cairn-script-core/   # C-ABI scripting contracts, script host, visual scripting
+│   ├── cairn-tools/         # Projects, pak archives, crypto containers, profilers
+│   ├── cairn-ui/            # UI models/screens, photo mode, accessibility
+│   ├── cairn-sdk/           # Zero-dependency SDK for Rust `cdylib` game scripts (rlib)
+│   ├── cairn-render/        # GpuContext (wgpu), DepthTexture, SceneRenderer, offscreen
+│   ├── cairn-crypto/        # Standalone crypto DLL
+│   ├── cairn-physics/       # Standalone physics DLL
+│   ├── cairn-audio/         # Standalone audio DLL
+│   ├── cairn-scripting/     # Standalone scripting DLL
+│   ├── cairn-app/           # Standalone runtime launching a scene (--project <path>)
+│   ├── cairn-editor/        # Cairn Editor: rimgui panel UI (Scene Hierarchy, 3D Viewport, Inspector, Console)
+│   ├── cairn-hub/           # Cairn Hub: project launcher (recent projects, project creation, Open in Editor)
+│   └── cairn-mcp/           # Headless MCP server (stdio JSON-RPC 2.0) for AI coding agents
+└── docs/                    # Static GitHub Pages landing page (index.html, style.css)
 ```
 
-### Note on `wgpu` / `egui-wgpu` Versions
-The latest `egui-wgpu` release on crates.io (`0.38.1`) depends on `wgpu = "30.0"`, so the workspace pins `wgpu = "30"`, `winit = "0.30"`, `egui = "0.38"`, `egui-wgpu = "0.38"`, and `egui-winit = "0.38"`. This ensures `cairn-render` and `cairn-editor` share the exact same `wgpu::Device` and `wgpu::TextureView` types for the offscreen 3D Viewport.
+### Note on `wgpu` / `rimgui` Versions
+The editor and hub render with **`rimgui 0.2.0`** (`rimgui`, `rimgui-wgpu`, `rimgui-winit`, `rimgui-ttf`), so the workspace pins `wgpu = "30"` and `winit = "0.30"`. This ensures `cairn-render` and `cairn-editor` share the exact same `wgpu::Device` and `wgpu::TextureView` types for the offscreen 3D Viewport.
 
 ## Running
 
@@ -48,7 +65,7 @@ cargo test --workspace
 cargo build --workspace
 ```
 
-Core crates (`cairn-core` and `cairn-render`) compile as native dynamic libraries (`.so` on Linux, `.dll` on Windows, `.dylib` on macOS) with `$ORIGIN` rpath configured in `.cargo/config.toml`.
+Engine crates (`cairn-base` … `cairn-ui`, plus `cairn-render`) use `crate-type = ["rlib", "dylib"]`: Rust consumers link each crate's `rlib` (upstream dependencies statically embedded, which keeps `cargo build`/`cargo test` conflict-free), while native dynamic libraries (`.so` on Linux, `.dll` on Windows, `.dylib` on macOS) are still emitted for distribution. `cairn-base` and `cairn-components` are the exceptions — rlib-only, with their DLL artifacts emitted by thin shim crates (`crates/cairn-base-dll`, `crates/cairn-components-dll`) — because rustc rejects units that dynamically link 2+ sibling engine dylibs sharing statically-embedded crates, which would break `cargo build -p <consumer>` subset builds; `.cargo/config.toml` documents the full linkage model. `$ORIGIN` / `@executable_path` rpath remains configured in `.cargo/config.toml` for Linux/macOS.
 
 ## GitHub Pages & Cloudflare R2 Releases
 
@@ -69,6 +86,7 @@ Core crates (`cairn-core` and `cairn-render`) compile as native dynamic librarie
 - `save_scene(path?)` — save the current scene to disk
 - `scene_tree()` — inspect entities, transforms, and camera state as JSON
 - `scene_reset()` — reset scene, camera, and simulation counters to the default demo
+- `scene_diagnostics()` — check scene health: NaN transforms, zero scales, orphan parents, and component counts
 - `entity_spawn(name, position)` — spawn a new entity in the scene
 - `batch_spawn(entities)` — spawn multiple entities with optional scale/color in one call
 - `entity_set_transform(id, position, rotation, scale)` — update entity transform
@@ -78,6 +96,15 @@ Core crates (`cairn-core` and `cairn-render`) compile as native dynamic librarie
 - `entity_duplicate(id, offset?)` — clone an entity with an optional position offset
 - `entity_rename(id, name)` — rename an entity in the active scene
 - `entity_find(name_contains)` — search entities by case-insensitive name substring
+- `entity_components(id)` — list all built-in and extra components attached to an entity
+- `component_add(id, component)` — attach a built-in or extra component to an entity by name
+- `component_remove(id, component)` — remove a built-in or extra component from an entity
+- `entity_add_health(id, max_hp)` — attach a `HealthComponent` starting at full `max_hp`
+- `entity_add_trigger(id, half_extent, damage_per_second)` — attach a box `TriggerVolumeComponent` (damage `0` only reports overlap)
+- `entity_add_checkpoint(id, order, radius)` — attach a `CheckpointComponent` with progression order and activation radius
+- `entity_add_spawner(id, prefab_name, count, cooldown)` — attach a `SpawnerComponent` emitting `count` copies on a cooldown
+- `entity_set_mesh_path(id, path)` — store a glTF/`.glb` path string on the entity (empty clears it)
+- `entity_set_audio_clip(id, clip, play_on_awake, looping, volume)` — set the `AudioSourceComponent` clip and playback flags
 - `export_glb(path)` — export visible scene entities to glTF 2.0 binary (`.glb`)
 - `export_obj(path)` — export visible scene entities to Wavefront OBJ (`.obj`)
 - `set_environment(sun_azimuth_deg?, sun_elevation_deg?, sky_color?, sun_color?)` — configure sun & sky lighting
@@ -86,6 +113,11 @@ Core crates (`cairn-core` and `cairn-render`) compile as native dynamic librarie
 - `scene_bounds()` — compute world-space AABB (`min`, `max`, `center`, `extent`) of visible entities
 - `camera_frame_scene(fov_deg?)` — automatically frame all visible scene entities
 - `camera_set(position, target, fov_deg)` — aim the camera and set FOV
+- `agent_camera_get()` — get the dedicated MCP agent camera pose (independent from the Main Camera)
+- `agent_camera_set(position, target, fov_deg?)` — aim the agent camera without disturbing the Main Camera
+- `agent_camera_move(forward?, right?, up?, yaw_delta_deg?, pitch_delta_deg?)` — fly the agent camera relative to its current orientation
+- `agent_camera_focus_entity(id, distance?)` — focus the agent camera on an entity by id
+- `agent_camera_render(width, height, output_path, shading_mode?)` — render an offscreen PNG from the agent camera
 - `step_frames(n, dt)` — advance simulation time by `n` frames
 - `render_frame(width, height, output_path, shading_mode?)` — render headless `Rgba8UnormSrgb` frame (`shaded`, `wireframe`, `shaded_wire`, `unlit`, `normals`) to PNG
 - `check_shaders(path)` — validate a WGSL shader file with line/column diagnostics

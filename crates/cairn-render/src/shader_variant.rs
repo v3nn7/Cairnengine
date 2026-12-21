@@ -335,20 +335,29 @@ impl fmt::Display for PreprocessError {
                 write!(f, "line {line}: #{directive} invalid condition '{token}'")
             }
             Self::UnexpectedElse { line } => {
-                write!(f, "line {line}: unexpected #else without matching #ifdef/#ifndef")
+                write!(
+                    f,
+                    "line {line}: unexpected #else without matching #ifdef/#ifndef"
+                )
             }
             Self::DuplicateElse { line } => {
                 write!(f, "line {line}: duplicate #else in conditional block")
             }
             Self::UnexpectedEndif { line } => {
-                write!(f, "line {line}: unexpected #endif without matching #ifdef/#ifndef")
+                write!(
+                    f,
+                    "line {line}: unexpected #endif without matching #ifdef/#ifndef"
+                )
             }
             Self::UnexpectedTokens {
                 directive,
                 tokens,
                 line,
             } => {
-                write!(f, "line {line}: unexpected tokens after #{directive}: '{tokens}'")
+                write!(
+                    f,
+                    "line {line}: unexpected tokens after #{directive}: '{tokens}'"
+                )
             }
             Self::UnterminatedConditional { line } => {
                 write!(f, "line {line}: unterminated conditional directive")
@@ -418,7 +427,11 @@ pub fn preprocess_shader_with_options(
 
             match keyword {
                 "ifdef" | "ifndef" => {
-                    let directive_name = if keyword == "ifdef" { "ifdef" } else { "ifndef" };
+                    let directive_name = if keyword == "ifdef" {
+                        "ifdef"
+                    } else {
+                        "ifndef"
+                    };
                     let Some(ident) = parts.next() else {
                         return Err(PreprocessError::MissingCondition {
                             directive: directive_name,
@@ -1011,10 +1024,7 @@ outer_off
         );
 
         let none = ShaderDefines::new();
-        assert_eq!(
-            preprocess_shader(src, &none).expect("none"),
-            "outer_off\n"
-        );
+        assert_eq!(preprocess_shader(src, &none).expect("none"), "outer_off\n");
     }
 
     #[test]

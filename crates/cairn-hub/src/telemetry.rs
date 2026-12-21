@@ -216,11 +216,7 @@ impl TimingStats {
         if self.samples.is_empty() {
             return None;
         }
-        let clamped = if p.is_nan() {
-            0.0
-        } else {
-            p.clamp(0.0, 100.0)
-        };
+        let clamped = if p.is_nan() { 0.0 } else { p.clamp(0.0, 100.0) };
 
         let mut sorted: Vec<f64> = self.samples.iter().copied().collect();
         sorted.sort_by(f64::total_cmp);
@@ -781,7 +777,9 @@ mod tests {
         collector.record_duration("shader.compile", Duration::from_millis(25));
         collector.record_event_at(EventKind::Lifecycle, "hub.ready", 1.0, 123);
 
-        let json = collector.to_json().expect("compact json export should succeed");
+        let json = collector
+            .to_json()
+            .expect("compact json export should succeed");
         let pretty = collector
             .to_json_pretty()
             .expect("pretty json export should succeed");

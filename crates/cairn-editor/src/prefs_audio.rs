@@ -2,7 +2,7 @@
 //!
 //! Provides [`AudioPrefs`], a serializable configuration struct with
 //! `#[serde(default)]` resilience, range validation, default reset, and
-//! presets matching `cairn-audio` / `cairn-core` mixer defaults.
+//! presets matching `cairn-audio` / `cairn-sound` mixer defaults.
 
 use serde::{Deserialize, Serialize};
 
@@ -305,7 +305,8 @@ mod tests {
         let roundtrip: AudioPrefs = serde_json::from_str(&json).expect("deserialize AudioPrefs");
         assert_eq!(roundtrip, prefs);
 
-        let from_empty: AudioPrefs = serde_json::from_str("{}").expect("empty object uses defaults");
+        let from_empty: AudioPrefs =
+            serde_json::from_str("{}").expect("empty object uses defaults");
         assert_eq!(from_empty, AudioPrefs::default());
 
         let partial: AudioPrefs =

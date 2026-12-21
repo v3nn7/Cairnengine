@@ -1,4 +1,4 @@
-//! Unity UI Builder / Unreal UMG style Game UI Editor panel wrapping `cairn_core::game_ui`.
+//! Unity UI Builder / Unreal UMG style Game UI Editor panel wrapping `cairn_ui::game_ui`.
 //!
 //! Provides:
 //! - Document selector & creation bar for managing a [`GameUi`] collection
@@ -8,7 +8,7 @@
 //! - Palette toolbar with Add Label / Add Button / Add Panel / Delete buttons
 //! - Selected widget property inspector for rect, visibility, and kind-specific fields
 
-use cairn_core::game_ui::{GameUi, UiColor, UiDocument, UiNode, UiNodeKind, UiRect};
+use cairn_ui::game_ui::{GameUi, UiColor, UiDocument, UiNode, UiNodeKind, UiRect};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
     Ui, Vec2,
