@@ -1,0 +1,84 @@
+name: Verify Windows distribution
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verify-windows.yml'
+      - 'scripts/cairn-installer.nsi'
+      - 'scripts/package-windows.ps1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install NSIS if missing
+        shell: pwsh
+        run: |
+          $available = (Get-Command makensis.exe -ErrorAction SilentlyContinue) -or
+            (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe") -or
+            (Test-Path "$env:ProgramFiles\NSIS\makensis.exe")
+          if (-not $available) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "NSIS installation failed" }
+          }
+
+      - name: Build Windows release
+        run: cargo build --workspace --locked --release
+
+      - name: Package and verify ZIP and installer
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "Could not read Cargo metadata" }
+          $version = ($metadata.packages | Where-Object name -eq 'cairn-editor').version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected editor version" }
+          & .\scripts\package-windows.ps1 -Version $version -BuildInstaller
+
+          $zip = Join-Path $PWD 'dist\cairn-windows-x86_64.zip'
+          $setup = Join-Path $PWD "dist\CairnEngine-Setup-$version.exe"
+          $scratch = Join-Path $env:RUNNER_TEMP ("cairn-smoke-" + [guid]::NewGuid())
+          $unpacked = Join-Path $scratch 'zip'
+          $installed = Join-Path $scratch 'install'
+          Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+          $files = Get-ChildItem -LiteralPath $unpacked -File
+          foreach ($name in 'cairn-hub.exe', 'cairn-editor.exe', 'cairn-app.exe', 'cairn-mcp.exe') {
+            if ($name -notin $files.Name) { throw "Missing $name in ZIP" }
+          }
+          if (-not ($files | Where-Object Extension -eq '.dll')) { throw 'No DLLs in ZIP' }
+
+          $process = Start-Process -FilePath $setup -ArgumentList "/S /D=$installed" -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CairnEngine'
+          if ((Get-ItemPropertyValue -Path $key -Name DisplayVersion) -ne $version) {
+            throw 'Unexpected installed version'
+          }
+          foreach ($file in $files) {
+            $installedFile = Join-Path $installed $file.Name
+            if ((Get-FileHash -LiteralPath $installedFile).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+              throw "Installed file does not match ZIP: $($file.Name)"
+            }
+          }
+          $uninstaller = Join-Path $installed 'Uninstall.exe'
+          $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path (Join-Path $installed 'cairn-hub.exe'))) {
+            throw 'Uninstall did not clean up the installation'
+          }
+
+      - name: Store verified Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-windows-distribution
+          path: |
+            dist/cairn-windows-x86_64.zip
+            dist/CairnEngine-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 7
