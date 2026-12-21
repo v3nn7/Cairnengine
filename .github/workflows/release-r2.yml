@@ -39,7 +39,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev libasound2-dev
 
       - name: Build Cairn Engine (release)
         run: cargo build --workspace --release
