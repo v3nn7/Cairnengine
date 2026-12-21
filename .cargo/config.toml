@@ -1,17 +1,36 @@
+# Cairn Engine linkage model — read before changing any crate-type or rustflags.
+#
+# Most engine crates use crate-type = ["rlib", "dylib"]: Rust consumers link the
+# rlib (upstream crates statically embedded) while .dll/.so artifacts are still
+# emitted for distribution. Two exceptions: `cairn-base` and `cairn-components`
+# are rlib-only, and their DLL artifacts are emitted by the thin shim crates
+# `crates/cairn-base-dll` / `crates/cairn-components-dll` (`pub use cairn_base::*`).
+#
+# Why the shims exist: cargo injects `-C prefer-dynamic` into every dylib
+# producing unit of a NON-primary package (cargo src/compiler/mod.rs:
+# `contains_dy_lib && !is_primary_package(unit)`). Under prefer-dynamic, rustc's
+# dependency_format resolver dynamically links sibling dylibs and rejects the
+# unit when two of them record the same upstream crate (serde/glam/...) as
+# statically embedded ("cannot satisfy dependencies so X only shows up once";
+# see rust-lang/cargo#3178, #12260, #16000). Every engine crate depends on
+# base/components, so a dylib-form base+components would make `scene` and
+# `tools` conflict in any `cargo build -p <consumer>` subset build. The shims
+# are never depended upon, so they are always primary packages and statically
+# link their rlib — no conflict is possible.
+#
+# Do NOT re-add `-C prefer-dynamic` to rustflags here, and do NOT add a second
+# dylib-form engine dependency to any rlib+dylib crate: at most one dylib-form
+# engine dep per crate keeps subset builds green (current state: scene/tools/
+# dynamics/sound/collab/render depend on `cairn-scene` only).
+
 [target.x86_64-unknown-linux-gnu]
-rustflags = ["-C", "prefer-dynamic", "-C", "link-arg=-Wl,-rpath,$ORIGIN"]
+rustflags = ["-C", "link-arg=-Wl,-rpath,$ORIGIN"]
 
 [target.aarch64-unknown-linux-gnu]
-rustflags = ["-C", "prefer-dynamic", "-C", "link-arg=-Wl,-rpath,$ORIGIN"]
-
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "prefer-dynamic"]
-
-[target.x86_64-pc-windows-gnu]
-rustflags = ["-C", "prefer-dynamic"]
+rustflags = ["-C", "link-arg=-Wl,-rpath,$ORIGIN"]
 
 [target.aarch64-apple-darwin]
-rustflags = ["-C", "prefer-dynamic", "-C", "link-arg=-Wl,-rpath,@executable_path"]
+rustflags = ["-C", "link-arg=-Wl,-rpath,@executable_path"]
 
 [target.x86_64-apple-darwin]
-rustflags = ["-C", "prefer-dynamic", "-C", "link-arg=-Wl,-rpath,@executable_path"]
+rustflags = ["-C", "link-arg=-Wl,-rpath,@executable_path"]

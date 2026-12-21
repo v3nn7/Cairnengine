@@ -578,7 +578,9 @@ impl ProjectTagManager {
     ///
     /// Returns `true` if `old_id` existed and `new_id` was not already present.
     pub fn rename_project_id(&mut self, old_id: &str, new_id: &str) -> bool {
-        if old_id == new_id || !self.entries.contains_key(old_id) || self.entries.contains_key(new_id)
+        if old_id == new_id
+            || !self.entries.contains_key(old_id)
+            || self.entries.contains_key(new_id)
         {
             return false;
         }
@@ -625,21 +627,23 @@ impl ProjectTagManager {
             let Some(m) = meta else {
                 return false;
             };
-            if !filter.any_tags.iter().any(|t| {
-                normalize_tag(t).is_some_and(|norm| m.tags.contains(&norm))
-            }) {
+            if !filter
+                .any_tags
+                .iter()
+                .any(|t| normalize_tag(t).is_some_and(|norm| m.tags.contains(&norm)))
+            {
                 return false;
             }
         }
 
-        if !filter.excluded_tags.is_empty() {
-            if let Some(m) = meta {
-                if filter.excluded_tags.iter().any(|t| {
-                    normalize_tag(t).is_some_and(|norm| m.tags.contains(&norm))
-                }) {
-                    return false;
-                }
-            }
+        if !filter.excluded_tags.is_empty()
+            && let Some(m) = meta
+            && filter
+                .excluded_tags
+                .iter()
+                .any(|t| normalize_tag(t).is_some_and(|norm| m.tags.contains(&norm)))
+        {
+            return false;
         }
 
         let query = filter.query.trim().to_lowercase();
@@ -695,10 +699,10 @@ impl ProjectTagManager {
     ///
     /// Parent directories are created if they do not exist.
     pub fn save_to_path(&self, path: &Path) -> Result<(), ProjectTagsError> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
 
         let json = self.to_json_pretty()?;
@@ -741,7 +745,11 @@ impl ProjectTagManager {
     }
 
     fn prune_if_empty(&mut self, project_id: &str) {
-        if self.entries.get(project_id).is_some_and(ProjectTagMeta::is_empty) {
+        if self
+            .entries
+            .get(project_id)
+            .is_some_and(ProjectTagMeta::is_empty)
+        {
             self.entries.remove(project_id);
         }
     }
@@ -854,7 +862,10 @@ mod tests {
     #[test]
     fn normalize_tag_trims_and_lowercases() {
         assert_eq!(normalize_tag("  RPG  "), Some("rpg".to_owned()));
-        assert_eq!(normalize_tag("3D-Platformer"), Some("3d-platformer".to_owned()));
+        assert_eq!(
+            normalize_tag("3D-Platformer"),
+            Some("3d-platformer".to_owned())
+        );
         assert_eq!(normalize_tag(""), None);
         assert_eq!(normalize_tag("   \t\n "), None);
     }
@@ -1107,7 +1118,8 @@ mod tests {
     #[test]
     fn file_persistence_save_load_and_missing_default() {
         let path = unique_temp_path("persist");
-        let default_mgr = ProjectTagManager::load_or_default(&path).expect("missing returns default");
+        let default_mgr =
+            ProjectTagManager::load_or_default(&path).expect("missing returns default");
         assert_eq!(default_mgr, ProjectTagManager::default());
 
         let mut mgr = ProjectTagManager::new();

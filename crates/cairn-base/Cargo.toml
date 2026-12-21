@@ -1,0 +1,18 @@
+[package]
+name = "cairn-base"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+# rlib-only: the `cairn_base.dll` artifact is emitted by the thin shim crate
+# `crates/cairn-base-dll` (rationale in .cargo/config.toml).
+crate-type = ["rlib"]
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true

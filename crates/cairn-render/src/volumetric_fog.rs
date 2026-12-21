@@ -144,7 +144,11 @@ impl FroxelGridConfig {
     /// When `depth_distribution == 1.0`, this is pure exponential slicing:
     /// `near * (far / near)^t`. When `depth_distribution == 0.0`, it is linear.
     pub fn depth_from_normalized(&self, t: f32) -> f32 {
-        let t = if t.is_finite() { t.clamp(0.0, 1.0) } else { 0.0 };
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let z_lin = self.near + (self.far - self.near) * t;
         if self.depth_distribution == 0.0 {
             return z_lin;
@@ -232,8 +236,16 @@ impl FroxelGridConfig {
 
     /// Maps normalized screen UV `(u, v)` and view-space depth to an integer [`FroxelCoord`].
     pub fn uv_depth_to_froxel(&self, u: f32, v: f32, view_depth: f32) -> FroxelCoord {
-        let u = if u.is_finite() { u.clamp(0.0, 1.0) } else { 0.0 };
-        let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        let u = if u.is_finite() {
+            u.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let v = if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let x = ((u * self.width as f32).floor() as i32).clamp(0, self.width as i32 - 1) as u32;
         let y = ((v * self.height as f32).floor() as i32).clamp(0, self.height as i32 - 1) as u32;
         let z = self.slice_index_from_depth(view_depth);
@@ -357,7 +369,10 @@ pub fn henyey_greenstein(cos_theta: f32, g: f32) -> f32 {
 pub fn henyey_greenstein_vecs(incoming_dir: Vec3, outgoing_dir: Vec3, g: f32) -> f32 {
     let in_len_sq = incoming_dir.length_squared();
     let out_len_sq = outgoing_dir.length_squared();
-    if in_len_sq <= 1e-12 || out_len_sq <= 1e-12 || !in_len_sq.is_finite() || !out_len_sq.is_finite()
+    if in_len_sq <= 1e-12
+        || out_len_sq <= 1e-12
+        || !in_len_sq.is_finite()
+        || !out_len_sq.is_finite()
     {
         return henyey_greenstein(0.0, 0.0);
     }
@@ -538,8 +553,11 @@ impl FroxelGrid {
                 for (z, &step_length) in thicknesses.iter().enumerate() {
                     let idx = x as usize + y as usize * w as usize + z * w as usize * h as usize;
                     if !saturated {
-                        accum =
-                            integrate_slice_energy_conserving(accum, self.samples[idx], step_length);
+                        accum = integrate_slice_energy_conserving(
+                            accum,
+                            self.samples[idx],
+                            step_length,
+                        );
                         if threshold > 0.0 && accum.transmittance <= threshold {
                             accum.transmittance = 0.0;
                             saturated = true;
@@ -559,8 +577,16 @@ impl FroxelGrid {
 
     /// Trilinearly interpolates the integrated volumetric grid using center-aligned coordinates.
     pub fn sample_integrated_trilinear(&self, u: f32, v: f32, view_depth: f32) -> IntegratedFroxel {
-        let u = if u.is_finite() { u.clamp(0.0, 1.0) } else { 0.0 };
-        let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        let u = if u.is_finite() {
+            u.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let v = if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
 
         let fx = (u * self.config.width as f32 - 0.5).clamp(0.0, (self.config.width - 1) as f32);
         let fy = (v * self.config.height as f32 - 0.5).clamp(0.0, (self.config.height - 1) as f32);
@@ -749,10 +775,7 @@ mod tests {
         // Integral over the unit sphere equals 1.
         for g in [-0.7_f32, -0.3, 0.0, 0.3, 0.7] {
             let integral = integrate_phase_over_sphere(g, 4096);
-            assert!(
-                approx_eq(integral, 1.0, 1e-3),
-                "g={g}, integral={integral}"
-            );
+            assert!(approx_eq(integral, 1.0, 1e-3), "g={g}, integral={integral}");
         }
 
         // Singularities and non-finite inputs remain finite.
@@ -813,7 +836,9 @@ mod tests {
         let expected_t = (-sigma_t * total_dist).exp();
         let expected_s = in_scatter * ((1.0 - expected_t) / sigma_t);
 
-        let end = grid.get_integrated(FroxelCoord::new(1, 0, cfg.depth - 1)).unwrap();
+        let end = grid
+            .get_integrated(FroxelCoord::new(1, 0, cfg.depth - 1))
+            .unwrap();
         assert!(approx_eq(end.transmittance, expected_t, 1e-5));
         assert!(approx_eq(end.in_scatter.x, expected_s.x, 1e-4));
         assert!(approx_eq(end.in_scatter.y, expected_s.y, 1e-4));
@@ -829,7 +854,9 @@ mod tests {
         grid.fill_uniform(FroxelSample::new(emission, 0.0));
         grid.integrate_front_to_back();
 
-        let end = grid.get_integrated(FroxelCoord::new(0, 0, cfg.depth - 1)).unwrap();
+        let end = grid
+            .get_integrated(FroxelCoord::new(0, 0, cfg.depth - 1))
+            .unwrap();
         assert_eq!(end.transmittance, 1.0);
         let expected = emission * (cfg.far - cfg.near);
         assert!((end.in_scatter - expected).length() < 1e-3);

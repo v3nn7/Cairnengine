@@ -294,7 +294,7 @@ impl OnePoleLowPass {
 
     /// Filters an interleaved stereo buffer (`[L0, R0, L1, R1, ...]`) in place.
     pub fn process_interleaved_f32(&mut self, buffer: &mut [f32]) {
-        for frame in buffer.chunks_exact_mut(2) {
+        for frame in buffer.as_chunks_mut::<2>().0 {
             frame[0] = self.process_left(frame[0]);
             frame[1] = self.process_right(frame[1]);
         }
@@ -537,12 +537,8 @@ impl AudioMixer {
     /// are split in voice order across worker threads into thread-local interleaved scratch
     /// buffers, summed deterministically in voice order, sanitized for NaN/inf, and clamped to
     /// `[-1.0, 1.0]`.
-    pub fn mix_interleaved_f32_parallel<F>(
-        &self,
-        output: &mut [f32],
-        threads: usize,
-        sample_fn: F,
-    ) where
+    pub fn mix_interleaved_f32_parallel<F>(&self, output: &mut [f32], threads: usize, sample_fn: F)
+    where
         F: Fn(&AudioVoice, usize) -> f32 + Sync,
     {
         if threads <= 1 || output.len() < 512 || self.voices.len() <= 1 || self.muted {
@@ -679,16 +675,44 @@ mod tests {
         mixer.set_bus_volume(AudioBusId::Music, -1.0); // clamped to 0.0
         mixer.set_bus_volume(AudioBusId::Voice, f32::NAN); // sanitized to 0.0
 
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Master), 0.5, EPS));
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Sfx), 0.2, EPS));
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Music), 0.0, EPS));
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Voice), 0.0, EPS));
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Ambient), 0.5, EPS));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Master),
+            0.5,
+            EPS
+        ));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Sfx),
+            0.2,
+            EPS
+        ));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Music),
+            0.0,
+            EPS
+        ));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Voice),
+            0.0,
+            EPS
+        ));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Ambient),
+            0.5,
+            EPS
+        ));
 
         // Individual bus mute
         mixer.set_bus_muted(AudioBusId::Sfx, true);
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Sfx), 0.0, EPS));
-        assert!(approx_eq(mixer.effective_bus_gain(AudioBusId::Ambient), 0.5, EPS));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Sfx),
+            0.0,
+            EPS
+        ));
+        assert!(approx_eq(
+            mixer.effective_bus_gain(AudioBusId::Ambient),
+            0.5,
+            EPS
+        ));
 
         // Non-spatial voice reflects bus attenuation
         let mut voice = AudioVoice::new(1, AudioBusId::Ambient);
@@ -1037,7 +1061,7 @@ mod tests {
         // Clamping and non-finite sanitization match in parallel mode.
         let mut clamped = vec![0.0_f32; 512];
         mixer.mix_interleaved_f32_parallel(&mut clamped, 4, |_v, _f| 2.0);
-        assert!(clamped.iter().all(|&s| s <= 1.0 && s >= -1.0));
+        assert!(clamped.iter().all(|&s| (-1.0..=1.0).contains(&s)));
 
         let mut sanitized = vec![1.0_f32; 512];
         mixer.mix_interleaved_f32_parallel(&mut sanitized, 4, |v, _f| {

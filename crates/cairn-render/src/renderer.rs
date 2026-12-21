@@ -1,10 +1,13 @@
 use anyhow::Result;
-use cairn_core::{FlyCamera, Scene};
+use cairn_scene::{FlyCamera, Scene};
+
+use std::collections::HashMap;
 use std::path::Path;
 use wgpu::util::DeviceExt;
 
 use crate::camera_uniform::{CameraUniform, ShadingMode};
 use crate::depth::DepthTexture;
+use crate::gltf_import::import_gltf_file;
 use crate::mesh::{InstanceRaw, Vertex, unit_cube_geometry};
 
 /// Reads back a 2D `COPY_SRC` texture into tightly packed `width * height * 4` bytes.
@@ -210,6 +213,14 @@ pub struct SceneRenderer {
     index_count: u32,
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
+    /// `None` means the file failed to load and should not be retried.
+    mesh_cache: HashMap<String, Option<GpuMesh>>,
+}
+
+struct GpuMesh {
+    vertex_buffer: wgpu::Buffer,
+    index_buffer: wgpu::Buffer,
+    index_count: u32,
 }
 
 impl SceneRenderer {
@@ -524,7 +535,64 @@ impl SceneRenderer {
             index_count: indices.len() as u32,
             instance_buffer,
             instance_capacity: initial_capacity,
+            mesh_cache: HashMap::new(),
         }
+    }
+
+    fn ensure_mesh(&mut self, device: &wgpu::Device, path: &str) {
+        if self.mesh_cache.contains_key(path) {
+            return;
+        }
+        let loaded = match import_gltf_file(Path::new(path)) {
+            Ok(mesh) if !mesh.vertices.is_empty() && !mesh.indices.is_empty() => {
+                let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Cairn glTF Vertex Buffer"),
+                    contents: bytemuck::cast_slice(&mesh.vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+                let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Cairn glTF Index Buffer"),
+                    contents: bytemuck::cast_slice(&mesh.indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                });
+                Some(GpuMesh {
+                    vertex_buffer,
+                    index_buffer,
+                    index_count: mesh.indices.len() as u32,
+                })
+            }
+            Ok(_) => {
+                log::warn!("glTF '{path}' has no triangles");
+                None
+            }
+            Err(err) => {
+                log::warn!("glTF '{path}' failed to load: {err:#}");
+                None
+            }
+        };
+        self.mesh_cache.insert(path.to_string(), loaded);
+    }
+
+    fn mesh_buffers(
+        &self,
+        path: &Option<String>,
+    ) -> (wgpu::Buffer, wgpu::Buffer, u32, wgpu::IndexFormat) {
+        if let Some(path) = path
+            && let Some(Some(mesh)) = self.mesh_cache.get(path)
+        {
+            return (
+                mesh.vertex_buffer.clone(),
+                mesh.index_buffer.clone(),
+                mesh.index_count,
+                wgpu::IndexFormat::Uint32,
+            );
+        }
+        (
+            self.vertex_buffer.clone(),
+            self.index_buffer.clone(),
+            self.index_count,
+            wgpu::IndexFormat::Uint16,
+        )
     }
 
     /// Controls whether the infinite anti-aliased editor grid is rendered
@@ -589,24 +657,66 @@ impl SceneRenderer {
         );
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&cam_uniform));
 
-        let instances: Vec<InstanceRaw> = scene
+        let mut grouped: Vec<(Option<String>, Vec<InstanceRaw>)> = Vec::new();
+        for entity in scene
             .entities
             .iter()
             .filter(|e| e.has_mesh_renderer && scene.is_effectively_visible(e.id))
-            .map(|e| InstanceRaw {
-                model: scene.world_matrix(e.id).to_cols_array_2d(),
-                color: [e.color[0], e.color[1], e.color[2], 1.0],
+        {
+            let key = entity
+                .mesh_path
+                .as_ref()
+                .map(|p| p.trim())
+                .filter(|p| !p.is_empty())
+                .map(|p| p.to_string());
+            let instance = InstanceRaw {
+                model: scene.world_matrix(entity.id).to_cols_array_2d(),
+                color: [entity.color[0], entity.color[1], entity.color[2], 1.0],
                 pbr: [
-                    e.roughness.clamp(0.04, 1.0),
-                    e.metallic.clamp(0.0, 1.0),
-                    e.ao.clamp(0.0, 1.0),
-                    if e.normal_map { 1.0 } else { 0.0 },
+                    entity.roughness.clamp(0.04, 1.0),
+                    entity.metallic.clamp(0.0, 1.0),
+                    entity.ao.clamp(0.0, 1.0),
+                    if entity.normal_map { 1.0 } else { 0.0 },
                 ],
-            })
-            .collect();
+            };
+            if let Some((_, bucket)) = grouped.iter_mut().find(|(k, _)| k == &key) {
+                bucket.push(instance);
+            } else {
+                grouped.push((key, vec![instance]));
+            }
+        }
+
+        for (key, _) in &grouped {
+            if let Some(path) = key {
+                self.ensure_mesh(device, path);
+            }
+        }
+
+        struct DrawRange {
+            path: Option<String>,
+            start: u32,
+            count: u32,
+        }
+        let mut instances = Vec::new();
+        let mut ranges = Vec::new();
+        for (path, bucket) in grouped {
+            if path.as_ref().is_some_and(|p| {
+                !self
+                    .mesh_cache
+                    .get(p)
+                    .and_then(|m| m.as_ref())
+                    .is_some_and(|m| m.index_count > 0)
+            }) {
+                continue;
+            }
+            let start = instances.len() as u32;
+            let count = bucket.len() as u32;
+            instances.extend(bucket);
+            ranges.push(DrawRange { path, start, count });
+        }
 
         if instances.len() > self.instance_capacity {
-            let new_capacity = instances.len().next_power_of_two();
+            let new_capacity = instances.len().next_power_of_two().max(64);
             self.instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Cairn Instance Buffer"),
                 size: (new_capacity * std::mem::size_of::<InstanceRaw>()) as u64,
@@ -619,6 +729,30 @@ impl SceneRenderer {
         if !instances.is_empty() {
             queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
         }
+
+        struct PreparedDraw {
+            vertices: wgpu::Buffer,
+            indices: wgpu::Buffer,
+            index_count: u32,
+            format: wgpu::IndexFormat,
+            start: u32,
+            count: u32,
+        }
+        let prepared: Vec<PreparedDraw> = ranges
+            .iter()
+            .map(|range| {
+                let (vertices, indices, index_count, format) = self.mesh_buffers(&range.path);
+                PreparedDraw {
+                    vertices,
+                    indices,
+                    index_count,
+                    format,
+                    start: range.start,
+                    count: range.count,
+                }
+            })
+            .collect();
+        let instance_buffer = self.instance_buffer.clone();
 
         // 1. Directional Sun Shadow Pass
         {
@@ -637,14 +771,19 @@ impl SceneRenderer {
                 timestamp_writes: None,
                 multiview_mask: None,
             });
-            if !instances.is_empty() {
+            if !prepared.is_empty() {
                 shadow_pass.set_pipeline(&self.shadow_pipeline);
                 shadow_pass.set_bind_group(0, &self.camera_bind_group, &[]);
-                shadow_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-                shadow_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-                shadow_pass
-                    .set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-                shadow_pass.draw_indexed(0..self.index_count, 0, 0..instances.len() as u32);
+                shadow_pass.set_vertex_buffer(1, instance_buffer.slice(..));
+                for draw in &prepared {
+                    shadow_pass.set_vertex_buffer(0, draw.vertices.slice(..));
+                    shadow_pass.set_index_buffer(draw.indices.slice(..), draw.format);
+                    shadow_pass.draw_indexed(
+                        0..draw.index_count,
+                        0,
+                        draw.start..draw.start + draw.count,
+                    );
+                }
             }
         }
 
@@ -681,14 +820,16 @@ impl SceneRenderer {
         pass.set_bind_group(0, &self.camera_bind_group, &[]);
         pass.draw(0..3, 0..1);
 
-        if !instances.is_empty() {
+        if !prepared.is_empty() {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
             pass.set_bind_group(1, &self.shadow_bind_group, &[]);
-            pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-            pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-            pass.draw_indexed(0..self.index_count, 0, 0..instances.len() as u32);
+            pass.set_vertex_buffer(1, instance_buffer.slice(..));
+            for draw in &prepared {
+                pass.set_vertex_buffer(0, draw.vertices.slice(..));
+                pass.set_index_buffer(draw.indices.slice(..), draw.format);
+                pass.draw_indexed(0..draw.index_count, 0, draw.start..draw.start + draw.count);
+            }
         }
 
         if self.show_grid {

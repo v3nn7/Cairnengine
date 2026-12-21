@@ -273,7 +273,12 @@ impl PageTable {
     /// Maps `page` to `tile`, recording `frame` as its last-used frame.
     ///
     /// Returns the previously mapped tile if `page` was already resident.
-    pub fn map(&mut self, page: VirtualPageId, tile: PhysicalTileId, frame: u64) -> Option<PhysicalTileId> {
+    pub fn map(
+        &mut self,
+        page: VirtualPageId,
+        tile: PhysicalTileId,
+        frame: u64,
+    ) -> Option<PhysicalTileId> {
         let prev = self.entries.insert(
             page,
             PageEntry {
@@ -529,11 +534,9 @@ impl LruTileAllocator {
             return false;
         }
         node.last_used_frame = frame;
-        if node.in_lru {
-            if self.tail != Some(idx) {
-                self.remove_from_lru(idx);
-                self.push_tail(idx);
-            }
+        if node.in_lru && self.tail != Some(idx) {
+            self.remove_from_lru(idx);
+            self.push_tail(idx);
         }
         true
     }

@@ -13,9 +13,14 @@ A clear and concise description of what the problem is.
 A clear and concise description of what you want to happen.
 
 ## Affected Crates
-- [ ] `cairn-core`
+- [ ] `cairn-scene` / `cairn-base` / `cairn-components`
+- [ ] `cairn-dynamics` / `cairn-sound` / `cairn-gameplay`
+- [ ] `cairn-procedural` / `cairn-collab` / `cairn-script-core`
+- [ ] `cairn-tools` / `cairn-ui` / `cairn-mcp`
 - [ ] `cairn-render`
+- [ ] `cairn-crypto` / `cairn-physics` / `cairn-audio` / `cairn-scripting`
 - [ ] `cairn-app`
 - [ ] `cairn-editor`
 - [ ] `cairn-hub`
+- [ ] `cairn-sdk`
 - [ ] `docs`

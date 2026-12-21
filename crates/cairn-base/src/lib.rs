@@ -1,0 +1,91 @@
+//! Foundational utilities: allocators, jobs, logging, time, UUIDs, math helpers, platform glue.
+
+pub mod alloc;
+pub mod animation;
+pub mod config_store;
+pub mod events;
+pub mod fiber_scheduler;
+pub mod gamepad;
+pub mod ik;
+pub mod input_actions;
+pub mod job;
+pub mod localization;
+pub mod lock_free;
+pub mod logger;
+pub mod noise;
+pub mod platform;
+pub mod runtime;
+pub mod spline;
+pub mod spline_mesh;
+pub mod time;
+pub mod tween;
+pub mod uuid;
+
+pub use alloc::{ArenaAllocator, FrameAllocator, PoolAllocator, PoolHandle};
+pub use animation::{AnimatorStateMachine, StateTransition, TransitionCondition};
+pub use ik::{TwoBoneIkResult, solve_two_bone_ik};
+pub use job::JobSystem;
+pub use lock_free::LockFreeQueue;
+pub use runtime::{InputActions, Localization, SaveData};
+pub use time::Time;
+pub use uuid::Uuid;
+
+static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Atomically writes `contents` to `path` via a unique sibling temp file and rename.
+pub fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(
+        ".{}.{}.{}.tmp",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("cairn"),
+        std::process::id(),
+        seq
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    if let Err(err) = fs::write(&tmp_path, contents) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err)
+            .with_context(|| format!("Failed to write temp file: {}", tmp_path.display()));
+    }
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err)
+            .with_context(|| format!("Failed to atomically replace file: {}", path.display()));
+    }
+    Ok(())
+}
+use anyhow::{Context, Result};
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atomic_write_creates_overwrites_and_cleans_temp() {
+        let dir = std::env::temp_dir().join("cairn_core_atomic_write_test");
+        let _ = fs::remove_dir_all(&dir);
+        let target = dir.join("nested/state.json");
+
+        atomic_write(&target, b"{\"v\":1}").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"v\":1}");
+
+        atomic_write(&target, b"{\"v\":2}").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"v\":2}");
+
+        let entries: Vec<_> = fs::read_dir(dir.join("nested"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["state.json"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

@@ -2,7 +2,7 @@
 
 Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ ]` planned
 
-## 1. Architektura i Rdzeń (`cairn-core`)
+## 1. Architektura i Rdzeń (`cairn-base` + crate'y domenowe po rozbiłce `cairn-core`)
 - [x] `MemoryAllocators`: `ArenaAllocator`, `FrameAllocator`, `PoolAllocator<T>` (`alloc.rs`)
 - [x] `LockFreeQueue<T>`: bounded wait-free SPSC ring queue (`lock_free.rs`)
 - [x] `Uuid`: zero-dep 128-bit UUID v4 (`uuid.rs`)
@@ -66,7 +66,7 @@ Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ 
 - [x] `ConsolePanel` (live log stream + `MCP: Ready` status badge)
 - [x] `ProfilerPanel` (FPS / frame time / entity & viewport readout)
 - [x] `TransformGizmo` (Move, Rotate, Scale + grid snap) & `ColliderGizmo` (world-space wireframe)
-- [x] `McpServer` (`cairn-mcp`, stdio JSON-RPC 2.0, 25 tools incl. `entity_set_material`)
+- [x] `McpServer` (`cairn-mcp`, stdio JSON-RPC 2.0, 40 tools incl. `entity_set_material`)
 - [x] Hub & Launcher (`cairn-hub`, project list, starter templates, `UpdateManifest`)
 - [x] `StandalonePlayer` (`cairn-app`)
 - [ ] `MaterialEditor`, `GraphEditorPanel`, `CodeEditorPanel`, `LandscapeEditorPanel`, `TilemapPalettePanel`, `TimelinePanel`, `UiEditorPanel`, `QuickOpen`, `Thumbnails`

@@ -3,12 +3,12 @@
 //! Renders a Graphite Dark toolbar with Pause/Resume and Clear controls, a
 //! frame-time sparkline bar chart with 8.3 ms (120 FPS) and 16.6 ms (60 FPS)
 //! guide lines, and a sortable/filterable CPU scope breakdown table backed by
-//! [`cairn_core::Profiler`].
+//! [`cairn_tools::Profiler`].
 
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use cairn_core::Profiler;
+use cairn_tools::Profiler;
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
 // Graphite Dark palette matching `cairn-editor/src/main.rs` and sibling panels.
@@ -489,7 +489,7 @@ fn show_scope_table(ui: &mut egui::Ui, state: &mut ProfilerPanelState, profiler:
 
     let filter = state.filter_query.trim().to_ascii_lowercase();
     let total_avg_ms: f32 = profiler.scopes().values().map(|s| s.avg_ms).sum();
-    let mut rows: Vec<(&str, &cairn_core::ScopeSample)> = profiler
+    let mut rows: Vec<(&str, &cairn_tools::ScopeSample)> = profiler
         .scopes()
         .iter()
         .filter(|(name, _)| filter.is_empty() || name.to_ascii_lowercase().contains(&filter))

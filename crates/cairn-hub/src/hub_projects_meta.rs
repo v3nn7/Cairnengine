@@ -97,9 +97,8 @@ impl ProjectMetaStore {
         }
         let json = serde_json::to_string_pretty(self)
             .context("Failed to serialize project metadata store to JSON")?;
-        fs::write(path, json).with_context(|| {
-            format!("Failed to write project metadata store: {}", path.display())
-        })
+        fs::write(path, json)
+            .with_context(|| format!("Failed to write project metadata store: {}", path.display()))
     }
 
     /// Returns a reference to the metadata entry for `path`, if present.
@@ -340,8 +339,8 @@ mod tests {
         let loaded = ProjectMetaStore::load(&file).expect("load should succeed");
         assert_eq!(loaded, store);
 
-        let missing_loaded =
-            ProjectMetaStore::load(dir.join("does_not_exist.json")).expect("missing file loads empty");
+        let missing_loaded = ProjectMetaStore::load(dir.join("does_not_exist.json"))
+            .expect("missing file loads empty");
         assert!(missing_loaded.entries.is_empty());
 
         fs::remove_dir_all(&dir).expect("should clean up temp directory");

@@ -184,8 +184,11 @@ impl DecalProjectionMatrices {
         let world_to_local = local_to_world.inverse();
 
         // Map canonical [-1, 1]^3 to [0, 1]^3: p_uv = p_local * 0.5 + 0.5
-        let local_to_unit_uv =
-            Mat4::from_scale_rotation_translation(Vec3::splat(0.5), Quat::IDENTITY, Vec3::splat(0.5));
+        let local_to_unit_uv = Mat4::from_scale_rotation_translation(
+            Vec3::splat(0.5),
+            Quat::IDENTITY,
+            Vec3::splat(0.5),
+        );
         let world_to_uv_depth = local_to_unit_uv * world_to_local;
         let world_normal_dir = (rot * Vec3::Z).normalize();
 
@@ -245,7 +248,11 @@ impl DecalProjectionMatrices {
     ///
     /// Returns `None` if the point lies outside the decal box.
     #[must_use]
-    pub fn project_to_atlas_uv(&self, world_pos: Vec3, uv_rect: AtlasUvRect) -> Option<(Vec2, f32)> {
+    pub fn project_to_atlas_uv(
+        &self,
+        world_pos: Vec3,
+        uv_rect: AtlasUvRect,
+    ) -> Option<(Vec2, f32)> {
         let uv_depth = self.project_world_point(world_pos)?;
         let atlas_uv = uv_rect.remap_uv(uv_depth.truncate());
         Some((atlas_uv, uv_depth.z))
@@ -304,11 +311,7 @@ impl NormalFadeParams {
     ///
     /// `start_deg` is where fade begins (weight `1.0` for angles `<= start_deg`).
     /// `end_deg` is where fade finishes (weight `0.0` for angles `>= end_deg`).
-    pub fn from_degrees(
-        start_deg: f32,
-        end_deg: f32,
-        two_sided: bool,
-    ) -> Result<Self, DecalError> {
+    pub fn from_degrees(start_deg: f32, end_deg: f32, two_sided: bool) -> Result<Self, DecalError> {
         if !start_deg.is_finite()
             || !end_deg.is_finite()
             || start_deg < 0.0
@@ -462,7 +465,8 @@ pub fn evaluate_decal_sample(
         return None;
     }
 
-    let normal_weight = normal_fade_weight(world_normal, matrices.world_normal_dir, desc.normal_fade);
+    let normal_weight =
+        normal_fade_weight(world_normal, matrices.world_normal_dir, desc.normal_fade);
     if normal_weight <= 0.0 {
         return None;
     }
@@ -755,7 +759,11 @@ impl ShelfAtlasAllocator {
             .collect();
 
         // Tallest first reduces vertical waste across shelves; break ties by wider first.
-        items.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.cmp(&a.1)).then_with(|| a.0.cmp(&b.0)));
+        items.sort_by(|a, b| {
+            b.2.cmp(&a.2)
+                .then_with(|| b.1.cmp(&a.1))
+                .then_with(|| a.0.cmp(&b.0))
+        });
 
         let mut candidate = Self {
             width: self.width,
@@ -779,9 +787,16 @@ impl ShelfAtlasAllocator {
     }
 
     fn padded_size(&self, w: u32, h: u32) -> Result<(u32, u32), DecalError> {
-        let twice_pad = self.padding.checked_mul(2).ok_or(DecalError::PaddingTooLarge)?;
-        let pw = w.checked_add(twice_pad).ok_or(DecalError::PaddingTooLarge)?;
-        let ph = h.checked_add(twice_pad).ok_or(DecalError::PaddingTooLarge)?;
+        let twice_pad = self
+            .padding
+            .checked_mul(2)
+            .ok_or(DecalError::PaddingTooLarge)?;
+        let pw = w
+            .checked_add(twice_pad)
+            .ok_or(DecalError::PaddingTooLarge)?;
+        let ph = h
+            .checked_add(twice_pad)
+            .ok_or(DecalError::PaddingTooLarge)?;
         if pw > self.width || ph > self.height {
             return Err(DecalError::TileExceedsAtlas);
         }
@@ -877,7 +892,11 @@ mod tests {
         assert!(identity.abs_diff_eq(Mat4::IDENTITY, 1e-4));
 
         // Center maps to local (0,0,0) and UV-depth (0.5, 0.5, 0.5).
-        assert!(vec3_approx_eq(mats.world_to_box_local(t.position), Vec3::ZERO, 1e-5));
+        assert!(vec3_approx_eq(
+            mats.world_to_box_local(t.position),
+            Vec3::ZERO,
+            1e-5
+        ));
         let center_uv = mats.project_world_point(t.position).expect("inside");
         assert!(vec3_approx_eq(center_uv, Vec3::splat(0.5), 1e-5));
     }
@@ -936,24 +955,52 @@ mod tests {
         let mats = t.build_matrices().expect("valid");
         let (min, max) = mats.world_aabb();
         let expected_xy = std::f32::consts::SQRT_2;
-        assert!(vec3_approx_eq(min, Vec3::new(1.0 - expected_xy, 2.0 - expected_xy, 2.5), 1e-4));
-        assert!(vec3_approx_eq(max, Vec3::new(1.0 + expected_xy, 2.0 + expected_xy, 3.5), 1e-4));
+        assert!(vec3_approx_eq(
+            min,
+            Vec3::new(1.0 - expected_xy, 2.0 - expected_xy, 2.5),
+            1e-4
+        ));
+        assert!(vec3_approx_eq(
+            max,
+            Vec3::new(1.0 + expected_xy, 2.0 + expected_xy, 3.5),
+            1e-4
+        ));
     }
 
     #[test]
     fn normal_fade_smoothstep_and_two_sided() {
         let params = NormalFadeParams::from_cosines(0.8, 0.2, false).expect("valid");
-        assert!(approx_eq(normal_fade_weight(Vec3::Z, Vec3::Z, params), 1.0, 1e-5));
-        assert!(approx_eq(normal_fade_weight(Vec3::X, Vec3::Z, params), 0.0, 1e-5));
-        assert!(approx_eq(normal_fade_weight(-Vec3::Z, Vec3::Z, params), 0.0, 1e-5));
+        assert!(approx_eq(
+            normal_fade_weight(Vec3::Z, Vec3::Z, params),
+            1.0,
+            1e-5
+        ));
+        assert!(approx_eq(
+            normal_fade_weight(Vec3::X, Vec3::Z, params),
+            0.0,
+            1e-5
+        ));
+        assert!(approx_eq(
+            normal_fade_weight(-Vec3::Z, Vec3::Z, params),
+            0.0,
+            1e-5
+        ));
 
         // Midpoint cosine (0.5) should give smoothstep(0.5) = 0.5.
         let mid_normal = Vec3::new((1.0_f32 - 0.25).sqrt(), 0.0, 0.5);
-        assert!(approx_eq(normal_fade_weight(mid_normal, Vec3::Z, params), 0.5, 1e-5));
+        assert!(approx_eq(
+            normal_fade_weight(mid_normal, Vec3::Z, params),
+            0.5,
+            1e-5
+        ));
 
         // Two-sided accepts opposite normal.
         let two_sided = NormalFadeParams::from_cosines(0.8, 0.2, true).expect("valid");
-        assert!(approx_eq(normal_fade_weight(-Vec3::Z, Vec3::Z, two_sided), 1.0, 1e-5));
+        assert!(approx_eq(
+            normal_fade_weight(-Vec3::Z, Vec3::Z, two_sided),
+            1.0,
+            1e-5
+        ));
 
         // Zero and NaN normals always produce 0.
         assert_eq!(normal_fade_weight(Vec3::ZERO, Vec3::Z, params), 0.0);
@@ -1041,11 +1088,20 @@ mod tests {
 
     #[test]
     fn shelf_atlas_errors_and_overflow() {
-        assert_eq!(ShelfAtlasAllocator::new(0, 64, 0).err(), Some(DecalError::ZeroAtlasSize));
+        assert_eq!(
+            ShelfAtlasAllocator::new(0, 64, 0).err(),
+            Some(DecalError::ZeroAtlasSize)
+        );
         let mut atlas = ShelfAtlasAllocator::new(64, 64, 2).expect("valid");
         assert_eq!(atlas.allocate(0, 10).err(), Some(DecalError::ZeroTileSize));
-        assert_eq!(atlas.allocate(61, 10).err(), Some(DecalError::TileExceedsAtlas));
-        assert_eq!(atlas.allocate(u32::MAX, 1).err(), Some(DecalError::PaddingTooLarge));
+        assert_eq!(
+            atlas.allocate(61, 10).err(),
+            Some(DecalError::TileExceedsAtlas)
+        );
+        assert_eq!(
+            atlas.allocate(u32::MAX, 1).err(),
+            Some(DecalError::PaddingTooLarge)
+        );
 
         // 60 + 2*2 = 64 fills full width and height.
         atlas.allocate(60, 60).expect("fits exactly");
@@ -1058,7 +1114,10 @@ mod tests {
         let a = atlas.allocate(64, 20).expect("a");
         let b = atlas.allocate(64, 40).expect("b");
         atlas.remove(a.id).expect("remove a");
-        assert_eq!(atlas.remove(a.id).err(), Some(DecalError::UnknownEntry(a.id)));
+        assert_eq!(
+            atlas.remove(a.id).err(),
+            Some(DecalError::UnknownEntry(a.id))
+        );
         assert_eq!(atlas.live_count(), 1);
 
         let repacked = atlas.compact().expect("compact");

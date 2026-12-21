@@ -210,14 +210,14 @@ pub fn generate_tangent_frames(
         });
     }
 
-    if indices.len() % 3 != 0 {
+    if !indices.len().is_multiple_of(3) {
         return Err(TangentError::InvalidIndexCount(indices.len()));
     }
 
     let mut tan_accum = vec![Vec3::ZERO; vertex_count];
     let mut bitan_accum = vec![Vec3::ZERO; vertex_count];
 
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         let i0 = tri[0];
         let i1 = tri[1];
         let i2 = tri[2];

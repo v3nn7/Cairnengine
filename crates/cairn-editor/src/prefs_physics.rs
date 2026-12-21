@@ -382,8 +382,10 @@ mod tests {
 
     #[test]
     fn serde_roundtrip_and_partial_deserialization_use_defaults() {
-        let mut prefs = PhysicsPrefs::default();
-        prefs.gravity = [0.0, -15.0, 0.0];
+        let mut prefs = PhysicsPrefs {
+            gravity: [0.0, -15.0, 0.0],
+            ..Default::default()
+        };
         prefs.set_layer_collision(2, 5, false);
 
         let json = serde_json::to_string(&prefs).expect("serialize PhysicsPrefs");

@@ -375,10 +375,19 @@ impl CrashReport {
     pub fn to_markdown(&self) -> String {
         let mut out = String::new();
         out.push_str("# Crash Report\n\n");
-        out.push_str(&format!("- **Report ID:** `{}`\n", escape_inline_code(&self.report_id)));
-        out.push_str(&format!("- **Schema Version:** `{}`\n", self.schema_version));
+        out.push_str(&format!(
+            "- **Report ID:** `{}`\n",
+            escape_inline_code(&self.report_id)
+        ));
+        out.push_str(&format!(
+            "- **Schema Version:** `{}`\n",
+            self.schema_version
+        ));
         out.push_str(&format!("- **Severity:** `{}`\n", self.severity));
-        out.push_str(&format!("- **Created (Unix s):** `{}`\n", self.created_at_unix_secs));
+        out.push_str(&format!(
+            "- **Created (Unix s):** `{}`\n",
+            self.created_at_unix_secs
+        ));
         out.push_str(&format!(
             "- **Redactions:** {} total ({} secrets, {} paths, {} emails, {} ips, {} literals)\n",
             self.redaction_report.total(),
@@ -395,9 +404,15 @@ impl CrashReport {
 
         if let Some(panic) = &self.panic {
             out.push_str("\n## Panic Details\n\n");
-            out.push_str(&format!("- **Message:** {}\n", escape_table_cell(&panic.message)));
+            out.push_str(&format!(
+                "- **Message:** {}\n",
+                escape_table_cell(&panic.message)
+            ));
             if let Some(location) = &panic.location {
-                out.push_str(&format!("- **Location:** `{}`\n", escape_inline_code(location)));
+                out.push_str(&format!(
+                    "- **Location:** `{}`\n",
+                    escape_inline_code(location)
+                ));
             }
             if let Some(thread) = &panic.thread_name {
                 out.push_str(&format!("- **Thread:** `{}`\n", escape_inline_code(thread)));
@@ -860,7 +875,11 @@ impl CrashReportBundle {
 
     /// Returns the relative paths listed in the manifest.
     pub fn file_names(&self) -> Vec<&str> {
-        self.manifest.files.iter().map(|f| f.path.as_str()).collect()
+        self.manifest
+            .files
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect()
     }
 
     /// Writes `manifest.json`, `report.json`, `summary.md`, and `attachments/*`
@@ -966,15 +985,15 @@ impl Redactor {
         }
 
         // 3. Explicit home directory override (both slash styles).
-        if self.config.redact_home_dirs {
-            if let Some(home) = &self.config.home_dir_override {
-                let trimmed = home.trim_end_matches(['/', '\\']);
-                if !trimmed.is_empty() {
-                    let (next, count) = replace_path_prefix(&current, trimmed, REDACTED_HOME);
-                    if count > 0 {
-                        stats.paths_redacted += count;
-                        current = next;
-                    }
+        if self.config.redact_home_dirs
+            && let Some(home) = &self.config.home_dir_override
+        {
+            let trimmed = home.trim_end_matches(['/', '\\']);
+            if !trimmed.is_empty() {
+                let (next, count) = replace_path_prefix(&current, trimmed, REDACTED_HOME);
+                if count > 0 {
+                    stats.paths_redacted += count;
+                    current = next;
                 }
             }
         }
@@ -1176,7 +1195,10 @@ fn find_path_segment_end(slice: &str, sep: char) -> usize {
             || ch == '/'
             || ch == '\\'
             || ch.is_whitespace()
-            || matches!(ch, '"' | '\'' | ':' | ',' | ';' | ')' | ']' | '}' | '>' | '`')
+            || matches!(
+                ch,
+                '"' | '\'' | ':' | ',' | ';' | ')' | ']' | '}' | '>' | '`'
+            )
         {
             return idx;
         }
@@ -1191,89 +1213,86 @@ fn redact_inline_kv_secrets(input: &str) -> (String, usize) {
     let mut i = 0;
 
     while i < bytes.len() {
-        if is_key_boundary_before(bytes, i) {
-            if let Some(matched_key) = match_inline_kv_key(bytes, i) {
-                let mut j = i + matched_key.len();
+        if is_key_boundary_before(bytes, i)
+            && let Some(matched_key) = match_inline_kv_key(bytes, i)
+        {
+            let mut j = i + matched_key.len();
+            while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                j += 1;
+            }
+            if j < bytes.len() && (bytes[j] == b'=' || bytes[j] == b':') {
+                j += 1;
                 while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
                     j += 1;
                 }
-                if j < bytes.len() && (bytes[j] == b'=' || bytes[j] == b':') {
-                    j += 1;
-                    while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
-                        j += 1;
-                    }
 
-                    // Handle "Authorization: Bearer <token>" / "Basic <token>".
-                    let mut auth_scheme_end = j;
-                    if matched_key.eq_ignore_ascii_case("authorization") {
-                        for scheme in ["bearer ", "basic "] {
-                            if bytes.len() >= j + scheme.len()
-                                && input[j..j + scheme.len()].eq_ignore_ascii_case(scheme)
-                            {
-                                auth_scheme_end = j + scheme.len();
-                                break;
-                            }
+                // Handle "Authorization: Bearer <token>" / "Basic <token>".
+                let mut auth_scheme_end = j;
+                if matched_key.eq_ignore_ascii_case("authorization") {
+                    for scheme in ["bearer ", "basic "] {
+                        if bytes.len() >= j + scheme.len()
+                            && input[j..j + scheme.len()].eq_ignore_ascii_case(scheme)
+                        {
+                            auth_scheme_end = j + scheme.len();
+                            break;
                         }
                     }
+                }
 
-                    let val_start = auth_scheme_end;
-                    if input[val_start..].starts_with(REDACTED_SECRET) {
-                        let end = val_start + REDACTED_SECRET.len();
-                        out.push_str(&input[i..end]);
-                        i = end;
+                let val_start = auth_scheme_end;
+                if input[val_start..].starts_with(REDACTED_SECRET) {
+                    let end = val_start + REDACTED_SECRET.len();
+                    out.push_str(&input[i..end]);
+                    i = end;
+                    continue;
+                }
+
+                let (val_end, closing_quote) = if val_start < bytes.len()
+                    && (bytes[val_start] == b'"' || bytes[val_start] == b'\'')
+                {
+                    let q = bytes[val_start];
+                    let inner_start = val_start + 1;
+                    let mut k = inner_start;
+                    while k < bytes.len() && bytes[k] != q && bytes[k] != b'\n' && bytes[k] != b'\r'
+                    {
+                        k += 1;
+                    }
+                    let end = k;
+                    let quote_end = if k < bytes.len() && bytes[k] == q {
+                        k + 1
+                    } else {
+                        k
+                    };
+                    (end, Some((inner_start, quote_end, q as char)))
+                } else {
+                    let mut k = val_start;
+                    while k < bytes.len() && !is_secret_value_terminator(bytes[k]) {
+                        k += 1;
+                    }
+                    (k, None)
+                };
+
+                if let Some((inner_start, quote_end, q)) = closing_quote {
+                    let val = &input[inner_start..val_end];
+                    if !val.is_empty() && val != REDACTED_SECRET {
+                        out.push_str(&input[i..val_start]);
+                        out.push(q);
+                        out.push_str(REDACTED_SECRET);
+                        if quote_end > val_end {
+                            out.push(q);
+                        }
+                        count += 1;
+                        i = quote_end;
                         continue;
                     }
-
-                    let (val_end, closing_quote) = if val_start < bytes.len()
-                        && (bytes[val_start] == b'"' || bytes[val_start] == b'\'')
-                    {
-                        let q = bytes[val_start];
-                        let inner_start = val_start + 1;
-                        let mut k = inner_start;
-                        while k < bytes.len()
-                            && bytes[k] != q
-                            && bytes[k] != b'\n'
-                            && bytes[k] != b'\r'
-                        {
-                            k += 1;
-                        }
-                        let end = k;
-                        let quote_end = if k < bytes.len() && bytes[k] == q {
-                            k + 1
-                        } else {
-                            k
-                        };
-                        (end, Some((inner_start, quote_end, q as char)))
-                    } else {
-                        let mut k = val_start;
-                        while k < bytes.len() && !is_secret_value_terminator(bytes[k]) {
-                            k += 1;
-                        }
-                        (k, None)
-                    };
-
-                    if let Some((inner_start, quote_end, q)) = closing_quote {
-                        let val = &input[inner_start..val_end];
-                        if !val.is_empty() && val != REDACTED_SECRET {
-                            out.push_str(&input[i..val_start]);
-                            out.push(q);
-                            out.push_str(REDACTED_SECRET);
-                            if quote_end > val_end {
-                                out.push(q);
-                            }
-                            count += 1;
-                            i = quote_end;
-                            continue;
-                        }
-                    } else {
-                        let val = &input[val_start..val_end];
-                        if !val.is_empty() && val != REDACTED_SECRET {
-                            out.push_str(&input[i..val_start]);
-                            out.push_str(REDACTED_SECRET);
-                            count += 1;
-                            i = val_end;
-                            continue;
-                        }
+                } else {
+                    let val = &input[val_start..val_end];
+                    if !val.is_empty() && val != REDACTED_SECRET {
+                        out.push_str(&input[i..val_start]);
+                        out.push_str(REDACTED_SECRET);
+                        count += 1;
+                        i = val_end;
+                        continue;
                     }
                 }
             }
@@ -1326,20 +1345,21 @@ fn redact_token_prefixes(input: &str) -> (String, usize) {
 
     while i < bytes.len() {
         let prev_ok = i == 0 || !is_token_char(bytes[i - 1]);
-        if prev_ok {
-            if let Some(prefix) = TOKEN_PREFIXES.iter().copied().find(|p| {
-                bytes.len() >= i + p.len() && &bytes[i..i + p.len()] == p.as_bytes()
-            }) {
-                let mut end = i + prefix.len();
-                while end < bytes.len() && is_token_char(bytes[end]) {
-                    end += 1;
-                }
-                if end - (i + prefix.len()) >= 8 {
-                    out.push_str(REDACTED_SECRET);
-                    count += 1;
-                    i = end;
-                    continue;
-                }
+        if prev_ok
+            && let Some(prefix) = TOKEN_PREFIXES
+                .iter()
+                .copied()
+                .find(|p| bytes.len() >= i + p.len() && &bytes[i..i + p.len()] == p.as_bytes())
+        {
+            let mut end = i + prefix.len();
+            while end < bytes.len() && is_token_char(bytes[end]) {
+                end += 1;
+            }
+            if end - (i + prefix.len()) >= 8 {
+                out.push_str(REDACTED_SECRET);
+                count += 1;
+                i = end;
+                continue;
             }
         }
 
@@ -1672,7 +1692,8 @@ mod tests {
         let redactor = Redactor::new(RedactionConfig::default());
         let mut stats = RedactionReport::default();
 
-        let input = "Authorization: Bearer my.jwt.token123 ghp_1234567890abcdef AKIAIOSFODNN7EXAMPLE";
+        let input =
+            "Authorization: Bearer my.jwt.token123 ghp_1234567890abcdef AKIAIOSFODNN7EXAMPLE";
         let once = redactor.redact_text(input, &mut stats);
         assert!(!once.contains("my.jwt.token123"));
         assert!(!once.contains("ghp_1234567890abcdef"));

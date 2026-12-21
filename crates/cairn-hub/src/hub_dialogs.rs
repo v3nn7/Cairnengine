@@ -302,7 +302,10 @@ mod tests {
 
     #[test]
     fn powershell_escaping_doubles_single_quotes() {
-        assert_eq!(escape_powershell_single_quoted("Select Folder"), "Select Folder");
+        assert_eq!(
+            escape_powershell_single_quoted("Select Folder"),
+            "Select Folder"
+        );
         assert_eq!(
             escape_powershell_single_quoted("O'Brien's Projects"),
             "O''Brien''s Projects"

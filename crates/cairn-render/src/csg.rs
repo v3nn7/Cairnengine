@@ -205,7 +205,11 @@ impl Polygon {
         if self.vertices.is_empty() {
             return Vec3::ZERO;
         }
-        let sum = self.vertices.iter().copied().fold(Vec3::ZERO, |acc, v| acc + v);
+        let sum = self
+            .vertices
+            .iter()
+            .copied()
+            .fold(Vec3::ZERO, |acc, v| acc + v);
         sum / self.vertices.len() as f32
     }
 
@@ -350,11 +354,13 @@ pub fn split_polygon(polygon: &Polygon, plane: &Plane, eps: f32) -> SplitResult 
             dedup_loop(&mut front_verts, eps);
             dedup_loop(&mut back_verts, eps);
 
-            if let Some(poly) = build_split_piece(front_verts, polygon.normal, polygon.material_id, eps)
+            if let Some(poly) =
+                build_split_piece(front_verts, polygon.normal, polygon.material_id, eps)
             {
                 result.front.push(poly);
             }
-            if let Some(poly) = build_split_piece(back_verts, polygon.normal, polygon.material_id, eps)
+            if let Some(poly) =
+                build_split_piece(back_verts, polygon.normal, polygon.material_id, eps)
             {
                 result.back.push(poly);
             }
@@ -697,11 +703,7 @@ pub fn clip_polygon_to_box(polygon: &Polygon, clip_box: &ConvexBox, eps: f32) ->
 
 /// Subtracts the interior of `cutter` from a convex [`Polygon`], returning the
 /// exterior pieces with their original winding and material ID preserved.
-pub fn subtract_polygon_by_box(
-    polygon: &Polygon,
-    cutter: &ConvexBox,
-    eps: f32,
-) -> Vec<Polygon> {
+pub fn subtract_polygon_by_box(polygon: &Polygon, cutter: &ConvexBox, eps: f32) -> Vec<Polygon> {
     let mut outside = Vec::new();
     let mut remaining = vec![polygon.clone()];
 
@@ -750,7 +752,10 @@ pub fn subtract_box_from_box(
     //    skipping any cutter face that is coplanar with a subject boundary face.
     let subject_planes = subject.planes();
     let cutter_planes = cutter.planes();
-    for (cutter_face, cutter_plane) in cutter.to_polygons(material_id).into_iter().zip(cutter_planes)
+    for (cutter_face, cutter_plane) in cutter
+        .to_polygons(material_id)
+        .into_iter()
+        .zip(cutter_planes)
     {
         let on_subject_boundary = subject_planes
             .iter()
@@ -819,12 +824,22 @@ mod tests {
         assert!(Plane::new(Vec3::ZERO, 1.0).is_none());
         assert!(Plane::from_points(Vec3::ZERO, Vec3::X, Vec3::X * 2.0).is_none());
 
-        let p = Plane::from_normal_point(Vec3::new(0.0, 2.0, 0.0), Vec3::new(0.0, 3.0, 0.0)).unwrap();
+        let p =
+            Plane::from_normal_point(Vec3::new(0.0, 2.0, 0.0), Vec3::new(0.0, 3.0, 0.0)).unwrap();
         assert_approx(p.normal.length(), 1.0, 1e-6);
         assert_approx(p.distance, 3.0, 1e-6);
-        assert_eq!(p.classify_point(Vec3::new(5.0, 4.0, -2.0), DEFAULT_EPSILON), PointSide::Front);
-        assert_eq!(p.classify_point(Vec3::new(0.0, 2.0, 0.0), DEFAULT_EPSILON), PointSide::Back);
-        assert_eq!(p.classify_point(Vec3::new(1.0, 3.0, 9.0), DEFAULT_EPSILON), PointSide::OnPlane);
+        assert_eq!(
+            p.classify_point(Vec3::new(5.0, 4.0, -2.0), DEFAULT_EPSILON),
+            PointSide::Front
+        );
+        assert_eq!(
+            p.classify_point(Vec3::new(0.0, 2.0, 0.0), DEFAULT_EPSILON),
+            PointSide::Back
+        );
+        assert_eq!(
+            p.classify_point(Vec3::new(1.0, 3.0, 9.0), DEFAULT_EPSILON),
+            PointSide::OnPlane
+        );
 
         let flipped = p.flipped();
         assert_eq!(
@@ -837,20 +852,32 @@ mod tests {
     fn plane_segment_intersection_handles_crossing_and_parallel() {
         let p = Plane::from_normal_point(Vec3::X, Vec3::new(2.0, 0.0, 0.0)).unwrap();
         let (hit, t) = p
-            .intersect_segment(Vec3::new(0.0, 1.0, 0.0), Vec3::new(4.0, 1.0, 0.0), DEFAULT_EPSILON)
+            .intersect_segment(
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(4.0, 1.0, 0.0),
+                DEFAULT_EPSILON,
+            )
             .unwrap();
         assert_approx(t, 0.5, 1e-6);
         assert!((hit - Vec3::new(2.0, 1.0, 0.0)).length() < 1e-5);
 
         // Parallel segment
         assert!(
-            p.intersect_segment(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 5.0, 0.0), DEFAULT_EPSILON)
-                .is_none()
+            p.intersect_segment(
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 5.0, 0.0),
+                DEFAULT_EPSILON
+            )
+            .is_none()
         );
         // Entirely on one side
         assert!(
-            p.intersect_segment(Vec3::new(3.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0), DEFAULT_EPSILON)
-                .is_none()
+            p.intersect_segment(
+                Vec3::new(3.0, 0.0, 0.0),
+                Vec3::new(5.0, 0.0, 0.0),
+                DEFAULT_EPSILON
+            )
+            .is_none()
         );
     }
 
@@ -899,7 +926,8 @@ mod tests {
         assert_eq!(s3.back.len(), 1);
         assert!(s3.front.is_empty());
 
-        let diagonal = Plane::from_normal_point(Vec3::new(1.0, 1.0, 0.0), Vec3::new(0.5, 0.5, 0.0)).unwrap();
+        let diagonal =
+            Plane::from_normal_point(Vec3::new(1.0, 1.0, 0.0), Vec3::new(0.5, 0.5, 0.0)).unwrap();
         let s4 = split_polygon(&quad, &diagonal, DEFAULT_EPSILON);
         assert_eq!(s4.front.len(), 1);
         assert_eq!(s4.back.len(), 1);
@@ -1021,7 +1049,8 @@ mod tests {
         assert!(ConvexBox::new(Vec3::new(2.0, 0.0, 0.0), Vec3::ONE).is_none());
         assert!(ConvexBox::new(Vec3::new(f32::NAN, 0.0, 0.0), Vec3::ONE).is_none());
 
-        let b = ConvexBox::from_center_half_extents(Vec3::new(1.0, 2.0, 3.0), Vec3::splat(0.5)).unwrap();
+        let b = ConvexBox::from_center_half_extents(Vec3::new(1.0, 2.0, 3.0), Vec3::splat(0.5))
+            .unwrap();
         let json = serde_json::to_string(&b).unwrap();
         let roundtrip: ConvexBox = serde_json::from_str(&json).unwrap();
         assert_eq!(b, roundtrip);

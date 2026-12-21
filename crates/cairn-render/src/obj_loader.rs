@@ -261,7 +261,7 @@ impl ObjMesh {
     pub fn generate_smooth_normals(&mut self) {
         let mut accum = vec![Vec3::ZERO; self.vertices.len()];
 
-        for tri in self.indices.chunks_exact(3) {
+        for tri in self.indices.as_chunks::<3>().0 {
             let i0 = tri[0] as usize;
             let i1 = tri[1] as usize;
             let i2 = tri[2] as usize;
@@ -791,7 +791,7 @@ fn parse_face_vertex(
 fn generate_missing_smooth_normals(mesh: &mut ObjMesh, vertex_has_normal: &[bool]) {
     let mut accum = vec![Vec3::ZERO; mesh.vertices.len()];
 
-    for tri in mesh.indices.chunks_exact(3) {
+    for tri in mesh.indices.as_chunks::<3>().0 {
         let i0 = tri[0] as usize;
         let i1 = tri[1] as usize;
         let i2 = tri[2] as usize;
@@ -1030,7 +1030,10 @@ mod tests {
         assert!((mat.opacity - 0.75).abs() < 1e-5);
         assert!((mat.ior - 1.45).abs() < 1e-5);
         assert_eq!(mat.illum, 2);
-        assert_eq!(mat.diffuse_map.as_deref(), Some("textures/stone_albedo.png"));
+        assert_eq!(
+            mat.diffuse_map.as_deref(),
+            Some("textures/stone_albedo.png")
+        );
         assert_eq!(mat.normal_map.as_deref(), Some("textures/stone_normal.png"));
         assert_eq!(
             mat.roughness_map.as_deref(),

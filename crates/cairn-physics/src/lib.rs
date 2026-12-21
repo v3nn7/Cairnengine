@@ -2,7 +2,7 @@
 //!
 //! Provides broadphase spatial hashing, narrowphase AABB contact generation,
 //! impulse-based resolution with restitution and Coulomb friction, raycasting,
-//! and a minimal C ABI version export. Has no dependency on `cairn-core`.
+//! and a minimal C ABI version export. Has no dependency on the engine crates.
 
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -587,11 +587,7 @@ impl PhysicsSolver {
         Self::detect_contacts_in_slice(&self.bodies, &pairs)
     }
 
-    fn detect_contacts_parallel(
-        &self,
-        grid: &SpatialGrid,
-        threads: usize,
-    ) -> Vec<ContactManifold> {
+    fn detect_contacts_parallel(&self, grid: &SpatialGrid, threads: usize) -> Vec<ContactManifold> {
         let pairs = grid.query_pairs();
         if threads <= 1 || pairs.len() < PARALLEL_PAIR_THRESHOLD {
             return Self::detect_contacts_in_slice(&self.bodies, &pairs);
@@ -773,7 +769,11 @@ mod tests {
         }
 
         let body = &solver.bodies[box_idx];
-        assert!((body.position.y - 0.5).abs() < 1e-3, "pos={}", body.position);
+        assert!(
+            (body.position.y - 0.5).abs() < 1e-3,
+            "pos={}",
+            body.position
+        );
         assert!(body.velocity.y.abs() < 1e-3, "vel={}", body.velocity);
         assert!(body.grounded);
     }
@@ -1158,7 +1158,9 @@ mod tests {
             }
 
             fn serialize_bytes(self, v: &[u8]) -> Result<Value, TestError> {
-                Ok(Value::Seq(v.iter().map(|&b| Value::U64(b as u64)).collect()))
+                Ok(Value::Seq(
+                    v.iter().map(|&b| Value::U64(b as u64)).collect(),
+                ))
             }
 
             fn serialize_none(self) -> Result<Value, TestError> {
@@ -1262,7 +1264,10 @@ mod tests {
             type Ok = Value;
             type Error = TestError;
 
-            fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), TestError> {
+            fn serialize_element<T: ?Sized + Serialize>(
+                &mut self,
+                value: &T,
+            ) -> Result<(), TestError> {
                 self.0.push(value.serialize(ValueSerializer)?);
                 Ok(())
             }
@@ -1276,7 +1281,10 @@ mod tests {
             type Ok = Value;
             type Error = TestError;
 
-            fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), TestError> {
+            fn serialize_element<T: ?Sized + Serialize>(
+                &mut self,
+                value: &T,
+            ) -> Result<(), TestError> {
                 self.0.push(value.serialize(ValueSerializer)?);
                 Ok(())
             }
@@ -1290,7 +1298,10 @@ mod tests {
             type Ok = Value;
             type Error = TestError;
 
-            fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), TestError> {
+            fn serialize_field<T: ?Sized + Serialize>(
+                &mut self,
+                value: &T,
+            ) -> Result<(), TestError> {
                 self.0.push(value.serialize(ValueSerializer)?);
                 Ok(())
             }
@@ -1311,7 +1322,8 @@ mod tests {
                 key: &'static str,
                 value: &T,
             ) -> Result<(), TestError> {
-                self.0.push((key.to_owned(), value.serialize(ValueSerializer)?));
+                self.0
+                    .push((key.to_owned(), value.serialize(ValueSerializer)?));
                 Ok(())
             }
 
@@ -1339,7 +1351,10 @@ mod tests {
                 }
             }
 
-            fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), TestError> {
+            fn serialize_value<T: ?Sized + Serialize>(
+                &mut self,
+                value: &T,
+            ) -> Result<(), TestError> {
                 let key = self
                     .pending_key
                     .take()

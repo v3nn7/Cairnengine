@@ -7,10 +7,10 @@ authors.workspace = true
 repository.workspace = true
 
 [lib]
-crate-type = ["dylib"]
+crate-type = ["rlib", "dylib"]
 
 [dependencies]
-cairn-core.workspace = true
+cairn-scene.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 glam.workspace = true

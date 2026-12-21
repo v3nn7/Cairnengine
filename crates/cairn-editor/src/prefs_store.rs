@@ -3,7 +3,7 @@
 //!
 //! Provides [`PrefsCategory`], [`CustomPrefEntry`], and [`PreferencesIndex`] as a
 //! self-contained index and extensible key/value preference store backed by
-//! [`cairn_core::atomic_write`].
+//! [`cairn_base::atomic_write`].
 
 use std::fmt;
 use std::fs;
@@ -95,9 +95,7 @@ impl PrefsCategory {
             Self::Scripting => {
                 "External IDE path, hot-reload behavior, diagnostics, and script build options."
             }
-            Self::Appearance => {
-                "Color theme, font scaling, layout density, and accent colors."
-            }
+            Self::Appearance => "Color theme, font scaling, layout density, and accent colors.",
             Self::Project => {
                 "Project metadata, default asset paths, target platform, and build settings."
             }
@@ -167,15 +165,7 @@ impl PrefsCategory {
                 "wasm",
             ],
             Self::Appearance => &[
-                "theme",
-                "dark",
-                "light",
-                "font",
-                "scale",
-                "dpi",
-                "ui",
-                "color",
-                "layout",
+                "theme", "dark", "light", "font", "scale", "dpi", "ui", "color", "layout",
             ],
             Self::Project => &[
                 "manifest",
@@ -419,8 +409,7 @@ impl PreferencesIndex {
 
     /// Serializes this preferences index as pretty-printed JSON.
     pub fn to_json_string(&self) -> Result<String> {
-        serde_json::to_string_pretty(self)
-            .context("Failed to serialize editor preferences to JSON")
+        serde_json::to_string_pretty(self).context("Failed to serialize editor preferences to JSON")
     }
 
     /// Deserializes a [`PreferencesIndex`] from a JSON string.
@@ -431,7 +420,7 @@ impl PreferencesIndex {
     /// Atomically persists this preferences index to `path` as pretty-printed JSON.
     pub fn save_json(&self, path: impl AsRef<Path>) -> Result<()> {
         let json = self.to_json_string()?;
-        cairn_core::atomic_write(path.as_ref(), json.as_bytes())
+        cairn_base::atomic_write(path.as_ref(), json.as_bytes())
     }
 
     /// Loads [`PreferencesIndex`] from a JSON file at `path`.
@@ -466,9 +455,7 @@ fn resolve_default_path(
     if let Some(xdg) = xdg_config_home
         && !xdg.is_empty()
     {
-        return PathBuf::from(xdg)
-            .join("cairn-engine")
-            .join(PREFS_FILENAME);
+        return PathBuf::from(xdg).join("cairn-engine").join(PREFS_FILENAME);
     }
     if let Some(appdata) = appdata
         && !appdata.is_empty()

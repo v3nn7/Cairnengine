@@ -577,8 +577,7 @@ pub fn march_cloud_ray(
         let step_tau = density * step_len * sigma_t;
         total_tau += step_tau;
 
-        let light_tau =
-            march_light_optical_depth(pos, sun, &flat_params, time_sec, light_steps);
+        let light_tau = march_light_optical_depth(pos, sun, &flat_params, time_sec, light_steps);
         let light_atten = beer_powder(light_tau, flat_params.powder_strength);
         let step_trans = beer_lambert(step_tau);
 
@@ -739,9 +738,21 @@ mod tests {
     fn remap_handles_normal_and_degenerate_ranges() {
         assert!(approx_eq(remap(5.0, 0.0, 10.0, 0.0, 1.0), 0.5, 1e-6));
         assert!(approx_eq(remap(5.0, 3.0, 3.0, 7.0, 9.0), 7.0, 1e-6));
-        assert!(approx_eq(remap_clamped(15.0, 0.0, 10.0, 0.0, 1.0), 1.0, 1e-6));
-        assert!(approx_eq(remap_clamped(-5.0, 0.0, 10.0, 0.0, 1.0), 0.0, 1e-6));
-        assert!(approx_eq(remap_clamped(-5.0, 0.0, 10.0, 1.0, 0.0), 1.0, 1e-6));
+        assert!(approx_eq(
+            remap_clamped(15.0, 0.0, 10.0, 0.0, 1.0),
+            1.0,
+            1e-6
+        ));
+        assert!(approx_eq(
+            remap_clamped(-5.0, 0.0, 10.0, 0.0, 1.0),
+            0.0,
+            1e-6
+        ));
+        assert!(approx_eq(
+            remap_clamped(-5.0, 0.0, 10.0, 1.0, 0.0),
+            1.0,
+            1e-6
+        ));
     }
 
     #[test]
@@ -842,10 +853,16 @@ mod tests {
     fn coverage_respects_extrema_and_is_deterministic() {
         let mut params = CloudLayerParams::scattered_cumulus();
         params.coverage = 0.0;
-        assert_eq!(procedural_coverage(Vec2::new(100.0, 200.0), &params, 0.0), 0.0);
+        assert_eq!(
+            procedural_coverage(Vec2::new(100.0, 200.0), &params, 0.0),
+            0.0
+        );
 
         params.coverage = 1.0;
-        assert_eq!(procedural_coverage(Vec2::new(100.0, 200.0), &params, 0.0), 1.0);
+        assert_eq!(
+            procedural_coverage(Vec2::new(100.0, 200.0), &params, 0.0),
+            1.0
+        );
 
         params.coverage = 0.55;
         let a = procedural_coverage(Vec2::new(1234.0, -5678.0), &params, 12.0);
@@ -868,8 +885,14 @@ mod tests {
         params.planet_radius = 0.0;
         params.coverage = 1.0;
 
-        assert_eq!(sample_cloud_density(Vec3::new(0.0, 100.0, 0.0), &params, 0.0), 0.0);
-        assert_eq!(sample_cloud_density(Vec3::new(0.0, 5_000.0, 0.0), &params, 0.0), 0.0);
+        assert_eq!(
+            sample_cloud_density(Vec3::new(0.0, 100.0, 0.0), &params, 0.0),
+            0.0
+        );
+        assert_eq!(
+            sample_cloud_density(Vec3::new(0.0, 5_000.0, 0.0), &params, 0.0),
+            0.0
+        );
 
         let inside = sample_cloud_density(Vec3::new(100.0, 2_500.0, 200.0), &params, 0.0);
         assert!(inside >= 0.0 && inside <= params.density_multiplier);

@@ -455,7 +455,9 @@ fn parse_prerelease(s: &str) -> Result<Vec<PrereleaseId>, SemVerError> {
                 )));
             }
             let num = part.parse::<u64>().map_err(|_| {
-                SemVerError::new(format!("numeric prerelease identifier '{part}' overflows u64"))
+                SemVerError::new(format!(
+                    "numeric prerelease identifier '{part}' overflows u64"
+                ))
             })?;
             ids.push(PrereleaseId::Numeric(num));
         } else {
@@ -928,8 +930,8 @@ fn parse_comparator(raw: &str) -> Result<Comparator, VersionReqError> {
         });
     }
 
-    let major = parse_numeric_component(parts[0], "major")
-        .map_err(|e| VersionReqError::new(e.message))?;
+    let major =
+        parse_numeric_component(parts[0], "major").map_err(|e| VersionReqError::new(e.message))?;
 
     let mut has_wildcard = false;
     let minor = match parts.get(1) {
@@ -938,9 +940,9 @@ fn parse_comparator(raw: &str) -> Result<Comparator, VersionReqError> {
             has_wildcard = true;
             None
         }
-        Some(p) => Some(
-            parse_numeric_component(p, "minor").map_err(|e| VersionReqError::new(e.message))?,
-        ),
+        Some(p) => {
+            Some(parse_numeric_component(p, "minor").map_err(|e| VersionReqError::new(e.message))?)
+        }
     };
 
     let patch = match parts.get(2) {
@@ -954,9 +956,9 @@ fn parse_comparator(raw: &str) -> Result<Comparator, VersionReqError> {
                 "numeric patch cannot follow wildcard minor in '{raw}'"
             )));
         }
-        Some(p) => Some(
-            parse_numeric_component(p, "patch").map_err(|e| VersionReqError::new(e.message))?,
-        ),
+        Some(p) => {
+            Some(parse_numeric_component(p, "patch").map_err(|e| VersionReqError::new(e.message))?)
+        }
     };
 
     if has_wildcard {
@@ -1281,10 +1283,7 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Vec<ValidationIssue> {
     }
 
     if manifest.authors.is_empty() {
-        issues.push(ValidationIssue::warning(
-            "authors",
-            "no authors specified",
-        ));
+        issues.push(ValidationIssue::warning("authors", "no authors specified"));
     }
 
     if manifest
@@ -1320,9 +1319,9 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Vec<ValidationIssue> {
         let field = format!("capabilities[{idx}]");
         if let PluginCapability::Custom(name) = cap
             && (name.trim().is_empty()
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b':'))
+                || !name.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b':'
+                }))
         {
             issues.push(ValidationIssue::error(
                 field.clone(),

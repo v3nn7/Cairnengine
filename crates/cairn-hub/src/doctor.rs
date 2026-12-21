@@ -471,7 +471,12 @@ pub fn validate_path(spec: &PathSpec) -> DiagnosticCheck {
             if spec.expectation == PathExpectation::CreatableDir
                 && err.kind() == std::io::ErrorKind::NotFound
             {
-                return validate_creatable_ancestor(&check_id, &title, &spec.path, spec.require_writable);
+                return validate_creatable_ancestor(
+                    &check_id,
+                    &title,
+                    &spec.path,
+                    spec.require_writable,
+                );
             }
 
             DiagnosticCheck::error(
@@ -733,7 +738,9 @@ pub fn check_graphics_backend(env: &GpuEnvironment) -> DiagnosticCheck {
             "Graphics backend",
             rec.rationale,
         )
-        .with_remediation("Install up-to-date GPU drivers or enable a software rasterizer fallback.");
+        .with_remediation(
+            "Install up-to-date GPU drivers or enable a software rasterizer fallback.",
+        );
     };
 
     if let Some(pref) = env.preferred_backend
@@ -743,11 +750,11 @@ pub fn check_graphics_backend(env: &GpuEnvironment) -> DiagnosticCheck {
             "graphics.backend",
             CheckCategory::Graphics,
             "Graphics backend",
-            format!(
-                "Preferred backend {pref} is unavailable; falling back to {primary}."
-            ),
+            format!("Preferred backend {pref} is unavailable; falling back to {primary}."),
         )
-        .with_remediation("Install drivers supporting the preferred backend or clear the override.");
+        .with_remediation(
+            "Install drivers supporting the preferred backend or clear the override.",
+        );
     }
 
     if !primary.is_hardware() {
@@ -1043,11 +1050,23 @@ mod tests {
     #[test]
     fn disk_budget_thresholds() {
         let gib = 1024_u64 * 1024 * 1024;
-        let ok = check_disk_budget(&DiskBudget::new("ws", "Workspace", 20 * gib, 10 * gib, 2 * gib));
+        let ok = check_disk_budget(&DiskBudget::new(
+            "ws",
+            "Workspace",
+            20 * gib,
+            10 * gib,
+            2 * gib,
+        ));
         assert_eq!(ok.severity, Severity::Ok);
         assert!(ok.remediation.is_none());
 
-        let warn = check_disk_budget(&DiskBudget::new("ws", "Workspace", 5 * gib, 10 * gib, 2 * gib));
+        let warn = check_disk_budget(&DiskBudget::new(
+            "ws",
+            "Workspace",
+            5 * gib,
+            10 * gib,
+            2 * gib,
+        ));
         assert_eq!(warn.severity, Severity::Warning);
         assert!(warn.remediation.is_some());
 
@@ -1133,7 +1152,11 @@ mod tests {
     fn backend_recommendation_respects_os_and_preference() {
         let win = GpuEnvironment {
             os: "windows".to_string(),
-            available_backends: vec![GraphicsBackend::Gl, GraphicsBackend::Vulkan, GraphicsBackend::Dx12],
+            available_backends: vec![
+                GraphicsBackend::Gl,
+                GraphicsBackend::Vulkan,
+                GraphicsBackend::Dx12,
+            ],
             preferred_backend: None,
             has_dedicated_gpu: true,
             vram_mb: Some(8192),
@@ -1141,7 +1164,10 @@ mod tests {
         };
         let win_rec = recommend_backend(&win);
         assert_eq!(win_rec.primary, Some(GraphicsBackend::Dx12));
-        assert_eq!(win_rec.fallbacks, vec![GraphicsBackend::Vulkan, GraphicsBackend::Gl]);
+        assert_eq!(
+            win_rec.fallbacks,
+            vec![GraphicsBackend::Vulkan, GraphicsBackend::Gl]
+        );
 
         let mac_pref = GpuEnvironment {
             os: "macos".to_string(),
@@ -1176,7 +1202,10 @@ mod tests {
             vram_mb: Some(1024),
             is_headless: false,
         };
-        assert_eq!(check_graphics_backend(&low_vram).severity, Severity::Warning);
+        assert_eq!(
+            check_graphics_backend(&low_vram).severity,
+            Severity::Warning
+        );
 
         let missing_pref = GpuEnvironment {
             os: "windows".to_string(),
@@ -1186,7 +1215,10 @@ mod tests {
             vram_mb: Some(8192),
             is_headless: false,
         };
-        assert_eq!(check_graphics_backend(&missing_pref).severity, Severity::Warning);
+        assert_eq!(
+            check_graphics_backend(&missing_pref).severity,
+            Severity::Warning
+        );
 
         let none = GpuEnvironment {
             os: "linux".to_string(),

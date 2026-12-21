@@ -160,11 +160,7 @@ impl FoamParams {
         } else {
             1.0
         };
-        let shaped = if raw <= 0.0 {
-            0.0
-        } else {
-            raw.powf(sharpness)
-        };
+        let shaped = if raw <= 0.0 { 0.0 } else { raw.powf(sharpness) };
         (shaped * self.intensity.clamp(0.0, 1.0)).clamp(0.0, 1.0)
     }
 }
@@ -383,7 +379,10 @@ impl WaterSurface {
         let mut rest_guess = world_xz;
         let mut sample = self.sample(rest_guess, time);
         for _ in 0..iterations {
-            let err = Vec2::new(sample.position.x - world_xz.x, sample.position.z - world_xz.y);
+            let err = Vec2::new(
+                sample.position.x - world_xz.x,
+                sample.position.z - world_xz.y,
+            );
             if !err.is_finite() || err.length_squared() <= EPSILON_SQ {
                 break;
             }
@@ -535,7 +534,10 @@ mod tests {
         let storm = WaterSurface::stormy_ocean(0.0);
         let grid = storm.eval_grid(Vec2::ZERO, Vec2::new(24.0, 24.0), 32, 32, 0.0);
         let max_foam = grid.iter().map(|s| s.foam).fold(0.0_f32, f32::max);
-        assert!(max_foam > 0.2, "expected foam on stormy crests, got {max_foam}");
+        assert!(
+            max_foam > 0.2,
+            "expected foam on stormy crests, got {max_foam}"
+        );
         assert!(grid.iter().all(|s| (0.0..=1.0).contains(&s.foam)));
     }
 
@@ -606,12 +608,23 @@ mod tests {
     #[test]
     fn eval_grid_dimensions_and_empty_edge_cases() {
         let surface = WaterSurface::calm_ocean(0.0);
-        assert!(surface.eval_grid(Vec2::ZERO, Vec2::splat(10.0), 0, 4, 0.0).is_empty());
-        assert!(surface.eval_grid(Vec2::ZERO, Vec2::splat(10.0), 4, 0, 0.0).is_empty());
+        assert!(
+            surface
+                .eval_grid(Vec2::ZERO, Vec2::splat(10.0), 0, 4, 0.0)
+                .is_empty()
+        );
+        assert!(
+            surface
+                .eval_grid(Vec2::ZERO, Vec2::splat(10.0), 4, 0, 0.0)
+                .is_empty()
+        );
 
         let grid = surface.eval_grid(Vec2::new(-5.0, -5.0), Vec2::new(10.0, 10.0), 4, 3, 0.0);
         assert_eq!(grid.len(), 5 * 4);
-        assert!(grid.iter().all(|s| s.position.is_finite() && s.normal.is_finite()));
+        assert!(
+            grid.iter()
+                .all(|s| s.position.is_finite() && s.normal.is_finite())
+        );
     }
 
     #[test]
@@ -629,12 +642,14 @@ mod tests {
     fn serde_json_roundtrip() {
         let surface = WaterSurface::stormy_ocean(2.5);
         let json = serde_json::to_string(&surface).expect("serialize water surface");
-        let restored: WaterSurface = serde_json::from_str(&json).expect("deserialize water surface");
+        let restored: WaterSurface =
+            serde_json::from_str(&json).expect("deserialize water surface");
         assert_eq!(surface, restored);
 
         let sample = surface.sample(Vec2::new(1.0, 2.0), 0.5);
         let sjson = serde_json::to_string(&sample).expect("serialize water sample");
-        let srestored: WaterSample = serde_json::from_str(&sjson).expect("deserialize water sample");
+        let srestored: WaterSample =
+            serde_json::from_str(&sjson).expect("deserialize water sample");
         assert_eq!(sample, srestored);
     }
 
