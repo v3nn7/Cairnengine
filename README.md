@@ -1,6 +1,61 @@
-# Cairn Engine
+<h1 align="center">Cairn Engine</h1>
 
-A modular 2D/3D game engine ecosystem (focused on realistic 3D) written in **Rust (edition 2024)**, licensed under **MPL-2.0**.
+<p align="center"><strong>A Rust game engine for building and playing 3D worlds.</strong></p>
+
+<p align="center">
+  <a href="https://v3nn7.github.io/Cairnengine/">Website</a> ·
+  <a href="https://github.com/v3nn7/Cairnengine/releases/latest">Download</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#headless-mcp">MCP tools</a>
+</p>
+
+![Textured stone arch rendered in Cairn Engine](docs/assets/cairn-glb-arch.webp)
+
+Cairn brings a project hub, a 3D editor, and a standalone runtime together in one Rust workspace. It uses **wgpu** for rendering and **rimgui** for the editor interface and is licensed under **MPL-2.0**.
+
+## Start here
+
+| Tool | What it's for |
+| :--- | :--- |
+| **Cairn Hub** | Create a project or pick one back up. |
+| **Cairn Editor** | Build a scene in the viewport, edit entities in the Inspector, and test in Play mode. |
+| **Cairn Runtime** | Launch the project without the editor. |
+| **Cairn MCP** | Inspect or edit a scene, validate shaders, and render a frame without opening the editor. |
+
+For a first look, grab the installer or portable package from [Releases](https://github.com/v3nn7/Cairnengine/releases/latest). For the latest source changes, use the commands below.
+
+## Quick start
+
+### Cairn Hub (Project Manager)
+```bash
+cargo run -p cairn-hub
+```
+
+### Cairn Editor
+```bash
+# Sandbox mode (default demo scene)
+cargo run -p cairn-editor
+
+# Open an existing project
+cargo run -p cairn-editor -- --project /path/to/project
+```
+
+**3D Viewport Controls:** hold **Right Mouse Button** over the Viewport and use `WASD` + `Q/E` (or `Space`/`Ctrl`), hold `Shift` to boost speed.
+
+### Standalone Runtime (`cairn-app`)
+```bash
+cargo run -p cairn-app -- --project /path/to/project
+```
+
+### Build & Test
+```bash
+cargo test --workspace
+cargo build --workspace
+```
+
+Engine crates (`cairn-base` … `cairn-ui`, plus `cairn-render`) use `crate-type = ["rlib", "dylib"]`: Rust consumers link each crate's `rlib` (upstream dependencies statically embedded, which keeps `cargo build`/`cargo test` conflict-free), while native dynamic libraries (`.so` on Linux, `.dll` on Windows, `.dylib` on macOS) are still emitted for distribution. `cairn-base` and `cairn-components` are the exceptions — rlib-only, with their DLL artifacts emitted by thin shim crates (`crates/cairn-base-dll`, `crates/cairn-components-dll`) — because rustc rejects units that dynamically link 2+ sibling engine dylibs sharing statically-embedded crates, which would break `cargo build -p <consumer>` subset builds; `.cargo/config.toml` documents the full linkage model. `$ORIGIN` / `@executable_path` rpath remains configured in `.cargo/config.toml` for Linux/macOS.
+<details>
+<summary>Workspace and rendering dependencies</summary>
 
 ## Workspace Architecture
 
@@ -36,47 +91,10 @@ A modular 2D/3D game engine ecosystem (focused on realistic 3D) written in **Rus
 ### Note on `wgpu` / `rimgui` Versions
 The editor and hub render with **`rimgui 0.2.0`** (`rimgui`, `rimgui-wgpu`, `rimgui-winit`, `rimgui-ttf`), so the workspace pins `wgpu = "30"` and `winit = "0.30"`. This ensures `cairn-render` and `cairn-editor` share the exact same `wgpu::Device` and `wgpu::TextureView` types for the offscreen 3D Viewport.
 
-## Running
+</details>
 
-### Cairn Hub (Project Manager)
-```bash
-cargo run -p cairn-hub
-```
 
-### Cairn Editor
-```bash
-# Sandbox mode (default demo scene)
-cargo run -p cairn-editor
-
-# Open an existing project
-cargo run -p cairn-editor -- --project /path/to/project
-```
-
-**3D Viewport Controls:** hold **Right Mouse Button** over the Viewport and use `WASD` + `Q/E` (or `Space`/`Ctrl`), hold `Shift` to boost speed.
-
-### Standalone Runtime (`cairn-app`)
-```bash
-cargo run -p cairn-app -- --project /path/to/project
-```
-
-### Build & Test
-```bash
-cargo test --workspace
-cargo build --workspace
-```
-
-Engine crates (`cairn-base` … `cairn-ui`, plus `cairn-render`) use `crate-type = ["rlib", "dylib"]`: Rust consumers link each crate's `rlib` (upstream dependencies statically embedded, which keeps `cargo build`/`cargo test` conflict-free), while native dynamic libraries (`.so` on Linux, `.dll` on Windows, `.dylib` on macOS) are still emitted for distribution. `cairn-base` and `cairn-components` are the exceptions — rlib-only, with their DLL artifacts emitted by thin shim crates (`crates/cairn-base-dll`, `crates/cairn-components-dll`) — because rustc rejects units that dynamically link 2+ sibling engine dylibs sharing statically-embedded crates, which would break `cargo build -p <consumer>` subset builds; `.cargo/config.toml` documents the full linkage model. `$ORIGIN` / `@executable_path` rpath remains configured in `.cargo/config.toml` for Linux/macOS.
-
-## GitHub Pages & Cloudflare R2 Releases
-
-- **GitHub Pages:** `.github/workflows/pages.yml` automatically deploys `docs/` on pushes to `main`. In GitHub repository **Settings → Pages**, set **Source** to **GitHub Actions**.
-- **Cloudflare R2:** `.github/workflows/release-r2.yml` builds Linux (`.tar.gz` with `.so`) and Windows (`.zip` with `.dll`) release bundles on `v*` tags or manual dispatch and uploads them to R2. Configure these repository secrets in **Settings → Secrets and variables → Actions**:
-  - `R2_ACCOUNT_ID`
-  - `R2_ACCESS_KEY_ID`
-  - `R2_SECRET_ACCESS_KEY`
-  - `R2_BUCKET_NAME`
-
-## Headless MCP Server (`cairn-mcp`)
+## Headless MCP
 
 `cairn-mcp` exposes Cairn Engine's headless `wgpu` renderer, scene graph, camera, simulation stepping, and `naga` WGSL shader validator over **Model Context Protocol (`stdio` / JSON-RPC 2.0)**.
 
@@ -135,3 +153,21 @@ Engine crates (`cairn-base` … `cairn-ui`, plus `cairn-render`) use `crate-type
   }
 }
 ```
+
+<details>
+<summary>Maintainer notes: GitHub Pages and release bundles</summary>
+
+## GitHub Pages & Cloudflare R2 Releases
+
+- **GitHub Pages:** `.github/workflows/pages.yml` automatically deploys `docs/` on pushes to `main`. In GitHub repository **Settings → Pages**, set **Source** to **GitHub Actions**.
+- **Cloudflare R2:** `.github/workflows/release-r2.yml` builds Linux (`.tar.gz` with `.so`) and Windows (`.zip` with `.dll`) release bundles on `v*` tags or manual dispatch and uploads them to R2. Configure these repository secrets in **Settings → Secrets and variables → Actions**:
+  - `R2_ACCOUNT_ID`
+  - `R2_ACCESS_KEY_ID`
+  - `R2_SECRET_ACCESS_KEY`
+  - `R2_BUCKET_NAME`
+
+</details>
+
+## License
+
+Cairn Engine is distributed under the [Mozilla Public License 2.0](LICENSE).
