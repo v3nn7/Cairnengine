@@ -213,14 +213,19 @@ pub struct SceneRenderer {
     index_count: u32,
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
-    /// `None` means the file failed to load and should not be retried.
+    materials: crate::gltf_textures::Materials,
+    cube_uv: wgpu::Buffer,
+    project_root: std::path::PathBuf,
     mesh_cache: HashMap<String, Option<GpuMesh>>,
 }
 
 struct GpuMesh {
+    bounds: Option<(glam::Vec3, glam::Vec3)>,
+    uv: wgpu::Buffer,
+    bindings: Vec<wgpu::BindGroup>,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
-    index_count: u32,
+    parts: Vec<crate::gltf_import::MeshPart>,
 }
 
 impl SceneRenderer {
@@ -345,11 +350,13 @@ impl SceneRenderer {
             ],
         });
 
+        let materials = crate::gltf_textures::Materials::new(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Cairn 3D Pipeline Layout"),
             bind_group_layouts: &[
                 Some(&camera_bind_group_layout),
                 Some(&shadow_bind_group_layout),
+                Some(&materials.layout),
             ],
             immediate_size: 0,
         });
@@ -430,7 +437,15 @@ impl SceneRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[Some(Vertex::layout()), Some(InstanceRaw::layout())],
+                buffers: &[
+                    Some(Vertex::layout()),
+                    Some(InstanceRaw::layout()),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: 24,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![8=>Float32x2,9=>Float32x4],
+                    }),
+                ],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -500,6 +515,11 @@ impl SceneRenderer {
         });
 
         let (vertices, indices) = unit_cube_geometry();
+        let cube_uv = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Cube UV fallback"),
+            contents: bytemuck::cast_slice(&vec![[0.0f32; 6]; vertices.len()]),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Cairn Cube Vertex Buffer"),
             contents: bytemuck::cast_slice(&vertices),
@@ -535,16 +555,63 @@ impl SceneRenderer {
             index_count: indices.len() as u32,
             instance_buffer,
             instance_capacity: initial_capacity,
+            materials,
+            cube_uv,
+            project_root: Default::default(),
             mesh_cache: HashMap::new(),
         }
     }
 
-    fn ensure_mesh(&mut self, device: &wgpu::Device, path: &str) {
+    /// Relative mesh references are anchored at the manifest directory.
+    pub fn set_project_root(&mut self, root: &Path) {
+        if self.project_root != root {
+            self.project_root = root.to_owned();
+            self.reload_project_models();
+        }
+    }
+
+    /// Discard uploaded models and failed loads so the next frame reads current assets.
+    pub fn reload_project_models(&mut self) {
+        self.mesh_cache.clear();
+    }
+
+    /// Returns the model-space bounds of an uploaded project model.
+    pub fn model_bounds(&self, path: &str) -> Option<(glam::Vec3, glam::Vec3)> {
+        self.mesh_cache.get(path.trim())?.as_ref()?.bounds
+    }
+
+    /// Prepare a model for drawing and return its bounds for camera framing.
+    pub fn prepare_model(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        path: &str,
+    ) -> Option<(glam::Vec3, glam::Vec3)> {
+        self.ensure_mesh(device, queue, path);
+        self.model_bounds(path)
+    }
+
+    fn ensure_mesh(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, path: &str) {
         if self.mesh_cache.contains_key(path) {
             return;
         }
-        let loaded = match import_gltf_file(Path::new(path)) {
+        let loaded = match import_gltf_file(&self.project_root.join(path)) {
             Ok(mesh) if !mesh.vertices.is_empty() && !mesh.indices.is_empty() => {
+                let max_size = device.limits().max_texture_dimension_2d;
+                if mesh
+                    .images
+                    .values()
+                    .any(|image| image.width().max(image.height()) > max_size)
+                {
+                    log::warn!(
+                        "glTF '{path}' exceeds the device texture size limit of {max_size}px"
+                    );
+                    self.mesh_cache.insert(path.to_owned(), None);
+                    return;
+                }
+                for warning in &mesh.warnings {
+                    log::warn!("{path}: {warning}");
+                }
                 let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Cairn glTF Vertex Buffer"),
                     contents: bytemuck::cast_slice(&mesh.vertices),
@@ -555,10 +622,24 @@ impl SceneRenderer {
                     contents: bytemuck::cast_slice(&mesh.indices),
                     usage: wgpu::BufferUsages::INDEX,
                 });
+                let data: Vec<_> = mesh
+                    .uvs
+                    .iter()
+                    .zip(&mesh.tangents)
+                    .map(|(&[u, v], &[x, y, z, w])| [u, v, x, y, z, w])
+                    .collect();
+                let uv = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("glTF UV and tangent"),
+                    contents: bytemuck::cast_slice(&data),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
                 Some(GpuMesh {
+                    bounds: mesh.bounds(),
+                    bindings: self.materials.upload(device, queue, &mesh),
+                    uv,
                     vertex_buffer,
                     index_buffer,
-                    index_count: mesh.indices.len() as u32,
+                    parts: mesh.parts,
                 })
             }
             Ok(_) => {
@@ -571,28 +652,6 @@ impl SceneRenderer {
             }
         };
         self.mesh_cache.insert(path.to_string(), loaded);
-    }
-
-    fn mesh_buffers(
-        &self,
-        path: &Option<String>,
-    ) -> (wgpu::Buffer, wgpu::Buffer, u32, wgpu::IndexFormat) {
-        if let Some(path) = path
-            && let Some(Some(mesh)) = self.mesh_cache.get(path)
-        {
-            return (
-                mesh.vertex_buffer.clone(),
-                mesh.index_buffer.clone(),
-                mesh.index_count,
-                wgpu::IndexFormat::Uint32,
-            );
-        }
-        (
-            self.vertex_buffer.clone(),
-            self.index_buffer.clone(),
-            self.index_count,
-            wgpu::IndexFormat::Uint16,
-        )
     }
 
     /// Controls whether the infinite anti-aliased editor grid is rendered
@@ -688,31 +747,60 @@ impl SceneRenderer {
 
         for (key, _) in &grouped {
             if let Some(path) = key {
-                self.ensure_mesh(device, path);
+                self.ensure_mesh(device, queue, path);
             }
         }
 
-        struct DrawRange {
-            path: Option<String>,
+        struct PreparedDraw {
+            uv: wgpu::Buffer,
+            bindings: wgpu::BindGroup,
+            vertices: wgpu::Buffer,
+            indices: wgpu::Buffer,
+            range: std::ops::Range<u32>,
+            format: wgpu::IndexFormat,
             start: u32,
             count: u32,
         }
         let mut instances = Vec::new();
-        let mut ranges = Vec::new();
+        let mut prepared = Vec::new();
         for (path, bucket) in grouped {
-            if path.as_ref().is_some_and(|p| {
-                !self
-                    .mesh_cache
-                    .get(p)
-                    .and_then(|m| m.as_ref())
-                    .is_some_and(|m| m.index_count > 0)
-            }) {
-                continue;
-            }
-            let start = instances.len() as u32;
             let count = bucket.len() as u32;
-            instances.extend(bucket);
-            ranges.push(DrawRange { path, start, count });
+            if let Some(path) = path {
+                let Some(Some(mesh)) = self.mesh_cache.get(&path) else {
+                    continue;
+                };
+                for (part, binding) in mesh.parts.iter().zip(&mesh.bindings) {
+                    let start = instances.len() as u32;
+                    instances.extend(bucket.iter().copied().map(|mut instance| {
+                        instance.color = part.material.base_color_factor;
+                        instance.pbr[0] = part.material.roughness_factor;
+                        instance.pbr[1] = part.material.metallic_factor;
+                        instance
+                    }));
+                    prepared.push(PreparedDraw {
+                        uv: mesh.uv.clone(),
+                        bindings: binding.clone(),
+                        vertices: mesh.vertex_buffer.clone(),
+                        indices: mesh.index_buffer.clone(),
+                        range: part.indices.clone(),
+                        format: wgpu::IndexFormat::Uint32,
+                        start,
+                        count,
+                    });
+                }
+            } else {
+                prepared.push(PreparedDraw {
+                    uv: self.cube_uv.clone(),
+                    bindings: self.materials.plain.clone(),
+                    vertices: self.vertex_buffer.clone(),
+                    indices: self.index_buffer.clone(),
+                    range: 0..self.index_count,
+                    format: wgpu::IndexFormat::Uint16,
+                    start: instances.len() as u32,
+                    count,
+                });
+                instances.extend(bucket);
+            }
         }
 
         if instances.len() > self.instance_capacity {
@@ -730,28 +818,6 @@ impl SceneRenderer {
             queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
         }
 
-        struct PreparedDraw {
-            vertices: wgpu::Buffer,
-            indices: wgpu::Buffer,
-            index_count: u32,
-            format: wgpu::IndexFormat,
-            start: u32,
-            count: u32,
-        }
-        let prepared: Vec<PreparedDraw> = ranges
-            .iter()
-            .map(|range| {
-                let (vertices, indices, index_count, format) = self.mesh_buffers(&range.path);
-                PreparedDraw {
-                    vertices,
-                    indices,
-                    index_count,
-                    format,
-                    start: range.start,
-                    count: range.count,
-                }
-            })
-            .collect();
         let instance_buffer = self.instance_buffer.clone();
 
         // 1. Directional Sun Shadow Pass
@@ -779,7 +845,7 @@ impl SceneRenderer {
                     shadow_pass.set_vertex_buffer(0, draw.vertices.slice(..));
                     shadow_pass.set_index_buffer(draw.indices.slice(..), draw.format);
                     shadow_pass.draw_indexed(
-                        0..draw.index_count,
+                        draw.range.clone(),
                         0,
                         draw.start..draw.start + draw.count,
                     );
@@ -826,9 +892,11 @@ impl SceneRenderer {
             pass.set_bind_group(1, &self.shadow_bind_group, &[]);
             pass.set_vertex_buffer(1, instance_buffer.slice(..));
             for draw in &prepared {
+                pass.set_bind_group(2, &draw.bindings, &[]);
+                pass.set_vertex_buffer(2, draw.uv.slice(..));
                 pass.set_vertex_buffer(0, draw.vertices.slice(..));
                 pass.set_index_buffer(draw.indices.slice(..), draw.format);
-                pass.draw_indexed(0..draw.index_count, 0, draw.start..draw.start + draw.count);
+                pass.draw_indexed(draw.range.clone(), 0, draw.start..draw.start + draw.count);
             }
         }
 

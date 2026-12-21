@@ -446,6 +446,41 @@ impl Scene {
         }
     }
 
+    /// Reparent while preserving world-space placement when the new local transform is TRS.
+    pub fn reparent_keep_world(&mut self, child: u64, parent: Option<u64>) -> bool {
+        let Some(entity) = self.entities.iter().find(|e| e.id == child) else {
+            return false;
+        };
+        if entity.parent_id == parent
+            || parent.is_some_and(|id| {
+                self.is_descendant(id, child) || !self.entities.iter().any(|e| e.id == id)
+            })
+        {
+            return false;
+        }
+        let world = self.world_matrix(child);
+        let local = parent.map_or(Mat4::IDENTITY, |id| self.world_matrix(id).inverse()) * world;
+        if !local.is_finite() || local.determinant().abs() < 1e-12 {
+            return false;
+        }
+        let (scale, rotation, position) = local.to_scale_rotation_translation();
+        let (y, x, z) = rotation.to_euler(EulerRot::YXZ);
+        let rotation_deg = Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees());
+        let mut candidate = entity.clone();
+        candidate.position = position;
+        candidate.scale = scale;
+        candidate.rotation_deg = rotation_deg;
+        // A rotated non-uniform parent can require shear. Editing TRS cannot represent it.
+        if !candidate.model_matrix().abs_diff_eq(local, 1e-4) || !self.set_parent(child, parent) {
+            return false;
+        }
+        let entity = self.entities.iter_mut().find(|e| e.id == child).unwrap();
+        entity.position = position;
+        entity.scale = scale;
+        entity.rotation_deg = rotation_deg;
+        true
+    }
+
     pub fn delete_entity_recursive(&mut self, root_id: u64) -> usize {
         let mut to_delete = vec![root_id];
         let mut i = 0;
@@ -890,13 +925,24 @@ impl Scene {
 
     /// Returns the ID of the closest visible entity intersected by the given world-space ray.
     pub fn pick_entity(&self, ray_origin: Vec3, ray_dir: Vec3) -> Option<u64> {
+        self.pick_entity_with_bounds(ray_origin, ray_dir, |_| None)
+    }
+
+    /// Picks using caller-provided model-space bounds, with unit bounds as the default.
+    pub fn pick_entity_with_bounds(
+        &self,
+        ray_origin: Vec3,
+        ray_dir: Vec3,
+        bounds: impl Fn(&Entity) -> Option<(Vec3, Vec3)>,
+    ) -> Option<u64> {
         let mut closest: Option<(f32, u64)> = None;
         for entity in &self.entities {
             if !entity.has_mesh_renderer || !self.is_effectively_visible(entity.id) {
                 continue;
             }
             let model = self.world_matrix(entity.id);
-            if let Some(t) = intersect_ray_unit_obb(ray_origin, ray_dir, model)
+            let (min, max) = bounds(entity).unwrap_or((Vec3::splat(-0.5), Vec3::splat(0.5)));
+            if let Some(t) = intersect_ray_obb(ray_origin, ray_dir, model, min, max)
                 && closest.is_none_or(|(best_t, _)| t < best_t)
             {
                 closest = Some((t, entity.id));
@@ -906,8 +952,17 @@ impl Scene {
     }
 }
 
-fn intersect_ray_unit_obb(ray_origin: Vec3, ray_dir: Vec3, model: Mat4) -> Option<f32> {
+fn intersect_ray_obb(
+    ray_origin: Vec3,
+    ray_dir: Vec3,
+    model: Mat4,
+    min: Vec3,
+    max: Vec3,
+) -> Option<f32> {
     let inv_model = model.inverse();
+    if !inv_model.is_finite() {
+        return None;
+    }
     let local_origin = inv_model.transform_point3(ray_origin);
     let local_dir = inv_model.transform_vector3(ray_dir);
 
@@ -918,13 +973,13 @@ fn intersect_ray_unit_obb(ray_origin: Vec3, ray_dir: Vec3, model: Mat4) -> Optio
         let o = local_origin[axis];
         let d = local_dir[axis];
         if d.abs() < 1e-6 {
-            if o < -0.5 || o > 0.5 {
+            if o < min[axis] || o > max[axis] {
                 return None;
             }
         } else {
             let inv_d = 1.0 / d;
-            let mut t1 = (-0.5 - o) * inv_d;
-            let mut t2 = (0.5 - o) * inv_d;
+            let mut t1 = (min[axis] - o) * inv_d;
+            let mut t2 = (max[axis] - o) * inv_d;
             if t1 > t2 {
                 std::mem::swap(&mut t1, &mut t2);
             }
@@ -949,6 +1004,36 @@ fn intersect_ray_unit_obb(ray_origin: Vec3, ray_dir: Vec3, model: Mat4) -> Optio
 mod tests {
     use super::*;
     use crate::camera::FlyCamera;
+
+    #[test]
+    fn reparent_preserves_pose_and_rejects_cycles() {
+        let mut scene = Scene::default_demo();
+        let parent = scene.add_cube("Parent", Vec3::new(4.0, 1.0, 0.0));
+        let child = scene.add_cube("Child", Vec3::new(2.0, 0.0, 3.0));
+        let entity = scene.entities.iter_mut().find(|e| e.id == parent).unwrap();
+        entity.rotation_deg.y = 31.0;
+        entity.scale = Vec3::splat(2.0);
+        let world = scene.world_matrix(child);
+        assert!(scene.reparent_keep_world(child, Some(parent)));
+        assert!(scene.world_matrix(child).abs_diff_eq(world, 1e-4));
+        assert!(!scene.reparent_keep_world(parent, Some(child)));
+        assert!(scene.reparent_keep_world(child, None));
+        assert!(scene.world_matrix(child).abs_diff_eq(world, 1e-4));
+    }
+
+    #[test]
+    fn picking_respects_model_space_bounds() {
+        let mut scene = Scene::default_demo();
+        scene.entities.clear();
+        let id = scene.add_cube("Model off its origin", Vec3::new(1.0, 0.0, 0.0));
+        let origin = Vec3::new(3.0, 1.0, 5.0);
+        let bounds = |_: &Entity| Some((Vec3::new(1.5, 0.0, 0.0), Vec3::new(2.5, 2.0, 0.0)));
+        assert_eq!(scene.pick_entity(origin, Vec3::NEG_Z), None);
+        assert_eq!(
+            scene.pick_entity_with_bounds(origin, Vec3::NEG_Z, bounds),
+            Some(id)
+        );
+    }
 
     #[test]
     fn ray_picks_center_cairn_entity() {

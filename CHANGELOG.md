@@ -2,6 +2,13 @@
 
 All notable changes to **Cairn Engine** will be documented in this file.
 
+## [0.1.1]
+
+- Import static GLB models with node transforms, per-primitive PBR materials and embedded PNG or JPEG maps.
+- Add a Project browser with rendered GLB thumbnails, model insertion and reload.
+- Add Hierarchy drag and drop with undo, Inspector component sections and clearer viewport tools.
+- Bundle the Stone Arch project and a per-user Windows editor installer.
+
 ## [0.1.0] - Unreleased
 
 ### Added

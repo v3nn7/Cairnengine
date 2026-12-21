@@ -36,7 +36,9 @@ Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ 
 - [x] Ray-picking (`pick_entity`)
 - [x] Exporters: glTF 2.0 binary (`.glb`), Wavefront `.obj`
 - [x] Procedural Cairn generator
-- [ ] Importers: glTF 2.0, FBX, EXR, images
+- [x] [Static GLB import](../examples/stone-arch/README.md) with node transforms, triangles, UV0 and PBR factors in the editor and runtime
+- [x] Embedded GLB textures (PNG/JPEG on UV0, base color, metallic-roughness and tangent-space normals)
+- [ ] FBX, EXR, standalone images
 - [x] `Prefab` (subtree capture/instantiate with ID remapping, `prefab.rs`)
 - [x] `ScenePatch` (serializable incremental mutation ops, `prefab.rs`)
 - [x] `Timeline` (`Vec3Track`, `InterpolationMode`, keyframe playback, `timeline.rs`)

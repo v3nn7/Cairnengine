@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio_out;
+mod model_previews;
 #[allow(dead_code)]
 mod prefs_audio;
 #[allow(dead_code)]
@@ -38,11 +39,14 @@ use cairn_tools::{CarinProjectBundle, CepakArchive, Profiler, ProjectManifest};
 use cairn_render::{
     GpuContext, OffscreenTarget, SceneRenderer, ShadingMode, readback_texture_rgba,
 };
+use cairn_rimgui::{
+    TransportAction, component_header, configure_theme, transform_row, workspace_bar,
+};
 use glam::{Vec2 as GVec2, Vec3};
 use rimgui::engine::image_widgets::image;
 use rimgui::{
-    Col, Cond, Context, InputTextFlags, MouseButton as ImMouseButton, Rect, StyleVar, Vec2, Vec4,
-    WindowFlags, begin_menu, begin_menu_bar, begin_tab_bar, begin_tab_item, button, checkbox,
+    Cond, Context, InputTextFlags, MouseButton as ImMouseButton, Rect, StyleVar, Vec2, WindowFlags,
+    begin_menu, begin_menu_bar, begin_tab_bar, begin_tab_item, button, checkbox,
     collapsing_header_closable, collapsing_header_ex, color_edit3, drag_float, drag_float3,
     end_menu, end_menu_bar, end_tab_bar, end_tab_item, im_col32, input_text_hint,
     input_text_multiline, menu_item, plot_lines, selectable, separator, slider_float, small_button,
@@ -62,17 +66,6 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 
 const TEX_ID_FONTS: u64 = 1;
 const TEX_ID_VIEWPORT: u64 = 3;
-
-const U_BG_PANEL: Vec4 = Vec4::new(0.220, 0.220, 0.220, 1.0); // #383838 Unity panel
-const U_BG_BAR: Vec4 = Vec4::new(0.157, 0.157, 0.157, 1.0); // #282828 Unity bar
-const U_BG_INPUT: Vec4 = Vec4::new(0.141, 0.141, 0.141, 1.0); // #242424 Unity input
-const U_BG_WIDGET: Vec4 = Vec4::new(0.294, 0.294, 0.294, 1.0); // #4B4B4B Unity button
-const U_BG_HOVER: Vec4 = Vec4::new(0.357, 0.357, 0.357, 1.0); // #5B5B5B hover
-const U_BLUE: Vec4 = Vec4::new(0.173, 0.365, 0.529, 1.0); // #2C5D87 Unity selection blue
-const U_BLUE_BRIGHT: Vec4 = Vec4::new(0.294, 0.541, 0.784, 1.0); // #4B8AC8 accent
-const U_BORDER: Vec4 = Vec4::new(0.118, 0.118, 0.118, 1.0); // #1E1E1E crisp dark border
-const U_TEXT: Vec4 = Vec4::new(0.863, 0.863, 0.863, 1.0); // #DCDCDC light gray text
-const U_MUTED: Vec4 = Vec4::new(0.600, 0.600, 0.600, 1.0); // #999999 muted gray
 
 const C_MUTED: u32 = im_col32(153, 153, 153, 255);
 const C_GREEN_OK: u32 = im_col32(107, 212, 140, 255);
@@ -283,50 +276,12 @@ fn parse_cli_args() -> EditorCliArgs {
     out
 }
 
-fn configure_theme(ctx: &mut Context) {
-    let s = &mut ctx.style;
-    s.window_rounding = 0.0;
-    s.frame_rounding = 4.0;
-    s.grab_rounding = 3.0;
-    s.tab_rounding = 3.0;
-    s.window_padding = Vec2::new(8.0, 6.0);
-    s.frame_padding = Vec2::new(7.0, 4.0);
-    s.item_spacing = Vec2::new(6.0, 5.0);
-    s.window_border_size = 1.0;
-
-    s.colors[Col::WindowBg as usize] = U_BG_PANEL;
-    s.colors[Col::ChildBg as usize] = U_BG_BAR;
-    s.colors[Col::PopupBg as usize] = U_BG_PANEL;
-    s.colors[Col::Border as usize] = U_BORDER;
-    s.colors[Col::FrameBg as usize] = U_BG_INPUT;
-    s.colors[Col::FrameBgHovered as usize] = U_BG_WIDGET;
-    s.colors[Col::FrameBgActive as usize] = U_BG_HOVER;
-    s.colors[Col::TitleBg as usize] = U_BG_BAR;
-    s.colors[Col::TitleBgActive as usize] = U_BG_BAR;
-    s.colors[Col::MenuBarBg as usize] = U_BG_BAR;
-    s.colors[Col::Button as usize] = U_BG_WIDGET;
-    s.colors[Col::ButtonHovered as usize] = U_BG_HOVER;
-    s.colors[Col::ButtonActive as usize] = U_BLUE;
-    s.colors[Col::Header as usize] = Vec4::new(0.173, 0.365, 0.529, 1.0);
-    s.colors[Col::HeaderHovered as usize] = U_BG_HOVER;
-    s.colors[Col::HeaderActive as usize] = U_BLUE;
-    s.colors[Col::Tab as usize] = U_BG_BAR;
-    s.colors[Col::TabHovered as usize] = U_BG_HOVER;
-    s.colors[Col::TabSelected as usize] = U_BG_PANEL;
-    s.colors[Col::SliderGrab as usize] = U_BLUE_BRIGHT;
-    s.colors[Col::SliderGrabActive as usize] = U_BLUE;
-    s.colors[Col::CheckMark as usize] = U_BLUE_BRIGHT;
-    s.colors[Col::Text as usize] = U_TEXT;
-    s.colors[Col::TextDisabled as usize] = U_MUTED;
-    s.colors[Col::Separator as usize] = U_BORDER;
-}
-
 fn load_editor_font(ctx: &mut Context, renderer: &mut ImRenderer, gpu: &GpuContext) {
     let bytes = include_bytes!("../../../assets/Inter-Medium.ttf");
     let reqs = [FontRequest {
-        name: "inter_14",
+        name: "inter_16",
         bytes,
-        px_size: 14.0,
+        px_size: 16.0,
         extra_chars: POLISH_CHARS,
     }];
     if let Some(multi) = build_multi_font_atlas(TEX_ID_FONTS, &reqs)
@@ -386,27 +341,254 @@ fn build_hierarchy_rows(
     rows
 }
 
-fn list_asset_entries(dir: &Path) -> Vec<(u8, String)> {
-    let mut dirs = Vec::new();
-    let mut files = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for entry in rd.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                continue;
-            }
-            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-            if is_dir {
-                dirs.push((0u8, format!("{name}/")));
+fn hierarchy_drop_hovered(ctx: &Context, panel: Rect) -> bool {
+    let min = ctx.get_item_rect_min();
+    let max = ctx.get_item_rect_max();
+    panel.contains(ctx.io.mouse_pos)
+        && Rect::from_coords(min.x, min.y, max.x, max.y).contains(ctx.io.mouse_pos)
+}
+
+fn draw_hierarchy_drop_target(ctx: &mut Context) {
+    let min = ctx.get_item_rect_min();
+    let max = ctx.get_item_rect_max();
+    ctx.current_draw_list_mut().add_rect_ex(
+        min,
+        max,
+        im_col32(130, 212, 190, 255),
+        3.0,
+        rimgui::DrawFlags::NONE,
+        1.5,
+    );
+}
+
+fn box_corners(min: Vec3, max: Vec3) -> [Vec3; 8] {
+    [
+        Vec3::new(min.x, min.y, min.z),
+        Vec3::new(max.x, min.y, min.z),
+        Vec3::new(max.x, max.y, min.z),
+        Vec3::new(min.x, max.y, min.z),
+        Vec3::new(min.x, min.y, max.z),
+        Vec3::new(max.x, min.y, max.z),
+        Vec3::new(max.x, max.y, max.z),
+        Vec3::new(min.x, max.y, max.z),
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_asset_card(
+    ctx: &mut Context,
+    position: Vec2,
+    size: Vec2,
+    kind: u8,
+    path: &str,
+    preview: Option<u64>,
+    selected: bool,
+    hovered: bool,
+) {
+    let (category, accent) = match kind {
+        0 => ("Folder", im_col32(203, 174, 118, 255)),
+        1 if path == "project.cairn" => ("Project manifest", im_col32(126, 179, 212, 255)),
+        1 => ("Scene", im_col32(126, 179, 212, 255)),
+        2 => ("Material", im_col32(224, 159, 108, 255)),
+        4 => ("Rust script", im_col32(139, 195, 188, 255)),
+        5 => (
+            if path.to_ascii_lowercase().ends_with(".glb") {
+                "GLB model"
             } else {
-                files.push((classify_asset_kind(&name, false), name));
+                "glTF model"
+            },
+            im_col32(130, 212, 190, 255),
+        ),
+        6 => ("Audio", im_col32(210, 156, 212, 255)),
+        _ => ("File", im_col32(162, 171, 191, 255)),
+    };
+    let (bg, border) = if selected {
+        (im_col32(41, 66, 65, 255), accent)
+    } else if hovered {
+        (im_col32(57, 64, 72, 255), im_col32(111, 130, 154, 255))
+    } else {
+        (im_col32(45, 49, 55, 255), im_col32(76, 80, 86, 255))
+    };
+
+    let filename = path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(path);
+    let name_width = (size.x - 12.0).max(0.0);
+    let mut label = filename.to_owned();
+    if ctx.calc_text_size(&label, false).x > name_width {
+        while label.pop().is_some() && ctx.calc_text_size(&label, false).x + 12.0 > name_width {}
+        label.push_str("...");
+    }
+    let label_x = position.x + (size.x - ctx.calc_text_size(&label, false).x) * 0.5;
+    let category_x = position.x + (size.x - ctx.calc_text_size(category, false).x) * 0.5;
+    let atlas = ctx.fonts.clone();
+    let dl = ctx.current_draw_list_mut();
+    let max = Vec2::new(position.x + size.x, position.y + size.y);
+    dl.add_rect_filled_ex(position, max, bg, 6.0, rimgui::DrawFlags::NONE);
+    dl.add_rect_ex(position, max, border, 6.0, rimgui::DrawFlags::NONE, 1.0);
+
+    let icon = |x, y| Vec2::new(position.x + size.x * 0.5 + x, position.y + 29.0 + y);
+    let stroke = |dl: &mut rimgui::DrawList, points: &[Vec2]| {
+        for edge in points.windows(2) {
+            dl.add_line(edge[0], edge[1], accent, 1.6);
+        }
+    };
+    if let Some(texture) = preview {
+        let width = (size.x - 12.0).max(0.0);
+        let left = position.x + 6.0;
+        rimgui::engine::image_widgets::draw_image_quad(
+            dl,
+            texture,
+            Rect::from_coords(
+                left,
+                position.y + 6.0,
+                left + width,
+                position.y + 6.0 + width * (90.0 / 160.0),
+            ),
+            Vec2::ZERO,
+            Vec2::new(1.0, 1.0),
+            im_col32(255, 255, 255, 255),
+            0,
+            4.0,
+        );
+    } else {
+        match kind {
+            5 => {
+                let top = icon(0.0, -11.0);
+                let left = icon(-11.0, -5.0);
+                let right = icon(11.0, -5.0);
+                let center = icon(0.0, 1.0);
+                let bottom = icon(0.0, 13.0);
+                stroke(
+                    dl,
+                    &[
+                        top,
+                        right,
+                        icon(11.0, 7.0),
+                        bottom,
+                        icon(-11.0, 7.0),
+                        left,
+                        top,
+                    ],
+                );
+                stroke(dl, &[left, center, right]);
+                stroke(dl, &[center, bottom]);
+            }
+            0 => stroke(
+                dl,
+                &[
+                    icon(-12.0, 8.0),
+                    icon(-12.0, -8.0),
+                    icon(-3.0, -8.0),
+                    icon(1.0, -5.0),
+                    icon(12.0, -5.0),
+                    icon(12.0, 8.0),
+                    icon(-12.0, 8.0),
+                ],
+            ),
+            2 => dl.add_circle_filled(icon(0.0, 0.0), 9.0, accent),
+            _ => {
+                stroke(
+                    dl,
+                    &[
+                        icon(-8.0, 11.0),
+                        icon(-8.0, -10.0),
+                        icon(3.0, -10.0),
+                        icon(8.0, -5.0),
+                        icon(8.0, 11.0),
+                        icon(-8.0, 11.0),
+                    ],
+                );
+                stroke(dl, &[icon(-4.0, 0.0), icon(4.0, 0.0)]);
+                stroke(dl, &[icon(-4.0, 5.0), icon(2.0, 5.0)]);
             }
         }
     }
-    dirs.sort_by(|a, b| a.1.cmp(&b.1));
-    files.sort_by(|a, b| a.1.cmp(&b.1));
-    dirs.extend(files);
-    dirs
+    dl.push_clip_rect(
+        Vec2::new(position.x + 2.0, position.y),
+        Vec2::new(max.x - 6.0, max.y),
+        true,
+    );
+    dl.add_text_with_atlas(
+        &atlas,
+        Vec2::new(
+            label_x,
+            position.y + if preview.is_some() { 75.0 } else { 57.0 },
+        ),
+        im_col32(240, 242, 245, 255),
+        &label,
+    );
+    if preview.is_none() {
+        dl.add_text_with_atlas(
+            &atlas,
+            Vec2::new(category_x, position.y + 75.0),
+            accent,
+            category,
+        );
+    }
+    dl.pop_clip_rect();
+}
+
+fn insert_model(scene: &mut Scene, relative: &str, position: Vec3) -> u64 {
+    let id = scene.add_cube(asset_stem_name(relative), position);
+    if let Some(entity) = scene.entities.iter_mut().find(|e| e.id == id) {
+        entity.mesh_path = Some(relative.to_owned());
+    }
+    id
+}
+
+fn import_glb_asset(root: &Path, source: &Path) -> anyhow::Result<Vec<String>> {
+    let bytes = std::fs::read(source)?;
+    anyhow::ensure!(bytes.starts_with(b"glTF"), "expected a binary GLB file");
+    let model = cairn_render::gltf_import::import_gltf_bytes(&bytes, None)?;
+    let dir = root.join("assets");
+    std::fs::create_dir_all(&dir)?;
+    let target = dir.join(
+        source
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("missing filename"))?,
+    );
+    let mut file = std::fs::File::create_new(&target)
+        .map_err(|e| anyhow::anyhow!("cannot create {}: {e}", target.display()))?;
+    if let Err(e) = std::io::Write::write_all(&mut file, &bytes) {
+        drop(file);
+        let _ = std::fs::remove_file(target);
+        return Err(e.into());
+    }
+    Ok(model.warnings)
+}
+
+fn list_asset_entries(root: &Path, folder: &str) -> Vec<(u8, String)> {
+    let mut entries = Vec::new();
+    if let Ok(files) = std::fs::read_dir(root.join(folder)) {
+        for entry in files.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if name.starts_with('.') || file_type.is_symlink() {
+                continue;
+            }
+            let relative = if folder.is_empty() {
+                name
+            } else {
+                format!("{folder}/{name}")
+            };
+            if file_type.is_dir() {
+                entries.push((0, format!("{relative}/")));
+            } else if file_type.is_file() {
+                entries.push((classify_asset_kind(&relative, false), relative));
+            }
+        }
+    }
+    entries.sort_by(|(left_kind, left), (right_kind, right)| {
+        (left_kind != &0)
+            .cmp(&(right_kind != &0))
+            .then_with(|| left.cmp(right))
+    });
+    entries
 }
 
 fn classify_asset_kind(name: &str, is_dir: bool) -> u8 {
@@ -469,8 +651,12 @@ struct EditorState {
     project: Option<LoadedProject>,
     selected_entity_id: Option<u64>,
     collapsed_entities: HashSet<u64>,
+    hierarchy_drag: Option<(u64, bool)>,
     hierarchy_filter: String,
     asset_filter: String,
+    asset_folder: String,
+    model_previews: model_previews::ModelPreviews,
+    selected_model_asset: Option<String>,
     split_left_frac: f32,
     split_right_frac: f32,
     split_bottom_frac: f32,
@@ -551,6 +737,27 @@ impl EditorState {
         });
         if self.console.len() > 200 {
             self.console.remove(0);
+        }
+    }
+
+    fn add_project_model(&mut self, relative: &str, mut position: Vec3, ground: bool) {
+        let path = resolve_project_path(self.project.as_ref(), relative);
+        match cairn_render::gltf_import::import_gltf_file(&path) {
+            Ok(mesh) => {
+                for warning in &mesh.warnings {
+                    self.log(LogLevel::Warn, format!("{relative}: {warning}"));
+                }
+                if ground && let Some((min, _)) = mesh.bounds() {
+                    position.y = 0.0 - min.y;
+                }
+                self.push_undo();
+                self.selected_entity_id = Some(insert_model(&mut self.scene, relative, position));
+                self.log(
+                    LogLevel::Ok,
+                    format!("Added {relative} ({} triangles).", mesh.indices.len() / 3),
+                );
+            }
+            Err(err) => self.log(LogLevel::Warn, format!("Failed to add {relative}: {err:#}")),
         }
     }
 
@@ -1099,14 +1306,24 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
 
     fn focus_selected(&mut self) {
         if let Some(sel_id) = self.selected_entity_id {
-            let target = self.scene.world_position(sel_id);
-            let radius = self
-                .scene
-                .entities
-                .iter()
-                .find(|e| e.id == sel_id)
-                .map(|e| e.scale.max_element() * 1.4)
-                .unwrap_or(2.0);
+            let entity = self.scene.entities.iter().find(|e| e.id == sel_id);
+            let custom_bounds = entity
+                .and_then(|e| e.mesh_path.as_deref())
+                .and_then(|path| self.scene_renderer.model_bounds(path));
+            let (target, radius) = if let Some((min, max)) = custom_bounds {
+                let model = self.scene.world_matrix(sel_id);
+                let center = (min + max) * 0.5;
+                let extent = box_corners(min, max)
+                    .into_iter()
+                    .map(|p| model.transform_vector3(p - center).length())
+                    .fold(0.0, f32::max);
+                (model.transform_point3(center), (extent * 1.4).max(0.25))
+            } else {
+                (
+                    self.scene.world_position(sel_id),
+                    entity.map_or(2.0, |e| e.scale.max_element() * 1.4),
+                )
+            };
             self.camera.focus_on(target, radius);
         }
     }
@@ -1136,7 +1353,7 @@ impl ApplicationHandler for CairnEditorApp {
         }
         let mut console = vec![ConsoleEntry {
             level: LogLevel::Info,
-            message: "Cairn Engine 0.1.0 initialized (wgpu 30 + rimgui 0.1.1).".to_string(),
+            message: format!("Cairn Engine {} initialized.", env!("CARGO_PKG_VERSION")),
         }];
         let (project, scene, title) = if let Some(path) = &self.project_arg {
             match ProjectManifest::load(path) {
@@ -1199,7 +1416,10 @@ impl ApplicationHandler for CairnEditorApp {
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
         let gpu = GpuContext::new(window.clone()).expect("init GPU");
         let offscreen = OffscreenTarget::new(&gpu.device, 960, 540, gpu.surface_config.format);
-        let scene_renderer = SceneRenderer::new(&gpu.device, gpu.surface_config.format);
+        let mut scene_renderer = SceneRenderer::new(&gpu.device, gpu.surface_config.format);
+        if let Some(proj) = &project {
+            scene_renderer.set_project_root(&proj.root_dir);
+        }
 
         let mut im_ctx = Context::new();
         configure_theme(&mut im_ctx);
@@ -1213,12 +1433,17 @@ impl ApplicationHandler for CairnEditorApp {
             .entities
             .iter()
             .find(|e| e.id == 4)
+            .or_else(|| scene.entities.iter().find(|e| e.mesh_path.is_some()))
             .or_else(|| scene.entities.first())
             .map(|e| e.id);
 
         let worker_threads = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(2);
+        let asset_folder = project
+            .as_ref()
+            .filter(|p| p.root_dir.join("assets").is_dir())
+            .map_or_else(String::new, |_| "assets".to_owned());
         self.state = Some(EditorState {
             gpu,
             window,
@@ -1234,11 +1459,15 @@ impl ApplicationHandler for CairnEditorApp {
             project,
             selected_entity_id,
             collapsed_entities: HashSet::new(),
+            hierarchy_drag: None,
             hierarchy_filter: String::new(),
             asset_filter: String::new(),
+            asset_folder,
+            model_previews: Default::default(),
+            selected_model_asset: None,
             split_left_frac: 0.18,
             split_right_frac: 0.23,
-            split_bottom_frac: 0.26,
+            split_bottom_frac: 0.29,
             active_splitter: None,
             panel_slots: [
                 DockPanel::Hierarchy,
@@ -1346,6 +1575,28 @@ impl ApplicationHandler for CairnEditorApp {
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::DroppedFile(source)
+                if source
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("glb")) =>
+            {
+                if let Some(project) = &state.project {
+                    match import_glb_asset(&project.root_dir, &source) {
+                        Ok(warnings) => {
+                            for warning in warnings {
+                                state.log(LogLevel::Warn, warning);
+                            }
+                            state.asset_filter.clear();
+                            state.asset_folder = "assets".to_owned();
+                            state.selected_model_asset = None;
+                            state.log(LogLevel::Ok,"GLB imported into assets/. Drag the model from Project into the viewport.");
+                        }
+                        Err(e) => state.log(LogLevel::Warn, format!("GLB import failed: {e:#}")),
+                    }
+                } else {
+                    state.log(LogLevel::Warn, "Open a project before importing GLB.");
+                }
+            }
             WindowEvent::Resized(size) => {
                 state.gpu.resize(size.width, size.height);
             }
@@ -1353,6 +1604,7 @@ impl ApplicationHandler for CairnEditorApp {
                 state.modifiers = new_mods.state();
             }
             WindowEvent::Focused(false) => {
+                state.hierarchy_drag = None;
                 state.pressed_keys.clear();
                 state.modifiers = ModifiersState::empty();
                 state.right_mouse_down = false;
@@ -1648,6 +1900,12 @@ fn render_frame(state: &mut EditorState) {
         state.timeline.apply_to_scene(&mut state.scene);
     }
 
+    if let Some(project) = &state.project {
+        state
+            .model_previews
+            .update(&project.root_dir, &state.gpu, &mut state.im_renderer);
+    }
+
     if state.offscreen.resize_if_needed(
         &state.gpu.device,
         state.viewport_size_px[0],
@@ -1824,6 +2082,7 @@ fn build_editor_ui(state: &mut EditorState) {
     let ctx = &mut state.im_ctx;
 
     let mut action_save = false;
+    let mut action_reparent = None;
     let mut action_export_game = false;
     let mut action_new_script = false;
     let mut action_save_script = false;
@@ -1847,12 +2106,14 @@ fn build_editor_ui(state: &mut EditorState) {
     let mut action_reset_transform = false;
     let mut action_snap_ground = false;
     let mut action_clear_console = false;
+    let mut action_reload_models = false;
+    let mut action_add_model: Option<String> = None;
     let mut action_push_undo = false;
     let mut just_opened_add_comp = false;
     let mut vp_screen_rect: Option<Rect> = None;
 
     // 1. Top Menu Bar + Toolbar
-    let bar_h = 56.0_f32;
+    let bar_h = 65.0_f32;
     ctx.set_next_window_pos(Vec2::new(0.0, 0.0), Cond::ALWAYS);
     ctx.set_next_window_size(Vec2::new(display.x, bar_h), Cond::ALWAYS);
     ctx.push_style_var_vec2(StyleVar::WindowPadding, Vec2::new(8.0, 4.0));
@@ -1949,28 +2210,28 @@ fn build_editor_ui(state: &mut EditorState) {
             end_menu_bar(ctx);
         }
 
-        // Clean Unity 6 centered transport bar (Play | Pause | Step)
-        ctx.set_cursor_pos(Vec2::new((display.x * 0.5) - 66.0, 4.0));
-        if small_button(ctx, if state.is_playing { "Stop" } else { "Play" }) {
-            action_toggle_play = true;
-        }
-        ctx.same_line();
-        if small_button(ctx, if state.is_paused { "Resume" } else { "Pause" }) {
-            state.is_paused = !state.is_paused;
-        }
-        ctx.same_line();
-        if small_button(ctx, "Step") {
-            action_step = true;
+        match workspace_bar(
+            ctx,
+            display.x,
+            &state.scene.name,
+            state.is_playing,
+            state.is_paused,
+            state.dirty,
+        ) {
+            Some(TransportAction::TogglePlay) => action_toggle_play = true,
+            Some(TransportAction::TogglePause) => state.is_paused = !state.is_paused,
+            Some(TransportAction::Step) => action_step = true,
+            None => (),
         }
     }
     ctx.end();
     ctx.pop_style_var(1);
 
-    // 2. Unity 6 docked layout with 3 live draggable splitters
+    // Docked editor panels with three draggable splitters.
     if state.reset_layout {
         state.split_left_frac = 0.18;
         state.split_right_frac = 0.23;
-        state.split_bottom_frac = 0.26;
+        state.split_bottom_frac = 0.29;
         state.panel_slots = [
             DockPanel::Hierarchy,
             DockPanel::Viewport,
@@ -2109,39 +2370,101 @@ fn build_editor_ui(state: &mut EditorState) {
             64,
         );
         separator(ctx);
+        let mouse_button = ImMouseButton::Left as usize;
+        if let Some((_, active)) = &mut state.hierarchy_drag {
+            *active |= ctx.io.is_mouse_dragging(ImMouseButton::Left, 5.0);
+        }
+        let drag_source = state
+            .hierarchy_drag
+            .filter(|(_, active)| *active)
+            .map(|(id, _)| id);
+        let mut drop_target = None;
+        let scene_label = format!("{}##hierarchy_root", state.scene.name);
+        if rimgui::selectable_ex(
+            ctx,
+            &scene_label,
+            state.selected_entity_id.is_none(),
+            Vec2::new(0.0, 23.0),
+        ) {
+            state.selected_entity_id = None;
+        }
+        if hierarchy_drop_hovered(ctx, hierarchy_rect) {
+            drop_target = Some(None);
+            if drag_source.is_some() {
+                draw_hierarchy_drop_target(ctx);
+            }
+        }
+
         let rows = build_hierarchy_rows(
             &state.scene,
             &state.collapsed_entities,
             &state.hierarchy_filter,
         );
-        for (id, depth, _has_children) in rows {
-            if let Some(ent) = state.scene.entities.iter().find(|e| e.id == id) {
-                let indent = "  ".repeat(depth);
-                let tag = if ent.camera_component.is_some() {
-                    "[Cam] "
-                } else if ent.light.is_some() {
-                    "[Lgt] "
-                } else if ent.has_mesh_renderer {
-                    "[Mesh] "
+        for (id, depth, has_children) in rows {
+            let Some(ent) = state.scene.entities.iter().find(|e| e.id == id) else {
+                continue;
+            };
+            let indent = depth.min(16) as f32 * 13.0 + 8.0;
+            ctx.indent(indent);
+            if has_children {
+                let arrow = if state.collapsed_entities.contains(&id) {
+                    ">"
                 } else {
-                    "[Obj] "
+                    "v"
                 };
-                let label = format!("{indent}{tag}{}##ent_{id}", ent.name);
-                let selected = state.selected_entity_id == Some(id);
-                let row_y0 = ctx.get_cursor_screen_pos().y;
-                if selectable(ctx, &label, selected) {
-                    state.selected_entity_id = Some(id);
-                }
-                let row_y1 = row_y0 + 20.0;
-                if ctx.io.mouse_clicked[ImMouseButton::Right as usize]
-                    && ctx.io.mouse_pos.x >= hierarchy_rect.min.x
-                    && ctx.io.mouse_pos.x <= hierarchy_rect.max.x
-                    && ctx.io.mouse_pos.y >= row_y0
-                    && ctx.io.mouse_pos.y <= row_y1
+                if small_button(ctx, &format!("{arrow}##children_{id}"))
+                    && !state.collapsed_entities.remove(&id)
                 {
+                    state.collapsed_entities.insert(id);
+                }
+            } else {
+                ctx.dummy(Vec2::new(15.0, 1.0));
+            }
+            ctx.same_line_ex(0.0, 4.0);
+            let icon = if ent.camera_component.is_some() {
+                cairn_rimgui::ObjectIcon::Camera
+            } else if ent.light.is_some() {
+                cairn_rimgui::ObjectIcon::Light
+            } else if ent.mesh_path.is_some() {
+                cairn_rimgui::ObjectIcon::Model
+            } else if ent.has_mesh_renderer {
+                cairn_rimgui::ObjectIcon::Mesh
+            } else {
+                cairn_rimgui::ObjectIcon::Empty
+            };
+            let dimmed = !state.scene.is_effectively_visible(id);
+            if cairn_rimgui::hierarchy_row(
+                ctx,
+                id,
+                &ent.name,
+                icon,
+                state.selected_entity_id == Some(id),
+                dimmed,
+            ) {
+                state.selected_entity_id = Some(id);
+            }
+            if ctx.is_item_hovered(rimgui::HoveredFlags::NONE) {
+                if ctx.io.mouse_clicked[mouse_button] {
+                    state.selected_entity_id = Some(id);
+                    state.hierarchy_drag = Some((id, false));
+                }
+                if ctx.io.mouse_clicked[ImMouseButton::Right as usize] {
                     state.selected_entity_id = Some(id);
                     ctx.open_popup("##hierarchy_ctx");
                 }
+            }
+            if drag_source.is_some_and(|src| !state.scene.is_descendant(id, src))
+                && hierarchy_drop_hovered(ctx, hierarchy_rect)
+            {
+                drop_target = Some(Some(id));
+                draw_hierarchy_drop_target(ctx);
+            }
+            ctx.unindent(indent);
+        }
+        if !ctx.io.mouse_down[mouse_button] {
+            state.hierarchy_drag = None;
+            if let (Some(child), Some(parent)) = (drag_source, drop_target) {
+                action_reparent = Some((child, parent));
             }
         }
         if ctx.io.mouse_clicked[ImMouseButton::Right as usize]
@@ -2193,7 +2516,7 @@ fn build_editor_ui(state: &mut EditorState) {
     state.viewport_hovered = false;
     if ctx.begin_ex("Viewport", None, panel_flags | WindowFlags::NO_SCROLLBAR) {
         if begin_tab_bar(ctx, "##center_tabs") {
-            if begin_tab_item(ctx, "# Scene") {
+            if begin_tab_item(ctx, "Scene") {
                 if !state.is_playing {
                     state.center_tab = CenterTab::Scene;
                 }
@@ -2269,168 +2592,41 @@ fn build_editor_ui(state: &mut EditorState) {
                 InputTextFlags::NONE,
             );
         } else {
-            if small_button(ctx, state.shading_mode.label()) {
+            let tool = match state.active_tool {
+                TransformTool::Move => Some(cairn_rimgui::ViewportTool::Move),
+                TransformTool::Rotate => Some(cairn_rimgui::ViewportTool::Rotate),
+                TransformTool::Scale => Some(cairn_rimgui::ViewportTool::Scale),
+                TransformTool::View => None,
+            };
+            let toolbar_width = ctx.get_content_region_avail().x;
+            if let Some(tool) = cairn_rimgui::viewport_tools(ctx, tool, toolbar_width >= 630.0) {
+                state.active_tool = match tool {
+                    cairn_rimgui::ViewportTool::Move => TransformTool::Move,
+                    cairn_rimgui::ViewportTool::Rotate => TransformTool::Rotate,
+                    cairn_rimgui::ViewportTool::Scale => TransformTool::Scale,
+                };
+            }
+            ctx.same_line_ex(0.0, 12.0);
+            if button(ctx, state.shading_mode.label()) {
                 state.shading_mode = state.shading_mode.next();
             }
-            ctx.same_line();
-            if small_button(ctx, if state.camera.is_2d { "2D" } else { "3D" }) {
+            ctx.same_line_ex(0.0, 4.0);
+            if button(ctx, if state.camera.is_2d { "2D" } else { "3D" }) {
                 state.camera.is_2d = !state.camera.is_2d;
             }
-            ctx.same_line();
-            // Unity 6 vector icon buttons for Move / Rotate / Scale
-            let icon_tools = [
-                (TransformTool::Move, "##tool_move"),
-                (TransformTool::Rotate, "##tool_rot"),
-                (TransformTool::Scale, "##tool_scale"),
-            ];
-            for (i, (tool, id)) in icon_tools.into_iter().enumerate() {
-                if i > 0 {
-                    ctx.same_line_ex(0.0, 2.0);
-                }
-                let p0 = ctx.get_cursor_screen_pos();
-                let sz = Vec2::new(24.0, 21.0);
-                let p1 = Vec2::new(p0.x + sz.x, p0.y + sz.y);
-                if rimgui::invisible_button(ctx, id, sz, rimgui::ButtonFlags::NONE) {
-                    state.active_tool = tool;
-                }
-                let active = state.active_tool == tool;
-                let hovered = Rect::from_coords(p0.x, p0.y, p1.x, p1.y).contains(ctx.io.mouse_pos);
-                let bg = if active {
-                    im_col32(44, 93, 135, 255)
-                } else if hovered {
-                    im_col32(91, 91, 91, 255)
+            if toolbar_width >= 430.0 {
+                ctx.same_line_ex(0.0, 8.0);
+                checkbox(ctx, "Grid", &mut state.prefs_graphics.show_infinite_grid);
+            }
+            if toolbar_width >= 720.0 {
+                ctx.same_line_ex(0.0, 14.0);
+                if state.is_playing {
+                    text_colored(ctx, C_GREEN_OK, &format!("PLAYING{}", state.play_hp_text));
                 } else {
-                    im_col32(62, 62, 62, 255)
-                };
-                let border = if active {
-                    im_col32(75, 138, 200, 255)
-                } else {
-                    im_col32(34, 34, 34, 255)
-                };
-                let fg = if active || hovered {
-                    im_col32(244, 244, 244, 255)
-                } else {
-                    im_col32(204, 204, 204, 255)
-                };
-                let cx = (p0.x + p1.x) * 0.5;
-                let cy = (p0.y + p1.y) * 0.5;
-                let dl = ctx.current_draw_list_mut();
-                dl.add_rect_filled_ex(p0, p1, bg, 3.0, rimgui::DrawFlags::NONE);
-                dl.add_rect_ex(p0, p1, border, 3.0, rimgui::DrawFlags::NONE, 1.0);
-                match tool {
-                    TransformTool::Move => {
-                        // 4-way cross arrows
-                        dl.add_line(Vec2::new(cx - 6.0, cy), Vec2::new(cx + 6.0, cy), fg, 1.5);
-                        dl.add_line(Vec2::new(cx, cy - 6.0), Vec2::new(cx, cy + 6.0), fg, 1.5);
-                        // Tips
-                        dl.add_line(
-                            Vec2::new(cx + 4.0, cy - 2.2),
-                            Vec2::new(cx + 6.2, cy),
-                            fg,
-                            1.3,
-                        );
-                        dl.add_line(
-                            Vec2::new(cx + 4.0, cy + 2.2),
-                            Vec2::new(cx + 6.2, cy),
-                            fg,
-                            1.3,
-                        );
-                        dl.add_line(
-                            Vec2::new(cx - 4.0, cy - 2.2),
-                            Vec2::new(cx - 6.2, cy),
-                            fg,
-                            1.3,
-                        );
-                        dl.add_line(
-                            Vec2::new(cx - 4.0, cy + 2.2),
-                            Vec2::new(cx - 6.2, cy),
-                            fg,
-                            1.3,
-                        );
-                        dl.add_line(
-                            Vec2::new(cx - 2.2, cy - 4.0),
-                            Vec2::new(cx, cy - 6.2),
-                            fg,
-                            1.3,
-                        );
-                        dl.add_line(
-                            Vec2::new(cx + 2.2, cy - 4.0),
-                            Vec2::new(cx, cy - 6.2),
-                            fg,
-                            1.3,
-                        );
-                        dl.add_line(
-                            Vec2::new(cx - 2.2, cy + 4.0),
-                            Vec2::new(cx, cy + 6.2),
-                            fg,
-                            1.3,
-                        );
-                        dl.add_line(
-                            Vec2::new(cx + 2.2, cy + 4.0),
-                            Vec2::new(cx, cy + 6.2),
-                            fg,
-                            1.3,
-                        );
-                    }
-                    TransformTool::Rotate => {
-                        // Open circular arc with arrowhead
-                        let r = 5.5_f32;
-                        let segs = 12usize;
-                        let a_start = 0.45_f32;
-                        let a_end = std::f32::consts::TAU - 0.55;
-                        for s in 0..segs {
-                            let t0 = a_start + (a_end - a_start) * (s as f32 / segs as f32);
-                            let t1 = a_start + (a_end - a_start) * ((s + 1) as f32 / segs as f32);
-                            dl.add_line(
-                                Vec2::new(cx + t0.cos() * r, cy + t0.sin() * r),
-                                Vec2::new(cx + t1.cos() * r, cy + t1.sin() * r),
-                                fg,
-                                1.5,
-                            );
-                        }
-                        let tip = Vec2::new(cx + a_start.cos() * r, cy + a_start.sin() * r);
-                        dl.add_line(tip, Vec2::new(tip.x - 3.2, tip.y - 0.6), fg, 1.4);
-                        dl.add_line(tip, Vec2::new(tip.x - 0.4, tip.y - 3.2), fg, 1.4);
-                    }
-                    TransformTool::Scale | TransformTool::View => {
-                        // Corner frame + diagonal expand arrow
-                        dl.add_rect_ex(
-                            Vec2::new(cx - 5.5, cy - 5.0),
-                            Vec2::new(cx + 5.5, cy + 5.0),
-                            fg,
-                            1.0,
-                            rimgui::DrawFlags::NONE,
-                            1.3,
-                        );
-                        dl.add_line(
-                            Vec2::new(cx - 2.5, cy + 2.5),
-                            Vec2::new(cx + 3.0, cy - 3.0),
-                            fg,
-                            1.4,
-                        );
-                        dl.add_rect_filled_ex(
-                            Vec2::new(cx + 1.0, cy - 4.2),
-                            Vec2::new(cx + 4.4, cy - 1.0),
-                            fg,
-                            0.0,
-                            rimgui::DrawFlags::NONE,
-                        );
-                    }
+                    text_disabled(ctx, "RMB + WASD to fly   /   F to frame");
                 }
             }
-            ctx.same_line();
-            if state.is_playing {
-                text_colored(
-                    ctx,
-                    C_GREEN_OK,
-                    &format!(
-                        "  ● PLAYING{}  (WASD, Space, RMB look, Esc stop)",
-                        state.play_hp_text
-                    ),
-                );
-            } else {
-                text_disabled(ctx, "  Right-Drag+WASD fly • Click to pick • F focus");
-            }
+            separator(ctx);
 
             let avail = ctx.get_content_region_avail();
             let vw = avail.x.max(64.0);
@@ -2598,26 +2794,16 @@ fn build_editor_ui(state: &mut EditorState) {
 
                     if has_mesh {
                         let model = state.scene.world_matrix(sel_id);
-                        let corners_l = [
-                            Vec3::new(-0.5, -0.5, -0.5),
-                            Vec3::new(0.5, -0.5, -0.5),
-                            Vec3::new(0.5, 0.5, -0.5),
-                            Vec3::new(-0.5, 0.5, -0.5),
-                            Vec3::new(-0.5, -0.5, 0.5),
-                            Vec3::new(0.5, -0.5, 0.5),
-                            Vec3::new(0.5, 0.5, 0.5),
-                            Vec3::new(-0.5, 0.5, 0.5),
-                        ];
-                        let world_corners: [Vec3; 8] = std::array::from_fn(|i| {
-                            let wp = model
-                                * glam::Vec4::new(
-                                    corners_l[i].x,
-                                    corners_l[i].y,
-                                    corners_l[i].z,
-                                    1.0,
-                                );
-                            Vec3::new(wp.x, wp.y, wp.z)
-                        });
+                        let (min, max) = state
+                            .scene
+                            .entities
+                            .iter()
+                            .find(|e| e.id == sel_id)
+                            .and_then(|e| e.mesh_path.as_deref())
+                            .and_then(|path| state.scene_renderer.model_bounds(path))
+                            .unwrap_or((Vec3::splat(-0.5), Vec3::splat(0.5)));
+                        let world_corners =
+                            box_corners(min, max).map(|p| model.transform_point3(p));
                         let proj_corners: [Option<Vec2>; 8] =
                             std::array::from_fn(|i| project(world_corners[i]));
                         let faces: [(usize, usize, usize, usize); 6] = [
@@ -3014,7 +3200,13 @@ fn build_editor_ui(state: &mut EditorState) {
             {
                 let uv = GVec2::new((mouse.x - vp_pos.x) / vw, (mouse.y - vp_pos.y) / vh);
                 let (origin, dir) = state.camera.screen_ray(uv, vw / vh);
-                state.selected_entity_id = state.scene.pick_entity(origin, dir);
+                state.selected_entity_id =
+                    state.scene.pick_entity_with_bounds(origin, dir, |entity| {
+                        entity
+                            .mesh_path
+                            .as_deref()
+                            .and_then(|path| state.scene_renderer.model_bounds(path))
+                    });
             }
         }
     }
@@ -3057,30 +3249,44 @@ fn build_editor_ui(state: &mut EditorState) {
                 let mut preview_cam = false;
 
                 if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id) {
-                    text_disabled(ctx, &format!("Entity ID: #{:04}", ent.id));
-                    ctx.same_line();
+                    let object_kind = if ent.camera_component.is_some() {
+                        "Camera"
+                    } else if ent.light.is_some() {
+                        "Light"
+                    } else if ent.mesh_path.is_some() {
+                        "Model instance"
+                    } else if ent.has_mesh_renderer {
+                        "Mesh object"
+                    } else {
+                        "Scene object"
+                    };
+                    cairn_rimgui::object_metadata(ctx, object_kind, ent.id);
+                    ctx.set_next_item_width(ctx.get_content_region_avail().x);
+                    if input_text_hint(ctx, "##ename", "GameObject name", &mut ent.name, 64) {
+                        state.dirty = true;
+                    }
                     if checkbox(ctx, "Static", &mut ent.is_static) {
                         state.dirty = true;
                     }
+                    ctx.same_line_ex(0.0, 14.0);
                     if checkbox(ctx, "Visible", &mut ent.visible) {
                         state.dirty = true;
                     }
-                    input_text_hint(ctx, "##ename", "Entity name", &mut ent.name, 64);
                     separator(ctx);
 
-                    if collapsing_header_ex(ctx, "Transform", true) {
+                    if cairn_rimgui::transform_header(ctx) {
                         let mut pos = [ent.position.x, ent.position.y, ent.position.z];
-                        if drag_float3(ctx, "Position", &mut pos, 0.05, -500.0, 500.0) {
+                        if transform_row(ctx, "Position", &mut pos, 0.05, -500.0, 500.0) {
                             ent.position = Vec3::from_array(pos);
                             state.dirty = true;
                         }
                         let mut rot = [ent.rotation_deg.x, ent.rotation_deg.y, ent.rotation_deg.z];
-                        if drag_float3(ctx, "Rotation", &mut rot, 0.5, -360.0, 360.0) {
+                        if transform_row(ctx, "Rotation", &mut rot, 0.5, -360.0, 360.0) {
                             ent.rotation_deg = Vec3::from_array(rot);
                             state.dirty = true;
                         }
                         let mut scl = [ent.scale.x, ent.scale.y, ent.scale.z];
-                        if drag_float3(ctx, "Scale", &mut scl, 0.05, 0.05, 100.0) {
+                        if transform_row(ctx, "Scale", &mut scl, 0.05, 0.05, 100.0) {
                             ent.scale = Vec3::from_array(scl);
                             state.dirty = true;
                         }
@@ -3100,9 +3306,11 @@ fn build_editor_ui(state: &mut EditorState) {
                     if ent.has_mesh_renderer {
                         separator(ctx);
                         let mut keep = true;
-                        if collapsing_header_closable(ctx, "Mesh Renderer", &mut keep, true) {
+                        if component_header(ctx, "Mesh Renderer", &mut keep) {
                             if let Some(path) = &ent.mesh_path {
-                                text(ctx, &format!("Mesh: {path}"));
+                                text(ctx, "Model asset");
+                                rimgui::text_wrapped(ctx, path);
+                                text_disabled(ctx, "Materials are loaded from this file.");
                             } else {
                                 text(ctx, &format!("Mesh: {:?}", ent.mesh));
                             }
@@ -3110,7 +3318,9 @@ fn build_editor_ui(state: &mut EditorState) {
                         if !keep {
                             remove_mesh = true;
                         }
-                        if collapsing_header_ex(ctx, "PBR Material Properties", true) {
+                        if ent.mesh_path.is_none()
+                            && collapsing_header_ex(ctx, "PBR Material Properties", true)
+                        {
                             if color_edit3(ctx, "Albedo", &mut ent.color) {
                                 state.dirty = true;
                             }
@@ -3153,7 +3363,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     if let Some(rb) = &mut ent.rigidbody {
                         separator(ctx);
                         let mut keep = true;
-                        if collapsing_header_closable(ctx, "Rigidbody", &mut keep, true) {
+                        if component_header(ctx, "Rigidbody", &mut keep) {
                             drag_float(ctx, "Mass", &mut rb.mass, 0.1, 0.01, 1000.0);
                             drag_float(ctx, "Drag", &mut rb.drag, 0.05, 0.0, 100.0);
                             checkbox(ctx, "Use Gravity", &mut rb.use_gravity);
@@ -3167,7 +3377,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     if let Some(col) = &mut ent.box_collider {
                         separator(ctx);
                         let mut keep = true;
-                        if collapsing_header_closable(ctx, "Box Collider", &mut keep, true) {
+                        if component_header(ctx, "Box Collider", &mut keep) {
                             let mut sz = [col.size.x, col.size.y, col.size.z];
                             if drag_float3(ctx, "Size", &mut sz, 0.05, 0.05, 100.0) {
                                 col.size = Vec3::from_array(sz);
@@ -3182,7 +3392,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     if let Some(lgt) = &mut ent.light {
                         separator(ctx);
                         let mut keep = true;
-                        if collapsing_header_closable(ctx, "Light", &mut keep, true) {
+                        if component_header(ctx, "Light", &mut keep) {
                             color_edit3(ctx, "Color", &mut lgt.color);
                             slider_float(ctx, "Intensity", &mut lgt.intensity, 0.0, 10.0);
                             drag_float(ctx, "Range", &mut lgt.range, 0.5, 0.1, 200.0);
@@ -3195,7 +3405,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     if let Some(cam) = &mut ent.camera_component {
                         separator(ctx);
                         let mut keep = true;
-                        if collapsing_header_closable(ctx, "Camera", &mut keep, true) {
+                        if component_header(ctx, "Camera", &mut keep) {
                             slider_float(ctx, "FOV", &mut cam.fov_deg, 15.0, 120.0);
                             checkbox(ctx, "Main Camera", &mut cam.is_main);
                             if small_button(ctx, "Align With View") {
@@ -3214,7 +3424,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     if let Some(sc) = &mut ent.script {
                         separator(ctx);
                         let mut keep = true;
-                        if collapsing_header_closable(ctx, "Script", &mut keep, true) {
+                        if component_header(ctx, "Script", &mut keep) {
                             checkbox(ctx, "Enabled##sc", &mut sc.enabled);
                             input_text_hint(ctx, "##scname", "Script name", &mut sc.name, 64);
                         }
@@ -3226,7 +3436,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     if let Some(au) = &mut ent.audio_source {
                         separator(ctx);
                         let mut keep = true;
-                        if collapsing_header_closable(ctx, "Audio Source", &mut keep, true) {
+                        if component_header(ctx, "Audio Source", &mut keep) {
                             input_text_hint(ctx, "##auclip", "Clip path", &mut au.clip, 128);
                             slider_float(ctx, "Volume", &mut au.volume, 0.0, 1.0);
                             checkbox(ctx, "Loop", &mut au.looping);
@@ -3240,7 +3450,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     if let Some(health) = &mut ent.health {
                         separator(ctx);
                         let mut keep = true;
-                        if collapsing_header_closable(ctx, "Health", &mut keep, true) {
+                        if component_header(ctx, "Health", &mut keep) {
                             drag_float(ctx, "HP", &mut health.hp, 1.0, 0.0, 10000.0);
                             drag_float(ctx, "Max HP", &mut health.max_hp, 1.0, 1.0, 10000.0);
                             health.hp = health.hp.clamp(0.0, health.max_hp.max(1.0));
@@ -3254,7 +3464,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     if let Some(trigger) = &mut ent.trigger {
                         separator(ctx);
                         let mut keep = true;
-                        if collapsing_header_closable(ctx, "Trigger Volume", &mut keep, true) {
+                        if component_header(ctx, "Trigger Volume", &mut keep) {
                             checkbox(ctx, "Enabled##trig", &mut trigger.enabled);
                             drag_float(
                                 ctx,
@@ -3292,7 +3502,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     if let Some(checkpoint) = &mut ent.checkpoint {
                         separator(ctx);
                         let mut keep = true;
-                        if collapsing_header_closable(ctx, "Checkpoint", &mut keep, true) {
+                        if component_header(ctx, "Checkpoint", &mut keep) {
                             let mut order = checkpoint.order as f32;
                             if drag_float(ctx, "Order", &mut order, 1.0, 0.0, 1000.0) {
                                 checkpoint.order = order.max(0.0) as u32;
@@ -3316,7 +3526,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     if let Some(spawner) = &mut ent.spawner {
                         separator(ctx);
                         let mut keep = true;
-                        if collapsing_header_closable(ctx, "Spawner", &mut keep, true) {
+                        if component_header(ctx, "Spawner", &mut keep) {
                             checkbox(ctx, "Enabled##sp", &mut spawner.enabled);
                             drag_float(
                                 ctx,
@@ -3872,188 +4082,216 @@ fn build_editor_ui(state: &mut EditorState) {
     state.reset_layout = false;
     if ctx.begin_ex("Project", None, panel_flags) && begin_tab_bar(ctx, "##bottom_tabs") {
         if begin_tab_item(ctx, "Project") {
-            input_text_hint(
+            let has_project = state.project.is_some();
+            let available = ctx.get_content_region_avail().x;
+            let single_row = available >= 360.0;
+            ctx.set_next_item_width(if single_row && has_project {
+                (available - 225.0).clamp(128.0, 320.0)
+            } else {
+                available.max(1.0)
+            });
+            if input_text_hint(
                 ctx,
                 "##afilter",
-                "Search assets...",
+                "Filter this folder",
                 &mut state.asset_filter,
-                64,
-            );
-            let entries = if let Some(proj) = &state.project {
-                list_asset_entries(&proj.root_dir)
-            } else {
-                vec![
-                    (0, "scenes/".to_string()),
-                    (0, "textures/".to_string()),
-                    (0, "shaders/".to_string()),
-                    (1, "MainScene.cairn".to_string()),
-                    (2, "DefaultLit.mat".to_string()),
-                    (4, "PlayerController.rs".to_string()),
-                ]
-            };
-            let filter_l = state.asset_filter.to_lowercase();
-            let card_w = 104.0_f32;
-            let card_h = 88.0_f32;
-            let spacing = 10.0_f32;
-            let start_x = ctx.get_cursor_screen_pos().x;
-            let row_w = ctx.get_content_region_avail().x.max(card_w);
-            let cols = ((row_w + spacing) / (card_w + spacing)).floor().max(1.0) as usize;
-            let mut drawn = 0usize;
-            for (kind, name) in entries {
-                if !filter_l.is_empty() && !name.to_lowercase().contains(&filter_l) {
-                    continue;
+                128,
+            ) && state.selected_model_asset.as_ref().is_some_and(|path| {
+                !path
+                    .to_lowercase()
+                    .contains(&state.asset_filter.to_lowercase())
+            }) {
+                state.selected_model_asset = None;
+            }
+            if has_project {
+                if single_row {
+                    ctx.same_line_ex(0.0, 8.0);
                 }
-                if drawn > 0 && !drawn.is_multiple_of(cols) {
-                    ctx.same_line_ex(0.0, spacing);
+                ctx.begin_disabled(state.selected_model_asset.is_none());
+                if button(ctx, "Add to scene") {
+                    action_add_model = state.selected_model_asset.clone();
                 }
-                let pos = ctx.get_cursor_screen_pos();
-                let card_max = Vec2::new(pos.x + card_w, pos.y + card_h);
-                let clicked = rimgui::invisible_button(
+                ctx.end_disabled();
+                ctx.same_line_ex(0.0, 6.0);
+                if button(ctx, "Reload models") {
+                    action_reload_models = true;
+                }
+                if available >= 670.0 {
+                    ctx.same_line_ex(0.0, 14.0);
+                    text_disabled(ctx, "Drop a GLB file here to import");
+                }
+            }
+            separator(ctx);
+            let show_folders = has_project && available >= 400.0;
+            let body_height =
+                (ctx.get_content_region_avail().y - ctx.style.item_spacing.y - 2.0).max(1.0);
+            let mut next_folder = None;
+            if show_folders {
+                let folder_width = (available * 0.19).clamp(128.0, 192.0);
+                if ctx.begin_child("##project_folders", Vec2::new(folder_width, body_height)) {
+                    text_disabled(ctx, "Folders");
+                    if selectable(ctx, "Project root", state.asset_folder.is_empty()) {
+                        next_folder = Some(String::new());
+                    }
+                    if let Some(proj) = &state.project {
+                        for (_, folder) in list_asset_entries(&proj.root_dir, "")
+                            .into_iter()
+                            .take_while(|(kind, _)| *kind == 0)
+                        {
+                            let name = folder.trim_end_matches('/');
+                            let active = state.asset_folder == name
+                                || state
+                                    .asset_folder
+                                    .strip_prefix(name)
+                                    .is_some_and(|tail| tail.starts_with('/'));
+                            if selectable(ctx, &format!("    {name}"), active) {
+                                next_folder = Some(name.to_owned());
+                            }
+                        }
+                    }
+                }
+                ctx.end_child();
+                ctx.same_line_ex(0.0, 8.0);
+            }
+            if ctx.begin_child("##project_files", Vec2::new(0.0, body_height)) {
+                if !state.asset_folder.is_empty() {
+                    if small_button(ctx, "Up") {
+                        next_folder = Some(
+                            state
+                                .asset_folder
+                                .rsplit_once('/')
+                                .map_or("", |(parent, _)| parent)
+                                .to_owned(),
+                        );
+                    }
+                    ctx.same_line();
+                }
+                text_disabled(
                     ctx,
-                    &format!("##asset_{drawn}_{name}"),
-                    Vec2::new(card_w, card_h),
-                    rimgui::ButtonFlags::NONE,
+                    if state.asset_folder.is_empty() {
+                        "Project"
+                    } else {
+                        &state.asset_folder
+                    },
                 );
-                let hovered = Rect::from_coords(pos.x, pos.y, card_max.x, card_max.y)
-                    .contains(ctx.io.mouse_pos);
-                let is_dragged = state
-                    .dragging_asset
-                    .as_ref()
-                    .is_some_and(|(dk, dn)| *dk == kind && dn == &name);
-
-                if hovered && ctx.io.mouse_clicked[ImMouseButton::Left as usize] {
-                    state.dragging_asset = Some((kind, name.clone()));
+                separator(ctx);
+                let entries = if let Some(proj) = &state.project {
+                    list_asset_entries(&proj.root_dir, &state.asset_folder)
+                } else {
+                    vec![
+                        (0, "scenes/".to_string()),
+                        (0, "textures/".to_string()),
+                        (0, "shaders/".to_string()),
+                        (1, "MainScene.cairn".to_string()),
+                        (2, "DefaultLit.mat".to_string()),
+                        (4, "PlayerController.rs".to_string()),
+                    ]
+                };
+                let filter_l = state.asset_filter.to_lowercase();
+                if state.selected_model_asset.as_ref().is_some_and(|selected| {
+                    !entries
+                        .iter()
+                        .any(|(kind, name)| *kind == 5 && name == selected)
+                }) {
+                    state.selected_model_asset = None;
                 }
 
-                let bg = if is_dragged {
-                    im_col32(54, 86, 118, 255)
-                } else if hovered {
-                    im_col32(68, 72, 80, 255)
-                } else {
-                    im_col32(44, 44, 44, 255)
-                };
-                let border = if is_dragged {
-                    im_col32(96, 172, 240, 255)
-                } else if hovered {
-                    im_col32(75, 138, 200, 255)
-                } else {
-                    im_col32(62, 62, 62, 255)
-                };
-                let dl = ctx.current_draw_list_mut();
-                dl.add_rect_filled_ex(pos, card_max, bg, 6.0, rimgui::DrawFlags::NONE);
-                dl.add_rect_ex(pos, card_max, border, 6.0, rimgui::DrawFlags::NONE, 1.0);
-
-                // Vector icon centered in upper half of card
-                let cx = pos.x + card_w * 0.5;
-                let cy = pos.y + 34.0;
-                match kind {
-                    0 => {
-                        // Folder silhouette (Unity gray-amber)
-                        let fc = im_col32(184, 188, 194, 255);
-                        let fc_tab = im_col32(150, 154, 160, 255);
-                        dl.add_rect_filled_ex(
-                            Vec2::new(cx - 20.0, cy - 16.0),
-                            Vec2::new(cx - 3.0, cy - 9.0),
-                            fc_tab,
-                            2.0,
-                            rimgui::DrawFlags::NONE,
-                        );
-                        dl.add_rect_filled_ex(
-                            Vec2::new(cx - 20.0, cy - 11.0),
-                            Vec2::new(cx + 20.0, cy + 16.0),
-                            fc,
-                            3.0,
-                            rimgui::DrawFlags::NONE,
-                        );
+                let row_width = ctx.get_content_region_avail().x.max(1.0);
+                let spacing = 8.0;
+                let cols = ((row_width + spacing) / (128.0 + spacing)).floor().max(1.0) as usize;
+                let card_width = ((row_width + spacing) / cols as f32 - spacing).min(128.0);
+                let mut drawn = 0usize;
+                for (kind, name) in entries {
+                    if !name
+                        .trim_end_matches('/')
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(&name)
+                        .to_lowercase()
+                        .contains(&filter_l)
+                    {
+                        continue;
                     }
-                    1 => {
-                        // Scene cube badge (Unity blue)
-                        let top = im_col32(96, 172, 240, 255);
-                        let side = im_col32(54, 118, 186, 255);
-                        dl.add_rect_filled_ex(
-                            Vec2::new(cx - 15.0, cy - 15.0),
-                            Vec2::new(cx + 15.0, cy + 15.0),
-                            side,
-                            4.0,
-                            rimgui::DrawFlags::NONE,
-                        );
-                        dl.add_rect_filled_ex(
-                            Vec2::new(cx - 11.0, cy - 11.0),
-                            Vec2::new(cx + 11.0, cy - 1.0),
-                            top,
-                            2.0,
-                            rimgui::DrawFlags::NONE,
-                        );
+                    if drawn > 0 && !drawn.is_multiple_of(cols) {
+                        ctx.same_line_ex(0.0, spacing);
                     }
-                    2 => {
-                        // PBR Material sphere (warm amber with highlight)
-                        dl.add_circle_filled(Vec2::new(cx, cy), 17.0, im_col32(214, 140, 74, 255));
-                        dl.add_circle_filled(
-                            Vec2::new(cx - 5.0, cy - 6.0),
-                            5.0,
-                            im_col32(252, 224, 185, 220),
-                        );
+                    let selected = state.selected_model_asset.as_deref() == Some(&name);
+                    let dragging = state
+                        .dragging_asset
+                        .as_ref()
+                        .is_some_and(|(_, path)| path == &name);
+                    let pos = ctx.get_cursor_screen_pos();
+                    let size = Vec2::new(card_width, 96.0);
+                    let preview = if kind == 5
+                        && has_project
+                        && ctx.is_rect_visible(size)
+                        && name.to_ascii_lowercase().ends_with(".glb")
+                    {
+                        state.model_previews.request(&name)
+                    } else {
+                        None
+                    };
+                    let clicked = rimgui::invisible_button(
+                        ctx,
+                        &format!("##asset_{kind}_{name}"),
+                        size,
+                        rimgui::ButtonFlags::NONE,
+                    );
+                    let hovered = ctx.is_item_hovered(rimgui::HoveredFlags::NONE);
+                    if hovered && ctx.io.mouse_clicked[ImMouseButton::Left as usize] {
+                        if kind == 0 && has_project {
+                            if ctx.io.mouse_double_clicked[ImMouseButton::Left as usize] {
+                                next_folder = Some(name.trim_end_matches('/').to_owned());
+                            }
+                        } else {
+                            state.dragging_asset = Some((kind, name.clone()));
+                        }
+                        state.selected_model_asset = (kind == 5).then(|| name.clone());
                     }
-                    4 => {
-                        // Rust script page (mint-cyan)
-                        dl.add_rect_filled_ex(
-                            Vec2::new(cx - 13.0, cy - 16.0),
-                            Vec2::new(cx + 13.0, cy + 16.0),
-                            im_col32(226, 232, 238, 255),
-                            3.0,
-                            rimgui::DrawFlags::NONE,
-                        );
-                        dl.add_line(
-                            Vec2::new(cx - 8.0, cy - 7.0),
-                            Vec2::new(cx + 8.0, cy - 7.0),
-                            im_col32(46, 178, 152, 255),
-                            2.2,
-                        );
-                        dl.add_line(
-                            Vec2::new(cx - 8.0, cy),
-                            Vec2::new(cx + 6.0, cy),
-                            im_col32(46, 178, 152, 255),
-                            2.2,
-                        );
-                        dl.add_line(
-                            Vec2::new(cx - 8.0, cy + 7.0),
-                            Vec2::new(cx + 3.0, cy + 7.0),
-                            im_col32(110, 128, 146, 255),
-                            2.0,
-                        );
+                    draw_asset_card(
+                        ctx,
+                        pos,
+                        size,
+                        kind,
+                        &name,
+                        preview,
+                        selected || dragging,
+                        hovered,
+                    );
+                    if hovered
+                        && !ctx.io.mouse_down[ImMouseButton::Left as usize]
+                        && state.prefs_general.show_tooltips
+                    {
+                        if kind == 5 {
+                            rimgui::set_tooltip(
+                                ctx,
+                                &format!("{name}\nDrag into the viewport or select Add to scene."),
+                            );
+                        } else {
+                            rimgui::set_tooltip(ctx, &name);
+                        }
                     }
-                    _ => {
-                        // Shader page (violet)
-                        dl.add_rect_filled_ex(
-                            Vec2::new(cx - 13.0, cy - 16.0),
-                            Vec2::new(cx + 13.0, cy + 16.0),
-                            im_col32(158, 126, 224, 255),
-                            3.0,
-                            rimgui::DrawFlags::NONE,
-                        );
+                    if clicked && kind == 4 {
+                        action_load_script = Some(name);
                     }
+                    drawn += 1;
                 }
-
-                // Centered truncated label under icon
-                let short = if name.len() > 13 {
-                    format!("{}...", &name[..10])
-                } else {
-                    name.clone()
-                };
-                let tx = pos.x + ((card_w - short.len() as f32 * 6.5) * 0.5).max(5.0);
-                let ty = pos.y + card_h - 22.0;
-                let atlas = ctx.fonts.clone();
-                ctx.current_draw_list_mut().add_text_with_atlas(
-                    &atlas,
-                    Vec2::new(tx, ty),
-                    im_col32(226, 226, 226, 255),
-                    &short,
-                );
-                if clicked && kind == 4 {
-                    action_load_script = Some(name.clone());
+                if drawn == 0 {
+                    text_disabled(
+                        ctx,
+                        if filter_l.is_empty() {
+                            "Drop a GLB file here to import."
+                        } else {
+                            "No files match your search."
+                        },
+                    );
                 }
-                let _ = start_x;
-                drawn += 1;
+            }
+            ctx.end_child();
+            if let Some(folder) = next_folder {
+                state.asset_folder = folder;
+                state.asset_filter.clear();
+                state.selected_model_asset = None;
             }
             end_tab_item(ctx);
         }
@@ -4180,7 +4418,12 @@ fn build_editor_ui(state: &mut EditorState) {
                 let vh = (vp.max.y - vp.min.y).max(1.0);
                 let uv = GVec2::new((mouse.x - vp.min.x) / vw, (mouse.y - vp.min.y) / vh);
                 let (origin, dir) = state.camera.screen_ray(uv, vw / vh);
-                let hit_ent = state.scene.pick_entity(origin, dir);
+                let hit_ent = state.scene.pick_entity_with_bounds(origin, dir, |entity| {
+                    entity
+                        .mesh_path
+                        .as_deref()
+                        .and_then(|path| state.scene_renderer.model_bounds(path))
+                });
                 let ground_pos = if dir.y < -0.001 {
                     let t = (-origin.y / dir.y).clamp(1.0, 40.0);
                     let p = origin + dir * t;
@@ -4190,36 +4433,7 @@ fn build_editor_ui(state: &mut EditorState) {
                 };
                 match dkind {
                     5 => {
-                        let path = resolve_project_path(state.project.as_ref(), &dname);
-                        match cairn_render::gltf_import::import_gltf_file(&path) {
-                            Ok(mesh) => {
-                                let stem = asset_stem_name(&dname);
-                                let id = state.scene.add_cube(stem.clone(), ground_pos);
-                                if let Some(ent) =
-                                    state.scene.entities.iter_mut().find(|e| e.id == id)
-                                {
-                                    ent.mesh_path = Some(path.display().to_string());
-                                }
-                                state.selected_entity_id = Some(id);
-                                action_push_undo = true;
-                                state.log(
-                                    LogLevel::Ok,
-                                    format!(
-                                        "Spawned glTF '{stem}' ({} tris) at ({:.1}, {:.1}, {:.1}).",
-                                        mesh.indices.len() / 3,
-                                        ground_pos.x,
-                                        ground_pos.y,
-                                        ground_pos.z
-                                    ),
-                                );
-                            }
-                            Err(err) => {
-                                state.log(
-                                    LogLevel::Warn,
-                                    format!("glTF '{}' failed: {err:#}", path.display()),
-                                );
-                            }
-                        }
+                        state.add_project_model(&dname, ground_pos, dir.y < -0.001);
                     }
                     6 => {
                         let path = resolve_project_path(state.project.as_ref(), &dname);
@@ -4695,6 +4909,28 @@ fn build_editor_ui(state: &mut EditorState) {
     }
 
     // Apply deferred actions
+    if let Some((child, parent)) = action_reparent {
+        let mut updated = state.scene.clone();
+        if updated.reparent_keep_world(child, parent) {
+            state.push_undo();
+            state.scene = updated;
+            state.selected_entity_id = Some(child);
+            if let Some(parent) = parent {
+                state.collapsed_entities.remove(&parent);
+            }
+        }
+    }
+    if let Some(path) = action_add_model {
+        state.add_project_model(&path, Vec3::ZERO, true);
+    }
+    if action_reload_models {
+        state.scene_renderer.reload_project_models();
+        state.model_previews.clear();
+        state.log(
+            LogLevel::Info,
+            "Model assets scheduled to reload from disk.",
+        );
+    }
     if action_push_undo {
         state.push_undo();
     }
@@ -4918,6 +5154,41 @@ mod tests {
     use cairn_scene::{Scene, resolve_player_collision};
 
     use std::collections::HashSet;
+
+    #[test]
+    fn browser_import_insert_save_reopen() {
+        let root = std::env::temp_dir().join(format!(
+            "cairn-browser-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/stone-arch/assets/arch.glb");
+        assert!(super::import_glb_asset(&root, &source).unwrap().is_empty());
+        assert!(super::import_glb_asset(&root, &source).is_err());
+        let (_, relative) = super::list_asset_entries(&root, "assets")
+            .into_iter()
+            .find(|(kind, _)| *kind == 5)
+            .unwrap();
+        assert_eq!(relative, "assets/arch.glb");
+        let mut scene = Scene::default_demo();
+        let id = super::insert_model(&mut scene, &relative, glam::Vec3::X);
+        let path = root.join("saved.cairn");
+        scene.save(&path).unwrap();
+        let loaded = Scene::load(&path).unwrap();
+        let entity = loaded.entities.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(entity.position, glam::Vec3::X);
+        assert_eq!(entity.mesh_path.as_deref(), Some("assets/arch.glb"));
+        let model = cairn_render::gltf_import::import_gltf_file(
+            &root.join(entity.mesh_path.as_ref().unwrap()),
+        )
+        .unwrap();
+        assert_eq!(model.parts.len(), 3);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn build_hierarchy_rows_respects_collapse_and_filter() {

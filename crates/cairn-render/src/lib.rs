@@ -18,6 +18,7 @@ pub mod geometry_gen;
 pub mod gltf_import;
 pub mod gltf_loader;
 pub mod gltf_mesh_builder;
+mod gltf_textures;
 pub mod gpu_culling;
 pub mod gpu_timer;
 pub mod hud_renderer;

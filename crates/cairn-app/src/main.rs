@@ -226,6 +226,7 @@ struct AppState {
 }
 
 struct CairnApp {
+    project_root: PathBuf,
     title: String,
     scene: Scene,
     state: Option<AppState>,
@@ -250,6 +251,7 @@ impl ApplicationHandler for CairnApp {
             "Cairn App Depth",
         );
         let mut renderer = SceneRenderer::new(&gpu.device, gpu.surface_format());
+        renderer.set_project_root(&self.project_root);
         renderer.set_show_grid(false);
 
         self.state = Some(AppState {
@@ -410,6 +412,18 @@ fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = parse_cli_args_from(std::env::args().skip(1));
     let (title, mut scene) = load_scene_from_args(&cli);
+    let project_root = cli
+        .project
+        .as_deref()
+        .map(|path| {
+            if path.is_dir() {
+                path
+            } else {
+                path.parent().unwrap_or(path)
+            }
+        })
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .to_owned();
 
     if let Some(frames) = cli.simulate {
         run_headless_simulation(&mut scene, frames);
@@ -418,6 +432,7 @@ fn main() -> Result<()> {
     if let Some(shot_path) = cli.screenshot {
         let gpu = GpuContext::new_headless(1280, 720)?;
         let mut renderer = SceneRenderer::new_headless(&gpu.device);
+        renderer.set_project_root(&project_root);
         renderer.set_show_grid(false);
         renderer.render_to_png(
             &gpu.device,
@@ -443,6 +458,7 @@ fn main() -> Result<()> {
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = CairnApp {
+        project_root,
         title,
         scene,
         state: None,
