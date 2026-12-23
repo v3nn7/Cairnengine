@@ -79,11 +79,10 @@ impl Paged {
         &mut self,
         q: &wgpu::Queue,
         s: &Scene,
-        eye: Vec3,
+        (eye, offline): (Vec3, bool),
         epoch: u64,
         rad: f32,
         lookup: impl Fn(&str) -> Option<&'a bridge::ModelSnapshot>,
-        offline: bool,
     ) -> bool {
         if !eye.is_finite() || eye.abs().max_element() > 1_000_000. {
             return false;

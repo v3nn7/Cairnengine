@@ -86,8 +86,10 @@ fn headless_atmosphere() {
     rx.recv().unwrap().unwrap();
     let bytes = slice.get_mapped_range().unwrap();
     let f: Vec<_> = bytes
-        .chunks_exact(4)
-        .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_ne_bytes(*b))
         .collect();
     let data = f.as_chunks::<4>().0;
     eprintln!("Atmosphere samples {data:?}");

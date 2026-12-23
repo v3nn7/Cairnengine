@@ -308,10 +308,8 @@ impl MultiplayerHost {
             let keep = peer
                 .poll(peer.player_id, &self.session, &self.state, global)
                 .is_ok();
-            if !keep {
-                if let Some(g) = grid.as_mut() {
-                    g.remove_client(id);
-                }
+            if !keep && let Some(g) = grid.as_mut() {
+                g.remove_client(id);
             }
             keep
         });
@@ -357,8 +355,8 @@ impl MultiplayerHost {
     /// the host and never reused during its lifetime.
     pub fn players(&self) -> impl Iterator<Item = (ClientId, PlayerInput)> + '_ {
         self.peers
-            .iter()
-            .filter_map(|(_, peer)| peer.input.map(|input| (peer.player_id, input)))
+            .values()
+            .filter_map(|peer| peer.input.map(|input| (peer.player_id, input)))
     }
 
     /// Socket-issued IDs only; callers must check server-side permissions for each intent.

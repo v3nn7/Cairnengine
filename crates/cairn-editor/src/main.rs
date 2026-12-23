@@ -599,6 +599,7 @@ fn insert_model(scene: &mut Scene, relative: &str, position: Vec3) -> u64 {
     id
 }
 
+#[cfg(test)]
 fn import_glb_asset(root: &Path, source: &Path) -> anyhow::Result<Vec<String>> {
     let bytes = std::fs::read(source)?;
     anyhow::ensure!(bytes.starts_with(b"glTF"), "expected a binary GLB file");
@@ -2078,10 +2079,12 @@ fn render_frame(state: &mut EditorState) {
         }
     }
 
-    if mapped_input.is_some() && state.is_playing && !state.is_paused {
+    if let Some(input) = mapped_input
+        && state.is_playing
+        && !state.is_paused
+    {
         state.play_elapsed += dt;
         script_workbench::tick(state, dt);
-        let input = mapped_input.expect("gameplay frame when simulation owns input");
         if state.play_session.is_none() {
             state.play_session = Some(PlaySession::begin(&state.scene));
         }
@@ -2491,11 +2494,10 @@ fn build_editor_ui(state: &mut EditorState) {
                 if menu_item(ctx, "Save Scene (Ctrl+S)", false) {
                     action_save = true;
                 }
-                if let Some(project) = &state.project {
-                    if menu_item(ctx, "Open project entry scene", false) {
-                        open_scene =
-                            Some((project.entry_scene.to_string_lossy().into_owned(), false));
-                    }
+                if let Some(project) = &state.project
+                    && menu_item(ctx, "Open project entry scene", false)
+                {
+                    open_scene = Some((project.entry_scene.to_string_lossy().into_owned(), false));
                 }
                 if menu_item(ctx, "Export saved project (.pak)", false) {
                     export_pak = true;
@@ -2986,11 +2988,10 @@ fn build_editor_ui(state: &mut EditorState) {
                 "materials" => Some("Materials"),
                 "visual" => Some("Visual"),
                 _ => None,
-            }) {
-                if let Some(&bar) = ctx.current_tab_bar_stack.last() {
-                    let id = ctx.current_window().get_id_str(label);
-                    ctx.tab_bars[bar].selected_tab_id = id;
-                }
+            }) && let Some(&bar) = ctx.current_tab_bar_stack.last()
+            {
+                let id = ctx.current_window().get_id_str(label);
+                ctx.tab_bars[bar].selected_tab_id = id;
             }
             if begin_tab_item(ctx, "Scene") {
                 if !state.is_playing {
@@ -3028,8 +3029,10 @@ fn build_editor_ui(state: &mut EditorState) {
                     tab,
                     &state.scene,
                     state.selected_entity_id,
-                    state.project.as_ref().map(|p| p.root_dir.as_path()),
-                    state.document.active.as_deref(),
+                    (
+                        state.project.as_ref().map(|p| p.root_dir.as_path()),
+                        state.document.active.as_deref(),
+                    ),
                     !state.is_playing && state.document.active.is_some(),
                 );
             }

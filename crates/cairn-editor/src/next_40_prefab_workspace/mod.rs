@@ -68,7 +68,21 @@ pub struct PrefabWorkspace {
 pub struct Commit {
     pub workspace: PrefabWorkspace,
     pub scene: Scene,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Prefab dirty tracking API is staged for host integration"
+        )
+    )]
     pub asset_changed: bool,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Prefab dirty tracking API is staged for host integration"
+        )
+    )]
     pub scene_changed: bool,
     pub focus_entity: u64,
 }

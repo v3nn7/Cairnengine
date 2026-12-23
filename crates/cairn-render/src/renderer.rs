@@ -1462,7 +1462,8 @@ impl SceneRenderer {
         {
             t.prepare(device, queue, &self.project_root);
         }
-        let mut grouped: Vec<(Option<String>, Vec<(u64, InstanceRaw)>)> = Vec::new();
+        type MeshBucket = (Option<String>, Vec<(u64, InstanceRaw)>);
+        let mut grouped: Vec<MeshBucket> = Vec::new();
         for entity in scene.entities.iter().filter(|e| {
             e.has_mesh_renderer
                 && !e.tag.eq_ignore_ascii_case("water")
@@ -1615,7 +1616,6 @@ impl SceneRenderer {
             };
             let cache = &self.mesh_cache;
             let update = runtime.update(
-                device,
                 queue,
                 scene,
                 self.asset_epoch,
@@ -1632,11 +1632,10 @@ impl SceneRenderer {
             if p.update(
                 queue,
                 scene,
-                camera.position,
+                (camera.position, self.offline_probes),
                 self.asset_epoch,
                 self.sun_angular_radius,
                 |path| cache.get(path)?.as_ref()?.snapshot.as_ref(),
-                self.offline_probes,
             ) {
                 cam_uniform.sky_color[3] = -self.transport_strength;
             }
@@ -1677,9 +1676,11 @@ impl SceneRenderer {
                 device,
                 &single,
                 &self.camera_buffer,
-                &self.world_layout,
-                &self.materials.layout,
-                &self.contact.output,
+                [
+                    &self.world_layout,
+                    &self.materials.layout,
+                    &self.contact.output,
+                ],
                 crate::experimental_postfx::SCENE_FORMAT,
                 mrt.as_ref().map(|m| (m, &targets[..])),
             );
@@ -2131,57 +2132,55 @@ impl SceneRenderer {
                 instance_buffer: &instance_buffer,
                 main: &cam_uniform,
             };
-            if recapture {
-                if let Some(a) = &authored {
-                    let mut draws = Vec::new();
-                    for d in &prepared {
-                        for i in d.start..d.start + d.count {
-                            if a.static_ids.contains(&packed_ids[i as usize]) {
-                                draws.push(MirroredDraw {
-                                    vertices: &d.vertices,
-                                    indices: &d.indices,
-                                    uv: &d.uv,
-                                    format: d.format,
-                                    range: d.range.clone(),
-                                    instances: i..i + 1,
-                                    material: &d.bindings,
-                                });
-                            }
+            if recapture && let Some(a) = &authored {
+                let mut draws = Vec::new();
+                for d in &prepared {
+                    for i in d.start..d.start + d.count {
+                        if a.static_ids.contains(&packed_ids[i as usize]) {
+                            draws.push(MirroredDraw {
+                                vertices: &d.vertices,
+                                indices: &d.indices,
+                                uv: &d.uv,
+                                format: d.format,
+                                range: d.range.clone(),
+                                instances: i..i + 1,
+                                material: &d.bindings,
+                            });
                         }
                     }
-                    self.probe_group = None;
-                    if let Some(atlas) = orbit.bake(encoder, &a.set, &draws) {
-                        let mut e = vec![
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: wgpu::BindingResource::TextureView(&self.shadow_view),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: crate::next_05_cascade_shadow::BINDING,
-                                resource: self.cascades.receiver.as_entire_binding(),
-                            },
-                        ];
-                        if let Some(runtime) = &self.transport {
-                            e.push(runtime.binding());
-                        }
-                        if let Some(p) = &self.paged {
-                            e.push(p.entry());
-                        }
-                        if let Some(local) = &self.local_shadows {
-                            e.extend(local.entries());
-                        }
-                        e.extend(atlas.entries());
-                        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("Cairn captured reflection world"),
-                            layout: &self.world_layout,
-                            entries: &e,
-                        });
-                        self.probe_group = Some((a.revision, group));
+                }
+                self.probe_group = None;
+                if let Some(atlas) = orbit.bake(encoder, &a.set, &draws) {
+                    let mut e = vec![
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&self.shadow_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: crate::next_05_cascade_shadow::BINDING,
+                            resource: self.cascades.receiver.as_entire_binding(),
+                        },
+                    ];
+                    if let Some(runtime) = &self.transport {
+                        e.push(runtime.binding());
                     }
+                    if let Some(p) = &self.paged {
+                        e.push(p.entry());
+                    }
+                    if let Some(local) = &self.local_shadows {
+                        e.extend(local.entries());
+                    }
+                    e.extend(atlas.entries());
+                    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("Cairn captured reflection world"),
+                        layout: &self.world_layout,
+                        entries: &e,
+                    });
+                    self.probe_group = Some((a.revision, group));
                 }
             }
             if let Some(y) = optical_y {
@@ -2676,12 +2675,9 @@ impl SceneRenderer {
             self.plane_mirror
                 .get_or_insert_with(|| crate::scene_mirror::Mirror::new(device))
                 .record(
-                    device,
-                    queue,
+                    (device, queue),
                     encoder,
-                    scene_view,
-                    depth_view,
-                    &s.color,
+                    [scene_view, depth_view, &s.color],
                     &cam_uniform,
                     vp,
                     m,

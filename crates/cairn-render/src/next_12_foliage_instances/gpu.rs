@@ -61,9 +61,7 @@ impl FoliageRenderer {
             device,
             shader,
             camera,
-            shadows,
-            materials,
-            contacts,
+            [shadows, materials, contacts],
             scene_format,
             None,
         )
@@ -72,9 +70,7 @@ impl FoliageRenderer {
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
         camera: &wgpu::Buffer,
-        shadows: &wgpu::BindGroupLayout,
-        materials: &wgpu::BindGroupLayout,
-        contacts: &wgpu::BindGroupLayout,
+        [shadows, materials, contacts]: [&wgpu::BindGroupLayout; 3],
         scene_format: wgpu::TextureFormat,
         mrt: Option<(&wgpu::ShaderModule, &[Option<wgpu::ColorTargetState>])>,
     ) -> Self {

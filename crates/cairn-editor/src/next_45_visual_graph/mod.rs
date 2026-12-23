@@ -99,6 +99,13 @@ impl VisualGraph {
         &self.script
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Host-facing graph diagnostics are staged for integration"
+        )
+    )]
     pub fn validation(&self) -> &Validation {
         &self.report
     }

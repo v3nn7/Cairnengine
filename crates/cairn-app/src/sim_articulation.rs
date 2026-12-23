@@ -179,15 +179,14 @@ impl SimArticulation {
     }
     pub fn guard(&self, scene: &mut Scene, value: bool) {
         for &(entity, _, dynamic) in &self.ids {
-            if dynamic {
-                if let Some(r) = scene
+            if dynamic
+                && let Some(r) = scene
                     .entities
                     .iter_mut()
                     .find(|e| e.id == entity)
                     .and_then(|e| e.rigidbody.as_mut())
-                {
-                    r.is_kinematic = value;
-                }
+            {
+                r.is_kinematic = value;
             }
         }
     }

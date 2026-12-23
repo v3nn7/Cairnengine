@@ -294,8 +294,8 @@ impl HdrBloom {
             &frame.levels[0],
             clear,
         );
-        for i in 1..frame.levels.len() {
-            draw("Bloom reduction", &self.reduce, i, &frame.levels[i], clear);
+        for (i, level) in frame.levels.iter().enumerate().skip(1) {
+            draw("Bloom reduction", &self.reduce, i, level, clear);
         }
         for i in (1..frame.levels.len()).rev() {
             draw(

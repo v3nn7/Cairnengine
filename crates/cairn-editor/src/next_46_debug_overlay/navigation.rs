@@ -9,6 +9,13 @@ fn at_height(xz: Vec2, y: f32) -> Vec3 {
 
 impl DebugOverlay {
     /// Exposed edges (including holes) and unique openings, in the baker's XZ plane.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Navigation overlay awaits live navmesh source integration"
+        )
+    )]
     pub fn navmesh(&mut self, mesh: &BakedNavMesh, y: f32) {
         let boundaries = self.layers.enabled(Category::NavBoundary);
         let openings = self.layers.enabled(Category::NavPortal);
@@ -98,6 +105,13 @@ impl DebugOverlay {
 
     /// Draw a route returned by BakedNavMesh::find_region_path. Connect centers
     /// through each portal, so the preview cannot cut across a blocked corner.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Navigation overlay awaits live route source integration"
+        )
+    )]
     pub fn nav_path(&mut self, mesh: &BakedNavMesh, ids: &[RegionId], y: f32) {
         if ids.len() < 2 {
             return;

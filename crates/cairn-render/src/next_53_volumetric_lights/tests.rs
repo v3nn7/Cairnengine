@@ -257,7 +257,7 @@ fn cone_bounds_preserve_the_projected_interior() {
                     let p = vp.project_point3(origin + edge * r);
                     let px = (1.0 + p.x) * 256.0;
                     let py = (1.0 - p.y) * 256.0;
-                    if px >= 0.0 && px < 512.0 && py >= 0.0 && py < 512.0 {
+                    if (0.0..512.0).contains(&px) && (0.0..512.0).contains(&py) {
                         assert!((x as f32..=(x + w) as f32).contains(&px));
                         assert!((y as f32..=(y + h) as f32).contains(&py));
                     }

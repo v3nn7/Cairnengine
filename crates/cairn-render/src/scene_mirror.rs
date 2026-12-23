@@ -100,12 +100,9 @@ impl Mirror {
     }
     pub fn record(
         &mut self,
-        d: &wgpu::Device,
-        q: &wgpu::Queue,
+        (d, q): (&wgpu::Device, &wgpu::Queue),
         enc: &mut wgpu::CommandEncoder,
-        dst: &wgpu::TextureView,
-        z: &wgpu::TextureView,
-        src: &wgpu::TextureView,
+        [dst, z, src]: [&wgpu::TextureView; 3],
         cam: &crate::CameraUniform,
         mirrored: Mat4,
         patch: &Patch,

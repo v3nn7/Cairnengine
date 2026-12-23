@@ -153,6 +153,13 @@ impl AnimationEditor {
     }
 
     /// Feed this exact time to a SkinSampler bound to scene.play_timeline.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Timeline preview sampling awaits viewport integration"
+        )
+    )]
     pub(super) fn preview_time(&self) -> Option<f32> {
         self.preview.then_some(self.time)
     }

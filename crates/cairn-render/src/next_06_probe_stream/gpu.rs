@@ -41,8 +41,7 @@ impl ProbeStream {
     pub fn create_buffer(&mut self, device: &wgpu::Device) -> Result<wgpu::Buffer, GridError> {
         let limits = device.limits();
         let size = self.byte_len();
-        if size > limits.max_buffer_size || size > u64::from(limits.max_storage_buffer_binding_size)
-        {
+        if size > limits.max_buffer_size || size > limits.max_storage_buffer_binding_size {
             return Err(GridError::BindingTooLarge);
         }
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {

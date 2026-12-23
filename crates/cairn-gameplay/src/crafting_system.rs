@@ -1460,7 +1460,7 @@ impl<'a, S: ItemStock> CraftReservations<'a, S> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let order = ReservationId(
             NEXT_ID
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .map_err(|_| CraftingError::Overflow {
                     recipe: id.clone(),
                     context: "reservation id exhausted".to_owned(),

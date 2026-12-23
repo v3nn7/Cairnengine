@@ -184,7 +184,7 @@ fn portal_is_unique_and_never_overdrawn_by_outline() {
     assert_eq!(lines.stats().lines(Category::NavPortal), 1);
     assert_eq!(lines.stats().lines(Category::NavBoundary), 7);
     let mut perimeter = 0.0;
-    for pair in lines.vertices().chunks_exact(2) {
+    for pair in lines.vertices().as_chunks::<2>().0 {
         let a = pair[0].position_vec3();
         let b = pair[1].position_vec3();
         assert_eq!((a.y, b.y), (3.0, 3.0));
@@ -210,7 +210,9 @@ fn holes_remain_visible_with_portals_hidden() {
     lines.navmesh(&mesh, 0.0);
     let perimeter: f32 = lines
         .vertices()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|v| v[0].position_vec3().distance(v[1].position_vec3()))
         .sum();
     assert_eq!(perimeter, 16.0);
@@ -386,7 +388,9 @@ fn offscreen_scene_contains_all_six_overlay_colors() {
             .1
             .map(|f| ((1.055 * f.powf(1.0 / 2.4) - 0.055) * 255.0).round() as u8);
         assert!(
-            rgba.chunks_exact(4)
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
                 .any(|pixel| pixel.iter().zip(rgb).all(|(v, c)| v.abs_diff(c) <= 1)),
             "{category:?}"
         );
@@ -432,7 +436,7 @@ fn every_three_by_three_mask_has_exact_walkable_boundaries() {
         );
         assert!(!lines.stats().truncated);
         assert_eq!(lines.stats().invalid_shapes, 0);
-        for pair in lines.vertices().chunks_exact(2) {
+        for pair in lines.vertices().as_chunks::<2>().0 {
             if pair[0].color != Category::NavBoundary.legend().1 {
                 continue;
             }

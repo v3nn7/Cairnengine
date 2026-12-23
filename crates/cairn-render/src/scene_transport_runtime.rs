@@ -152,8 +152,7 @@ pub(crate) struct SceneTransportRuntime {
 }
 
 impl SceneTransportRuntime {
-    /// Use new_with_adapter where the Adapter is already available. On a
-    /// device-only renderer, require negotiated fragment storage capacity and
+    /// Require negotiated fragment storage capacity and
     /// restrict to the core native/WebGPU backends (skip downlevel GL/noop).
     pub(crate) fn new(device: &wgpu::Device) -> Option<Self> {
         if !matches!(
@@ -166,18 +165,6 @@ impl SceneTransportRuntime {
             return None;
         }
         Self::allocate(device)
-    }
-
-    /// The caller can additionally check the adapter's actual downlevel flag.
-    pub(crate) fn new_with_adapter(device: &wgpu::Device, adapter: &wgpu::Adapter) -> Option<Self> {
-        if !adapter
-            .get_downlevel_capabilities()
-            .flags
-            .contains(wgpu::DownlevelFlags::FRAGMENT_STORAGE)
-        {
-            return None;
-        }
-        Self::new(device)
     }
 
     fn allocate(device: &wgpu::Device) -> Option<Self> {
@@ -220,12 +207,6 @@ impl SceneTransportRuntime {
         }
     }
 
-    /// Stable throughout the host's life. Retained for callers tracking their
-    /// bind group invalidation; marker changes never require rebinding.
-    pub(crate) fn binding_generation(&self) -> u64 {
-        0
-    }
-
     fn deactivate(&mut self, queue: &wgpu::Queue) -> TransportUpdate {
         if self.active.take().is_some() {
             queue.write_buffer(&self.buffer, 0, &[0; transport::HEADER_BYTES as usize]);
@@ -238,7 +219,6 @@ impl SceneTransportRuntime {
     /// should change on cache refresh, including newly available failed imports.
     pub(crate) fn update<'a>(
         &mut self,
-        _device: &wgpu::Device,
         queue: &wgpu::Queue,
         scene: &Scene,
         asset_epoch: u64,

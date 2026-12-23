@@ -84,8 +84,10 @@ fn direct_lighting_gpu_contract() {
     rx.recv().unwrap().unwrap();
     let bytes = slice.get_mapped_range().unwrap();
     let v: Vec<_> = bytes
-        .chunks_exact(4)
-        .map(|p| f32::from_ne_bytes(p.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| f32::from_ne_bytes(*p))
         .collect();
     drop(bytes);
     staging.unmap();

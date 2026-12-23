@@ -35,9 +35,10 @@ fn main() -> anyhow::Result<()> {
         r.set_cloud_quality(cairn_render::next_04_cloud_volume::CloudQuality::Off);
     }
     if flag("--no-ssr") {
-        let mut s = cairn_render::ssr::SsrSettings::default();
-        s.enabled = false;
-        r.set_screen_reflections(s);
+        r.set_screen_reflections(cairn_render::ssr::SsrSettings {
+            enabled: false,
+            ..Default::default()
+        });
     }
     let time = param("--time=").unwrap_or(0.0);
     r.set_pose_time(Some(time));
@@ -97,6 +98,6 @@ fn main() -> anyhow::Result<()> {
             st.active_pages, st.published
         );
     }
-    println!("{} -> {}", scene.name, &args[1]);
+    println!("{} -> {}", scene.name, args[1]);
     Ok(())
 }

@@ -4,6 +4,10 @@
 use super::{DVec3, Drag, Geometry, Mode, Vec3};
 use std::f64::consts::TAU;
 
+#[expect(
+    dead_code,
+    reason = "Alternate GPU viewport pass is intentionally staged"
+)]
 pub const GUIDE_WGSL: &str = include_str!("guide.wgsl");
 
 #[derive(Debug, Clone, Copy)]
@@ -16,6 +20,13 @@ pub struct GuideLine {
 
 impl GuideLine {
     /// Two Float32x4 attributes with per-instance stride 32, offsets 0 and 16.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Alternate GPU viewport pass is intentionally staged"
+        )
+    )]
     pub fn instance(self) -> [f32; 8] {
         [
             self.start.x,

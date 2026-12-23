@@ -36,7 +36,7 @@ fn contact_visibility_changes_crevices_not_sky_or_an_empty_floor() {
     let no = frame(&scene, false, ShadingMode::Shaded);
     let yes = frame(&scene, true, ShadingMode::Shaded);
     let mut changed = 0usize;
-    for (a, b) in no.chunks_exact(4).zip(yes.chunks_exact(4)) {
+    for (a, b) in no.as_chunks::<4>().0.iter().zip(yes.as_chunks::<4>().0) {
         let mut diff = 0u32;
         for i in 0..3 {
             assert!(

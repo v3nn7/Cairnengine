@@ -120,7 +120,7 @@ fn gpu_derivatives_and_handedness_match_displaced_positions() {
         let data = slice.get_mapped_range().unwrap();
         let values: &[[f32; 4]] = bytemuck::cast_slice(&data);
         assert!(values.iter().flatten().all(|v| v.is_finite()));
-        for (i, result) in values.chunks_exact(8).enumerate() {
+        for (i, result) in values.as_chunks::<8>().0.iter().enumerate() {
             let xyz = |j: usize| Vec4::from_array(result[j]).truncate();
             assert_eq!(result[0], [0.0; 4], "root and derivative");
             assert_eq!(result[1][3], 0.0, "missing tangent");

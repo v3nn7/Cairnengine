@@ -399,7 +399,13 @@ fn render_preview() {
     let rgba = draw(&decals);
     let blank = draw(&[]);
     let mut changed = [0; 3];
-    for (i, (a, b)) in rgba.chunks_exact(4).zip(blank.chunks_exact(4)).enumerate() {
+    for (i, (a, b)) in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(blank.as_chunks::<4>().0)
+        .enumerate()
+    {
         if a.iter().zip(b).any(|(x, y)| x.abs_diff(*y) > 3) {
             changed[(i % 1280) * 3 / 1280] += 1;
         }

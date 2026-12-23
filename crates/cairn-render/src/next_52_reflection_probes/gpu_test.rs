@@ -314,11 +314,15 @@ fn render_comparison() {
         [1408, 448],
     );
     let changed = pixels
-        .chunks_exact(1408 * 4)
+        .as_chunks::<{ 1408 * 4 }>()
+        .0
+        .iter()
         .map(|row| {
             let (a, b) = row.split_at(704 * 4);
-            a.chunks_exact(4)
-                .zip(b.chunks_exact(4))
+            a.as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.as_chunks::<4>().0)
                 .filter(|(x, y)| (0..3).any(|c| x[c].abs_diff(y[c]) > 12))
                 .count()
         })

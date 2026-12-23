@@ -140,8 +140,10 @@ fn reflected_floor() {
     let ssr = draw(0.52);
     let row = WIDTH as usize * 4;
     let changed = base
-        .chunks_exact(4)
-        .zip(ssr.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(ssr.as_chunks::<4>().0)
         .filter(|(a, b)| {
             a[..3]
                 .iter()

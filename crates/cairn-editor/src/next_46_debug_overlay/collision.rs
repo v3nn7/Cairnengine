@@ -95,6 +95,13 @@ impl DebugOverlay {
     }
 
     /// Optional PhysicsRuntime input. PhysicsWorld does not expose manifolds.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Contact overlay awaits live physics manifold input"
+        )
+    )]
     pub fn contacts(&mut self, contacts: &[ContactManifold], arrow_length: f32) {
         if !self.layers.enabled(Category::Contact) {
             return;

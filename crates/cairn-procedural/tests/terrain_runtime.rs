@@ -49,7 +49,10 @@ fn verify(w: &TerrainRuntime) {
         for draw in &m.draws {
             assert_eq!(draw.first_index, next);
             next += draw.index_count;
-            for rect in m.indices[draw.first_index as usize..next as usize].chunks_exact(6) {
+            for rect in m.indices[draw.first_index as usize..next as usize]
+                .as_chunks::<6>()
+                .0
+            {
                 assert_eq!(rect[0], rect[3]);
                 assert_eq!(rect[2], rect[4]);
                 let vertices = [rect[0], rect[1], rect[2], rect[5]].map(|i| m.vertices[i as usize]);
@@ -181,11 +184,13 @@ fn glb_uses_valid_draw_ranges_normals_uvs_and_relative_chunk_transforms() {
             let view = &json["bufferViews"][idx(&id["bufferView"])];
             let start = idx(&view["byteOffset"]) + idx(&id["byteOffset"]);
             for (j, chunk) in blob[start..start + draw.index_count as usize * 4]
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .enumerate()
             {
                 assert_eq!(
-                    u32::from_le_bytes(chunk.try_into().unwrap()),
+                    u32::from_le_bytes(*chunk),
                     c.surface.indices[draw.first_index as usize + j]
                 );
             }

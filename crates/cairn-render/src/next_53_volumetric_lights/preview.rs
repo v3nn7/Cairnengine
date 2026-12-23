@@ -145,8 +145,10 @@ fn gallery() {
     let before = render(false);
     let after = render(true);
     let changed = before
-        .chunks_exact(4)
-        .zip(after.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(after.as_chunks::<4>().0)
         .filter(|(a, b)| (0..3).any(|i| b[i].saturating_sub(a[i]) > 12))
         .count();
     eprintln!("{changed} of {} pixels brighter by >12/255", W * H);

@@ -208,7 +208,10 @@ fn headless_matches_cpu_and_resets_every_active_slot() {
         encoder.copy_buffer_to_buffer(&cull.commands, 0, &readback, instance_bytes, command_bytes);
         let data = submit_and_read(&gpu, encoder, &readback);
         let (vertices, args) = data.split_at(instance_bytes as usize);
-        for (draw, command) in draws.iter().zip(args.chunks_exact(COMMAND_SIZE as usize)) {
+        for (draw, command) in draws
+            .iter()
+            .zip(args.as_chunks::<{ COMMAND_SIZE as usize }>().0)
+        {
             let start = draw.instances.start as usize;
             let end = draw.instances.end as usize;
             let expected: Vec<_> = instances[start..end]

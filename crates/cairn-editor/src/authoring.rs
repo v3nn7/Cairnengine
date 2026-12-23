@@ -31,7 +31,7 @@ pub(super) enum Action {
     #[default]
     None,
     PrefabSession(prefab::PrefabWorkspace),
-    PrefabCommit(prefab::Commit),
+    PrefabCommit(Box<prefab::Commit>),
     Material(u64),
     Run(VisualScriptOutput),
 }
@@ -185,8 +185,7 @@ impl Authoring {
         tab: Tab,
         scene: &Scene,
         selected: Option<u64>,
-        root: Option<&Path>,
-        doc: Option<&Path>,
+        (root, doc): (Option<&Path>, Option<&Path>),
         editable: bool,
     ) -> Action {
         if !editable {
@@ -307,15 +306,14 @@ impl Authoring {
         };
         self.workspace = Some(w);
         let w = self.workspace.as_ref().unwrap();
-        if self.last_selection != selected {
-            if let Some(id) = selected {
-                if self.panel.select_entity(w, id) {
-                    self.last_selection = selected;
-                }
-            }
+        if self.last_selection != selected
+            && let Some(id) = selected
+            && self.panel.select_entity(w, id)
+        {
+            self.last_selection = selected;
         }
         if let Some(commit) = self.panel.show(ctx, w, scene) {
-            return Action::PrefabCommit(commit);
+            return Action::PrefabCommit(Box::new(commit));
         }
         Action::None
     }
@@ -355,14 +353,14 @@ impl Authoring {
                 self.material_target = Some(entity.id);
             }
         }
-        if button(ctx, "Rebuild from selection") {
-            if let Some(d) = self.report(
+        if button(ctx, "Rebuild from selection")
+            && let Some(d) = self.report(
                 mat::Editor::new(entity),
                 "Rebuilt graph from current object",
-            ) {
-                self.material = Some(d);
-                self.material_target = Some(entity.id);
-            }
+            )
+        {
+            self.material = Some(d);
+            self.material_target = Some(entity.id);
         }
         ctx.same_line();
         if button(ctx, "Open graph") {

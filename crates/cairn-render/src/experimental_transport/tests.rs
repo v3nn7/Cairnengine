@@ -220,15 +220,15 @@ fn wgsl_matches_host_and_can_join_forward_shader() {
 #[path = "gpu_test.rs"]
 mod gpu_test;
 
-#[allow(dead_code)]
-#[path = "../mesh.rs"]
-mod fixture_mesh;
+use crate::mesh as fixture_mesh;
 
 #[test]
 fn cairn_cube_blocks_sunlight_and_rejects_interior_probes() {
     let (vertices, indices) = fixture_mesh::unit_cube_geometry();
     let triangles = indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|tri| {
             let p = [0, 1, 2].map(|i| Vec3::from(vertices[tri[i] as usize].position));
             Triangle::new(p, Vec3::X, Vec3::ZERO).unwrap()

@@ -61,7 +61,7 @@ impl Dispatch {
         if fine_width == 0 || fine_rows == 0 || fine_width.checked_mul(fine_rows).is_none() {
             return Err(LodError::InvalidGrid);
         }
-        if fine_width % 2 != 0 || fine_rows % 2 != 0 {
+        if !fine_width.is_multiple_of(2) || !fine_rows.is_multiple_of(2) {
             return Err(LodError::UnalignedExtent);
         }
         Ok(Some(Self {
@@ -189,8 +189,8 @@ impl WaterLod {
         }
         if level < max_level
             && distance_m > far_m * scale
-            && self.active.width % 2 == 0
-            && self.active.rows % 2 == 0
+            && self.active.width.is_multiple_of(2)
+            && self.active.rows.is_multiple_of(2)
         {
             return Ok(Step::Coarsen);
         }

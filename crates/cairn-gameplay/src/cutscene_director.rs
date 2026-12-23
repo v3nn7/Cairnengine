@@ -1244,8 +1244,9 @@ mod tests {
 
     #[test]
     fn fractional_steps_accumulate_on_a_long_timeline() {
+        const MARKER_TIME: f32 = 1_000_000.0 + 0.125;
         let mut seq = CutsceneSequence::new("long", "Long", 1_000_001.0);
-        seq.add_event(CutsceneEvent::new("marker", 1_000_000.125, "marker"));
+        seq.add_event(CutsceneEvent::new("marker", MARKER_TIME, "marker"));
         let mut director = CutsceneDirector::new(seq);
         director.seek(1_000_000.0);
         director.play();
@@ -1253,7 +1254,7 @@ mod tests {
             assert!(director.advance(1.0 / 64.0).triggered_events.is_empty());
         }
         let frame = director.advance(1.0 / 64.0);
-        assert_eq!(frame.time, 1_000_000.125);
+        assert_eq!(frame.time, MARKER_TIME);
         assert_eq!(frame.triggered_events.len(), 1);
         assert_eq!(frame.triggered_events[0].id, "marker");
     }

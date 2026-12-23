@@ -311,16 +311,15 @@ pub fn run(path: &Path, frames: u32, report_bodies: bool, screenshot: Option<&Pa
             && frame.terrain.stream_remaining == 0
             && frame.terrain.cook_remaining == 0
             && nav.pending_chunks() == 0
+            && let Some(req) = &cfg.nav
         {
-            if let Some(req) = &cfg.nav {
-                nav.submit(Request {
-                    id: 1,
-                    start: position(&world, req.start_xz),
-                    goal: position(&world, req.goal_xz),
-                    limits: Limits::default(),
-                })?;
-                nav_submitted = true;
-            }
+            nav.submit(Request {
+                id: 1,
+                start: position(&world, req.start_xz),
+                goal: position(&world, req.goal_xz),
+                limits: Limits::default(),
+            })?;
+            nav_submitted = true;
         }
         for completed in nav.advance(1024) {
             routes = Some(completed.outcome);
@@ -336,8 +335,7 @@ pub fn run(path: &Path, frames: u32, report_bodies: bool, screenshot: Option<&Pa
                     anchor,
                     motor,
                     *id,
-                    *velocity,
-                    false,
+                    (*velocity, false),
                     1.0 / 60.0,
                 )?;
                 character_grounded = result.movement.ground_state

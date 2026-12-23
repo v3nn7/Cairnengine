@@ -169,8 +169,7 @@ impl View<'_> {
     fn record(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
+        [color, depth]: [&wgpu::TextureView; 2],
         vp: Mat4,
         eye: Vec3,
         plane: f32,
@@ -269,7 +268,14 @@ impl View<'_> {
                 array_layer_count: Some(1),
                 ..Default::default()
             });
-            self.record(encoder, &color, &depth, f.view_proj, f.eye, -1.0e20, draws);
+            self.record(
+                encoder,
+                [&color, &depth],
+                f.view_proj,
+                f.eye,
+                -1.0e20,
+                draws,
+            );
         }
         rp::ProbeAtlas::bake(self.device, encoder, set, &c)
             .map_err(|e| log::warn!("Probe capture fallback: {e}"))
@@ -288,8 +294,7 @@ impl View<'_> {
         let eye = m.transform_point3(Vec3::from_slice(&self.main.camera_pos));
         self.record(
             encoder,
-            &surface.color,
-            &surface.depth,
+            [&surface.color, &surface.depth],
             vp,
             eye,
             height - 0.015,

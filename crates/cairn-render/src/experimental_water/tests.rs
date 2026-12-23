@@ -53,7 +53,7 @@ fn grid_has_upward_faces_and_valid_indices() {
         assert!(i < stride * stride);
         glam::Vec3::new(f32::from(i % stride), 0.0, f32::from(i / stride))
     };
-    for tri in indices.chunks_exact(3) {
+    for tri in indices.as_chunks::<3>().0 {
         let a = point(tri[0]);
         assert_eq!((point(tri[1]) - a).cross(point(tri[2]) - a), glam::Vec3::Y);
     }

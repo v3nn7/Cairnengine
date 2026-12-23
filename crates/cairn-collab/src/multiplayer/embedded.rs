@@ -143,10 +143,10 @@ impl EmbeddedRoom {
         }
         let now = Instant::now();
         let stable = peer.session.client_id;
-        if let Some(last) = self.snapshot().entities.get(&stable).copied() {
-            if let Some(saved) = self.slots.state_mut(peer.transport_id) {
-                *saved = last;
-            }
+        if let Some(last) = self.snapshot().entities.get(&stable).copied()
+            && let Some(saved) = self.slots.state_mut(peer.transport_id)
+        {
+            *saved = last;
         }
         let lost = if self.slots.disconnect(peer.transport_id, now) == Some(stable) {
             now

@@ -30,15 +30,13 @@ impl SceneCascades {
             min_tile_size: 512,
             max_tile_size: 1024,
             ..Default::default()
-        }) {
-            if atlas
-                .allocate_directional_csm(1, &[1024; 4], 1.0, false)
-                .is_ok()
-            {
-                for i in 0..4 {
-                    if let Some(tile) = atlas.get(ShadowTileKey::directional(1, i)) {
-                        tiles.push(tile.rect);
-                    }
+        }) && atlas
+            .allocate_directional_csm(1, &[1024; 4], 1.0, false)
+            .is_ok()
+        {
+            for i in 0..4 {
+                if let Some(tile) = atlas.get(ShadowTileKey::directional(1, i)) {
+                    tiles.push(tile.rect);
                 }
             }
         }

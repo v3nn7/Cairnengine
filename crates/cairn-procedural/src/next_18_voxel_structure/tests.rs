@@ -312,7 +312,7 @@ fn malformed_structure_saves_and_ghost_layout() {
     assert!(serde_json::from_value::<Structure>(json).is_err());
     let cube = preview_cube();
     assert_eq!(std::mem::size_of_val(&cube[0]), 20);
-    for (face, verts) in FaceDir::ALL.into_iter().zip(cube.chunks_exact(6)) {
+    for (face, verts) in FaceDir::ALL.into_iter().zip(cube.as_chunks::<6>().0) {
         let [x, y, z] = face.corners()[0];
         assert_eq!(verts[0], [x, y, z, 0., 0.]);
         assert_eq!(verts[0], verts[3]);

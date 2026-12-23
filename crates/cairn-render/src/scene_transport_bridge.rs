@@ -74,7 +74,7 @@ impl ModelSnapshot {
     fn validated(imported: &ImportedMesh) -> Option<Vec<LocalPart>> {
         let n = imported.indices.len();
         if n == 0
-            || n % 3 != 0
+            || !n.is_multiple_of(3)
             || n / 3 > MAX_TRANSPORT_TRIANGLES
             || imported.parts.is_empty()
             || imported.parts.len() > MAX_PARTS
@@ -90,13 +90,13 @@ impl ModelSnapshot {
         for part in &imported.parts {
             let from = part.indices.start as usize;
             let to = part.indices.end as usize;
-            if from != end || to <= from || to > n || (to - from) % 3 != 0 {
+            if from != end || to <= from || to > n || !(to - from).is_multiple_of(3) {
                 return None;
             }
             let material = part_material(imported, part, &mut means)?;
             let mut vertices = Vec::new();
             vertices.try_reserve_exact((to - from) / 3).ok()?;
-            for indices in imported.indices[from..to].chunks_exact(3) {
+            for indices in imported.indices[from..to].as_chunks::<3>().0 {
                 let mut triangle = [Vec3::ZERO; 3];
                 for (p, &index) in triangle.iter_mut().zip(indices) {
                     *p = Vec3::from_array(imported.vertices.get(index as usize)?.position);
@@ -380,7 +380,7 @@ pub(crate) fn world_triangles<'a>(
             }
             result.try_reserve(cube_indices.len() / 3).ok()?;
             let material = Material::new(Vec3::from_array(e.color), e.metallic)?;
-            for i in cube_indices.chunks_exact(3) {
+            for i in cube_indices.as_chunks::<3>().0 {
                 let local =
                     [i[0], i[1], i[2]].map(|ix| Vec3::from_array(cube[ix as usize].position));
                 push_triangle(&mut result, local, matrix, mirrored, material)?;

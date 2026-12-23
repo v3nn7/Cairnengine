@@ -117,7 +117,7 @@ fn headless_transport_readback() {
     let values = sample();
     eprintln!(
         "Two-room red channel at x = -0.35, 0.10, 0.35: {:?}",
-        &values[4..7].iter().map(|v| v.x).collect::<Vec<_>>()
+        values[4..7].iter().map(|v| v.x).collect::<Vec<_>>()
     );
     close(values[4], Vec3::X * 8.0);
     assert!(values[5].x < 0.001);

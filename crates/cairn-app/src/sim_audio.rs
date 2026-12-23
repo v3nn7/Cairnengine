@@ -254,8 +254,8 @@ impl SimAudio {
             self.mixer.apply_environment(env);
         }
         self.mixer.render_frames(&mut self.pcm);
-        for (frame, bytes) in self.pcm.iter().zip(self.bytes.chunks_exact_mut(4)) {
-            for (s, dst) in frame.iter().zip(bytes.chunks_exact_mut(2)) {
+        for (frame, bytes) in self.pcm.iter().zip(self.bytes.as_chunks_mut::<4>().0) {
+            for (s, dst) in frame.iter().zip(bytes.as_chunks_mut::<2>().0) {
                 dst.copy_from_slice(
                     &((s.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16).to_le_bytes(),
                 );

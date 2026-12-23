@@ -213,23 +213,6 @@ impl ContactPass {
     pub(super) fn binding(&self) -> &wgpu::BindGroup {
         &self.targets.output
     }
-    pub(super) fn record<'a>(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        camera: &wgpu::BindGroup,
-        instances: &wgpu::Buffer,
-        draws: impl Iterator<
-            Item = (
-                &'a wgpu::Buffer,
-                &'a wgpu::Buffer,
-                wgpu::IndexFormat,
-                Range<u32>,
-                Range<u32>,
-            ),
-        >,
-    ) {
-        self.record_with(encoder, camera, instances, draws, |_| {});
-    }
     pub(super) fn record_with<'a>(
         &self,
         encoder: &mut wgpu::CommandEncoder,

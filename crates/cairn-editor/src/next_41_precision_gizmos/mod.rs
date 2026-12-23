@@ -2,19 +2,32 @@
 //! See INTEGRATION.md for the editor's single-snapshot undo contract.
 
 mod drag;
-mod guide;
+pub mod guide;
 
 use cairn_scene::{Entity, Scene};
 use glam::{DMat3, DQuat, DVec3, EulerRot, Mat4, Vec3};
 
 pub use drag::Drag;
-pub use guide::{GUIDE_WGSL, GuideLine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     MoveWorld,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Local translation mode awaits editor axis-space control"
+        )
+    )]
     MoveLocal,
     RotateLocal,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "World rotation mode awaits editor axis-space control"
+        )
+    )]
     RotateWorld,
     ScaleLocal,
 }
@@ -128,6 +141,13 @@ impl Edit {
         self.target.replace(scene, self.before, self.after)
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Edit reversal API is covered by tests pending undo host integration"
+        )
+    )]
     pub fn revert(&self, scene: &mut Scene) -> Result<(), Conflict> {
         if !self.target.parent_matches(scene) {
             return Err(Conflict);

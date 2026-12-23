@@ -64,7 +64,7 @@ fn merge(cells: [Cell; 4]) -> Result<Cell, LodError> {
 }
 
 pub(super) fn restrict(fine: &Grid) -> Result<Grid, LodError> {
-    if fine.width % 2 != 0 || fine.rows % 2 != 0 {
+    if !fine.width.is_multiple_of(2) || !fine.rows.is_multiple_of(2) {
         return Err(LodError::UnalignedExtent);
     }
     let size = fine.size * 2.0;

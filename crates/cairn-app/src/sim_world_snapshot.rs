@@ -213,12 +213,15 @@ pub fn capture(
     let cz = az.checked_add(mid).context("snapshot center overflow")?;
     let ground = (i64::from(world.top_face_y([cx, cz])) - i64::from(ay)) as f32;
     let target = Vec3::new(mid as f32, ground, mid as f32);
-    let mut camera = FlyCamera::default();
-    camera.position = target + Vec3::new(30., 34., 39.);
-    let direction = (target - camera.position).normalize();
-    camera.yaw = direction.z.atan2(direction.x);
-    camera.pitch = direction.y.asin();
-    camera.fov_y_radians = 62_f32.to_radians();
+    let position = target + Vec3::new(30., 34., 39.);
+    let direction = (target - position).normalize();
+    let camera = FlyCamera {
+        position,
+        yaw: direction.z.atan2(direction.x),
+        pitch: direction.y.asin(),
+        fov_y_radians: 62_f32.to_radians(),
+        ..Default::default()
+    };
 
     let png = scratch.path("final.png");
     let gpu = GpuContext::new_headless(1280, 720).context("headless GPU for world snapshot")?;

@@ -96,7 +96,9 @@ fn rms_at_end(path: &Path) -> f64 {
     assert_eq!(&b[..4], b"RIFF");
     assert_eq!(b.len(), 44 + 48000 * 4);
     let channel = b[44 + 24000 * 4..]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| f64::from(i16::from_le_bytes([p[2], p[3]])));
     (channel.map(|v| v * v).sum::<f64>() / 24000.).sqrt()
 }
@@ -238,7 +240,9 @@ fn authored_portal_changes_actual_wav_reverb_tail() {
     let tail = |name: &str| {
         let b = fs::read(dir.join(name)).unwrap();
         b[44 + 4000 * 4..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|p| f64::from(i16::from_le_bytes([p[0], p[1]])).powi(2))
             .sum::<f64>()
     };

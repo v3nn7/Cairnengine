@@ -142,8 +142,10 @@ impl Gpu {
         );
         plan.unwrap();
         bytes
-            .chunks_exact(8)
-            .map(bytemuck::pod_read_unaligned)
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|pixel| bytemuck::pod_read_unaligned(pixel))
             .collect()
     }
 }

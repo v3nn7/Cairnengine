@@ -52,6 +52,13 @@ impl Category {
 pub struct Layers([bool; Category::ALL.len()]);
 
 impl Layers {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "All-layer preset is covered by tests pending UI exposure"
+        )
+    )]
     pub const ALL: Self = Self([true; Category::ALL.len()]);
 
     pub fn set(&mut self, category: Category, visible: bool) {
@@ -72,6 +79,13 @@ pub struct OverlayStats {
 }
 
 impl OverlayStats {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Per-category diagnostic counts await viewport UI integration"
+        )
+    )]
     pub fn lines(&self, category: Category) -> usize {
         self.lines[category as usize]
     }
@@ -101,10 +115,24 @@ impl DebugOverlay {
         self.layers = layers;
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "CPU vertex inspection API is used by overlay tests"
+        )
+    )]
     pub fn vertices(&self) -> &[DebugVertex] {
         self.batch.vertices()
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Overlay diagnostics await viewport UI integration"
+        )
+    )]
     pub fn stats(&self) -> OverlayStats {
         self.stats
     }

@@ -264,13 +264,15 @@ fn invalid_source_is_rejected_and_a_cancelled_drag_restores_time() {
     set(&mut clip, lane, 1., Vec3::ONE);
     clip.scale_tracks.push(clip.scale_tracks[0].clone());
     assert!(Edit::Delete(lane, 1.).prepare(&clip).is_err());
-    let mut panel = AnimationEditor::default();
-    panel.gesture = Some(Gesture::Move {
-        lane,
-        from: 1.,
-        anchor: 25.,
-    });
-    panel.time = 3.;
+    let mut panel = AnimationEditor {
+        gesture: Some(Gesture::Move {
+            lane,
+            from: 1.,
+            anchor: 25.,
+        }),
+        time: 3.,
+        ..Default::default()
+    };
     panel.cancel_edit();
     assert!(panel.gesture.is_none());
     assert_eq!(panel.time, 1.);

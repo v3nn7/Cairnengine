@@ -251,8 +251,8 @@ fn solid_boxes(chunk: &VoxelChunk) -> Vec<SolidBox> {
     const {
         assert!(N == 16);
     }
-    for (y, layer) in chunk.as_slice().chunks_exact(AREA).enumerate() {
-        for (z, row) in layer.chunks_exact(N).enumerate() {
+    for (y, layer) in chunk.as_slice().as_chunks::<AREA>().0.iter().enumerate() {
+        for (z, row) in layer.as_chunks::<N>().0.iter().enumerate() {
             rows[y][z] = row
                 .iter()
                 .enumerate()

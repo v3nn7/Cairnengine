@@ -43,8 +43,7 @@ impl<P> ChunkCollision<P> {
         anchor: [i32; 3],
         motor: &mut crate::next_27_character_controller::SceneCharacter,
         entity: u64,
-        velocity: Vec3,
-        jump_down: bool,
+        (velocity, jump_down): (Vec3, bool),
         dt: f32,
     ) -> Result<
         crate::next_27_character_controller::CharacterFrame,
