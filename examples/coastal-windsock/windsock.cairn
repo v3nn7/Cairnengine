@@ -1,0 +1,169 @@
+{
+  "name": "Coastal mast | windsock",
+  "next_id": 6,
+  "sun_direction": [
+    0.45,
+    -0.58,
+    -0.66
+  ],
+  "sun_color": [
+    1.95,
+    1.76,
+    1.5
+  ],
+  "ambient_color": [
+    0.18,
+    0.21,
+    0.23
+  ],
+  "sky_color": [
+    0.1,
+    0.17,
+    0.24
+  ],
+  "entities": [
+    {
+      "id": 1,
+      "name": "Salt-weathered promenade",
+      "mesh": "Cube",
+      "position": [
+        0,
+        -0.17,
+        0
+      ],
+      "scale": [
+        12,
+        0.28,
+        10
+      ],
+      "color": [
+        0.38,
+        0.36,
+        0.33
+      ],
+      "visible": true,
+      "roughness": 0.78,
+      "is_static": true,
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Steel observation mast",
+      "mesh": "Cube",
+      "position": [
+        -1.8,
+        1.31,
+        0
+      ],
+      "scale": [
+        0.065,
+        2.65,
+        0.065
+      ],
+      "color": [
+        0.16,
+        0.19,
+        0.2
+      ],
+      "visible": true,
+      "roughness": 0.78,
+      "is_static": true,
+      "metallic": 0.62,
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Wind direction sock",
+      "mesh": "Cube",
+      "position": [
+        -1.8,
+        2.62,
+        0
+      ],
+      "scale": [
+        1.3,
+        1.3,
+        1.3
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "roughness": 0.78,
+      "is_static": true,
+      "mesh_path": "windsock.glb",
+      "tag": "Skinned",
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Seaward kerb",
+      "mesh": "Cube",
+      "position": [
+        0,
+        0.03,
+        -2.8
+      ],
+      "scale": [
+        10,
+        0.13,
+        0.1
+      ],
+      "color": [
+        0.61,
+        0.62,
+        0.56
+      ],
+      "visible": true,
+      "roughness": 0.78,
+      "is_static": true,
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Mast foot",
+      "mesh": "Cube",
+      "position": [
+        -1.8,
+        0.05,
+        0
+      ],
+      "scale": [
+        0.4,
+        0.15,
+        0.4
+      ],
+      "color": [
+        0.16,
+        0.18,
+        0.18
+      ],
+      "visible": true,
+      "roughness": 0.78,
+      "is_static": true,
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ]
+    }
+  ]
+}

@@ -37,7 +37,7 @@ impl GpuContext {
 
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Cairn GPU Device"),
-            required_features: wgpu::Features::empty(),
+            required_features: crate::next_47_gpu_timestamps::optional_features(adapter.features()),
             required_limits: wgpu::Limits::default(),
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,
@@ -102,7 +102,7 @@ impl GpuContext {
 
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Cairn Headless GPU Device"),
-            required_features: wgpu::Features::empty(),
+            required_features: crate::next_47_gpu_timestamps::optional_features(adapter.features()),
             required_limits: wgpu::Limits::default(),
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,
@@ -173,7 +173,7 @@ impl HeadlessGpu {
 
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Cairn Headless GPU Device"),
-            required_features: wgpu::Features::empty(),
+            required_features: crate::next_47_gpu_timestamps::optional_features(adapter.features()),
             required_limits: wgpu::Limits::default(),
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,

@@ -102,6 +102,16 @@ impl ItemDef {
         }
     }
 
+    fn stack_limit(&self) -> Result<u32, InventoryError> {
+        if self.max_stack == 0 {
+            return Err(InventoryError::InvalidMaxStack {
+                item_id: self.id.clone(),
+                max_stack: 0,
+            });
+        }
+        Ok(self.max_stack)
+    }
+
     /// Sets the item description.
     #[must_use]
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
@@ -174,6 +184,12 @@ pub enum InventoryError {
         requested: u32,
         available: u32,
     },
+    /// Slot or weight limits prevent all requested units from fitting.
+    InsufficientCapacity {
+        item_id: ItemId,
+        requested: u32,
+        available: u32,
+    },
     /// Attempted to merge two stacks with different item IDs or instance metadata.
     IncompatibleStacks { from: usize, to: usize },
     /// Expected an empty target slot, but it was occupied.
@@ -212,6 +228,14 @@ impl fmt::Display for InventoryError {
             } => write!(
                 f,
                 "insufficient quantity of '{item_id}': requested {requested}, available {available}"
+            ),
+            Self::InsufficientCapacity {
+                item_id,
+                requested,
+                available,
+            } => write!(
+                f,
+                "insufficient capacity for '{item_id}': requested {requested}, room for {available}"
             ),
             Self::IncompatibleStacks { from, to } => {
                 write!(f, "stacks in slots {from} and {to} are incompatible")
@@ -253,12 +277,7 @@ impl ItemRegistry {
         if def.id.as_str().trim().is_empty() {
             return Err(InventoryError::InvalidItemId);
         }
-        if def.max_stack == 0 {
-            return Err(InventoryError::InvalidMaxStack {
-                item_id: def.id,
-                max_stack: def.max_stack,
-            });
-        }
+        def.stack_limit()?;
         if !def.weight.is_finite() || def.weight < 0.0 {
             return Err(InventoryError::InvalidWeight { item_id: def.id });
         }
@@ -305,11 +324,11 @@ impl ItemRegistry {
         self.items.values().filter(|def| def.has_tag(tag)).collect()
     }
 
-    /// Returns the `max_stack` for `id`, or [`InventoryError::UnknownItem`].
+    /// Returns the validated stack limit for a registered item.
     pub fn max_stack_of(&self, id: &ItemId) -> Result<u32, InventoryError> {
         self.get(id)
-            .map(|def| def.max_stack)
-            .ok_or_else(|| InventoryError::UnknownItem(id.clone()))
+            .ok_or_else(|| InventoryError::UnknownItem(id.clone()))?
+            .stack_limit()
     }
 
     /// Serializes the registry to a JSON string.
@@ -485,12 +504,16 @@ impl Inventory {
 
     /// Computes the total weight of all stored stacks using `registry`.
     pub fn total_weight(&self, registry: &ItemRegistry) -> Result<f32, InventoryError> {
-        let mut total = 0.0_f32;
+        Ok(self.total_weight_f64(registry)? as f32)
+    }
+
+    fn total_weight_f64(&self, registry: &ItemRegistry) -> Result<f64, InventoryError> {
+        let mut total = 0.0;
         for stack in self.slots.iter().flatten() {
             let def = registry
                 .get(&stack.item_id)
                 .ok_or_else(|| InventoryError::UnknownItem(stack.item_id.clone()))?;
-            total += def.weight * stack.quantity as f32;
+            total += f64::from(def.weight) * f64::from(stack.quantity);
         }
         Ok(total)
     }
@@ -531,6 +554,24 @@ impl Inventory {
         registry: &ItemRegistry,
         stack: ItemStack,
     ) -> Result<AddResult, InventoryError> {
+        self.insert_stack(registry, stack, false)
+    }
+
+    /// Adds the entire stack, preserving its metadata. Errors leave every slot unchanged.
+    pub fn add_stack_exact(
+        &mut self,
+        registry: &ItemRegistry,
+        stack: ItemStack,
+    ) -> Result<AddResult, InventoryError> {
+        self.insert_stack(registry, stack, true)
+    }
+
+    fn insert_stack(
+        &mut self,
+        registry: &ItemRegistry,
+        stack: ItemStack,
+        require_all: bool,
+    ) -> Result<AddResult, InventoryError> {
         if stack.quantity == 0 {
             return Err(InventoryError::ZeroQuantity);
         }
@@ -538,20 +579,35 @@ impl Inventory {
             .get(&stack.item_id)
             .ok_or_else(|| InventoryError::UnknownItem(stack.item_id.clone()))?;
 
+        let max_stack = def.stack_limit()?;
         let allowed_by_weight = match self.max_weight {
             Some(max_w) if def.weight > 0.0 => {
-                let current_w = self.total_weight(registry)?;
-                let remaining_w = (max_w - current_w).max(0.0);
+                let current_w = self.total_weight_f64(registry)?;
+                let remaining_w = (f64::from(max_w) - current_w).max(0.0);
                 // Small epsilon compensates for binary float representation (e.g. 0.3 / 0.1).
-                let fit = ((remaining_w / def.weight) + 1e-5).floor().max(0.0);
-                if fit >= u32::MAX as f32 {
-                    stack.quantity
-                } else {
-                    (fit as u32).min(stack.quantity)
-                }
+                let fit = ((remaining_w / f64::from(def.weight)) + 1e-5).floor() as u32;
+                fit.min(stack.quantity)
             }
             _ => stack.quantity,
         };
+
+        if require_all {
+            let slot_space = self.slots.iter().map(|slot| match slot {
+                None => max_stack,
+                Some(existing) if existing.can_merge_with(&stack) => {
+                    max_stack.saturating_sub(existing.quantity)
+                }
+                Some(_) => 0,
+            });
+            let available = allowed_by_weight.min(slot_space.fold(0, u32::saturating_add));
+            if available < stack.quantity {
+                return Err(InventoryError::InsufficientCapacity {
+                    item_id: stack.item_id,
+                    requested: stack.quantity,
+                    available,
+                });
+            }
+        }
 
         let mut remaining_to_place = allowed_by_weight;
         let mut modified_slots = Vec::new();
@@ -563,9 +619,9 @@ impl Inventory {
             }
             if let Some(existing) = slot.as_mut()
                 && existing.can_merge_with(&stack)
-                && existing.quantity < def.max_stack
+                && existing.quantity < max_stack
             {
-                let space = def.max_stack - existing.quantity;
+                let space = max_stack - existing.quantity;
                 let moved = space.min(remaining_to_place);
                 existing.quantity += moved;
                 remaining_to_place -= moved;
@@ -579,7 +635,7 @@ impl Inventory {
                 break;
             }
             if slot.is_none() {
-                let moved = def.max_stack.min(remaining_to_place);
+                let moved = max_stack.min(remaining_to_place);
                 *slot = Some(ItemStack {
                     item_id: stack.item_id.clone(),
                     quantity: moved,
@@ -617,22 +673,22 @@ impl Inventory {
             let def = registry
                 .get(&incoming.item_id)
                 .ok_or_else(|| InventoryError::UnknownItem(incoming.item_id.clone()))?;
-            if incoming.quantity > def.max_stack {
+            if incoming.quantity > def.stack_limit()? {
                 return Err(InventoryError::InvalidMaxStack {
                     item_id: incoming.item_id.clone(),
                     max_stack: incoming.quantity,
                 });
             }
             if let Some(max_w) = self.max_weight {
-                let mut current_w = self.total_weight(registry)?;
+                let mut current_w = self.total_weight_f64(registry)?;
                 if let Some(existing) = &self.slots[index] {
                     let existing_def = registry
                         .get(&existing.item_id)
                         .ok_or_else(|| InventoryError::UnknownItem(existing.item_id.clone()))?;
-                    current_w -= existing_def.weight * existing.quantity as f32;
+                    current_w -= f64::from(existing_def.weight) * f64::from(existing.quantity);
                 }
-                let added_w = def.weight * incoming.quantity as f32;
-                if current_w + added_w > max_w + 1e-5 {
+                let added_w = f64::from(def.weight) * f64::from(incoming.quantity);
+                if current_w + added_w > f64::from(max_w) + 1e-5 {
                     return Err(InventoryError::WeightLimitExceeded {
                         max_weight: format!("{max_w:.3}"),
                         current_weight: format!("{current_w:.3}"),
@@ -884,7 +940,8 @@ impl Inventory {
     }
 
     /// Merges all compatible partial stacks and packs occupied slots toward
-    /// index `0`, preserving relative order.
+    /// index `0`, preserving relative order. If updated stack limits require more
+    /// slots than this inventory has, returns an error and retains the original stacks.
     pub fn compact(&mut self, registry: &ItemRegistry) -> Result<(), InventoryError> {
         let mut compacted: Vec<ItemStack> = Vec::with_capacity(self.slots.len());
 
@@ -905,6 +962,13 @@ impl Inventory {
             }
 
             while remaining > 0 {
+                if compacted.len() == self.capacity() {
+                    return Err(InventoryError::InsufficientCapacity {
+                        item_id: stack.item_id.clone(),
+                        requested: stack.quantity,
+                        available: stack.quantity - remaining,
+                    });
+                }
                 let chunk = max_stack.min(remaining);
                 compacted.push(ItemStack {
                     item_id: stack.item_id.clone(),
@@ -936,7 +1000,8 @@ impl Inventory {
 
     /// Transfers up to `quantity` units from `self[from_slot]` into `other`.
     ///
-    /// Any remainder that cannot fit into `other` stays in `self[from_slot]`.
+    /// Offers at most the source quantity. The remainder counts offered units
+    /// that could not fit and stay in the source slot.
     pub fn transfer_slot_to(
         &mut self,
         registry: &ItemRegistry,
@@ -944,30 +1009,50 @@ impl Inventory {
         from_slot: usize,
         quantity: u32,
     ) -> Result<AddResult, InventoryError> {
-        let taken = self.remove_from_slot(from_slot, quantity)?;
-        let result = match other.add_stack(registry, taken.clone()) {
-            Ok(res) => res,
-            Err(err) => {
-                // Restore the removed units before propagating the error.
-                if let Some(existing) = self.slots[from_slot].as_mut() {
-                    existing.quantity += taken.quantity;
-                } else {
-                    self.slots[from_slot] = Some(taken);
-                }
-                return Err(err);
-            }
-        };
+        self.transfer_units(registry, other, from_slot, quantity, false)
+    }
 
-        if result.remainder > 0 {
-            if let Some(existing) = self.slots[from_slot].as_mut() {
-                existing.quantity += result.remainder;
-            } else {
-                self.slots[from_slot] = Some(ItemStack {
-                    item_id: taken.item_id,
-                    quantity: result.remainder,
-                    metadata: taken.metadata,
-                });
-            }
+    /// Transfers exactly `quantity` units. Source shortages and destination capacity
+    /// errors leave both inventories unchanged, including their slot order and metadata.
+    pub fn transfer_slot_to_exact(
+        &mut self,
+        registry: &ItemRegistry,
+        other: &mut Inventory,
+        from_slot: usize,
+        quantity: u32,
+    ) -> Result<AddResult, InventoryError> {
+        self.transfer_units(registry, other, from_slot, quantity, true)
+    }
+
+    fn transfer_units(
+        &mut self,
+        registry: &ItemRegistry,
+        other: &mut Inventory,
+        from_slot: usize,
+        quantity: u32,
+        require_all: bool,
+    ) -> Result<AddResult, InventoryError> {
+        self.validate_slot(from_slot)?;
+        if quantity == 0 {
+            return Err(InventoryError::ZeroQuantity);
+        }
+        let slot = &mut self.slots[from_slot];
+        let source = slot.as_mut().ok_or(InventoryError::EmptySlot(from_slot))?;
+        if require_all && quantity > source.quantity {
+            return Err(InventoryError::InsufficientQuantity {
+                item_id: source.item_id.clone(),
+                requested: quantity,
+                available: source.quantity,
+            });
+        }
+        let offered = ItemStack {
+            quantity: quantity.min(source.quantity),
+            ..source.clone()
+        };
+        let result = other.insert_stack(registry, offered, require_all)?;
+        source.quantity -= result.added;
+        if source.quantity == 0 {
+            *slot = None;
         }
         Ok(result)
     }
@@ -1261,6 +1346,133 @@ mod tests {
         assert_eq!(displaced.len(), 1);
         assert_eq!(displaced[0].item_id, ItemId::from("potion"));
         assert_eq!(bag.capacity(), 2);
+    }
+
+    #[test]
+    fn exact_transfer_preserves_both_inventories_on_failure() {
+        let reg = sample_registry();
+        let potion = ItemStack::new("potion", 4).with_metadata("quality", "rare");
+        let mut bag = Inventory::new(1);
+        bag.add_stack(&reg, potion.clone()).unwrap();
+        let mut chest = Inventory::new(3);
+        chest.add_stack(&reg, ItemStack::new("potion", 1)).unwrap();
+        chest.add_stack(&reg, potion.clone()).unwrap();
+        chest.add(&reg, &ItemId::from("sword"), 1).unwrap();
+        let before = (bag.clone(), chest.clone());
+
+        for (quantity, expected) in [
+            (0, InventoryError::ZeroQuantity),
+            (
+                5,
+                InventoryError::InsufficientQuantity {
+                    item_id: potion.item_id.clone(),
+                    requested: 5,
+                    available: 4,
+                },
+            ),
+            (
+                4,
+                InventoryError::InsufficientCapacity {
+                    item_id: potion.item_id.clone(),
+                    requested: 4,
+                    available: 1,
+                },
+            ),
+        ] {
+            assert_eq!(
+                bag.transfer_slot_to_exact(&reg, &mut chest, 0, quantity),
+                Err(expected)
+            );
+            assert_eq!((&bag, &chest), (&before.0, &before.1));
+        }
+
+        // An occupied slot still has room for a compatible unit.
+        assert!(chest.is_full());
+        let result = bag.transfer_slot_to_exact(&reg, &mut chest, 0, 1).unwrap();
+        assert_eq!(result.modified_slots, vec![1]);
+        assert_eq!(bag.slot(0).unwrap().unwrap().quantity, 3);
+
+        // Best effort offers the three remaining units, even for a larger request.
+        let result = bag.transfer_slot_to(&reg, &mut chest, 0, 10).unwrap();
+        assert_eq!((result.added, result.remainder), (0, 3));
+        chest.clear_slot(2).unwrap();
+        let result = bag.transfer_slot_to_exact(&reg, &mut chest, 0, 3).unwrap();
+        assert_eq!((result.added, result.remainder), (3, 0));
+        assert_eq!(result.modified_slots, vec![2]);
+        assert!(bag.is_empty());
+        assert_eq!(chest.slot(2).unwrap().unwrap().metadata, potion.metadata);
+    }
+
+    #[test]
+    fn exact_add_checks_weight_even_at_large_quantities() {
+        let mut reg = ItemRegistry::new();
+        reg.register(ItemDef::new("ore", "Ore", u32::MAX).with_weight(1.0))
+            .unwrap();
+        let mut inv = Inventory::with_max_weight(2, 16_777_218.0);
+        inv.add_stack_exact(&reg, ItemStack::new("ore", 16_777_217))
+            .unwrap();
+        let before = inv.clone();
+        assert_eq!(
+            inv.add_stack_exact(&reg, ItemStack::new("ore", u32::MAX)),
+            Err(InventoryError::InsufficientCapacity {
+                item_id: ItemId::from("ore"),
+                requested: u32::MAX,
+                available: 1,
+            })
+        );
+        assert_eq!(inv, before);
+        let result = inv.add_stack_exact(&reg, ItemStack::new("ore", 1)).unwrap();
+        assert_eq!(result.modified_slots, vec![0]);
+        assert_eq!(inv.count(&ItemId::from("ore")), 16_777_218);
+        assert!(
+            inv.set_slot(&reg, 1, Some(ItemStack::new("ore", 1)))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn compact_keeps_all_units_after_a_stack_limit_change() {
+        let mut reg = sample_registry();
+        let stack = ItemStack::new("potion", 5).with_metadata("owner", "Ada");
+        let mut inv = Inventory::new(1);
+        inv.add_stack(&reg, stack.clone()).unwrap();
+        reg.register(ItemDef::new("potion", "Potion", 2)).unwrap();
+        let before = inv.clone();
+        assert_eq!(
+            inv.compact(&reg),
+            Err(InventoryError::InsufficientCapacity {
+                item_id: stack.item_id.clone(),
+                requested: 5,
+                available: 2,
+            })
+        );
+        assert_eq!(inv, before);
+        assert!(inv.resize(3).is_empty());
+        inv.compact(&reg).unwrap();
+        for (slot, quantity) in inv.slots().iter().zip([2, 2, 1]) {
+            let item = slot.as_ref().unwrap();
+            assert!(item.can_merge_with(&stack));
+            assert_eq!(item.quantity, quantity);
+        }
+    }
+
+    #[test]
+    fn zero_stack_limit_from_saved_registry_fails_before_placement() {
+        let reg = sample_registry();
+        let mut saved = serde_json::to_value(&reg).unwrap();
+        saved["items"]["potion"]["max_stack"] = 0.into();
+        let invalid = ItemRegistry::from_json(&saved.to_string()).unwrap();
+        let id = ItemId::from("potion");
+        let mut inv = Inventory::new(2);
+        inv.add(&reg, &id, 1).unwrap();
+        let before = inv.clone();
+        let error = InventoryError::InvalidMaxStack {
+            item_id: id.clone(),
+            max_stack: 0,
+        };
+        assert_eq!(inv.add(&invalid, &id, 1), Err(error.clone()));
+        assert_eq!(inv.compact(&invalid), Err(error));
+        assert_eq!(inv, before);
     }
 
     #[test]

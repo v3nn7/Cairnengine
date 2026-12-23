@@ -1,5 +1,7 @@
 //! Dynamic Rust `cdylib` scripting registry, manifest metadata, and templates for Cairn Engine.
 
+mod compiler;
+
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
@@ -37,6 +39,15 @@ impl ScriptManifest {
     /// Returns `true` when this manifest matches the engine's current [`SCRIPT_ABI_VERSION`].
     pub fn is_compatible(&self) -> bool {
         self.abi_version == SCRIPT_ABI_VERSION
+    }
+
+    /// Compiles the script with the supplied `cairn-sdk` rlib using native `rustc`.
+    ///
+    /// Relative paths are resolved from the caller's working directory. A failed
+    /// compile returns the compiler diagnostics and preserves the existing library.
+    /// Invalid input, compiler launch errors and filesystem errors return `Err`.
+    pub fn compile(&self, sdk_rlib: impl AsRef<Path>) -> io::Result<ScriptCompileResult> {
+        compiler::compile(self, sdk_rlib.as_ref())
     }
 }
 
@@ -122,17 +133,21 @@ impl ScriptRegistry {
     }
 }
 
-/// Generates a valid Rust 2024 `cdylib` starter template exporting `cairn_on_start` and `cairn_on_update`.
+/// Generates a Rust 2024 `cdylib` starter script for the editor's native Play Mode.
+///
+/// Build it in the editor's Code tab or with [`ScriptManifest::compile`].
 pub fn default_script_template(name: &str) -> String {
     let sanitized_name = name.replace(['\r', '\n'], " ");
     format!(
         r#"//! Cairn Engine native script: {sanitized_name}
 //! Compile as a Rust 2024 `cdylib` targeting ABI version {SCRIPT_ABI_VERSION}.
 
+use cairn_sdk::prelude::*;
+
 /// Returns the ABI version this script was authored against.
 #[unsafe(no_mangle)]
 pub extern "C" fn cairn_script_abi_version() -> u32 {{
-    {SCRIPT_ABI_VERSION}
+    CAIRN_SCRIPT_ABI_VERSION
 }}
 
 /// Called once when the script attaches to an entity.
@@ -141,10 +156,18 @@ pub extern "C" fn cairn_on_start(entity_id: u64) {{
     let _ = entity_id;
 }}
 
-/// Called on each simulation tick with the entity id and frame delta time in seconds.
+/// Rotates the attached entity 45 degrees per second while Play Mode runs.
 #[unsafe(no_mangle)]
-pub extern "C" fn cairn_on_update(entity_id: u64, dt: f32) {{
-    let _ = (entity_id, dt);
+pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelta {{
+    let mut delta = ScriptTransformDelta::default();
+    let rotation_step = ctx.dt * 45.0;
+    if ctx.is_compatible()
+        && ctx.dt >= 0.0
+        && (ctx.rotation_deg[1] + rotation_step).is_finite()
+    {{
+        delta.rotate_deg(Vec3::new(0.0, rotation_step, 0.0));
+    }}
+    delta
 }}
 "#
     )
@@ -223,7 +246,9 @@ mod tests {
         assert!(template.contains("Rust 2024"));
         assert!(template.contains("#[unsafe(no_mangle)]"));
         assert!(template.contains("pub extern \"C\" fn cairn_on_start(entity_id: u64)"));
-        assert!(template.contains("pub extern \"C\" fn cairn_on_update(entity_id: u64, dt: f32)"));
+        assert!(template.contains(
+            "pub extern \"C\" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelta"
+        ));
         assert!(template.contains(&SCRIPT_ABI_VERSION.to_string()));
     }
 

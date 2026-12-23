@@ -154,6 +154,16 @@ impl BehaviorTree {
         self.root.node_count()
     }
 
+    /// Starts a resumable execution with an independent cursor for one NPC.
+    /// The reactive [`Self::tick`] method and its statistics are independent of this session.
+    pub fn execution(&self) -> BtExecution<'_> {
+        BtExecution {
+            root: &self.root,
+            next: Step::Visit(&self.root),
+            parents: Vec::new(),
+        }
+    }
+
     /// Resets tick statistics without modifying the tree structure.
     pub fn reset(&mut self) {
         self.tick_count = 0;
@@ -173,9 +183,208 @@ impl BehaviorTree {
     }
 }
 
+/// Per-NPC traversal memory for a shared, immutable tree. Completed siblings and
+/// their conditions are skipped on resume. Action-specific state lives in the caller's context.
+#[derive(Debug)]
+pub struct BtExecution<'tree> {
+    root: &'tree BtNode,
+    next: Step<'tree>,
+    parents: Vec<Parent<'tree>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Step<'tree> {
+    Visit(&'tree BtNode),
+    ResumeAction(&'tree str),
+    Return(BtStatus),
+}
+
+impl<'tree> Step<'tree> {
+    fn after_action(name: &'tree str, status: BtStatus) -> Self {
+        match status {
+            BtStatus::Running => Self::ResumeAction(name),
+            terminal => Self::Return(terminal),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Parent<'tree> {
+    Inverter,
+    // Visit the remaining siblings only if the current child returns this status.
+    Siblings(&'tree [BtNode], BtStatus),
+}
+
+impl<'tree> BtExecution<'tree> {
+    /// Interrupts this traversal and starts the next tick at the root. If an action
+    /// had returned `Running`, returns its name so the caller can cancel its work.
+    pub fn interrupt(&mut self) -> Option<&'tree str> {
+        let running = match self.next {
+            Step::ResumeAction(name) => Some(name),
+            _ => None,
+        };
+        self.parents.clear();
+        self.next = Step::Visit(self.root);
+        running
+    }
+
+    fn visit_children(&mut self, children: &'tree [BtNode], advance_on: BtStatus) -> Step<'tree> {
+        match children.split_first() {
+            Some((child, rest)) => {
+                if !rest.is_empty() {
+                    self.parents.push(Parent::Siblings(rest, advance_on));
+                }
+                Step::Visit(child)
+            }
+            None => Step::Return(advance_on),
+        }
+    }
+
+    /// Advances by at most `budget` steps. Visiting a node, polling a running action,
+    /// or processing one pending parent each costs one step. Zero leaves the cursor untouched.
+    ///
+    /// Returns `None` when the budget runs out. `Some(Running)` means the action
+    /// yielded and will be polled on the next tick with a positive budget. A terminal
+    /// result completes the traversal; the following tick starts at the root.
+    pub fn tick<T, C, A>(
+        &mut self,
+        budget: usize,
+        ctx: &mut T,
+        mut condition: C,
+        mut action: A,
+    ) -> Option<BtStatus>
+    where
+        C: FnMut(&mut T, &str) -> bool,
+        A: FnMut(&mut T, &str) -> BtStatus,
+    {
+        for _ in 0..budget {
+            self.next = match self.next {
+                Step::Visit(BtNode::Sequence(children)) => {
+                    self.visit_children(children, BtStatus::Success)
+                }
+                Step::Visit(BtNode::Selector(children)) => {
+                    self.visit_children(children, BtStatus::Failure)
+                }
+                Step::Visit(BtNode::Inverter(child)) => {
+                    self.parents.push(Parent::Inverter);
+                    Step::Visit(child)
+                }
+                Step::Visit(BtNode::Condition(name)) => Step::Return(if condition(ctx, name) {
+                    BtStatus::Success
+                } else {
+                    BtStatus::Failure
+                }),
+                Step::Visit(BtNode::Action(name)) => Step::after_action(name, action(ctx, name)),
+                Step::ResumeAction(name) => Step::after_action(name, action(ctx, name)),
+                Step::Return(status) => match self.parents.pop() {
+                    Some(Parent::Inverter) => Step::Return(status.invert()),
+                    Some(Parent::Siblings(rest, advance_on)) if status == advance_on => {
+                        self.visit_children(rest, advance_on)
+                    }
+                    _ => Step::Return(status),
+                },
+            };
+
+            match self.next {
+                Step::ResumeAction(_) => return Some(BtStatus::Running),
+                Step::Return(status) if self.parents.is_empty() => {
+                    self.next = Step::Visit(self.root);
+                    return Some(status);
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn budgeted_execution_resumes_nested_work_without_replaying_actions() {
+        let tree = BehaviorTree::new(BtNode::selector(vec![
+            BtNode::sequence(vec![
+                BtNode::action("prepare"),
+                BtNode::inverter(BtNode::action("search")),
+                BtNode::action("unreachable"),
+            ]),
+            BtNode::condition("fallback"),
+        ]));
+        let mut execution = tree.execution();
+        let mut trace = Vec::new();
+        let mut searched = false;
+        let mut tick = |budget| {
+            execution.tick(
+                budget,
+                &mut trace,
+                |trace, name| {
+                    trace.push(name.to_owned());
+                    true
+                },
+                |trace, name| {
+                    trace.push(name.to_owned());
+                    if name == "search" && !searched {
+                        searched = true;
+                        BtStatus::Running
+                    } else {
+                        BtStatus::Success
+                    }
+                },
+            )
+        };
+
+        // Selector, sequence, prepare, advance to inverter, enter inverter.
+        for _ in 0..5 {
+            assert_eq!(tick(1), None);
+        }
+        assert_eq!(tick(100), Some(BtStatus::Running));
+        assert_eq!(tick(0), None);
+        // Poll search, then unwind inverter, sequence and selector one step at a time.
+        for _ in 0..4 {
+            assert_eq!(tick(1), None);
+        }
+        assert_eq!(tick(1), Some(BtStatus::Success));
+        assert_eq!(trace, ["prepare", "search", "search", "fallback"]);
+    }
+
+    #[test]
+    fn interrupt_discards_only_this_npcs_progress_and_reports_the_running_action_once() {
+        let tree = BehaviorTree::new(BtNode::sequence(vec![
+            BtNode::condition("ready"),
+            BtNode::action("walk"),
+        ]));
+        let mut first = tree.execution();
+        let mut second = tree.execution();
+        let mut checks = 0;
+        let mut ready = |_: &mut (), _: &str| {
+            checks += 1;
+            true
+        };
+        let walking = |_: &mut (), _: &str| BtStatus::Running;
+
+        assert_eq!(first.tick(3, &mut (), &mut ready, walking), None);
+        assert_eq!(first.interrupt(), None); // walk is queued but has never run
+        assert_eq!(
+            first.tick(10, &mut (), &mut ready, walking),
+            Some(BtStatus::Running)
+        );
+        assert_eq!(
+            second.tick(10, &mut (), &mut ready, walking),
+            Some(BtStatus::Running)
+        );
+        assert_eq!(first.tick(0, &mut (), &mut ready, walking), None);
+        assert_eq!(first.interrupt(), Some("walk"));
+        assert_eq!(first.interrupt(), None);
+        assert_eq!(first.tick(1, &mut (), &mut ready, walking), None);
+        assert_eq!(
+            second.tick(1, &mut (), &mut ready, |_, _| BtStatus::Success),
+            Some(BtStatus::Success)
+        );
+        assert_eq!(second.tick(1, &mut (), &mut ready, walking), None);
+        assert_eq!(checks, 3);
+    }
 
     #[test]
     fn sequence_short_circuits_on_failure_and_running() {

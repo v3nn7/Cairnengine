@@ -10,6 +10,7 @@ pub mod play_replay;
 pub mod play_session;
 pub mod prefab;
 pub mod prefab_instance;
+pub mod rotation_track;
 pub mod scene;
 pub mod scene_graph_eval;
 pub mod scene_patch;
@@ -25,8 +26,21 @@ pub use material_graph::{
 pub use play_replay::PlayReplay;
 pub use play_session::{PlayEvent, PlayInput, PlaySession, resolve_player_collision};
 pub use prefab::{Prefab, ScenePatch, ScenePatchOp};
+pub use rotation_track::{RotationKeyframe, RotationTrack};
 pub use scene::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent, LightKind,
     MeshKind, RigidbodyComponent, Scene, ScriptComponent,
 };
 pub use timeline::{InterpolationMode, Timeline, Vec3Keyframe, Vec3Track};
+
+pub mod skeleton;
+pub use skeleton::{RigNode, Skeleton, SkeletonAsset, SkinJoint, SkinSampler};
+
+pub mod gltf_rig;
+
+pub mod next_38_save_migrations;
+
+pub mod actor_animation;
+pub mod next_24_animation_blend;
+pub mod next_60_input_actions;
+pub use skeleton::{next_25_limb_ik, next_26_animation_layers};

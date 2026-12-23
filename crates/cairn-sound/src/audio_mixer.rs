@@ -1,6 +1,7 @@
 //! Multi-bus software audio mixer with stereo panning, distance attenuation,
 //! reverb wet send, and soft limiting.
 
+use crate::environment::EnvironmentFrame;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::FRAC_PI_4;
@@ -586,6 +587,125 @@ struct MixerVoice {
     samples: Vec<f32>,
     cursor: usize,
     finished: bool,
+    channel_gain: [f32; 2],
+    path: PathFilter,
+}
+
+#[derive(Debug, Clone)]
+struct PathFilter {
+    sample: f32,
+    gain: f32,
+    coef: f32,
+    target_gain: f32,
+    target_coef: f32,
+}
+impl Default for PathFilter {
+    fn default() -> Self {
+        Self {
+            sample: 0.0,
+            gain: 1.0,
+            coef: 1.0,
+            target_gain: 1.0,
+            target_coef: 1.0,
+        }
+    }
+}
+impl PathFilter {
+    fn reset_target(&mut self) {
+        self.target_gain = 1.0;
+        self.target_coef = 1.0;
+    }
+    fn filter(&mut self, input: f32, step: f32) -> f32 {
+        if self.target_gain == 1.0 && self.gain > 0.99999 && self.coef > 0.99999 {
+            self.gain = 1.0;
+            self.coef = 1.0;
+            self.sample = input;
+            return input;
+        }
+        self.gain += (self.target_gain - self.gain) * step;
+        self.coef += (self.target_coef - self.coef) * step;
+        self.sample += (input - self.sample) * self.coef;
+        self.sample * self.gain
+    }
+}
+
+// A separate environmental return: transitioning rooms never changes manual mixer presets or UI.
+#[derive(Debug, Clone)]
+struct RoomBus {
+    reverb: StereoReverb,
+    wet: f32,
+    dry: f32,
+    target_wet: f32,
+    target_dry: f32,
+    feedback: f32,
+    target_feedback: f32,
+    target_damping: f32,
+    tail_left: u32,
+    decay_frames: u32,
+}
+impl RoomBus {
+    fn new(sr: u32) -> Self {
+        Self {
+            reverb: StereoReverb::new(
+                sr,
+                ReverbParams {
+                    wet_level: 1.0,
+                    ..Default::default()
+                },
+            ),
+            wet: 0.0,
+            dry: 1.0,
+            target_wet: 0.0,
+            target_dry: 1.0,
+            feedback: 0.0,
+            target_feedback: 0.0,
+            target_damping: 0.35,
+            tail_left: 0,
+            decay_frames: sr,
+        }
+    }
+    fn set(&mut self, p: crate::acoustics::ReverbParams, sr: u32) {
+        let finite =
+            |v: f32, def: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { def };
+        self.target_wet = finite(p.wet_mix, 0.0, 0.0, 1.0);
+        self.target_dry = finite(p.dry_mix, 1.0, 0.0, 1.0);
+        let rt = finite(p.decay_sec, 0.0, 0.0, 12.0);
+        // Keep the final room's tail when stepping outside; only the new send fades.
+        if self.target_wet > 0.0 {
+            self.target_feedback = if rt > 0.0 {
+                10.0_f32.powf(-3.0 * 0.031 / rt).min(0.98)
+            } else {
+                0.0
+            };
+            self.target_damping = 0.20 + 0.52 * finite(p.room_size, 0.0, 0.0, 1.0);
+            self.decay_frames = ((rt + 0.28) * sr as f32) as u32;
+        }
+    }
+    fn step(&mut self, s: f32) {
+        self.wet += (self.target_wet - self.wet) * s;
+        self.dry += (self.target_dry - self.dry) * s;
+        self.feedback += (self.target_feedback - self.feedback) * s;
+        if self.target_wet == 0.0 && self.wet < 1e-5 {
+            self.wet = 0.0;
+        }
+    }
+    fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+        if l.abs() + r.abs() > 1e-10 {
+            self.tail_left = self.decay_frames;
+        } else if self.tail_left == 0 {
+            return (0.0, 0.0);
+        } else {
+            self.tail_left -= 1;
+            if self.tail_left == 0 {
+                self.reverb.reset();
+                return (0.0, 0.0);
+            }
+        }
+        let wet = &mut self.reverb;
+        wet.params.room_size = self.feedback;
+        wet.params.damping = self.target_damping;
+        wet.process_frame(l, r)
+    }
 }
 
 /// Serializable mixer snapshot for saving/restoring mixer presets.
@@ -623,6 +743,8 @@ pub struct AudioMixer {
     limiter: SoftLimiter,
     voices: Vec<MixerVoice>,
     next_voice_id: u64,
+    room: Option<RoomBus>,
+    transition_step: f32,
 }
 
 impl AudioMixer {
@@ -637,6 +759,8 @@ impl AudioMixer {
             limiter: SoftLimiter::new(sr, SoftLimiterParams::default()),
             voices: Vec::new(),
             next_voice_id: 1,
+            room: None,
+            transition_step: 1.0 - (-1.0 / (0.040 * sr as f32)).exp(),
         }
     }
 
@@ -651,6 +775,8 @@ impl AudioMixer {
             limiter: SoftLimiter::new(sr, config.limiter),
             voices: Vec::new(),
             next_voice_id: 1,
+            room: None,
+            transition_step: 1.0 - (-1.0 / (0.040 * sr as f32)).exp(),
         }
     }
 
@@ -751,8 +877,44 @@ impl AudioMixer {
             samples,
             cursor: 0,
             finished,
+            channel_gain: [1.0; 2],
+            path: PathFilter::default(),
         });
         id
+    }
+
+    /// Apply a low-rate game-thread probe. Only positioned SFX enter the environment path;
+    /// music, UI, non-spatial voices and existing manually authored sends stay independent.
+    pub fn apply_environment(&mut self, frame: &EnvironmentFrame) {
+        let sr = self.sample_rate;
+        let room = self.room.get_or_insert_with(|| RoomBus::new(sr));
+        room.set(frame.room, sr);
+        for v in &mut self.voices {
+            v.path.reset_target();
+            if v.params.position.is_none() || v.params.bus != AudioBus::Sfx {
+                continue;
+            }
+            if let Some(p) = frame.path(v.id) {
+                let amount = p.obstruction.clamp(0.0, 1.0);
+                if amount > 0.0 {
+                    let hz = if p.cutoff_hz.is_finite() {
+                        p.cutoff_hz.clamp(20.0, sr as f32 * 0.48)
+                    } else {
+                        sr as f32 * 0.48
+                    };
+                    v.path.target_coef = 1.0 - (-std::f32::consts::TAU * hz / sr as f32).exp();
+                    v.path.target_gain = 1.0 - 0.72 * amount;
+                }
+            }
+        }
+    }
+
+    /// Discard this session's tails and filters, without touching music, bus levels or the listener.
+    pub fn clear_environment(&mut self) {
+        self.room = None;
+        for v in &mut self.voices {
+            v.path = PathFilter::default();
+        }
     }
 
     /// Updates the world position of an active voice.
@@ -774,6 +936,7 @@ impl AudioMixer {
     /// Removes all active voices.
     pub fn stop_all_voices(&mut self) {
         self.voices.clear();
+        self.clear_environment();
     }
 
     /// Returns the number of currently active voices.
@@ -808,7 +971,32 @@ impl AudioMixer {
         let master_gain = self.buses[AudioBus::Master.index()].gain;
         let master_reverb_send = self.buses[AudioBus::Master.index()].reverb_send;
 
+        // Listener and voice transforms are immutable for this callback. Cache expensive
+        // spatial math once per block rather than once per voice per sample.
+        for voice in &mut self.voices {
+            let (att, pan) = if let Some(pos) = voice.params.position {
+                (
+                    compute_distance_attenuation(
+                        (pos - self.listener.position).length(),
+                        &voice.params.attenuation,
+                    ),
+                    compute_stereo_pan(&self.listener, pos),
+                )
+            } else {
+                (1.0, voice.params.pan)
+            };
+            let (l, r) = constant_power_pan(pan);
+            let g = voice.params.gain * att;
+            voice.channel_gain = [l * g, r * g];
+        }
         for frame in out.iter_mut() {
+            let (mut env_l, mut env_r) = (0.0f32, 0.0f32);
+            let (env_send, env_dry) = if let Some(room) = &mut self.room {
+                room.step(self.transition_step);
+                (room.wet, room.dry)
+            } else {
+                (0.0, 1.0)
+            };
             let mut bus_sums = [[0.0_f32; 2]; AudioBus::COUNT];
 
             for voice in &mut self.voices {
@@ -830,22 +1018,23 @@ impl AudioMixer {
                     continue;
                 }
 
-                let (atten, pan) = if let Some(pos) = voice.params.position {
-                    let dist = (pos - self.listener.position).length();
-                    let a = compute_distance_attenuation(dist, &voice.params.attenuation);
-                    let p = compute_stereo_pan(&self.listener, pos);
-                    (a, p)
+                let spatial = voice.params.bus == AudioBus::Sfx
+                    && voice.params.position.is_some()
+                    && self.room.is_some();
+                let input = if spatial {
+                    voice.path.filter(sample, self.transition_step)
                 } else {
-                    (1.0, voice.params.pan)
+                    sample
                 };
-
-                let (pan_l, pan_r) = constant_power_pan(pan);
-                let g = sample * voice.params.gain * atten;
-                let left = g * pan_l;
-                let right = g * pan_r;
-
-                bus_sums[bus_idx][0] += left;
-                bus_sums[bus_idx][1] += right;
+                let left = input * voice.channel_gain[0];
+                let right = input * voice.channel_gain[1];
+                let dry = if spatial { env_dry } else { 1.0 };
+                bus_sums[bus_idx][0] += left * dry;
+                bus_sums[bus_idx][1] += right * dry;
+                if spatial {
+                    env_l += left * env_send;
+                    env_r += right * env_send;
+                }
 
                 if voice.params.reverb_send > 0.0 {
                     bus_sums[AudioBus::Master.index()][0] += left * voice.params.reverb_send;
@@ -881,7 +1070,15 @@ impl AudioMixer {
                 wet_in_r += dry_r * master_reverb_send;
             }
 
-            let (wet_l, wet_r) = self.reverb.process_frame(wet_in_l, wet_in_r);
+            let (mut wet_l, mut wet_r) = self.reverb.process_frame(wet_in_l, wet_in_r);
+            if let Some(room) = &mut self.room {
+                let (l, r) = room.process(env_l, env_r);
+                // Old environmental tails also honor SFX mute and solo routing.
+                if bus_audible[AudioBus::Sfx.index()] {
+                    wet_l += l * self.buses[AudioBus::Sfx.index()].gain;
+                    wet_r += r * self.buses[AudioBus::Sfx.index()].gain;
+                }
+            }
 
             let (pre_l, pre_r) = if master_muted {
                 (0.0, 0.0)

@@ -31,6 +31,8 @@ var shadow_sampler: sampler_comparison;
 // xyz indicate present maps, w is normalTexture.scale.
 @group(2) @binding(6) var<uniform> maps: vec4<f32>;
 
+@group(3) @binding(0) var contact_visibility: texture_2d<f32>;
+
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -308,7 +310,35 @@ fn trace_box_shadow_soft(ro: vec3<f32>, sun_l: vec3<f32>, skip_idx: i32, tap_cou
     return clamp(vis_sum / max(f32(tap_count), 1.0), 0.0, 1.0);
 }
 
-// Analytic ground/box and box/box contact ambient occlusion
+// Depth-aware reconstruction of the half-resolution visibility signal; never darkens
+// a remote background pixel merely because a foreground silhouette lies beside it.
+fn surface_contact_visibility(p:vec3<f32>, dx:vec3<f32>, dy:vec3<f32>) -> f32 {
+    if(camera.ambient_color.w<0.5){return 1.0;}
+    let clip=camera.view_proj*vec4<f32>(p,1.0);
+    let uv=clip.xy/clip.w*vec2<f32>(0.5,-0.5)+0.5;
+    let dims=vec2<i32>(textureDimensions(contact_visibility));
+    let xy=uv*vec2<f32>(dims)-0.5;
+    let ij=vec2<i32>(floor(xy)); let f=fract(xy);
+    let to_eye=p-camera.camera_pos.xyz; let dist=max(length(to_eye),0.0001);
+    let dir=to_eye/dist;
+    let tolerance=max(0.028,dist*0.003+1.8*(abs(dot(dir,dx))+abs(dot(dir,dy))));
+    var sum=0.0;var weights=0.0;
+    for(var y=0;y<2;y++){
+        for(var x=0;x<2;x++){
+            let c=clamp(ij+vec2<i32>(x,y),vec2<i32>(0),dims-1);
+            let vd=textureLoad(contact_visibility,c,0).rg;
+            let tent=select(1.0-f.x,f.x,x==1)*select(1.0-f.y,f.y,y==1);
+            let depth_error=abs(vd.y-dist)/tolerance;
+            let w=tent*exp2(-depth_error*depth_error);
+            sum+=vd.x*w;
+            weights+=w;
+        }
+    }
+    // A subpixel sliver has no matching sample: don't invent a dark halo.
+    return (sum+0.001)/(weights+0.001);
+}
+
+// Analytic ground/box and box/box contact ambient occlusion in approximate reflections only
 fn eval_contact_ao(p: vec3<f32>, n: vec3<f32>, skip_idx: i32) -> f32 {
     let box_count = i32(camera.debug_flags.z + 0.5);
     var occ = 0.0;
@@ -320,12 +350,6 @@ fn eval_contact_ao(p: vec3<f32>, n: vec3<f32>, skip_idx: i32) -> f32 {
     occ = 1.0 - (1.0 - occ) * (1.0 - ground_ao);
 
     if (box_count <= 0) {
-        // Fallback grounding for default scene cairn & monolith when no analytic boxes are uploaded
-        let ao_center = exp(-dot(p.xz, p.xz) * 0.32) * 0.42;
-        let mono_d = p.xz - vec2<f32>(-3.2, -2.0);
-        let ao_mono = exp(-dot(mono_d, mono_d) * 0.85) * 0.34;
-        let fallback = clamp(ao_center + ao_mono, 0.0, 0.55) * exp(-ground_h * 2.5);
-        occ = 1.0 - (1.0 - occ) * (1.0 - fallback);
         return clamp(1.0 - occ * 0.82, 0.30, 1.0);
     }
 
@@ -386,6 +410,42 @@ fn compute_shadow_ambient(
     return (tinted + sky_fill * 0.55) * contact_ao;
 }
 
+// Direct-light convention: RGB is incident radiance before the surface response.
+// For punctual lights intensity is calibrated at one scene unit. The cutoff has
+// zero slope at range; the finite emitter core prevents infinities at the source.
+fn punctual_attenuation(distance_sq: f32, range: f32) -> f32 {
+    let relative_sq = distance_sq / max(range * range, 1e-4);
+    let window = clamp(1.0 - relative_sq * relative_sq, 0.0, 1.0);
+    return window * window / max(distance_sq, 0.01);
+}
+
+// Lambert + isotropic GGX with height-correlated Smith visibility. Return f_r * N.L,
+// not incident radiance: directional and punctual emitters share exactly this path.
+fn direct_ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>,
+              metallic: f32, roughness: f32) -> vec3<f32> {
+    let nl = clamp(dot(n, l), 0.0, 1.0);
+    let nv = clamp(dot(n, v), 0.0, 1.0);
+    let hv = v + l;
+    let h2 = dot(hv, hv);
+    if (nl <= 0.0 || nv <= 0.0 || h2 < 1e-10) { return vec3<f32>(0.0); }
+    let h = hv * inverseSqrt(h2);
+    let nh = clamp(dot(n, h), 0.0, 1.0);
+    let vh = clamp(dot(v, h), 0.0, 1.0);
+    let a = max(roughness * roughness, 0.0016);
+    let a2 = a * a;
+    // Cross-product form avoids cancellation at a mirror highlight.
+    let nh_cross = cross(n, h);
+    let dterm = dot(nh_cross, nh_cross) + nh * nh * a2;
+    let d = a2 / (3.14159265 * max(dterm * dterm, 1e-12));
+    let g_l = nv * sqrt(nl * nl * (1.0 - a2) + a2);
+    let g_v = nl * sqrt(nv * nv * (1.0 - a2) + a2);
+    let visibility = 0.5 / max(g_l + g_v, 1e-6);
+    let f0 = mix(vec3<f32>(0.04), base, metallic);
+    let f = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - vh, 5.0);
+    let diffuse = (vec3<f32>(1.0) - f) * (1.0 - metallic) * base / 3.14159265;
+    return nl * (diffuse + d * visibility * f);
+}
+
 fn eval_local_lights_simple(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
     var acc = vec3<f32>(0.0);
     let pl_count = i32(camera.debug_flags.y + 0.5);
@@ -396,12 +456,12 @@ fn eval_local_lights_simple(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> ve
         let pl_pos = camera.point_light_pos[i].xyz;
         let pl_range = max(camera.point_light_pos[i].w, 0.1);
         let to_l = pl_pos - p;
-        let d = length(to_l);
-        if (d < pl_range) {
-            let pl_l = to_l / max(d, 0.0001);
+        let d2 = dot(to_l, to_l);
+        if (d2 < pl_range * pl_range) {
+            let pl_l = to_l * inverseSqrt(max(d2, 1e-10));
             let ndl = max(dot(n, pl_l), 0.0);
-            let atten = pow(clamp(1.0 - d / pl_range, 0.0, 1.0), 2.0) * camera.point_light_color[i].w;
-            acc += albedo * camera.point_light_color[i].rgb * (ndl * atten);
+            let atten = punctual_attenuation(d2, pl_range) * camera.point_light_color[i].w;
+            acc += albedo * camera.point_light_color[i].rgb * (ndl * atten / 3.14159265);
         }
     }
     return acc;
@@ -639,12 +699,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let l = normalize(-camera.sun_dir.xyz);
     let v = normalize(camera.camera_pos.xyz - in.world_pos);
-    let h = normalize(l + v);
-
     let ndotl = max(dot(n, l), 0.0);
-    let ndotv = max(dot(n, v), 0.0);
-    let ndoth = max(dot(n, h), 0.0);
-    let vdoth = max(dot(v, h), 0.0);
+    let ndotv = clamp(dot(n, v), 0.0, 1.0);
 
     // Hemisphere sky/ground irradiance
     let hemi = 0.5 * n.y + 0.5;
@@ -663,22 +719,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         base_color = mix(base_color, base_color * 1.16 + vec3<f32>(0.03), edge_glow * bevel_strength);
     }
 
-    // Cook-Torrance GGX PBR BRDF driven by per-instance roughness, metallic, and AO
+    // Environment response is view-dependent, not dependent on the last direct light.
     let f0 = mix(vec3<f32>(0.04), base_color, metallic);
-    let r_clamp = clamp(roughness, 0.04, 1.0);
-    let alpha = r_clamp * r_clamp;
-    let alpha2 = alpha * alpha;
-    let denom = ndoth * ndoth * (alpha2 - 1.0) + 1.0;
-    let d_ggx = alpha2 / max(3.14159265 * denom * denom, 0.0001);
-    let k = ((r_clamp + 1.0) * (r_clamp + 1.0)) / 8.0;
-    let g_v = ndotv / max(ndotv * (1.0 - k) + k, 0.0001);
-    let g_l = ndotl / max(ndotl * (1.0 - k) + k, 0.0001);
-    let g = g_v * g_l;
-    let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - vdoth, 5.0);
     let rough_fresnel = max(vec3<f32>(1.0 - roughness), f0);
     let fresnel_v = f0 + (rough_fresnel - f0) * pow(1.0 - ndotv, 5.0);
-    let specular = (d_ggx * g * fresnel) / max(4.0 * ndotv * ndotl, 0.001);
-    let k_d = (vec3<f32>(1.0) - fresnel) * (1.0 - metallic);
 
     // Analytical sky + sun + ground reflection for true mirror / chrome metallic look
     let refl = reflect(-v, n);
@@ -703,10 +747,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    let contact_ao = eval_contact_ao(in.world_pos, geo_n, -1);
-    if (is_ground) {
-        base_color *= mix(1.0, contact_ao, 0.38);
-    }
+    let contact_ao = surface_contact_visibility(in.world_pos, dx, dy);
+    // AO approximates missing indirect visibility: it must not darken direct light.
     let map_shadow = sample_shadow_pcss(in.light_clip_pos, ndotl);
     var box_shadow = 1.0;
     let box_count_main = i32(camera.debug_flags.z + 0.5);
@@ -714,7 +756,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         box_shadow = trace_box_shadow_soft(in.world_pos + geo_n * 0.035, l, -1, 12);
     }
     let shadow = min(map_shadow, box_shadow);
-    let direct_radiance = camera.sun_color.rgb * ndotl * shadow;
+    let sunlight = direct_ggx(n, v, l, base_color, metallic, roughness) * camera.sun_color.rgb * shadow;
     let ambient = compute_shadow_ambient(
         camera.ambient_color.rgb,
         sky_fill,
@@ -729,9 +771,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let mirror_fresnel = mix(fresnel_v, mix(fresnel_v, vec3<f32>(1.0), 0.25 + 0.55 * pow(1.0 - ndotv, 3.0)), mirror_clear);
     let ibl_ao = mat_ao * mix(1.0, contact_ao, mix(0.85, 0.35, metallic));
     let ibl_spec = env_radiance * mirror_fresnel * ibl_strength * ibl_ao;
-    var lit = base_color * (k_d * direct_radiance + ambient * (1.0 - metallic))
-        + specular * direct_radiance
-        + ibl_spec;
+    var lit = sunlight + base_color * ambient * (1.0 - metallic) + ibl_spec;
 
     // Real-time local Point / Spot lights (up to 4)
     let pl_count = i32(camera.debug_flags.y + 0.5);
@@ -744,16 +784,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let pl_col = camera.point_light_color[i].rgb;
         let pl_intensity = camera.point_light_color[i].w;
         let to_light = pl_pos - in.world_pos;
-        let d = length(to_light);
-        if (d < pl_range) {
-            let pl_l = to_light / max(d, 0.0001);
-            let pl_ndotl = max(dot(n, pl_l), 0.0);
-            let pl_h = normalize(pl_l + v);
-            let pl_ndoth = max(dot(n, pl_h), 0.0);
-            let atten_lin = clamp(1.0 - d / pl_range, 0.0, 1.0);
-            let atten = atten_lin * atten_lin * pl_intensity;
-            let pl_spec = pow(pl_ndoth, mix(96.0, 8.0, roughness)) * (0.18 + metallic * 0.65);
-            lit += (base_color * k_d + f0 * pl_spec) * pl_col * (pl_ndotl * atten);
+        let d2 = dot(to_light, to_light);
+        if (d2 < pl_range * pl_range) {
+            let pl_l = to_light * inverseSqrt(max(d2, 1e-10));
+            let incoming = pl_col * (pl_intensity * punctual_attenuation(d2, pl_range));
+            lit += direct_ggx(n, v, pl_l, base_color, metallic, roughness) * incoming;
         }
     }
 
@@ -789,7 +824,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    // Simple ACES-inspired tone-mapping curve for rich contrast
+    // Shaded geometry stays linear and unclipped until the final scene-wide resolve.
+    if mode < 0.5 { return vec4<f32>(final_rgb, 1.0); }
+    // Wire/debug overlays are authored in display-linear space; the resolve bypasses them.
     let mapped = (final_rgb * (2.51 * final_rgb + 0.03)) / (final_rgb * (2.43 * final_rgb + 0.59) + 0.14);
     return vec4<f32>(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

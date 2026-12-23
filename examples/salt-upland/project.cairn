@@ -1,0 +1,7 @@
+{
+  "name": "Salt Upland",
+  "version": "0.1.0",
+  "engine_version": "0.1.0",
+  "entry_scene": "upland-sedge.cairn",
+  "description": "Original terrain layers and saltmarsh sedge in native streamed geometry."
+}

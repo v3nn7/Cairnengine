@@ -1,0 +1,57 @@
+{
+  "seed": 12345,
+  "water": {
+    "origin": [
+      0,
+      0
+    ],
+    "size": [
+      1,
+      1
+    ]
+  },
+  "bodies": [
+    {
+      "xz": [
+        5,
+        5
+      ],
+      "spawn_above_ground": 2.0
+    }
+  ],
+  "nav": {
+    "start_xz": [
+      5,
+      5
+    ],
+    "goal_xz": [
+      6,
+      5
+    ]
+  },
+  "character": {
+    "xz": [
+      7,
+      7
+    ],
+    "velocity": [
+      0,
+      0,
+      0
+    ]
+  },
+  "poi_rules": [
+    {
+      "prefab_id": 77,
+      "prefab_path": "world_survey_post.prefab",
+      "weight": 1,
+      "ground": 3,
+      "min_y": -17,
+      "max_y": 47,
+      "radius": 0,
+      "max_drop": 0,
+      "clearance": 2,
+      "spacing": 4
+    }
+  ]
+}

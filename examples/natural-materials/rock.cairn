@@ -1,0 +1,57 @@
+{
+  "name": "Dry / Wet Stone Samples",
+  "sun_direction": [0.50, -0.75, -0.43],
+  "sun_color": [1.0, 0.94, 0.81],
+  "ambient_color": [0.20, 0.23, 0.25],
+  "sky_color": [0.12, 0.19, 0.25],
+  "next_id": 4,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Slate Ground",
+      "tag": "Untagged",
+      "position": [0.0, -0.1, 0.0],
+      "scale": [16.0, 0.2, 16.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "color": [0.17, 0.18, 0.19],
+      "roughness": 0.95,
+      "metallic": 0.0,
+      "normal_map": false,
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true
+    },
+    {
+      "id": 2,
+      "name": "Dry granite sample",
+      "tag": "Untagged",
+      "position": [-1.25, 0.8, 0.0],
+      "scale": [1.8, 1.6, 1.8],
+      "rotation_deg": [0.0, 30.0, 0.0],
+      "color": [0.36, 0.34, 0.31],
+      "roughness": 0.84,
+      "metallic": 0.0,
+      "ao": 1.0,
+      "normal_map": true,
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true
+    },
+    {
+      "id": 3,
+      "name": "Wet granite sample",
+      "tag": "wet-rock",
+      "position": [1.25, 0.8, 0.0],
+      "scale": [1.8, 1.6, 1.8],
+      "rotation_deg": [0.0, 30.0, 0.0],
+      "color": [0.36, 0.34, 0.31],
+      "roughness": 0.84,
+      "metallic": 0.0,
+      "ao": 1.0,
+      "normal_map": true,
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true
+    }
+  ]
+}

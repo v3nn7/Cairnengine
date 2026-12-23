@@ -5,6 +5,7 @@ use cairn_components::comp_spawner::SpawnerComponent;
 use cairn_components::comp_trigger::TriggerVolumeComponent;
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::fs;
 use std::path::Path;
 
@@ -265,6 +266,12 @@ pub struct Scene {
     pub ambient_color: [f32; 3],
     #[serde(default = "default_sky_color")]
     pub sky_color: [f32; 3],
+    /// Optional local transform animation played on a copy during Play Mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_timeline: Option<crate::timeline::Timeline>,
+    /// Optional per-actor clip graphs; empty scenes retain their existing wire representation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub play_animators: Vec<crate::actor_animation::ActorAnimation>,
     next_id: u64,
 }
 
@@ -282,6 +289,8 @@ impl Scene {
             sun_color: [1.0, 0.96, 0.90],
             ambient_color: [0.14, 0.17, 0.22],
             sky_color: default_sky_color(),
+            play_timeline: None,
+            play_animators: Vec::new(),
             next_id: 8,
             entities: vec![
                 {
@@ -367,6 +376,24 @@ impl Scene {
                 },
             ],
         }
+    }
+
+    /// Allocate instance IDs through the same cursor as normal authored entities.
+    pub(crate) fn reserve_entity_ids(&mut self, count: usize) -> Option<std::ops::Range<u64>> {
+        let live = self
+            .entities
+            .iter()
+            .map(|e| e.id)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)?;
+        let first = self.next_id.max(live);
+        let end = first.checked_add(u64::try_from(count).ok()?)?;
+        if end == u64::MAX {
+            return None;
+        }
+        self.next_id = end;
+        Some(first..end)
     }
 
     pub fn add_cube(&mut self, name: impl Into<String>, position: Vec3) -> u64 {
@@ -910,17 +937,12 @@ impl Scene {
     }
 
     pub fn load(path: &Path) -> Result<Self> {
-        let raw = fs::read_to_string(path)
-            .with_context(|| format!("Failed to read scene: {}", path.display()))?;
-        let scene: Self = serde_json::from_str(&raw)
-            .with_context(|| format!("Failed to parse scene: {}", path.display()))?;
-        Ok(scene)
+        use crate::next_38_save_migrations as files;
+        Ok(files::load(path, files::ReadPolicy::AllowLegacy)?.scene)
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        let json = serde_json::to_string_pretty(self)?;
-        cairn_base::atomic_write(path, json.as_bytes())
-            .with_context(|| format!("Failed to save scene: {}", path.display()))
+        crate::next_38_save_migrations::save(path, self)
     }
 
     /// Returns the ID of the closest visible entity intersected by the given world-space ray.

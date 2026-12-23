@@ -1,5 +1,12 @@
+mod net_server;
+mod sim_articulation;
+mod sim_audio;
+mod sim_world;
+mod sim_world_snapshot;
+
 use anyhow::Result;
 use cairn_base::Time;
+use cairn_dynamics::PhysicsWorld;
 use cairn_scene::{CameraInput, FlyCamera, PlayEvent, PlayInput, PlaySession, Scene};
 use cairn_tools::{CarinProjectBundle, CepakArchive, ProjectManifest};
 
@@ -23,6 +30,9 @@ struct CliArgs {
     screenshot: Option<PathBuf>,
     /// Headless play-session frame count. `None` keeps the windowed runtime.
     simulate: Option<u32>,
+    report_bodies: bool,
+    audio_out: Option<PathBuf>,
+    world_sim: Option<PathBuf>,
 }
 
 fn parse_cli_args_from<I>(args: I) -> CliArgs
@@ -37,6 +47,9 @@ where
         key: None,
         screenshot: None,
         simulate: None,
+        report_bodies: false,
+        audio_out: None,
+        world_sim: None,
     };
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
@@ -64,6 +77,16 @@ where
             out.screenshot = iter.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--screenshot=") {
             out.screenshot = Some(PathBuf::from(rest));
+        } else if arg == "--world-sim" {
+            out.world_sim = iter.next().map(PathBuf::from);
+        } else if let Some(rest) = arg.strip_prefix("--world-sim=") {
+            out.world_sim = Some(PathBuf::from(rest));
+        } else if arg == "--report-bodies" {
+            out.report_bodies = true;
+        } else if arg == "--audio-out" {
+            out.audio_out = iter.next().map(PathBuf::from);
+        } else if let Some(rest) = arg.strip_prefix("--audio-out=") {
+            out.audio_out = Some(PathBuf::from(rest));
         } else if arg == "--simulate" {
             if let Some(raw) = iter.next() {
                 out.simulate = raw.parse().ok();
@@ -80,15 +103,48 @@ where
 /// `checkpoint_active` is derived from public [`PlayEvent::Checkpoint`] values.
 /// The session's respawn bookkeeping is private, and a checkpoint event is
 /// emitted only when the active checkpoint changes.
-fn run_headless_simulation(scene: &mut Scene, frames: u32) {
+fn run_headless_simulation(
+    scene: &mut Scene,
+    frames: u32,
+    report_bodies: bool,
+    mut audio: Option<sim_audio::SimAudio>,
+    mut articulation: Option<sim_articulation::SimArticulation>,
+) -> Result<()> {
+    // Same solver and step ordering as editor Play. Its velocity/contact cache lives for the whole run.
+    let mut physics = PhysicsWorld::new();
     let mut session = PlaySession::begin(scene);
     let step = PlayInput {
         dt: 1.0 / 60.0,
         ..PlayInput::default()
     };
     let mut checkpoint_active = false;
-    for _ in 0..frames {
+    for frame in 0..frames {
         let events = session.step(scene, step);
+        // PlaySession has its own character controller and gravity. Treat its entity as
+        // kinematic for collision with props, without changing its authored rigidbody.
+        let controlled = session.player_id.and_then(|id| {
+            scene
+                .entities
+                .iter()
+                .position(|e| e.id == id && e.rigidbody.as_ref().is_some_and(|rb| !rb.is_kinematic))
+        });
+        if let Some(i) = controlled {
+            scene.entities[i].rigidbody.as_mut().unwrap().is_kinematic = true;
+        }
+        if let Some(rig) = articulation.as_mut() {
+            rig.step(scene)?;
+            rig.guard(scene, true);
+        }
+        physics.step(scene, step.dt);
+        if let Some(rig) = articulation.as_mut() {
+            rig.guard(scene, false);
+        }
+        if let Some(i) = controlled {
+            scene.entities[i].rigidbody.as_mut().unwrap().is_kinematic = false;
+        }
+        if let Some(audio) = audio.as_mut() {
+            audio.step(scene, session.player_id, frame)?;
+        }
         if events
             .iter()
             .any(|event| matches!(event, PlayEvent::Checkpoint { .. }))
@@ -101,13 +157,25 @@ fn run_headless_simulation(scene: &mut Scene, frames: u32) {
         Some((hp, max_hp)) => (serde_json::json!(hp), serde_json::json!(max_hp)),
         None => (serde_json::Value::Null, serde_json::Value::Null),
     };
-    let report = serde_json::json!({
+    if let Some(audio) = audio {
+        audio.finish()?;
+    }
+    let mut report = serde_json::json!({
         "player_hp": player_hp,
         "player_max_hp": player_max_hp,
         "entity_count": scene.entities.len(),
         "checkpoint_active": checkpoint_active,
     });
+    if report_bodies {
+        report["bodies"] = scene.entities.iter().filter(|e| e.rigidbody.is_some()).map(|e|
+            serde_json::json!({"id":e.id, "position":scene.world_position(e.id).to_array(), "velocity": articulation.as_ref().and_then(|r|r.velocity(e.id)).unwrap_or_else(||physics.velocity(e.id)).to_array()})
+        ).collect::<Vec<_>>().into();
+    }
+    if let Some(rig) = articulation.as_ref() {
+        report["articulation"] = rig.report(scene);
+    }
     println!("{report}");
+    Ok(())
 }
 
 fn load_scene_from_args(args: &CliArgs) -> (String, Scene) {
@@ -138,7 +206,12 @@ fn load_scene_from_args(args: &CliArgs) -> (String, Scene) {
                     bundle.scripts.len()
                 );
                 if let Some((scene_name, scene_json)) = bundle.scenes.iter().next() {
-                    match serde_json::from_str::<Scene>(scene_json) {
+                    match cairn_scene::next_38_save_migrations::decode(
+                        scene_json.as_bytes(),
+                        cairn_scene::next_38_save_migrations::ReadPolicy::AllowLegacy,
+                    )
+                    .map(|file| file.scene)
+                    {
                         Ok(scene) => {
                             return (
                                 format!("Cairn Player — {} ({scene_name})", bundle.project_name),
@@ -251,6 +324,7 @@ impl ApplicationHandler for CairnApp {
             "Cairn App Depth",
         );
         let mut renderer = SceneRenderer::new(&gpu.device, gpu.surface_format());
+        renderer.configure_adapter(&gpu.adapter);
         renderer.set_project_root(&self.project_root);
         renderer.set_show_grid(false);
 
@@ -410,7 +484,20 @@ impl ApplicationHandler for CairnApp {
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    if std::env::args().nth(1).as_deref() == Some("--serve") {
+        return net_server::run(std::env::args().skip(2));
+    }
     let cli = parse_cli_args_from(std::env::args().skip(1));
+    if let Some(path) = &cli.world_sim {
+        let frames = cli
+            .simulate
+            .ok_or_else(|| anyhow::anyhow!("--world-sim requires --simulate N"))?;
+        anyhow::ensure!(
+            cli.audio_out.is_none(),
+            "audio output requires an authored --scene"
+        );
+        return sim_world::run(path, frames, cli.report_bodies, cli.screenshot.as_deref());
+    }
     let (title, mut scene) = load_scene_from_args(&cli);
     let project_root = cli
         .project
@@ -425,13 +512,31 @@ fn main() -> Result<()> {
         .unwrap_or_else(|| std::path::Path::new("."))
         .to_owned();
 
+    anyhow::ensure!(
+        cli.simulate.is_some() || (cli.audio_out.is_none() && !cli.report_bodies),
+        "--audio-out and --report-bodies require --simulate N"
+    );
     if let Some(frames) = cli.simulate {
-        run_headless_simulation(&mut scene, frames);
+        let root = cli
+            .project
+            .as_ref()
+            .map(|_| project_root.as_path())
+            .or_else(|| cli.scene.as_deref().and_then(std::path::Path::parent))
+            .filter(|root| !root.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let audio = cli
+            .audio_out
+            .as_deref()
+            .map(|path| sim_audio::SimAudio::new(&scene, root, path, frames))
+            .transpose()?;
+        let articulation = sim_articulation::SimArticulation::load(&scene, root)?;
+        run_headless_simulation(&mut scene, frames, cli.report_bodies, audio, articulation)?;
     }
 
     if let Some(shot_path) = cli.screenshot {
         let gpu = GpuContext::new_headless(1280, 720)?;
         let mut renderer = SceneRenderer::new_headless(&gpu.device);
+        renderer.configure_adapter(&gpu.adapter);
         renderer.set_project_root(&project_root);
         renderer.set_show_grid(false);
         renderer.render_to_png(
@@ -444,6 +549,21 @@ fn main() -> Result<()> {
             ShadingMode::Shaded,
             &shot_path,
         )?;
+        if let Some(s) = renderer.material_streaming_stats() {
+            log::info!(
+                "Capture material residency: {} GPU bytes, {} queued, {} in flight",
+                s.resident_bytes,
+                s.queued,
+                s.in_flight
+            );
+        }
+        if let Some(p) = renderer.probe_stream_progress().filter(|p| p.published > 0) {
+            log::info!(
+                "Capture diffuse irradiance: {} pages, {} published probes",
+                p.active_pages,
+                p.published
+            );
+        }
         log::info!(
             "Saved headless runtime screenshot to {}",
             shot_path.display()

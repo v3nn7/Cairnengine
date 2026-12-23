@@ -531,6 +531,10 @@ impl FactionSystem {
         if let Some(value) = self.relations.get(&source).and_then(|m| m.get(&target)) {
             return self.bounds.clamp(*value);
         }
+        self.default_reputation(source, target)
+    }
+
+    fn default_reputation(&self, source: FactionId, target: FactionId) -> f32 {
         if let Some(desc) = self.factions.get(&source) {
             let fallback = if source == target {
                 desc.self_standing
@@ -755,6 +759,33 @@ impl FactionSystem {
             events.push(ev);
         }
         Ok(events)
+    }
+
+    /// Moves one directional standing toward the source faction's default by at most
+    /// `max_change` points. For a self-relation the destination is its self standing.
+    /// Reaching the clamped default clears the override as in [`Self::reset_relation`].
+    /// Effective changes carry the same `"reset"` reason. Non-positive or NaN steps
+    /// leave the relation untouched. Positive infinity completes the reset immediately.
+    pub fn relax_reputation(
+        &mut self,
+        source: FactionId,
+        target: FactionId,
+        max_change: f32,
+    ) -> Result<Option<ReputationChangeEvent>, FactionSystemError> {
+        let current = self.try_reputation(source, target)?;
+        if max_change.is_nan() || max_change <= 0.0 {
+            return Ok(None);
+        }
+        let baseline = self.default_reputation(source, target);
+        let next = if current < baseline {
+            (current + max_change).min(baseline)
+        } else {
+            (current - max_change).max(baseline)
+        };
+        if next == baseline {
+            return self.reset_relation(source, target);
+        }
+        self.apply_absolute(source, target, next, Some("reset".to_owned()))
     }
 
     /// Removes any explicit override for `(source, target)`, reverting to the
@@ -1121,6 +1152,65 @@ mod tests {
 
         // Resetting again produces no change event.
         assert!(sys.reset_relation(guild, raiders).unwrap().is_none());
+    }
+
+    #[test]
+    fn gradual_reset_uses_directional_defaults_and_emits_changes_in_order() {
+        let mut sys = FactionSystem::new();
+        let a = FactionId::new(1);
+        sys.register_faction(
+            FactionDescriptor::new(a, "Guild")
+                .with_default_standing(140.0)
+                .with_self_standing(10.0),
+        )
+        .unwrap();
+        let b = sys.register_faction_by_name("Couriers");
+        sys.set_reputation(a, b, -10.0).unwrap();
+        sys.set_reputation(a, a, 50.0).unwrap();
+        sys.clear_events();
+
+        let first = sys.relax_reputation(a, b, 15.0).unwrap().unwrap();
+        assert_eq!((first.previous_value, first.new_value), (-10.0, 5.0));
+        assert_eq!(first.new_tier, DispositionTier::Neutral);
+        assert!(first.tier_changed);
+        assert_eq!(first.reason.as_deref(), Some("reset"));
+        assert_eq!(sys.reputation(b, a), 0.0);
+        let last = sys.relax_reputation(a, b, 150.0).unwrap().unwrap();
+        assert_eq!(last.new_value, 100.0);
+        sys.set_bounds(ReputationBounds::new(-100.0, 150.0));
+        assert_eq!(sys.reputation(a, b), 140.0);
+
+        assert!(sys.relax_reputation(a, b, 1.0).unwrap().is_none());
+        let self_change = sys.relax_reputation(a, a, 5.0).unwrap().unwrap();
+        assert_eq!(self_change.new_value, 45.0);
+        let self_reset = sys.relax_reputation(a, a, f32::INFINITY).unwrap().unwrap();
+        assert_eq!(self_reset.new_value, 10.0);
+        assert!(!sys.relations.contains_key(&a));
+        assert_eq!(
+            sys.drain_events(),
+            vec![first, last, self_change, self_reset]
+        );
+    }
+
+    #[test]
+    fn gradual_reset_validates_factions_and_ignores_invalid_steps() {
+        let (mut sys, source, target, _) = setup_three_factions();
+        sys.set_reputation(source, target, 25.0).unwrap();
+        sys.clear_events();
+        for step in [0.0, -1.0, f32::NAN] {
+            assert!(
+                sys.relax_reputation(source, target, step)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let unknown = FactionId::new(99);
+        assert_eq!(
+            sys.relax_reputation(source, unknown, 0.0),
+            Err(FactionSystemError::UnknownFaction(unknown))
+        );
+        assert_eq!(sys.reputation(source, target), 25.0);
+        assert!(sys.pending_events().is_empty());
     }
 
     #[test]

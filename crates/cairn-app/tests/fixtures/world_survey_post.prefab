@@ -1,0 +1,61 @@
+{
+  "name": "Survey post",
+  "root_id": 11,
+  "entities": [
+    {
+      "id": 11,
+      "name": "Survey stake",
+      "position": [
+        0,
+        0.3,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.08,
+        0.6,
+        0.08
+      ],
+      "color": [
+        0.24,
+        0.15,
+        0.07
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "is_static": true
+    },
+    {
+      "id": 12,
+      "name": "Paint band",
+      "position": [
+        0,
+        0.38,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1.02,
+        0.08,
+        1.02
+      ],
+      "color": [
+        0.8,
+        0.48,
+        0.14
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "is_static": true,
+      "parent_id": 11
+    }
+  ]
+}

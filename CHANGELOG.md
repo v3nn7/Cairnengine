@@ -2,6 +2,17 @@
 
 All notable changes to **Cairn Engine** will be documented in this file.
 
+## [0.1.2] - 2026-12-23
+
+### Added and improved
+- Integrated renderer features: contact and cascaded shadows, water and reflections, volumetric effects, scene materials, LOD and GPU profiling; several advanced modules are experimental.
+- Expanded editor UI, asset browser, import/export, scene document handling, visual scripting, animation and debugger workspaces.
+- Added voxel world streaming, procedural terrain and hydrology, character and rigid-body simulation, animation, audio and network replication modules.
+- Updated Cairn Hub and its Windows application icon; Windows installer packages the engine tools and runtime.
+
+### Notes
+- Early development release; not every experimental subsystem is exposed in the editor or fully production-ready.
+
 ## [0.1.1]
 
 - Import static GLB models with node transforms, per-primitive PBR materials and embedded PNG or JPEG maps.

@@ -1,6 +1,7 @@
 //! UI models and screens: game UI editor, photo mode, accessibility, and editor panel models.
 
 pub mod accessibility;
+pub mod control_layout;
 pub mod game_ui;
 pub mod photo_mode;
 pub mod ui_asset_browser;

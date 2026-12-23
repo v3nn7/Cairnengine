@@ -66,10 +66,18 @@ pub struct PlaySession {
     pitch: f32,
     velocity_y: f32,
     grounded: bool,
+    runtime_timeline: Option<crate::timeline::Timeline>,
+    pub(crate) runtime_actors:
+        std::collections::BTreeMap<u64, crate::actor_animation::PlayingActor>,
     respawn: RespawnState,
 }
 
 impl PlaySession {
+    /// Play clock for samplers bound to the scene's authored timeline.
+    pub fn timeline_time(&self) -> Option<f32> {
+        self.runtime_timeline.as_ref().map(|clip| clip.current_time)
+    }
+
     /// Captures the main-camera entity as the player and records the entry spawn.
     pub fn begin(scene: &Scene) -> Self {
         let player = scene
@@ -100,6 +108,14 @@ impl PlaySession {
             pitch,
             velocity_y: 0.0,
             grounded: true,
+            // On-disk scenes are validated on load. Programmatically constructed invalid
+            // graphs have no effect on existing PlaySession callers or movement.
+            runtime_actors: crate::actor_animation::bind(scene).unwrap_or_default(),
+            runtime_timeline: scene
+                .play_timeline
+                .as_ref()
+                .filter(|clip| clip.validate().is_ok())
+                .cloned(),
             respawn,
         }
     }
@@ -123,6 +139,16 @@ impl PlaySession {
         } else {
             0.0
         };
+        // Evaluate before physics observes the animated node hierarchy; leave the saved clip untouched.
+        if let Some(clip) = self.runtime_timeline.as_mut().filter(|clip| clip.playing) {
+            clip.advance(dt);
+            clip.apply_to_entities(&mut scene.entities);
+        }
+        if dt > 0. {
+            for actor in self.runtime_actors.values_mut() {
+                actor.tick(dt, &mut scene.entities);
+            }
+        }
         let mut events = Vec::new();
 
         if let Some(player_id) = self.player_id {

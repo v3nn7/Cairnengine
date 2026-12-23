@@ -382,7 +382,8 @@ impl WeatherModifiers {
 pub struct WeatherSystem {
     keyframes: Vec<WeatherKeyframe>,
     interpolation: WeatherInterpolation,
-    time_hours: f32,
+    // Accumulate frame deltas at higher precision than the sampled state.
+    time_hours: f64,
     time_scale: f32,
     paused: bool,
     day_count: u64,
@@ -390,7 +391,7 @@ pub struct WeatherSystem {
     current_modifiers: WeatherModifiers,
     from_modifiers: WeatherModifiers,
     target_modifiers: WeatherModifiers,
-    transition_elapsed: f32,
+    transition_elapsed: f64,
     transition_duration: f32,
 }
 
@@ -556,12 +557,13 @@ impl WeatherSystem {
 
     /// Returns the current normalized time of day in `[0.0, 24.0)`.
     pub fn time_hours(&self) -> f32 {
-        self.time_hours
+        // Rounding a late-night instant to f32 must not expose midnight a frame early.
+        (self.time_hours as f32).min(HOURS_PER_DAY.next_down())
     }
 
     /// Sets the current time of day, wrapping into `[0.0, 24.0)`.
     pub fn set_time(&mut self, hours: f32) {
-        self.time_hours = normalize_hours(hours);
+        self.time_hours = f64::from(normalize_hours(hours));
     }
 
     /// Returns simulated hours per real second.
@@ -600,7 +602,8 @@ impl WeatherSystem {
 
     /// Returns `true` while blending between weather modifiers.
     pub fn is_transitioning(&self) -> bool {
-        self.transition_duration > 0.0 && self.transition_elapsed < self.transition_duration
+        self.transition_duration > 0.0
+            && self.transition_elapsed < f64::from(self.transition_duration)
     }
 
     /// Immediately switches weather modifiers to `preset` without blending.
@@ -648,24 +651,26 @@ impl WeatherSystem {
         }
 
         if !self.paused && self.time_scale != 0.0 {
-            let total_hours = self.time_hours + dt_seconds * self.time_scale;
-            if total_hours >= HOURS_PER_DAY {
-                let wraps = (total_hours / HOURS_PER_DAY).floor() as u64;
+            let day = f64::from(HOURS_PER_DAY);
+            let total_hours = self.time_hours + f64::from(dt_seconds) * f64::from(self.time_scale);
+            if total_hours >= day {
+                let wraps = (total_hours / day).floor() as u64;
                 self.day_count = self.day_count.saturating_add(wraps);
             } else if total_hours < 0.0 {
-                let backward_wraps = (-total_hours / HOURS_PER_DAY).ceil() as u64;
+                let backward_wraps = (-total_hours / day).ceil() as u64;
                 self.day_count = self.day_count.saturating_sub(backward_wraps);
             }
-            self.time_hours = normalize_hours(total_hours);
+            self.time_hours = total_hours.rem_euclid(day).min(day.next_down());
         }
 
         if self.transition_duration > 0.0 {
-            self.transition_elapsed =
-                (self.transition_elapsed + dt_seconds).min(self.transition_duration);
-            let linear_t = (self.transition_elapsed / self.transition_duration).clamp(0.0, 1.0);
-            let eased_t = smoothstep(linear_t);
-            self.current_modifiers = self.from_modifiers.lerp(&self.target_modifiers, eased_t);
-            if self.transition_elapsed >= self.transition_duration {
+            self.transition_elapsed += f64::from(dt_seconds);
+            let duration = f64::from(self.transition_duration);
+            if self.transition_elapsed < duration {
+                let t = smoothstep((self.transition_elapsed / duration) as f32);
+                self.current_modifiers = self.from_modifiers.lerp(&self.target_modifiers, t);
+            } else {
+                self.current_modifiers = self.target_modifiers.clone();
                 self.transition_duration = 0.0;
                 self.transition_elapsed = 0.0;
                 self.from_modifiers = self.target_modifiers.clone();
@@ -675,7 +680,7 @@ impl WeatherSystem {
 
     /// Evaluates the full weather state at the current `time_hours` with active modifiers applied.
     pub fn evaluate(&self) -> WeatherState {
-        self.evaluate_at(self.time_hours)
+        self.evaluate_at(self.time_hours())
     }
 
     /// Evaluates the weather state at `time_hours` (wrapped into `[0.0, 24.0)`) with active modifiers.
@@ -692,7 +697,8 @@ impl WeatherSystem {
     /// Deserializes a weather system from JSON, sanitizing and sorting keyframes.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         let mut system: Self = serde_json::from_str(json)?;
-        system.time_hours = normalize_hours(system.time_hours);
+        let day = f64::from(HOURS_PER_DAY);
+        system.time_hours = system.time_hours.rem_euclid(day).min(day.next_down());
         system.keyframes = system
             .keyframes
             .into_iter()
@@ -1196,6 +1202,57 @@ mod tests {
         let snow = sys.evaluate();
         approx(snow.snow_intensity, 0.8, EPS);
         approx(snow.rain_intensity, 0.0, EPS);
+    }
+
+    #[test]
+    fn subdividing_frames_preserves_the_clock_and_transition() {
+        let mut whole = WeatherSystem::default();
+        whole.set_time_scale(1.0 / 65536.0);
+        whole.transition_to_preset(WeatherPreset::Storm, 4.0);
+        let mut split = whole.clone();
+        whole.advance(2.0);
+        for _ in 0..128 {
+            split.advance(1.0 / 64.0);
+        }
+        assert!(whole.time_hours() > 12.0);
+        assert_eq!(whole.evaluate(), split.evaluate());
+    }
+
+    #[test]
+    fn midnight_is_reported_only_when_the_day_wraps() {
+        let mut weather = WeatherSystem::default();
+        let last_hour = HOURS_PER_DAY.next_down();
+        weather.set_time(last_hour);
+        weather.set_time_scale(1.0);
+        let half_step = (HOURS_PER_DAY - last_hour) * 0.5;
+        weather.advance(half_step);
+        assert_eq!(weather.time_hours(), last_hour);
+        assert_eq!(weather.day_count(), 0);
+        weather.advance(half_step);
+        assert_eq!(weather.time_hours(), 0.0);
+        assert_eq!(weather.day_count(), 1);
+    }
+
+    #[test]
+    fn interrupted_transition_resumes_from_save_and_lands_on_target() {
+        let mut weather = WeatherSystem::default();
+        weather.set_paused(true);
+        weather.transition_to_preset(WeatherPreset::Storm, 2.0);
+        weather.advance(0.75);
+        let before = weather.evaluate();
+        weather.transition_to_preset(WeatherPreset::Snow, 4.0);
+        assert_eq!(weather.evaluate(), before);
+        weather.advance(1.0);
+        let mut loaded = WeatherSystem::from_json(&weather.to_json().unwrap()).unwrap();
+        loaded.advance(1.0);
+        weather.advance(1.0);
+        assert_eq!(loaded.evaluate(), weather.evaluate());
+        loaded.advance(2.0);
+        weather.advance(5.0);
+        assert!(!loaded.is_transitioning());
+        assert_eq!(loaded.evaluate(), weather.evaluate());
+        weather.set_preset_immediate(WeatherPreset::Snow);
+        assert_eq!(loaded.evaluate(), weather.evaluate());
     }
 
     #[test]

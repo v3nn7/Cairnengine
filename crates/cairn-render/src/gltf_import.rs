@@ -98,7 +98,7 @@ pub fn import_gltf_bytes(bytes: &[u8], base_dir: Option<&Path>) -> Result<Import
     }
 }
 
-fn parse_glb(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
+pub(crate) fn parse_glb(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     if bytes.len() < 20 {
         bail!("GLB is too small");
     }

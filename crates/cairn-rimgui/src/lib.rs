@@ -1,5 +1,8 @@
 //! Cairn editor theme and reusable widgets for RimGui.
 
+mod chrome;
+pub use chrome::{eyebrow, identity, status, view_badge};
+
 use rimgui::{
     Col, Context, Vec2, Vec4, button_ex, collapsing_header_closable, collapsing_header_ex,
     drag_float, drag_float3, im_col32, text, text_colored,
@@ -9,16 +12,16 @@ const fn rgb(r: u8, g: u8, b: u8) -> Vec4 {
     Vec4::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0)
 }
 
-const CHROME: Vec4 = rgb(22, 26, 33);
-const PANEL: Vec4 = rgb(34, 39, 48);
-const INPUT: Vec4 = rgb(21, 26, 32);
-const SURFACE: Vec4 = rgb(53, 62, 75);
-const HOVER: Vec4 = rgb(58, 71, 83);
-const SELECTED: Vec4 = rgb(38, 79, 74);
-const ACCENT: Vec4 = rgb(113, 207, 183);
-const BORDER: Vec4 = rgb(55, 65, 77);
+const CHROME: Vec4 = rgb(15, 21, 28);
+const PANEL: Vec4 = rgb(23, 30, 38);
+const INPUT: Vec4 = rgb(15, 21, 28);
+const SURFACE: Vec4 = rgb(38, 49, 61);
+const HOVER: Vec4 = rgb(50, 64, 77);
+const SELECTED: Vec4 = rgb(32, 70, 65);
+const ACCENT: Vec4 = rgb(125, 224, 194);
+const BORDER: Vec4 = rgb(45, 59, 71);
 const TEXT: Vec4 = rgb(234, 239, 244);
-const MUTED: Vec4 = rgb(169, 180, 193);
+const MUTED: Vec4 = rgb(155, 174, 189);
 const LIVE: Vec4 = rgb(146, 97, 49);
 
 pub fn configure_theme(ctx: &mut Context) {
@@ -27,7 +30,7 @@ pub fn configure_theme(ctx: &mut Context) {
     style.frame_rounding = 4.0;
     style.grab_rounding = 3.0;
     style.tab_rounding = 3.0;
-    style.window_padding = Vec2::new(9.0, 7.0);
+    style.window_padding = Vec2::new(11.0, 8.0);
     style.frame_padding = Vec2::new(8.0, 4.0);
     style.item_spacing = Vec2::new(7.0, 5.0);
     style.window_border_size = 1.0;
@@ -52,6 +55,12 @@ pub fn configure_theme(ctx: &mut Context) {
         (Col::Tab, CHROME),
         (Col::TabHovered, HOVER),
         (Col::TabSelected, SURFACE),
+        (Col::TabSelectedOverline, ACCENT),
+        (Col::ScrollbarBg, CHROME),
+        (Col::ScrollbarGrab, BORDER),
+        (Col::ScrollbarGrabHovered, HOVER),
+        (Col::SeparatorHovered, ACCENT),
+        (Col::NavCursor, ACCENT),
         (Col::SliderGrab, ACCENT),
         (Col::SliderGrabActive, ACCENT),
         (Col::CheckMark, ACCENT),
@@ -178,6 +187,13 @@ pub fn hierarchy_row(
     let end = ctx.get_item_rect_max();
     let atlas = ctx.fonts.clone();
     let draw = ctx.current_draw_list_mut();
+    if selected {
+        draw.add_rect_filled(
+            Vec2::new(draw_at.x, draw_at.y + 4.0),
+            Vec2::new(draw_at.x + 2.0, draw_at.y + 20.0),
+            im_col32(124, 225, 195, 255),
+        );
+    }
     object_icon(
         draw,
         Vec2::new(draw_at.x + 11.0, draw_at.y + 12.0),
@@ -316,37 +332,8 @@ pub fn workspace_bar(
     dirty: bool,
 ) -> Option<TransportAction> {
     ctx.set_cursor_pos(Vec2::new(12.0, 8.0));
-    let origin = ctx.get_cursor_screen_pos();
     if width >= 480.0 {
-        text_colored(ctx, im_col32(132, 220, 196, 255), "Cairn");
-        if width >= 640.0 {
-            ctx.same_line_ex(0.0, 16.0);
-            let name = if dirty {
-                format!("{scene} *")
-            } else {
-                scene.to_owned()
-            };
-            let clip_min = ctx.get_cursor_screen_pos();
-            let atlas = ctx.fonts.clone();
-            let draw = ctx.current_draw_list_mut();
-            draw.push_clip_rect(
-                clip_min,
-                Vec2::new(origin.x + width * 0.5 - 130.0, clip_min.y + 24.0),
-                true,
-            );
-            draw.add_text_with_atlas(&atlas, clip_min, im_col32(225, 233, 241, 255), &name);
-            draw.pop_clip_rect();
-        }
-        let (mode, dot) = match (playing, paused) {
-            (true, true) => ("Paused", im_col32(243, 181, 115, 255)),
-            (true, false) => ("Playing", im_col32(132, 220, 196, 255)),
-            _ => ("Editing", im_col32(164, 180, 202, 255)),
-        };
-        let x = origin.x + width - ctx.calc_text_size(mode, false).x - 30.0;
-        let atlas = ctx.fonts.clone();
-        let draw = ctx.current_draw_list_mut();
-        draw.add_circle_filled(Vec2::new(x - 9.0, origin.y + 8.0), 3.0, dot);
-        draw.add_text_with_atlas(&atlas, Vec2::new(x, origin.y), dot, mode);
+        chrome::brand(ctx, width, scene, playing, paused, dirty);
     }
     transport_controls(ctx, width, playing, paused)
 }

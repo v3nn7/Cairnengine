@@ -1,5 +1,5 @@
 //! Headless CPU particle system model with deterministic stepping, burst/rate
-//! emission, lifetime fade, and color gradient interpolation.
+//! emission from a point or box, wind drag, ground contact, and lifetime gradients.
 
 use glam::{Vec3, Vec4};
 use serde::{Deserialize, Serialize};
@@ -159,6 +159,48 @@ impl Default for EmitterConfig {
     }
 }
 
+/// Maximum number of live particles per CPU system, including restored snapshots.
+pub const MAX_CPU_PARTICLES: usize = 65_536;
+
+/// Horizontal contact plane for particle centers in world space.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ParticleGround {
+    pub height: f32,
+    /// Fraction of downward speed retained after contact, clamped to `[0, 1]`.
+    pub restitution: f32,
+}
+
+impl ParticleGround {
+    fn constrain(self, particle: &mut CpuParticle) {
+        if particle.position.y <= self.height {
+            particle.position.y = self.height;
+            if particle.velocity.y < 0.0 {
+                particle.velocity.y *= -self.restitution;
+            }
+        }
+    }
+}
+
+/// Optional effects shared by particles in one CPU system.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ParticleEnvironment {
+    /// World-space air velocity. Drag moves particle velocity toward this velocity.
+    pub wind_velocity: Vec3,
+    /// Contact is resolved on birth and after motion. Nonfinite plane parameters disable it.
+    pub ground: Option<ParticleGround>,
+}
+
+impl ParticleEnvironment {
+    fn ground_plane(&self) -> Option<ParticleGround> {
+        let mut ground = self
+            .ground
+            .filter(|plane| plane.height.is_finite() && plane.restitution.is_finite())?;
+        ground.restitution = ground.restitution.clamp(0.0, 1.0);
+        Some(ground)
+    }
+}
+
 /// Deterministic headless CPU particle simulation.
 ///
 /// Uses an internal SplitMix64 PRNG seeded at construction so identical seeds and
@@ -166,12 +208,58 @@ impl Default for EmitterConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CpuParticleSystem {
     pub config: EmitterConfig,
+    #[serde(deserialize_with = "deserialize_particles")]
     particles: Vec<CpuParticle>,
     emit_accumulator: f32,
     seed: u64,
     rng_state: u64,
     elapsed_time: f32,
     emitting: bool,
+    /// Half sizes of a uniform axis-aligned emission box around `config.origin`.
+    /// Negative axes collapse to zero. Nonfinite extents select point emission.
+    #[serde(default)]
+    pub spawn_half_extents: Vec3,
+    #[serde(default)]
+    pub environment: ParticleEnvironment,
+}
+
+// Bound the live buffer while decoding, before an oversized snapshot can allocate it.
+fn deserialize_particles<'de, D>(deserializer: D) -> Result<Vec<CpuParticle>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct Particles;
+
+    impl<'de> serde::de::Visitor<'de> for Particles {
+        type Value = Vec<CpuParticle>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "at most {MAX_CPU_PARTICLES} CPU particles")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            let hint = seq.size_hint().unwrap_or(0);
+            if hint > MAX_CPU_PARTICLES {
+                return Err(serde::de::Error::invalid_length(hint, &self));
+            }
+            let mut particles = Vec::with_capacity(hint);
+            while let Some(p) = seq.next_element()? {
+                if particles.len() == MAX_CPU_PARTICLES {
+                    return Err(serde::de::Error::invalid_length(
+                        MAX_CPU_PARTICLES + 1,
+                        &self,
+                    ));
+                }
+                particles.push(p);
+            }
+            Ok(particles)
+        }
+    }
+
+    deserializer.deserialize_seq(Particles)
 }
 
 impl CpuParticleSystem {
@@ -185,6 +273,8 @@ impl CpuParticleSystem {
             rng_state: seed,
             elapsed_time: 0.0,
             emitting: true,
+            spawn_half_extents: Vec3::ZERO,
+            environment: ParticleEnvironment::default(),
         }
     }
 
@@ -232,17 +322,27 @@ impl CpuParticleSystem {
         self.rng_state = self.seed;
     }
 
-    /// Immediately spawns up to `count` particles, clamped by `config.max_particles`.
+    /// Spawns up to `count` particles within `config.max_particles` and [`MAX_CPU_PARTICLES`].
     ///
     /// Returns the actual number of particles spawned.
     pub fn emit_burst(&mut self, count: usize) -> usize {
         let capacity = self
             .config
             .max_particles
+            .min(MAX_CPU_PARTICLES)
             .saturating_sub(self.particles.len());
         let to_spawn = count.min(capacity);
+        let half_extents = if self.spawn_half_extents.is_finite() {
+            self.spawn_half_extents.max(Vec3::ZERO)
+        } else {
+            Vec3::ZERO
+        };
+        let ground = self.environment.ground_plane();
         for _ in 0..to_spawn {
-            let p = self.spawn_particle();
+            let mut p = self.spawn_particle(half_extents);
+            if let Some(plane) = ground {
+                plane.constrain(&mut p);
+            }
             self.particles.push(p);
         }
         to_spawn
@@ -259,6 +359,12 @@ impl CpuParticleSystem {
 
         let gravity = self.config.gravity;
         let drag_factor = (1.0 - self.config.drag.max(0.0) * dt).max(0.0);
+        let wind_delta = if self.environment.wind_velocity.is_finite() {
+            self.environment.wind_velocity * (1.0 - drag_factor)
+        } else {
+            Vec3::ZERO
+        };
+        let ground = self.environment.ground_plane();
         let start_size = self.config.start_size;
         let end_size = self.config.end_size;
         let fade_out = self.config.fade_out;
@@ -274,7 +380,11 @@ impl CpuParticleSystem {
             }
             p.velocity += gravity * dt;
             p.velocity *= drag_factor;
+            p.velocity += wind_delta;
             p.position += p.velocity * dt;
+            if let Some(plane) = ground {
+                plane.constrain(p);
+            }
 
             let u = p.normalized_age();
             let mut color = gradient.sample(u);
@@ -286,11 +396,17 @@ impl CpuParticleSystem {
             i += 1;
         }
 
-        if self.emitting && self.config.emission_rate > 0.0 {
+        if self.emitting && self.config.emission_rate.is_finite() && self.config.emission_rate > 0.0
+        {
             self.emit_accumulator += self.config.emission_rate * dt;
             let spawn_count = self.emit_accumulator.floor();
             if spawn_count >= 1.0 {
-                self.emit_accumulator -= spawn_count;
+                // An overflowing rate * dt still fills the available slots, with no backlog.
+                self.emit_accumulator = if spawn_count.is_finite() {
+                    self.emit_accumulator - spawn_count
+                } else {
+                    0.0
+                };
                 let _ = self.emit_burst(spawn_count as usize);
             }
         }
@@ -309,7 +425,7 @@ impl CpuParticleSystem {
         }
     }
 
-    fn spawn_particle(&mut self) -> CpuParticle {
+    fn spawn_particle(&mut self, half_extents: Vec3) -> CpuParticle {
         let min_life = self.config.min_lifetime.max(1e-4);
         let max_life = self.config.max_lifetime.max(min_life);
         let lifetime = self.next_range(min_life, max_life);
@@ -321,8 +437,14 @@ impl CpuParticleSystem {
         let dir = self.sample_direction();
         let color = self.config.color_gradient.sample(0.0);
 
+        let mut position = self.config.origin;
+        if half_extents != Vec3::ZERO {
+            let sample = Vec3::new(self.next_f32(), self.next_f32(), self.next_f32());
+            position += (sample * 2.0 - Vec3::ONE) * half_extents;
+        }
+
         CpuParticle {
-            position: self.config.origin,
+            position,
             velocity: dir * speed,
             color,
             size: self.config.start_size,
@@ -402,6 +524,128 @@ mod tests {
 
         assert_eq!(sys.emit_burst(3), 0);
         assert_eq!(sys.active_count(), 10);
+    }
+
+    #[test]
+    fn box_emission_replays_for_bursts_and_rate() {
+        let config = EmitterConfig {
+            origin: Vec3::new(8.0, 3.0, -5.0),
+            emission_rate: 4.0,
+            gravity: Vec3::ZERO,
+            min_speed: 0.0,
+            max_speed: 0.0,
+            ..Default::default()
+        };
+        let mut sys = CpuParticleSystem::new(config, 19);
+        sys.spawn_half_extents = Vec3::new(2.0, 0.0, 1.0);
+        let emit = |s: &mut CpuParticleSystem| {
+            s.emit_burst(3);
+            s.step(0.25);
+        };
+        emit(&mut sys);
+        let first = sys.particles().to_vec();
+        assert_eq!(first.len(), 4);
+        assert_ne!(first[0].position, first[1].position);
+        for p in &first {
+            let offset = (p.position - sys.config.origin).abs();
+            assert!(offset.x <= 2.0 && offset.y == 0.0 && offset.z <= 1.0);
+        }
+        // The rate-emitted particle is the last particle in the buffer.
+        assert_ne!(first[3].position, sys.config.origin);
+        sys.reset();
+        emit(&mut sys);
+        assert_eq!(sys.particles(), first);
+    }
+
+    #[test]
+    fn wind_and_ground_preserve_tangential_motion() {
+        let config = EmitterConfig {
+            origin: Vec3::Y,
+            emission_rate: 0.0,
+            min_lifetime: 8.0,
+            max_lifetime: 8.0,
+            min_speed: 4.0,
+            max_speed: 4.0,
+            direction: -Vec3::Y,
+            spread_radians: 0.0,
+            gravity: Vec3::ZERO,
+            drag: 0.5,
+            ..Default::default()
+        };
+        let mut sys = CpuParticleSystem::new(config, 3);
+        sys.environment.wind_velocity = 6.0 * Vec3::X;
+        sys.environment.ground = Some(ParticleGround {
+            height: 0.0,
+            restitution: 0.5,
+        });
+        sys.emit_burst(1);
+        sys.step(1.0);
+        assert_eq!(sys.particles()[0].position, 3.0 * Vec3::X);
+        assert_eq!(sys.particles()[0].velocity, Vec3::new(3.0, 1.0, 0.0));
+        sys.step(1.0);
+        assert_eq!(sys.particles()[0].position, Vec3::new(7.5, 0.5, 0.0));
+
+        sys.clear();
+        sys.config.origin = -Vec3::Y;
+        sys.config.direction = Vec3::Y;
+        sys.emit_burst(1);
+        assert_eq!(sys.particles()[0].position, Vec3::ZERO);
+        assert_eq!(sys.particles()[0].velocity, 4.0 * Vec3::Y);
+    }
+
+    #[test]
+    fn extreme_emission_is_bounded_and_recovers() {
+        let config = EmitterConfig {
+            max_particles: usize::MAX,
+            emission_rate: f32::MAX,
+            min_lifetime: 1.0,
+            max_lifetime: 1.0,
+            min_speed: 0.0,
+            max_speed: 0.0,
+            spread_radians: 0.0,
+            ..Default::default()
+        };
+        let mut sys = CpuParticleSystem::new(config, 1);
+        sys.step(2.0);
+        assert_eq!(sys.active_count(), MAX_CPU_PARTICLES);
+        assert_eq!(sys.emit_burst(usize::MAX), 0);
+        sys.config.emission_rate = 1.0;
+        sys.step(1.0);
+        assert_eq!(sys.active_count(), 1);
+    }
+
+    #[test]
+    fn oversized_snapshot_is_rejected_before_decoding_particles() {
+        use serde::de::value::{Error, SeqDeserializer};
+
+        let entries = std::iter::repeat_n(0u8, MAX_CPU_PARTICLES + 1);
+        let sequence = SeqDeserializer::<_, Error>::new(entries);
+        let error = deserialize_particles(sequence).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("at most {MAX_CPU_PARTICLES} CPU particles"))
+        );
+    }
+
+    #[test]
+    fn older_snapshot_resumes_point_emission() {
+        let mut original = CpuParticleSystem::new(EmitterConfig::default(), 21);
+        original.emit_burst(2);
+        let mut old = serde_json::to_value(&original).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        fields.remove("spawn_half_extents");
+        fields.remove("environment");
+        let mut restored: CpuParticleSystem = serde_json::from_value(old).unwrap();
+        original.step(0.25);
+        restored.step(0.25);
+        assert_eq!(original.particles(), restored.particles());
+        assert_eq!(original.rng_state, restored.rng_state);
+        // Four draws per default point spawn: lifetime, speed and two direction samples.
+        assert_eq!(
+            original.rng_state,
+            21u64.wrapping_add(24u64.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        );
     }
 
     #[test]

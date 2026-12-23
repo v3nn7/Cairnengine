@@ -1,0 +1,2 @@
+# Keep local GPU preview readbacks out of renderer source commits.
+/Cairn-Water-*.png

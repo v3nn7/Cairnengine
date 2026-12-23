@@ -13,6 +13,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(windows)]
 static DLL_LOAD_SEQ: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn FreeLibrary(h_lib_module: *mut std::ffi::c_void) -> i32;
+}
+
 /// Function signatures resolved from a compiled `cairn-sdk` script DLL.
 #[cfg(windows)]
 type AbiVersionFn = unsafe extern "C" fn() -> u32;
@@ -21,6 +27,10 @@ type OnUpdateFn = unsafe extern "C" fn(ctx: ScriptTickContext) -> ScriptTransfor
 type OnDestroyFn = unsafe extern "C" fn(entity_id: u64);
 
 /// A loaded native script instance bound to one scene entity during Play Mode.
+#[expect(
+    dead_code,
+    reason = "Native DLL lifecycle is staged; editor runtime uses script workbench"
+)]
 pub struct LoadedScriptInstance {
     pub entity_id: u64,
     #[allow(dead_code)]
@@ -40,6 +50,10 @@ unsafe impl Send for LoadedScriptInstance {}
 impl LoadedScriptInstance {
     /// Copies `dll_path` to a temporary file and resolves `cairn-sdk` C-ABI symbols.
     #[cfg(windows)]
+    #[expect(
+        dead_code,
+        reason = "Native DLL loading awaits editor play lifecycle integration"
+    )]
     pub fn load(entity_id: u64, script_name: String, dll_path: &Path) -> Result<Self, String> {
         use std::ffi::CString;
         use std::os::windows::ffi::OsStrExt;
@@ -51,7 +65,6 @@ impl LoadedScriptInstance {
                 h_module: *mut std::ffi::c_void,
                 lp_proc_name: *const u8,
             ) -> *mut std::ffi::c_void;
-            fn FreeLibrary(h_lib_module: *mut std::ffi::c_void) -> i32;
         }
 
         if !dll_path.is_file() {
@@ -137,18 +150,30 @@ impl LoadedScriptInstance {
     }
 
     #[cfg(not(windows))]
+    #[expect(
+        dead_code,
+        reason = "Native DLL loading awaits editor play lifecycle integration"
+    )]
     pub fn load(_entity_id: u64, script_name: String, _dll_path: &Path) -> Result<Self, String> {
         Err(format!(
             "Dynamic script loading for '{script_name}' is currently implemented on Windows."
         ))
     }
 
+    #[expect(
+        dead_code,
+        reason = "Native DLL startup awaits editor play lifecycle integration"
+    )]
     pub fn call_start(&self) {
         if let Some(f) = self.on_start {
             unsafe { f(self.entity_id) };
         }
     }
 
+    #[expect(
+        dead_code,
+        reason = "Native DLL updates await editor play lifecycle integration"
+    )]
     pub fn call_update(&self, ctx: ScriptTickContext) -> ScriptTransformDelta {
         if let Some(f) = self.on_update {
             unsafe { f(ctx) }
@@ -157,6 +182,10 @@ impl LoadedScriptInstance {
         }
     }
 
+    #[expect(
+        dead_code,
+        reason = "Native DLL cleanup awaits editor play lifecycle integration"
+    )]
     pub fn call_destroy(&self) {
         if let Some(f) = self.on_destroy {
             unsafe { f(self.entity_id) };
@@ -169,10 +198,6 @@ impl Drop for LoadedScriptInstance {
         self.call_destroy();
         #[cfg(windows)]
         {
-            #[link(name = "kernel32")]
-            unsafe extern "system" {
-                fn FreeLibrary(h_lib_module: *mut std::ffi::c_void) -> i32;
-            }
             if !self.handle.is_null() {
                 unsafe {
                     FreeLibrary(self.handle);

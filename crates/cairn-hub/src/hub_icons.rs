@@ -9,12 +9,110 @@ use rimgui::{DrawFlags, DrawList, Vec2, im_col32, im_col32_a, im_col32_b, im_col
 /// Scales the alpha channel of a packed `IM_COL32` color by `factor` in `[0.0, 1.0]`.
 #[inline]
 #[must_use]
-fn scale_alpha(color: u32, factor: f32) -> u32 {
+pub fn scale_alpha(color: u32, factor: f32) -> u32 {
     let r = im_col32_r(color);
     let g = im_col32_g(color);
     let b = im_col32_b(color);
     let a = ((im_col32_a(color) as f32) * factor.clamp(0.0, 1.0)).round() as u8;
     im_col32(r, g, b, a)
+}
+
+/// A shared 16 px grid for navigation and project actions.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Icon {
+    None,
+    Grid,
+    Add,
+    Folder,
+    Layers,
+    People,
+    Update,
+    Launch,
+    Theme,
+    Search,
+    Pin,
+    Play,
+    Close,
+    Check,
+    Sort,
+    Arrow,
+    Back,
+}
+
+impl Icon {
+    pub fn draw(self, dl: &mut DrawList, center: Vec2, color: u32) {
+        let p = |x, y| center.floor() + Vec2::new(x, y);
+        let line = |dl: &mut DrawList, a, b| dl.add_line(a, b, color, 1.75);
+        match self {
+            Self::None => {}
+            Self::Grid => {
+                for x in [-7.0, 1.0] {
+                    for y in [-7.0, 1.0] {
+                        dl.add_rect_filled_ex(
+                            p(x, y),
+                            p(x + 6.0, y + 6.0),
+                            color,
+                            1.5,
+                            DrawFlags::ROUND_CORNERS_ALL,
+                        );
+                    }
+                }
+            }
+            Self::Add => {
+                line(dl, p(-6.0, 0.0), p(6.0, 0.0));
+                line(dl, p(0.0, -6.0), p(0.0, 6.0));
+            }
+            Self::Folder => draw_folder_icon(dl, center, 17.0, color),
+            Self::Layers => draw_versions_icon(dl, center, 19.0, color),
+            Self::People => draw_collab_icon(dl, center, 21.0, color),
+            Self::Update => draw_update_icon(dl, center, 17.0, color),
+            Self::Launch => {
+                line(dl, p(-5.0, 5.0), p(5.0, -5.0));
+                line(dl, p(-4.0, -5.0), p(6.0, -5.0));
+                line(dl, p(5.0, -5.0), p(5.0, 4.0));
+            }
+            Self::Theme => {
+                dl.add_circle_ex(center, 7.0, color, 24, 1.25);
+                let half: [Vec2; 13] = std::array::from_fn(|i| {
+                    let angle = std::f32::consts::PI * (i as f32 / 12.0 + 0.5);
+                    p(6.0 * angle.cos(), 6.0 * angle.sin())
+                });
+                dl.add_convex_poly_filled(&half, color);
+            }
+            Self::Search => {
+                dl.add_circle_ex(p(-1.5, -1.5), 5.5, color, 20, 1.5);
+                line(dl, p(2.0, 2.0), p(6.0, 6.0));
+            }
+            Self::Pin => {
+                line(dl, p(0.0, -7.0), p(7.0, 0.0));
+                line(dl, p(1.0, -6.0), p(-3.0, -3.0));
+                line(dl, p(6.0, -1.0), p(3.0, 3.0));
+                line(dl, p(-5.0, -5.0), p(5.0, 5.0));
+                line(dl, p(0.0, 0.0), p(-6.0, 6.0));
+            }
+            Self::Play => dl.add_triangle_filled(p(-4.0, -6.0), p(6.0, 0.0), p(-4.0, 6.0), color),
+            Self::Close => {
+                line(dl, p(-4.0, -4.0), p(4.0, 4.0));
+                line(dl, p(-4.0, 4.0), p(4.0, -4.0));
+            }
+            Self::Check => {
+                line(dl, p(-6.0, 0.0), p(-2.0, 4.0));
+                line(dl, p(-2.0, 4.0), p(6.0, -4.0));
+            }
+            Self::Sort => {
+                for (n, len) in [13.0, 9.0, 5.0].iter().enumerate() {
+                    let y = n as f32 * 4.0 - 4.0;
+                    line(dl, p(-6.0, y), p(len - 6.0, y));
+                }
+            }
+            Self::Arrow | Self::Back => {
+                let dir = if self == Self::Arrow { 1.0 } else { -1.0 };
+                line(dl, p(-6.0 * dir, 0.0), p(6.0 * dir, 0.0));
+                line(dl, p(1.0 * dir, -5.0), p(6.0 * dir, 0.0));
+                line(dl, p(1.0 * dir, 5.0), p(6.0 * dir, 0.0));
+            }
+        }
+    }
 }
 
 /// Computes the axis-aligned bounding box `(min, max)` of a triangle's three vertices.
@@ -92,7 +190,7 @@ pub fn draw_cairn_logo(dl: &mut DrawList, center: Vec2, radius: f32, color: u32)
     }
 
     // Subtle framing ring around the stone stack.
-    dl.add_circle(center, radius * 0.96, scale_alpha(color, 0.28));
+    dl.add_circle_ex(center, radius * 0.96, scale_alpha(color, 0.28), 40, 1.0);
 
     // Top triangular capstone.
     let [apex, br, bl] = cairn_capstone_triangle(center, radius);
@@ -180,8 +278,8 @@ pub fn draw_git_icon(dl: &mut DrawList, center: Vec2, size: f32, color: u32) {
 
     // Commit nodes with crisp outer ring accents.
     for node in [trunk_top, trunk_bot, branch_node] {
-        dl.add_circle_filled(node, node_r, color);
-        dl.add_circle(node, node_r + 0.75, scale_alpha(color, 0.45));
+        dl.add_circle_filled_ex(node, node_r, color, 12);
+        dl.add_circle_ex(node, node_r + 0.75, scale_alpha(color, 0.45), 12, 1.0);
     }
 }
 
@@ -195,7 +293,7 @@ pub fn draw_collab_icon(dl: &mut DrawList, center: Vec2, size: f32, color: u32) 
 
     // Secondary person (offset right and slightly smaller).
     let back_head = Vec2::new(center.x + size * 0.19, center.y - size * 0.13);
-    dl.add_circle_filled(back_head, (size * 0.12).max(1.2), back_col);
+    dl.add_circle_filled_ex(back_head, (size * 0.12).max(1.2), back_col, 16);
     dl.add_rect_filled_ex(
         Vec2::new(center.x + size * 0.02, center.y + size * 0.05),
         Vec2::new(center.x + size * 0.39, center.y + size * 0.31),
@@ -206,7 +304,7 @@ pub fn draw_collab_icon(dl: &mut DrawList, center: Vec2, size: f32, color: u32) 
 
     // Primary person (foreground left).
     let front_head = Vec2::new(center.x - size * 0.13, center.y - size * 0.18);
-    dl.add_circle_filled(front_head, (size * 0.15).max(1.5), color);
+    dl.add_circle_filled_ex(front_head, (size * 0.15).max(1.5), color, 16);
     dl.add_rect_filled_ex(
         Vec2::new(center.x - size * 0.38, center.y + size * 0.03),
         Vec2::new(center.x + size * 0.12, center.y + size * 0.34),
@@ -259,7 +357,7 @@ pub fn draw_update_icon(dl: &mut DrawList, center: Vec2, size: f32, color: u32) 
     }
 
     // Outer circle outline.
-    dl.add_circle(center, (size * 0.42).max(1.0), color);
+    dl.add_circle_ex(center, (size * 0.42).max(1.0), color, 24, 1.25);
 
     // Upward arrow shaft + filled triangle head.
     let stroke = (size * 0.10).max(1.2);
@@ -279,8 +377,8 @@ pub fn draw_status_dot(dl: &mut DrawList, center: Vec2, radius: f32, color: u32)
         return;
     }
 
-    dl.add_circle(center, radius * 1.30, scale_alpha(color, 0.35));
-    dl.add_circle_filled(center, radius, color);
+    dl.add_circle_ex(center, radius * 1.30, scale_alpha(color, 0.35), 16, 1.0);
+    dl.add_circle_filled_ex(center, radius, color, 16);
 }
 
 #[cfg(test)]

@@ -521,6 +521,8 @@ impl fmt::Debug for ListenerList {
 pub struct QuestLog {
     quests: BTreeMap<QuestId, Quest>,
     pending_events: Vec<QuestEvent>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    applied_objective_events: BTreeSet<(QuestId, ObjectiveId, String)>,
     #[serde(skip)]
     listeners: ListenerList,
 }
@@ -663,19 +665,27 @@ impl QuestLog {
         self.quests.values().filter(|q| q.state == state).collect()
     }
 
+    /// Returns whether the quest exists, is available, and currently meets its prerequisites.
+    #[must_use]
+    pub fn can_start_quest(&self, quest_id: &str) -> bool {
+        self.get(quest_id).is_some_and(|quest| {
+            quest.state == QuestState::Available
+                && self.are_prerequisites_completed(&quest.prerequisites)
+        })
+    }
+
     /// Transitions an `Available` quest to `Active` and unlocks any ready objectives.
     ///
     /// Returns the events emitted by this call (which are also queued and sent
     /// to registered listeners).
     pub fn start_quest(&mut self, quest_id: &str) -> Result<Vec<QuestEvent>, QuestError> {
-        let (state, prereqs_ok) = match self.quests.get(quest_id) {
-            Some(q) => (q.state, self.are_prerequisites_completed(&q.prerequisites)),
-            None => return Err(QuestError::QuestNotFound(quest_id.to_owned())),
-        };
-        if state != QuestState::Available || !prereqs_ok {
+        if !self.can_start_quest(quest_id) {
+            let quest = self
+                .get(quest_id)
+                .ok_or_else(|| QuestError::QuestNotFound(quest_id.to_owned()))?;
             return Err(QuestError::InvalidTransition {
                 quest_id: quest_id.to_owned(),
-                from: state,
+                from: quest.state,
                 to: QuestState::Active,
             });
         }
@@ -708,7 +718,37 @@ impl QuestLog {
     ) -> Result<Vec<QuestEvent>, QuestError> {
         let current = self.active_objective_current(quest_id, objective_id)?;
         let next = current.saturating_add(delta);
-        self.set_objective_progress(quest_id, objective_id, next)
+        Ok(self.set_active_objective_progress(quest_id, objective_id, next))
+    }
+
+    /// Applies a gameplay event's progress once for this quest and objective.
+    ///
+    /// Reusing a successfully applied event ID returns an empty event list, even
+    /// after a save/load or quest reset. Use a fresh ID for each distinct occurrence.
+    /// Rejected updates leave the ID available for a later retry.
+    pub fn advance_objective_once(
+        &mut self,
+        quest_id: &str,
+        objective_id: &str,
+        event_id: &str,
+        delta: u32,
+    ) -> Result<Vec<QuestEvent>, QuestError> {
+        let key = (
+            quest_id.to_owned(),
+            objective_id.to_owned(),
+            event_id.to_owned(),
+        );
+        if self.applied_objective_events.contains(&key) {
+            return Ok(Vec::new());
+        }
+
+        let current = self.active_objective_current(quest_id, objective_id)?;
+        self.applied_objective_events.insert(key);
+        Ok(self.set_active_objective_progress(
+            quest_id,
+            objective_id,
+            current.saturating_add(delta),
+        ))
     }
 
     /// Sets an active objective's progress counter (clamped to `target`),
@@ -720,8 +760,16 @@ impl QuestLog {
         objective_id: &str,
         value: u32,
     ) -> Result<Vec<QuestEvent>, QuestError> {
-        let _ = self.active_objective_current(quest_id, objective_id)?;
+        self.active_objective_current(quest_id, objective_id)?;
+        Ok(self.set_active_objective_progress(quest_id, objective_id, value))
+    }
 
+    fn set_active_objective_progress(
+        &mut self,
+        quest_id: &str,
+        objective_id: &str,
+        value: u32,
+    ) -> Vec<QuestEvent> {
         let mut emitted = Vec::new();
         let mut quest_completed = false;
         if let Some(quest) = self.quests.get_mut(quest_id) {
@@ -755,7 +803,7 @@ impl QuestLog {
             self.refresh_availability(&mut emitted);
         }
         self.dispatch_all(&emitted);
-        Ok(emitted)
+        emitted
     }
 
     /// Explicitly completes an `Active` quest whose required objectives are all done.
@@ -1394,6 +1442,76 @@ mod tests {
             cycle_log.validate_graph(),
             Err(QuestError::CyclicDependency { .. })
         ));
+    }
+
+    #[test]
+    fn one_shot_objective_progress_survives_retries_saves_and_reset() {
+        let mut log = QuestLog::new();
+        log.add_quest(
+            Quest::new("daily", "Daily")
+                .with_repeatable(true)
+                .with_objective(Objective::new("a", "A", 2))
+                .with_objective(Objective::new("b", "B", 1)),
+        )
+        .unwrap();
+
+        // Old saves have no event IDs. A rejected delivery consumes no ID.
+        let mut old_save = serde_json::to_value(&log).unwrap();
+        old_save
+            .as_object_mut()
+            .unwrap()
+            .remove("applied_objective_events");
+        let mut log = QuestLog::from_json(&old_save.to_string()).unwrap();
+        assert!(log.advance_objective_once("daily", "a", "e1", 1).is_err());
+        log.start_quest("daily").unwrap();
+        log.advance_objective_once("daily", "a", "e1", 1).unwrap();
+        assert!(!log.drain_events().is_empty());
+
+        let mut log = QuestLog::from_json(&log.to_json().unwrap()).unwrap();
+        assert!(
+            log.advance_objective_once("daily", "a", "e1", 1)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(log.events().is_empty());
+        assert_eq!(log.get("daily").unwrap().objective("a").unwrap().current, 1);
+
+        log.advance_objective_once("daily", "b", "e1", 1).unwrap();
+        log.advance_objective_once("daily", "a", "e2", 1).unwrap();
+        assert!(
+            log.advance_objective_once("daily", "a", "e2", 1)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(log.get("daily").unwrap().completion_count, 1);
+
+        log.reset_quest("daily").unwrap();
+        log.start_quest("daily").unwrap();
+        assert!(
+            log.advance_objective_once("daily", "a", "e1", 1)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(log.get("daily").unwrap().objective("a").unwrap().current, 0);
+    }
+
+    #[test]
+    fn start_condition_rechecks_repeatable_prerequisites() {
+        let mut log = QuestLog::new();
+        log.add_quest(Quest::new("first", "First").with_repeatable(true))
+            .unwrap();
+        log.add_quest(Quest::new("next", "Next").with_prerequisite("first"))
+            .unwrap();
+
+        assert!(!log.can_start_quest("missing"));
+        assert!(!log.can_start_quest("next"));
+        log.start_quest("first").unwrap();
+        assert!(!log.can_start_quest("first"));
+        log.complete_quest("first").unwrap();
+        assert!(log.can_start_quest("next"));
+        log.reset_quest("first").unwrap();
+        assert!(!log.can_start_quest("next"));
+        assert!(log.start_quest("next").is_err());
     }
 
     #[test]

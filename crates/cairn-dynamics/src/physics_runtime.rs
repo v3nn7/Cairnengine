@@ -746,6 +746,12 @@ impl PhysicsRuntime {
 
     /// Executes exactly one fixed timestep substep.
     pub fn step_fixed(&mut self) -> StepReport {
+        self.step_fixed_with(|_| ()).0
+    }
+
+    /// Run a pose-constraint pass after prediction, before collision detection.
+    /// Existing callers keep the same fixed-step path.
+    pub fn step_fixed_with<T>(&mut self, project: impl FnOnce(&mut Self) -> T) -> (StepReport, T) {
         let dt = self.config.fixed_dt;
         let gravity = self.config.gravity;
 
@@ -781,6 +787,8 @@ impl PhysicsRuntime {
                 }
             }
         }
+
+        let projected = project(self);
 
         // 2. Narrowphase detection across enabled bodies filtered by collision layers.
         let ids: Vec<BodyId> = self.bodies.keys().copied().collect();
@@ -916,14 +924,17 @@ impl PhysicsRuntime {
         self.active_triggers = new_triggers;
         self.step_count += 1;
 
-        StepReport {
-            substeps_run: 1,
-            contacts,
-            collision_events,
-            trigger_events,
-            active_trigger_pairs: self.active_triggers.len(),
-            accumulator_alpha: (self.accumulator / dt).clamp(0.0, 1.0),
-        }
+        (
+            StepReport {
+                substeps_run: 1,
+                contacts,
+                collision_events,
+                trigger_events,
+                active_trigger_pairs: self.active_triggers.len(),
+                accumulator_alpha: (self.accumulator / dt).clamp(0.0, 1.0),
+            },
+            projected,
+        )
     }
 
     fn resolve_impulse(&mut self, contact: &ContactManifold) {

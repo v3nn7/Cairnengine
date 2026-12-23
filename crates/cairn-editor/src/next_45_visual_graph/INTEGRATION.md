@@ -1,0 +1,10 @@
+# Visual script editor integration
+
+1. In `crates/cairn-editor/src/main.rs`, declare `mod next_45_visual_graph;` and keep one `VisualGraph::new(script)` per open document in `EditorState`. Load `script` with `cairn_script_core::visual_script::VisualScript::from_json` or start with `VisualScript::new()`. The editor already depends on rimgui and script-core.
+2. Add a `CenterTab` for the graph. In the active Viewport window, call `graph.show(ctx)` in its own branch alongside Code, before the Scene/Game viewport. Leave `viewport_hovered` false. While this tab owns input, suppress scene shortcuts in the keyboard handler, especially the global `KeyCode::Delete` call to `delete_entity_recursive`. The graph handles Delete over its focused canvas.
+3. A true return from `show` marks the script dirty. For programmatic edits compare `revision()`. Save `graph.script().to_json()`. If layout must persist, store `position(id)` separately by ScriptNodeId and restore with `set_position`. Selection order, canvas position and gestures are editor state.
+4. Read `graph.validation().diagnostics` for the entire document. On explicit Run, call `graph.script().execute()` and handle its Result. The core checks the reachable graph, so unrelated drafts may still have diagnostics. The host routes logs to the console and resolves each `position_updates` entity ID against the active runtime scene before applying Y. Drawing and validation never execute the script.
+
+Ctrl toggles selection, Shift adds, and a background drag selects a rectangle. Add and Multiply use A then B, or the same selected float twice. Branch uses condition, true and false in click order. Set Y uses the selected float. Choose Set entry explicitly. Drag between a node pin and a socket in either direction. Right-click an optional socket to disconnect. Rewire required sockets before deleting their targets.
+
+Run the module tests during the central editor test pass with the filter `next_45_visual_graph::`. No shader or manifest changes are needed.

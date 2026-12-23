@@ -167,28 +167,46 @@ impl McpEngineState {
     }
 
     fn batch_spawn(&mut self, items: &[Value]) -> Result<Value> {
-        let mut spawned = Vec::with_capacity(items.len());
-        for item in items {
+        let mut validated = Vec::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            let parse_vector = |key: &str| -> Result<[f32; 3]> {
+                let vector = parse_vec3_arg(item, key)
+                    .with_context(|| format!("entities[{index}].{key}"))?;
+                anyhow::ensure!(
+                    vector.iter().all(|component| component.is_finite()),
+                    "entities[{index}].{key} must contain finite f32 values"
+                );
+                Ok(vector)
+            };
             let name = item
                 .get("name")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| anyhow!("Each batch item requires string 'name'"))?
-                .to_string();
-            let pos = parse_vec3_arg(item, "position")?;
-            let id = self.scene.add_cube(name.clone(), Vec3::from_array(pos));
-            if let Some(ent) = self.scene.entities.iter_mut().find(|e| e.id == id) {
-                if item.get("scale").is_some() {
-                    let s = parse_vec3_arg(item, "scale")?;
-                    ent.scale = Vec3::from_array(s);
-                }
-                if item.get("color").is_some() {
-                    let c = parse_vec3_arg(item, "color")?;
-                    ent.color = [
-                        c[0].clamp(0.0, 1.0),
-                        c[1].clamp(0.0, 1.0),
-                        c[2].clamp(0.0, 1.0),
-                    ];
-                }
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("entities[{index}].name must be a string"))?;
+            let position = parse_vector("position")?;
+            let scale = item
+                .get("scale")
+                .map(|_| parse_vector("scale"))
+                .transpose()?;
+            let color = item
+                .get("color")
+                .map(|_| parse_vector("color"))
+                .transpose()?;
+            validated.push((name, position, scale, color));
+        }
+
+        let mut spawned = Vec::with_capacity(validated.len());
+        for (name, position, scale, color) in validated {
+            let id = self.scene.add_cube(name, Vec3::from_array(position));
+            let entity = self
+                .scene
+                .entities
+                .last_mut()
+                .expect("add_cube appends an entity");
+            if let Some(scale) = scale {
+                entity.scale = Vec3::from_array(scale);
+            }
+            if let Some(color) = color {
+                entity.color = color.map(|channel| channel.clamp(0.0, 1.0));
             }
             spawned.push(json!({ "id": id, "name": name }));
         }
@@ -1085,7 +1103,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "batch_spawn",
-            "description": "Spawn multiple Cube entities in one call with optional scale and color per entity.",
+            "description": "Spawn multiple Cube entities with optional scale and color per entity. The whole batch is validated before creating any entities.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1398,7 +1416,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "component_add",
-            "description": "Attach any built-in or extra component (97 total) to an entity by id.",
+            "description": "Attach any built-in or extra component to an entity by id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -195,7 +195,7 @@ impl CameraCut {
         let Some(ref end_shot) = self.end_shot else {
             return self.shot.clone();
         };
-        if self.duration <= f32::EPSILON {
+        if self.duration <= 0.0 {
             return if time >= self.start_time {
                 end_shot.clone()
             } else {
@@ -293,12 +293,12 @@ impl SubtitleCue {
         let elapsed = time - self.start_time;
         let remaining = self.end_time() - time;
 
-        let in_alpha = if self.fade_in > f32::EPSILON {
+        let in_alpha = if self.fade_in > 0.0 {
             (elapsed / self.fade_in).clamp(0.0, 1.0)
         } else {
             1.0
         };
-        let out_alpha = if self.fade_out > f32::EPSILON {
+        let out_alpha = if self.fade_out > 0.0 {
             (remaining / self.fade_out).clamp(0.0, 1.0)
         } else {
             1.0
@@ -428,7 +428,7 @@ impl FadeTrack {
             let b = &pair[1];
             if time >= a.time && time <= b.time {
                 let span = b.time - a.time;
-                if span <= f32::EPSILON {
+                if span <= 0.0 {
                     return FadeState {
                         alpha: b.alpha,
                         color: b.color,
@@ -605,11 +605,11 @@ impl CutsceneSequence {
         for cue in &self.subtitles {
             max_time = max_time.max(cue.end_time());
         }
-        if let Some(last_fade) = self.fade_track.keyframes.last() {
-            max_time = max_time.max(last_fade.time);
+        for keyframe in &self.fade_track.keyframes {
+            max_time = max_time.max(keyframe.time);
         }
-        if let Some(last_event) = self.events.last() {
-            max_time = max_time.max(last_event.time);
+        for event in &self.events {
+            max_time = max_time.max(event.time);
         }
         self.duration = max_time;
         max_time
@@ -670,7 +670,8 @@ pub struct CutsceneFrame {
 pub struct CutsceneDirector {
     sequence: CutsceneSequence,
     state: PlaybackState,
-    current_time: f32,
+    // Keep sub-frame increments between samples, even on long timelines.
+    current_time: f64,
     playback_speed: f32,
     fired_once_ids: HashSet<String>,
     at_start_unfired: bool,
@@ -711,7 +712,7 @@ impl CutsceneDirector {
     /// Returns the current playback timestamp in seconds.
     #[must_use]
     pub fn current_time(&self) -> f32 {
-        self.current_time
+        self.current_time as f32
     }
 
     /// Returns the playback speed multiplier.
@@ -720,9 +721,13 @@ impl CutsceneDirector {
         self.playback_speed
     }
 
-    /// Sets the playback speed multiplier (negative values are clamped to `0.0`).
+    /// Sets the speed multiplier. Negative or non-finite speeds freeze the clock.
     pub fn set_playback_speed(&mut self, speed: f32) {
-        self.playback_speed = speed.max(0.0);
+        self.playback_speed = if speed.is_finite() {
+            speed.max(0.0)
+        } else {
+            0.0
+        };
     }
 
     /// Returns `true` when the director is actively playing.
@@ -740,9 +745,7 @@ impl CutsceneDirector {
     /// Starts or resumes playback. If already finished, restarts from `0.0`.
     pub fn play(&mut self) {
         if self.state == PlaybackState::Finished {
-            self.current_time = 0.0;
-            self.fired_once_ids.clear();
-            self.at_start_unfired = true;
+            self.stop();
         }
         self.state = PlaybackState::Playing;
     }
@@ -773,8 +776,11 @@ impl CutsceneDirector {
     /// Seeking backward clears `fire_once` tracking for events strictly after the target
     /// timestamp (and resets `at_start_unfired` when seeking to `0.0`) so scrubbing works cleanly.
     pub fn seek(&mut self, time: f32) -> CutsceneFrame {
+        if time.is_nan() {
+            return self.evaluate_at(self.current_time());
+        }
         let clamped = time.clamp(0.0, self.sequence.duration.max(0.0));
-        if clamped < self.current_time {
+        if f64::from(clamped) < self.current_time {
             self.fired_once_ids.retain(|id| {
                 self.sequence
                     .events
@@ -783,25 +789,26 @@ impl CutsceneDirector {
                     .is_some_and(|e| e.time <= clamped && clamped > 0.0)
             });
         }
-        if clamped <= f32::EPSILON {
-            self.at_start_unfired = true;
-        }
-        self.current_time = clamped;
+        self.at_start_unfired = clamped == 0.0;
+        self.current_time = f64::from(clamped);
         if self.state == PlaybackState::Finished && clamped < self.sequence.duration {
             self.state = PlaybackState::Paused;
         }
-        self.evaluate_at(self.current_time)
+        self.evaluate_at(clamped)
     }
 
     /// Skips to the end of the sequence, triggers any remaining events up to `duration`,
     /// marks the director as [`PlaybackState::Finished`], and returns the final frame.
+    /// For an unskippable sequence, returns the current frame without firing events.
     pub fn skip(&mut self) -> CutsceneFrame {
+        if !self.sequence.skippable {
+            return self.evaluate_at(self.current_time());
+        }
         let end = self.sequence.duration.max(0.0);
-        let prev = self.current_time;
-        let include_start = self.at_start_unfired && prev <= f32::EPSILON;
-        let triggered = self.collect_events(prev, end, include_start);
+        let triggered =
+            self.collect_events(self.current_time, f64::from(end), self.at_start_unfired);
         self.at_start_unfired = false;
-        self.current_time = end;
+        self.current_time = f64::from(end);
         self.state = PlaybackState::Finished;
 
         let mut frame = self.evaluate_at(end);
@@ -812,47 +819,38 @@ impl CutsceneDirector {
     /// Advances playback by `delta_seconds * playback_speed` and returns the evaluated frame
     /// including any events crossed during this step.
     pub fn advance(&mut self, delta_seconds: f32) -> CutsceneFrame {
-        if self.state != PlaybackState::Playing {
-            return self.evaluate_at(self.current_time);
+        if self.state != PlaybackState::Playing || !delta_seconds.is_finite() {
+            return self.evaluate_at(self.current_time());
         }
 
-        let dt = delta_seconds.max(0.0) * self.playback_speed;
-        let duration = self.sequence.duration.max(0.0);
-        let prev_time = self.current_time;
-        let include_start = self.at_start_unfired && prev_time <= f32::EPSILON;
-        let mut triggered = Vec::new();
+        let dt = f64::from(delta_seconds.max(0.0)) * f64::from(self.playback_speed);
+        let duration = f64::from(self.sequence.duration.max(0.0));
+        let next = self.current_time + dt;
+        let end = next.min(duration);
+        let mut triggered = self.collect_events(self.current_time, end, self.at_start_unfired);
+        self.at_start_unfired = false;
+        self.current_time = end;
 
-        if duration <= f32::EPSILON {
-            if include_start {
-                triggered.extend(self.collect_events(0.0, 0.0, true));
-                self.at_start_unfired = false;
-            }
+        if next >= duration {
             if !self.sequence.looping {
                 self.state = PlaybackState::Finished;
-            }
-        } else {
-            let next_unwrapped = prev_time + dt;
-            if next_unwrapped >= duration {
-                if self.sequence.looping {
-                    triggered.extend(self.collect_events(prev_time, duration, include_start));
-                    let wrapped = next_unwrapped % duration;
-                    triggered.extend(self.collect_events(0.0, wrapped, true));
-                    self.current_time = wrapped;
-                    self.at_start_unfired = false;
-                } else {
-                    triggered.extend(self.collect_events(prev_time, duration, include_start));
-                    self.current_time = duration;
-                    self.at_start_unfired = false;
-                    self.state = PlaybackState::Finished;
+            } else if duration > 0.0 {
+                // The first interval ends at the outgoing loop's final marker.
+                // Each subsequent interval includes the incoming loop's zero marker.
+                let wraps = (next / duration).floor() as usize;
+                for _ in 1..wraps {
+                    let lap = self.collect_events(0.0, duration, true);
+                    if lap.is_empty() {
+                        break;
+                    }
+                    triggered.extend(lap);
                 }
-            } else {
-                triggered.extend(self.collect_events(prev_time, next_unwrapped, include_start));
-                self.current_time = next_unwrapped;
-                self.at_start_unfired = false;
+                self.current_time = next % duration;
+                triggered.extend(self.collect_events(0.0, self.current_time, true));
             }
         }
 
-        let mut frame = self.evaluate_at(self.current_time);
+        let mut frame = self.evaluate_at(self.current_time());
         frame.triggered_events = triggered;
         frame
     }
@@ -863,7 +861,7 @@ impl CutsceneDirector {
     pub fn evaluate_at(&self, time: f32) -> CutsceneFrame {
         let duration = self.sequence.duration.max(0.0);
         let clamped_time = time.clamp(0.0, duration);
-        let progress = if duration > f32::EPSILON {
+        let progress = if duration > 0.0 {
             (clamped_time / duration).clamp(0.0, 1.0)
         } else {
             0.0
@@ -905,7 +903,7 @@ impl CutsceneDirector {
         let current_shot = cut.sample_shot(time);
 
         let blended_shot = if idx > 0
-            && cut.blend_in_duration > f32::EPSILON
+            && cut.blend_in_duration > 0.0
             && (time - cut.start_time) < cut.blend_in_duration
         {
             let prev_cut = &self.sequence.camera_cuts[idx - 1];
@@ -927,7 +925,7 @@ impl CutsceneDirector {
             .filter(|cue| cue.is_active_at(time))
             .map(|cue| {
                 let elapsed = (time - cue.start_time).max(0.0);
-                let progress = if cue.duration > f32::EPSILON {
+                let progress = if cue.duration > 0.0 {
                     (elapsed / cue.duration).clamp(0.0, 1.0)
                 } else {
                     1.0
@@ -948,17 +946,15 @@ impl CutsceneDirector {
 
     fn collect_events(
         &mut self,
-        start_time: f32,
-        end_time: f32,
+        start_time: f64,
+        end_time: f64,
         include_start: bool,
     ) -> Vec<TriggeredEvent> {
         let mut fired = Vec::new();
         for event in &self.sequence.events {
-            let in_range = if include_start {
-                event.time >= start_time && event.time <= end_time
-            } else {
-                event.time > start_time && event.time <= end_time
-            };
+            let time = f64::from(event.time);
+            let in_range =
+                (time > start_time || (include_start && time == start_time)) && time <= end_time;
             if !in_range {
                 continue;
             }
@@ -1177,6 +1173,113 @@ mod tests {
     }
 
     #[test]
+    fn multi_loop_step_matches_individual_steps_including_boundary_events() {
+        let mut seq = CutsceneSequence::new("loop", "Loop", 2.0);
+        seq.looping = true;
+        seq.add_event(CutsceneEvent::new("start", 0.0, "start"));
+        seq.add_event(CutsceneEvent::new("once", 0.5, "once").with_fire_once(true));
+        seq.add_event(CutsceneEvent::new("a", 1.0, "a"));
+        seq.add_event(CutsceneEvent::new("b", 1.0, "b"));
+        seq.add_event(CutsceneEvent::new("end", 2.0, "end"));
+
+        let mut director = CutsceneDirector::new(seq);
+        director.seek(1.5);
+        director.play();
+        let mut stepped = director.clone();
+        let frame = director.advance(4.5);
+        let ids: Vec<_> = frame
+            .triggered_events
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "end", "start", "once", "a", "b", "end", "start", "a", "b", "end", "start"
+            ]
+        );
+        assert_eq!(frame.time, 0.0);
+        let events: Vec<_> = (0..9)
+            .flat_map(|_| stepped.advance(0.5).triggered_events)
+            .collect();
+        assert_eq!(frame.triggered_events, events);
+        assert!(director.advance(0.25).triggered_events.is_empty());
+    }
+
+    #[test]
+    fn pause_preserves_the_frame_and_restart_rearms_the_sequence() {
+        let mut seq = CutsceneSequence::new("intro", "Intro", 2.0);
+        seq.skippable = false;
+        seq.add_fade_keyframe(FadeKeyframe::black(0.0, 0.0, CutsceneEasing::Linear));
+        seq.add_fade_keyframe(FadeKeyframe::black(2.0, 1.0, CutsceneEasing::Linear));
+        seq.add_event(CutsceneEvent::new("start", 0.0, "start").with_fire_once(true));
+        seq.add_event(CutsceneEvent::new("end", 2.0, "end").with_fire_once(true));
+
+        let mut director = CutsceneDirector::new(seq);
+        director.set_playback_speed(2.0);
+        director.play();
+        let first = director.advance(0.25);
+        assert_eq!(first.time, 0.5);
+        assert_eq!(first.fade.alpha, 0.25);
+        assert_eq!(first.triggered_events.len(), 1);
+        assert_eq!(first.triggered_events[0].id, "start");
+        director.pause();
+        let paused = director.advance(10.0);
+        assert_eq!(paused.state, PlaybackState::Paused);
+        assert_eq!(paused.time, first.time);
+        assert_eq!(paused.fade, first.fade);
+        assert!(paused.triggered_events.is_empty());
+        assert_eq!(director.skip(), paused);
+        director.play();
+        let finished = director.advance(0.75);
+        assert_eq!(finished.state, PlaybackState::Finished);
+        assert_eq!(finished.triggered_events.len(), 1);
+        assert_eq!(finished.triggered_events[0].id, "end");
+        director.play();
+        assert_eq!(director.advance(0.25), first);
+        director.pause();
+        director.restart();
+        assert_eq!(director.advance(0.25), first);
+    }
+
+    #[test]
+    fn fractional_steps_accumulate_on_a_long_timeline() {
+        const MARKER_TIME: f32 = 1_000_000.0 + 0.125;
+        let mut seq = CutsceneSequence::new("long", "Long", 1_000_001.0);
+        seq.add_event(CutsceneEvent::new("marker", MARKER_TIME, "marker"));
+        let mut director = CutsceneDirector::new(seq);
+        director.seek(1_000_000.0);
+        director.play();
+        for _ in 0..7 {
+            assert!(director.advance(1.0 / 64.0).triggered_events.is_empty());
+        }
+        let frame = director.advance(1.0 / 64.0);
+        assert_eq!(frame.time, MARKER_TIME);
+        assert_eq!(frame.triggered_events.len(), 1);
+        assert_eq!(frame.triggered_events[0].id, "marker");
+    }
+
+    #[test]
+    fn short_sequence_interpolates_and_seeking_onto_a_cue_is_silent() {
+        let duration = f32::EPSILON;
+        let mut seq = CutsceneSequence::new("short", "Short", duration);
+        seq.add_event(CutsceneEvent::new("middle", duration * 0.5, "middle"));
+        seq.add_fade_keyframe(FadeKeyframe::black(0.0, 0.0, CutsceneEasing::Linear));
+        seq.add_fade_keyframe(FadeKeyframe::black(duration, 1.0, CutsceneEasing::Linear));
+        let mut director = CutsceneDirector::new(seq);
+        director.seek(duration * 0.5);
+        director.play();
+        let frame = director.advance(0.0);
+        assert_eq!(frame.fade.alpha, 0.5);
+        assert_eq!(frame.progress, 0.5);
+        assert!(frame.triggered_events.is_empty());
+        assert_eq!(
+            director.advance(duration * 0.5).state,
+            PlaybackState::Finished
+        );
+    }
+
+    #[test]
     fn skip_seek_and_json_roundtrip() {
         let mut seq = CutsceneSequence::new("skip_test", "Skip Test", 5.0);
         seq.add_event(CutsceneEvent::new("e1", 1.0, "cue1"));
@@ -1214,6 +1317,13 @@ mod tests {
         seq.add_subtitle(SubtitleCue::new("s1", "Line", 2.0, 2.0));
         seq.add_fade_keyframe(FadeKeyframe::black(8.0, 1.0, CutsceneEasing::Linear));
         seq.add_event(CutsceneEvent::new("e1", 3.0, "ping"));
+        // Bulk edits and deserialization can leave the public tracks unordered.
+        seq.fade_track
+            .keyframes
+            .push(FadeKeyframe::black(0.0, 0.0, CutsceneEasing::Linear));
         assert!(approx_eq(seq.auto_duration(), 8.0, 1e-5));
+        seq.events
+            .insert(0, CutsceneEvent::new("late", 9.0, "late"));
+        assert!(approx_eq(seq.auto_duration(), 9.0, 1e-5));
     }
 }

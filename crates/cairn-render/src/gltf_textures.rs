@@ -5,12 +5,12 @@ use wgpu::util::DeviceExt;
 
 pub(crate) struct Materials {
     pub layout: wgpu::BindGroupLayout,
-    dummy: wgpu::TextureView,
+    pub(crate) dummy: wgpu::TextureView,
     pub plain: wgpu::BindGroup,
 }
 
 // glTF defaults to repeat and allows the renderer to choose filtering when omitted.
-fn mip_filter(min_filter: Option<u32>) -> Option<wgpu::MipmapFilterMode> {
+pub(crate) fn mip_filter(min_filter: Option<u32>) -> Option<wgpu::MipmapFilterMode> {
     match min_filter {
         Some(9728 | 9729) => None,
         Some(9984 | 9985) => Some(wgpu::MipmapFilterMode::Nearest),
@@ -18,7 +18,7 @@ fn mip_filter(min_filter: Option<u32>) -> Option<wgpu::MipmapFilterMode> {
     }
 }
 
-fn sampler(device: &wgpu::Device, settings: TextureSampler) -> wgpu::Sampler {
+pub(crate) fn sampler(device: &wgpu::Device, settings: TextureSampler) -> wgpu::Sampler {
     let address = |mode| match mode {
         Some(33071) => wgpu::AddressMode::ClampToEdge,
         Some(33648) => wgpu::AddressMode::MirrorRepeat,
@@ -66,7 +66,7 @@ fn texture(
     }
 }
 
-fn downsample(source: &image::RgbaImage, srgb: bool) -> image::RgbaImage {
+pub(crate) fn downsample(source: &image::RgbaImage, srgb: bool) -> image::RgbaImage {
     let width = (source.width() / 2).max(1);
     let height = (source.height() / 2).max(1);
     let scale_x = source.width() as f32 / width as f32;
@@ -162,7 +162,7 @@ fn upload_image(
     texture.create_view(&Default::default())
 }
 
-fn bind(
+pub(crate) fn bind(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     views: [&wgpu::TextureView; 3],

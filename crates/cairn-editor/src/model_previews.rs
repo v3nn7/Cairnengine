@@ -56,9 +56,11 @@ impl ModelPreviews {
             None
         };
         let format = gpu.surface_config.format;
-        let renderer = self
-            .renderer
-            .get_or_insert_with(|| SceneRenderer::new(&gpu.device, format));
+        let renderer = self.renderer.get_or_insert_with(|| {
+            let mut renderer = SceneRenderer::new(&gpu.device, format);
+            renderer.configure_adapter(&gpu.adapter);
+            renderer
+        });
         renderer.set_project_root(root);
         renderer.set_show_grid(false);
         let Some((min, max)) = renderer.prepare_model(&gpu.device, &gpu.queue, path) else {
