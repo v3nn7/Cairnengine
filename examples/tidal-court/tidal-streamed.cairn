@@ -1,0 +1,224 @@
+{
+  "name": "Tidal Court | paged diffuse, streaming mips, sea spray",
+  "sun_direction": [
+    0.88,
+    -0.48,
+    -0.36
+  ],
+  "sun_color": [
+    2.05,
+    1.48,
+    0.88
+  ],
+  "ambient_color": [
+    0.14,
+    0.16,
+    0.19
+  ],
+  "sky_color": [
+    0.095,
+    0.19,
+    0.28
+  ],
+  "next_id": 9,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Original tide-worn court",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "mesh_path": "assets/court.glb",
+      "visible": true,
+      "is_static": true
+    },
+    {
+      "id": 2,
+      "name": "Tidal basin water volume",
+      "position": [
+        0,
+        0,
+        -0.8
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        16,
+        1,
+        19.5
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Plane",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "Water",
+      "is_static": true
+    },
+    {
+      "id": 4,
+      "name": "Layer of scattered cumulus",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "CloudLayer",
+      "is_static": true,
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube"
+    },
+    {
+      "id": 5,
+      "mesh": "Cube",
+      "has_mesh_renderer": false,
+      "name": "Budgeted material mips",
+      "tag": "TextureStreaming",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "color": [
+        0.68,
+        0.84,
+        0.89
+      ],
+      "visible": true
+    },
+    {
+      "id": 6,
+      "mesh": "Cube",
+      "has_mesh_renderer": false,
+      "name": "World-space diffuse pages",
+      "tag": "StreamedIrradiance",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "color": [
+        0.68,
+        0.84,
+        0.89
+      ],
+      "visible": true
+    },
+    {
+      "id": 7,
+      "mesh": "Cube",
+      "has_mesh_renderer": false,
+      "name": "Near-water spray",
+      "tag": "SeaSpray",
+      "position": [
+        0,
+        0.23,
+        1.8
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "color": [
+        0.68,
+        0.84,
+        0.89
+      ],
+      "visible": true
+    },
+    {
+      "id": 8,
+      "mesh": "Cube",
+      "has_mesh_renderer": false,
+      "name": "Reeds behind spray",
+      "tag": "SeaSpray",
+      "position": [
+        -0.6,
+        0.23,
+        1.8
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "color": [
+        0.68,
+        0.84,
+        0.89
+      ],
+      "visible": true
+    }
+  ]
+}

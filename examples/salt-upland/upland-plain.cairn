@@ -1,0 +1,56 @@
+{
+  "name": "Salt upland | original base material",
+  "sun_direction": [
+    0.81,
+    -0.54,
+    -0.32
+  ],
+  "sun_color": [
+    1.75,
+    1.48,
+    1.22
+  ],
+  "ambient_color": [
+    0.14,
+    0.17,
+    0.21
+  ],
+  "sky_color": [
+    0.13,
+    0.24,
+    0.4
+  ],
+  "next_id": 2,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Maritime fell",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "mesh_path": "upland.gltf",
+      "tag": "",
+      "has_mesh_renderer": true,
+      "is_static": true,
+      "visible": true
+    }
+  ]
+}

@@ -1,0 +1,177 @@
+{
+  "seed": 12345,
+  "focus": [
+    0,
+    2,
+    0
+  ],
+  "structures": [
+    {
+      "frame": 2,
+      "id": 17,
+      "action": {
+        "op": "place",
+        "piece": {
+          "pose": {
+            "anchor": [
+              5,
+              38,
+              5
+            ],
+            "yaw": "Y0"
+          },
+          "cells": [
+            {
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "value": 40
+            },
+            {
+              "position": [
+                0,
+                1,
+                0
+              ],
+              "value": 40
+            },
+            {
+              "position": [
+                0,
+                2,
+                0
+              ],
+              "value": 40
+            },
+            {
+              "position": [
+                0,
+                3,
+                0
+              ],
+              "value": 40
+            },
+            {
+              "position": [
+                0,
+                4,
+                0
+              ],
+              "value": 40
+            },
+            {
+              "position": [
+                0,
+                5,
+                0
+              ],
+              "value": 40
+            }
+          ]
+        }
+      }
+    },
+    {
+      "frame": 4,
+      "id": 18,
+      "action": {
+        "op": "place",
+        "piece": {
+          "pose": {
+            "anchor": [
+              5,
+              44,
+              5
+            ],
+            "yaw": "Y0"
+          },
+          "cells": [
+            {
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "value": 41
+            },
+            {
+              "position": [
+                0,
+                1,
+                0
+              ],
+              "value": 41
+            },
+            {
+              "position": [
+                1,
+                1,
+                0
+              ],
+              "value": 41
+            }
+          ]
+        }
+      }
+    },
+    {
+      "frame": 7,
+      "id": 18,
+      "action": {
+        "op": "replace",
+        "piece": {
+          "pose": {
+            "anchor": [
+              5,
+              44,
+              5
+            ],
+            "yaw": "Y90"
+          },
+          "cells": [
+            {
+              "position": [
+                0,
+                0,
+                0
+              ],
+              "value": 41
+            },
+            {
+              "position": [
+                0,
+                1,
+                0
+              ],
+              "value": 41
+            },
+            {
+              "position": [
+                1,
+                1,
+                0
+              ],
+              "value": 41
+            }
+          ]
+        }
+      }
+    },
+    {
+      "frame": 11,
+      "id": 17,
+      "action": {
+        "op": "remove"
+      }
+    },
+    {
+      "frame": 17,
+      "id": 18,
+      "action": {
+        "op": "remove"
+      }
+    }
+  ]
+}

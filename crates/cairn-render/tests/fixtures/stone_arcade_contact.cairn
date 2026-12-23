@@ -1,0 +1,261 @@
+{
+  "name": "Arcade | contact-lighting study",
+  "sun_direction": [
+    0.78,
+    -0.46,
+    -0.44
+  ],
+  "sun_color": [
+    1.0,
+    0.82,
+    0.66
+  ],
+  "ambient_color": [
+    0.13,
+    0.15,
+    0.17
+  ],
+  "sky_color": [
+    0.14,
+    0.2,
+    0.25
+  ],
+  "next_id": 9,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Slate",
+      "position": [
+        0,
+        -0.1,
+        0
+      ],
+      "scale": [
+        32,
+        0.2,
+        32
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "color": [
+        0.125,
+        0.155,
+        0.19
+      ],
+      "mesh": "Cube",
+      "visible": true
+    },
+    {
+      "id": 2,
+      "name": "Gate",
+      "position": [
+        0,
+        0,
+        1.2
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation_deg": [
+        0,
+        -14,
+        0
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "mesh_path": "assets/arch.glb"
+    },
+    {
+      "id": 3,
+      "name": "Studio light",
+      "position": [
+        -1.85,
+        1.55,
+        1.6
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.62,
+          0.34
+        ],
+        "intensity": 9.0,
+        "range": 10
+      }
+    },
+    {
+      "id": 4,
+      "name": "Studio light",
+      "position": [
+        2.15,
+        2.4,
+        0.8
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          0.54,
+          0.7,
+          1.0
+        ],
+        "intensity": 5.0,
+        "range": 10
+      }
+    },
+    {
+      "id": 5,
+      "name": "West arcade",
+      "position": [
+        -4.0,
+        0,
+        -0.45
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation_deg": [
+        0,
+        36,
+        0
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "mesh_path": "assets/arch.glb"
+    },
+    {
+      "id": 6,
+      "name": "East arcade",
+      "position": [
+        3.65,
+        0,
+        -0.65
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation_deg": [
+        0,
+        -36,
+        0
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "mesh_path": "assets/arch.glb"
+    },
+    {
+      "id": 7,
+      "name": "Second gate",
+      "position": [
+        0,
+        0,
+        -3.0
+      ],
+      "scale": [
+        0.96,
+        0.96,
+        0.96
+      ],
+      "rotation_deg": [
+        0,
+        -14,
+        0
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "mesh_path": "assets/arch.glb"
+    },
+    {
+      "id": 8,
+      "name": "Furthest gate",
+      "position": [
+        0,
+        0,
+        -7.0
+      ],
+      "scale": [
+        0.96,
+        0.96,
+        0.96
+      ],
+      "rotation_deg": [
+        0,
+        -14,
+        0
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "mesh_path": "assets/arch.glb"
+    }
+  ]
+}

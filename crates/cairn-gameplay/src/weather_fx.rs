@@ -9,6 +9,7 @@
 //!   and speed-of-sound thunder delays
 //! - Spatially coherent **wind gust** vectors with layered turbulence and sway
 
+use crate::weather::WeatherState as AtmosphereState;
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
@@ -307,20 +308,36 @@ impl ParticleBudgetReport {
         state: &WeatherState,
         wind_speed_mps: f32,
     ) -> Self {
-        let s = state.sanitized();
+        Self::from_weights(
+            config,
+            state.rain_weight,
+            state.snow_weight,
+            state.ash_weight,
+            wind_speed_mps,
+        )
+    }
+
+    fn from_weights(
+        config: &ParticleBudgetConfig,
+        rain_weight: f32,
+        snow_weight: f32,
+        ash_weight: f32,
+        wind_speed_mps: f32,
+    ) -> Self {
+        let rain_weight = clamp_unit(rain_weight);
+        let snow_weight = clamp_unit(snow_weight);
+        let ash_weight = clamp_unit(ash_weight);
         let quality_scale = config.quality.scale() * config.density_scale.clamp(0.1, 4.0);
         let wind_speed = sanitize_non_negative(wind_speed_mps);
 
-        let raw_rain = (f64::from(config.rain_max_active)
-            * f64::from(s.rain_weight)
-            * f64::from(quality_scale))
-        .round() as u64;
-        let raw_snow = (f64::from(config.snow_max_active)
-            * f64::from(s.snow_weight)
-            * f64::from(quality_scale))
-        .round() as u64;
+        let raw_rain =
+            (f64::from(config.rain_max_active) * f64::from(rain_weight) * f64::from(quality_scale))
+                .round() as u64;
+        let raw_snow =
+            (f64::from(config.snow_max_active) * f64::from(snow_weight) * f64::from(quality_scale))
+                .round() as u64;
         let raw_ash =
-            (f64::from(config.ash_max_active) * f64::from(s.ash_weight) * f64::from(quality_scale))
+            (f64::from(config.ash_max_active) * f64::from(ash_weight) * f64::from(quality_scale))
                 .round() as u64;
 
         let raw_total = raw_rain.saturating_add(raw_snow).saturating_add(raw_ash);
@@ -372,13 +389,13 @@ impl ParticleBudgetReport {
                 0.0
             } else {
                 sanitize_non_negative(config.rain_spawn_rate)
-                    * s.rain_weight
+                    * rain_weight
                     * quality_scale
                     * clamp_ratio(alloc_rain, raw_rain)
             },
-            fall_speed_mps: lerp(12.0, 21.0, s.rain_weight),
+            fall_speed_mps: lerp(12.0, 21.0, rain_weight),
             size_range_m: [0.015, 0.032],
-            alpha: lerp(0.0, 0.72, s.rain_weight),
+            alpha: lerp(0.0, 0.72, rain_weight),
             streak_length_m: 0.35 + (wind_speed * 0.04).min(0.95),
             swirl_strength: 0.15,
             spawn_radius_m: radius,
@@ -391,13 +408,13 @@ impl ParticleBudgetReport {
                 0.0
             } else {
                 sanitize_non_negative(config.snow_spawn_rate)
-                    * s.snow_weight
+                    * snow_weight
                     * quality_scale
                     * clamp_ratio(alloc_snow, raw_snow)
             },
-            fall_speed_mps: lerp(1.1, 2.6, s.snow_weight) + (wind_speed * 0.06).min(1.5),
+            fall_speed_mps: lerp(1.1, 2.6, snow_weight) + (wind_speed * 0.06).min(1.5),
             size_range_m: [0.035, 0.095],
-            alpha: lerp(0.0, 0.9, s.snow_weight),
+            alpha: lerp(0.0, 0.9, snow_weight),
             streak_length_m: 0.0,
             swirl_strength: 0.85,
             spawn_radius_m: radius * 1.1,
@@ -410,13 +427,13 @@ impl ParticleBudgetReport {
                 0.0
             } else {
                 sanitize_non_negative(config.ash_spawn_rate)
-                    * s.ash_weight
+                    * ash_weight
                     * quality_scale
                     * clamp_ratio(alloc_ash, raw_ash)
             },
-            fall_speed_mps: lerp(0.45, 1.35, s.ash_weight),
+            fall_speed_mps: lerp(0.45, 1.35, ash_weight),
             size_range_m: [0.025, 0.08],
-            alpha: lerp(0.0, 0.8, s.ash_weight),
+            alpha: lerp(0.0, 0.8, ash_weight),
             streak_length_m: 0.0,
             swirl_strength: 1.25,
             spawn_radius_m: radius * 1.2,
@@ -918,6 +935,50 @@ impl WindField {
     }
 }
 
+/// Renderer inputs derived from a single evaluated time-of-day and weather snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WeatherRenderParams {
+    /// Rain intensity in `0.0..=1.0`, independent of the particle quality tier.
+    pub rain_intensity: f32,
+    /// Rain and snow emitter budgets, including wind-dependent streak length and fall speed.
+    pub particles: ParticleBudgetReport,
+    /// Local world-space wind sampled at the camera.
+    pub wind: WindSample,
+    /// Absolute exponential fog density, with weather modifiers already applied.
+    pub fog_density: f32,
+    /// Linear RGB fog color after weather tinting.
+    pub fog_color: Vec3,
+}
+
+impl WeatherRenderParams {
+    /// Samples the snapshot returned by [`crate::weather::WeatherSystem::evaluate`].
+    /// Pass elapsed simulation seconds for wind animation, including across midnight.
+    #[must_use]
+    pub fn sample(
+        weather: &AtmosphereState,
+        time_sec: f32,
+        camera_pos: Vec3,
+        wind_field: &WindField,
+        particle_config: &ParticleBudgetConfig,
+    ) -> Self {
+        let wind = wind_field.sample(time_sec, camera_pos, weather.wind_strength);
+        let particles = ParticleBudgetReport::from_weights(
+            particle_config,
+            weather.rain_intensity,
+            weather.snow_intensity,
+            0.0,
+            wind.speed_mps,
+        );
+        Self {
+            rain_intensity: clamp_unit(weather.rain_intensity),
+            particles,
+            wind,
+            fog_density: sanitize_non_negative(weather.fog_density),
+            fog_color: Vec3::from_array(weather.fog_color.to_array().map(sanitize_non_negative)),
+        }
+    }
+}
+
 /// Aggregated per-frame output produced by [`WeatherFxPlanner`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WeatherFxFrame {
@@ -1235,6 +1296,45 @@ mod tests {
         assert!(s1.gust_factor >= 0.0 && s1.gust_factor <= 1.0);
         assert!((s0.velocity - s1.velocity).length() > 0.01);
         assert!((s0.direction.length() - 1.0).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn render_params_follow_the_evaluated_transition() {
+        use crate::weather::{WeatherPreset, WeatherSystem};
+
+        let mut weather = WeatherSystem::default();
+        weather.set_paused(true);
+        let field = WindField::new(WindConfig::default());
+        let config = ParticleBudgetConfig::default();
+        let camera = Vec3::new(10.0, 2.0, -5.0);
+        let sample = |state: &AtmosphereState| {
+            WeatherRenderParams::sample(state, 2.0, camera, &field, &config)
+        };
+
+        let clear = sample(&weather.evaluate());
+        weather.transition_to_preset(WeatherPreset::Storm, 4.0);
+        assert_eq!(sample(&weather.evaluate()), clear);
+        weather.advance(2.0);
+        let state = weather.evaluate();
+        let mid = sample(&state);
+        assert_eq!(mid.rain_intensity, 0.5);
+        assert!(mid.particles.rain.is_active());
+        assert_eq!(mid.wind, field.sample(2.0, camera, state.wind_strength));
+        assert_eq!(mid.fog_density, state.fog_density);
+        assert_eq!(mid.fog_color, state.fog_color);
+        weather.advance(2.0);
+        let storm = sample(&weather.evaluate());
+        assert!(clear.particles.rain.active_cap < mid.particles.rain.active_cap);
+        assert!(mid.particles.rain.active_cap < storm.particles.rain.active_cap);
+        assert!(
+            clear.wind.speed_mps < mid.wind.speed_mps && mid.wind.speed_mps < storm.wind.speed_mps
+        );
+        assert!(clear.fog_density < mid.fog_density && mid.fog_density < storm.fog_density);
+
+        weather.transition_to_preset(WeatherPreset::Snow, 2.0);
+        weather.advance(1.0);
+        let mixed = sample(&weather.evaluate());
+        assert!(mixed.particles.rain.is_active() && mixed.particles.snow.is_active());
     }
 
     #[test]

@@ -1,0 +1,285 @@
+//! Half-resolution visibility for the forward pass. Only indirect light is affected.
+use super::{DepthTexture, InstanceRaw, Vertex};
+use std::ops::Range;
+
+const NORMAL: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const SIGNAL: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+
+fn texture_view(
+    device: &wgpu::Device,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+    label: &str,
+) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+fn entry(binding: u32, ty: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: ty,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+struct Targets {
+    size: [u32; 2],
+    depth: DepthTexture,
+    normal: wgpu::TextureView,
+    signal: wgpu::TextureView,
+    inputs: wgpu::BindGroup,
+    output: wgpu::BindGroup,
+}
+impl Targets {
+    fn new(
+        device: &wgpu::Device,
+        size: [u32; 2],
+        inputs: &wgpu::BindGroupLayout,
+        output: &wgpu::BindGroupLayout,
+    ) -> Self {
+        let depth = DepthTexture::new(device, size[0], size[1], "Contact depth");
+        let normal = texture_view(device, size, NORMAL, "Contact normal");
+        let signal = texture_view(
+            device,
+            size,
+            SIGNAL,
+            "Contact visibility + receiver distance",
+        );
+        let inputs = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Contact geometry"),
+            layout: inputs,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&depth.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&normal),
+                },
+            ],
+        });
+        let output = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Contact visibility"),
+            layout: output,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&signal),
+            }],
+        });
+        Self {
+            size,
+            depth,
+            normal,
+            signal,
+            inputs,
+            output,
+        }
+    }
+}
+pub(super) struct ContactPass {
+    geometry: wgpu::RenderPipeline,
+    visibility: wgpu::RenderPipeline,
+    inputs: wgpu::BindGroupLayout,
+    pub(super) output: wgpu::BindGroupLayout,
+    targets: Targets,
+}
+impl ContactPass {
+    pub(super) fn new(device: &wgpu::Device, camera: &wgpu::BindGroupLayout) -> Self {
+        let inputs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Contact inputs"),
+            entries: &[
+                entry(0, wgpu::TextureSampleType::Depth),
+                entry(1, wgpu::TextureSampleType::Float { filterable: false }),
+            ],
+        });
+        let output = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Contact result"),
+            entries: &[entry(
+                0,
+                wgpu::TextureSampleType::Float { filterable: false },
+            )],
+        });
+        let geo_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Contact geometry layout"),
+            bind_group_layouts: &[Some(camera)],
+            immediate_size: 0,
+        });
+        let light_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Contact visibility layout"),
+            bind_group_layouts: &[Some(camera), Some(&inputs)],
+            immediate_size: 0,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Contact visibility shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("contact_visibility.wgsl").into()),
+        });
+        let make = |label,
+                    layout: &wgpu::PipelineLayout,
+                    vs,
+                    fs,
+                    formats: &[Option<wgpu::VertexBufferLayout>],
+                    target,
+                    depth: bool| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some(vs),
+                    buffers: formats,
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fs),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: target,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: if depth { Some(wgpu::Face::Back) } else { None },
+                    ..Default::default()
+                },
+                depth_stencil: depth.then_some(wgpu::DepthStencilState {
+                    format: DepthTexture::FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let geometry = make(
+            "Contact geometry",
+            &geo_layout,
+            "geom_vs",
+            "geom_fs",
+            &[Some(Vertex::layout()), Some(InstanceRaw::layout())],
+            NORMAL,
+            true,
+        );
+        let visibility = make(
+            "Horizon contact occlusion",
+            &light_layout,
+            "full_vs",
+            "visibility_fs",
+            &[],
+            SIGNAL,
+            false,
+        );
+        let targets = Targets::new(device, [1, 1], &inputs, &output);
+        Self {
+            geometry,
+            visibility,
+            inputs,
+            output,
+            targets,
+        }
+    }
+    pub(super) fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        let size = [width.max(1).div_ceil(2), height.max(1).div_ceil(2)];
+        if self.targets.size != size {
+            self.targets = Targets::new(device, size, &self.inputs, &self.output);
+        }
+    }
+    pub(super) fn signal(&self)->&wgpu::TextureView{&self.targets.signal}
+    pub(super) fn binding(&self) -> &wgpu::BindGroup {
+        &self.targets.output
+    }
+    pub(super) fn record<'a>(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: &wgpu::BindGroup,
+        instances: &wgpu::Buffer,
+        draws: impl Iterator<
+            Item = (
+                &'a wgpu::Buffer,
+                &'a wgpu::Buffer,
+                wgpu::IndexFormat,
+                Range<u32>,
+                Range<u32>,
+            ),
+        >,
+    ) {
+        self.record_with(encoder,camera,instances,draws,|_|{});
+    }
+    pub(super) fn record_with<'a>(&self,encoder:&mut wgpu::CommandEncoder,camera:&wgpu::BindGroup,instances:&wgpu::Buffer,
+        draws:impl Iterator<Item=(&'a wgpu::Buffer,&'a wgpu::Buffer,wgpu::IndexFormat,Range<u32>,Range<u32>)>,
+        extra:impl FnOnce(&mut wgpu::RenderPass<'_>)){
+        let t = &self.targets;
+        {
+            let mut p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Contact surface geometry"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &t.normal,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &t.depth.view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            p.set_pipeline(&self.geometry);
+            p.set_bind_group(0, camera, &[]);
+            p.set_vertex_buffer(1, instances.slice(..));
+            for (v, i, fmt, range, instances) in draws {
+                p.set_vertex_buffer(0, v.slice(..));
+                p.set_index_buffer(i.slice(..), fmt);
+                p.draw_indexed(range, 0, instances);
+            }
+            extra(&mut p);
+        }
+        let mut p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Contact horizon evaluation"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &t.signal,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        p.set_pipeline(&self.visibility);
+        p.set_bind_group(0, camera, &[]);
+        p.set_bind_group(1, &t.inputs, &[]);
+        p.draw(0..3, 0..1);
+    }
+}

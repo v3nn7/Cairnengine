@@ -3,12 +3,13 @@
 //!
 //! This module provides a self-contained crafting subsystem that works with any
 //! inventory implementing [`ItemStock`], including the built-in [`SimpleStock`]
-//! map. All mutation paths validate unlock state, station requirements, batch
-//! limits, ingredient quantities (with duplicate merging and reusable catalyst
-//! support), and output capacity before consuming any items.
+//! map. Recipe execution and reservation validate unlock state, station requirements, batch
+//! limits and ingredient quantities. [`CraftReservations`] holds inputs for
+//! pending orders. Stocks apply each completed order as one exchange.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -601,11 +602,93 @@ pub trait ItemStock {
         true
     }
 
-    /// Removes `quantity` units of `item_id`. Returns `true` on success.
+    /// Checks the outputs of an entire exchange without changing any items.
+    /// Fungible stocks estimate per-item growth. Slot-based stocks should consider the
+    /// space released by inputs as well as products competing for the same slots.
+    fn output_errors(
+        &self,
+        recipe: &RecipeId,
+        consumed: &BTreeMap<String, u32>,
+        produced: &BTreeMap<String, u32>,
+    ) -> Vec<CraftingError> {
+        produced
+            .iter()
+            .filter_map(|(id, &qty)| {
+                let extra = qty.saturating_sub(consumed.get(id).copied().unwrap_or(0));
+                (extra > 0 && !self.can_add(id, extra)).then(|| {
+                    CraftingError::OutputCapacityExceeded {
+                        recipe: recipe.clone(),
+                        item_id: id.clone(),
+                        quantity: qty,
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// Removes exactly `quantity` units on success. Failure must leave stock unchanged.
     fn remove_item(&mut self, item_id: &str, quantity: u32) -> bool;
 
-    /// Adds `quantity` units of `item_id`. Returns `true` on success.
+    /// Adds exactly `quantity` units on success. Failure must leave stock unchanged.
     fn add_item(&mut self, item_id: &str, quantity: u32) -> bool;
+
+    /// Exchanges all consumed items for all products, or leaves the stock unchanged.
+    ///
+    /// The default is for fungible counts: each successful primitive must be
+    /// exactly reversible, in reverse order, during this exclusive borrow.
+    /// Adapters with slot metadata, partial inserts or external effects must
+    /// override this method, for example by committing an isolated draft only
+    /// after every removal and insertion (including byproducts) succeeds.
+    /// For example, a slot inventory adapter must treat a nonzero
+    /// [`remainder`](crate::inventory::AddResult::remainder) as an incomplete insert.
+    ///
+    /// # Panics
+    /// The default panics if a backend violates the reversal contract.
+    fn apply_craft(&mut self, craft: &CraftResult) -> Result<(), CraftingError> {
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        let exchange = (|| {
+            for (item, &qty) in &craft.consumed {
+                if !self.remove_item(item, qty) {
+                    let available = self.count_of(item);
+                    return Err(CraftingError::InsufficientIngredients {
+                        recipe: craft.recipe_id.clone(),
+                        shortages: vec![IngredientShortage {
+                            item_id: item.clone(),
+                            required: qty,
+                            available,
+                            missing: qty.saturating_sub(available),
+                            is_catalyst: false,
+                        }],
+                    });
+                }
+                removed.push((item.as_str(), qty));
+            }
+            for (item, &qty) in &craft.produced {
+                if !self.can_add(item, qty) || !self.add_item(item, qty) {
+                    return Err(CraftingError::OutputCapacityExceeded {
+                        recipe: craft.recipe_id.clone(),
+                        item_id: item.clone(),
+                        quantity: qty,
+                    });
+                }
+                added.push((item.as_str(), qty));
+            }
+            Ok(())
+        })();
+        if exchange.is_err() {
+            for (item, qty) in added.into_iter().rev() {
+                assert!(
+                    self.remove_item(item, qty),
+                    "ItemStock could not undo addition"
+                );
+            }
+            for (item, qty) in removed.into_iter().rev() {
+                assert!(self.add_item(item, qty), "ItemStock could not undo removal");
+            }
+        }
+        exchange
+    }
 }
 
 /// Lightweight map-backed [`ItemStock`] implementation.
@@ -840,7 +923,7 @@ impl std::error::Error for CraftingError {}
 /// Comprehensive pre-flight check result for a crafting request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CraftCheck {
-    /// `true` when the requested craft can execute immediately.
+    /// `true` when the preflight checks pass. Commit enforces final output capacity.
     pub can_craft: bool,
     /// Maximum number of batches supported by current stock and `max_batch`.
     pub max_craftable: u32,
@@ -1109,16 +1192,30 @@ pub fn check_ingredients(
         return Err(CraftingError::InvalidBatchCount(0));
     }
     let (consumed, catalysts) = aggregate_requirements(recipe, batches)?;
+    check_requirements(&recipe.id, &consumed, &catalysts, stock)
+}
+
+fn check_requirements(
+    id: &RecipeId,
+    consumed: &BTreeMap<String, u32>,
+    catalysts: &BTreeMap<String, u32>,
+    stock: &impl ItemStock,
+) -> Result<(), CraftingError> {
     let mut shortages = Vec::new();
 
-    for (item_id, req_qty) in &consumed {
+    for (item_id, req_qty) in consumed {
         let cat_qty = catalysts.get(item_id).copied().unwrap_or(0);
-        let needed = req_qty.max(&cat_qty);
+        let needed = req_qty
+            .checked_add(cat_qty)
+            .ok_or_else(|| CraftingError::Overflow {
+                recipe: id.clone(),
+                context: format!("consumed and catalyst total for '{item_id}'"),
+            })?;
         let available = stock.count_of(item_id);
-        if available < *needed {
+        if available < needed {
             shortages.push(IngredientShortage {
                 item_id: item_id.clone(),
-                required: *needed,
+                required: needed,
                 available,
                 missing: needed - available,
                 is_catalyst: false,
@@ -1126,7 +1223,7 @@ pub fn check_ingredients(
         }
     }
 
-    for (item_id, cat_qty) in &catalysts {
+    for (item_id, cat_qty) in catalysts {
         if consumed.contains_key(item_id) {
             continue;
         }
@@ -1146,7 +1243,7 @@ pub fn check_ingredients(
         Ok(())
     } else {
         Err(CraftingError::InsufficientIngredients {
-            recipe: recipe.id.clone(),
+            recipe: id.clone(),
             shortages,
         })
     }
@@ -1183,7 +1280,8 @@ pub fn max_craftable_batches(recipe: &CraftingRecipe, stock: &impl ItemStock) ->
             continue;
         }
         let available = u64::from(stock.count_of(item_id));
-        let possible = available / per_batch;
+        let held = catalyst_needed.get(item_id).copied().unwrap_or(0);
+        let possible = available.saturating_sub(held) / per_batch;
         let possible_u32 = u32::try_from(possible).unwrap_or(u32::MAX);
         limit = limit.min(possible_u32);
         if limit == 0 {
@@ -1194,7 +1292,8 @@ pub fn max_craftable_batches(recipe: &CraftingRecipe, stock: &impl ItemStock) ->
     limit
 }
 
-/// Performs a non-mutating check collecting all blocking errors for a craft request.
+/// Checks a craft without changing stock. Output capacity is an estimate per
+/// item; the exchange checks shared slot and weight limits after consuming inputs.
 #[must_use]
 pub fn check_craft(
     registry: &RecipeRegistry,
@@ -1236,21 +1335,20 @@ pub fn check_craft(
     }
 
     if batches > 0 {
-        if let Err(err) = check_ingredients(recipe, batches, stock) {
-            errors.push(err);
-        }
-        match aggregate_outputs(recipe, batches) {
-            Ok(outputs) => {
-                for (item_id, qty) in outputs {
-                    if !stock.can_add(&item_id, qty) {
-                        errors.push(CraftingError::OutputCapacityExceeded {
-                            recipe: recipe.id.clone(),
-                            item_id,
-                            quantity: qty,
-                        });
-                    }
+        let consumed = match aggregate_requirements(recipe, batches) {
+            Ok((consumed, catalysts)) => {
+                if let Err(err) = check_requirements(id, &consumed, &catalysts, stock) {
+                    errors.push(err);
                 }
+                consumed
             }
+            Err(err) => {
+                errors.push(err);
+                BTreeMap::new()
+            }
+        };
+        match aggregate_outputs(recipe, batches) {
+            Ok(outputs) => errors.extend(stock.output_errors(&recipe.id, &consumed, &outputs)),
             Err(err) => errors.push(err),
         }
     }
@@ -1273,6 +1371,24 @@ pub fn execute_craft(
     station: Option<&StationContext>,
     unlocks: &UnlockState,
 ) -> Result<CraftResult, CraftingError> {
+    let plan = prepare_craft(registry, id, batches, stock, station, unlocks)?;
+    stock.apply_craft(&plan.result)?;
+    Ok(plan.result)
+}
+
+struct PreparedCraft {
+    result: CraftResult,
+    catalysts: BTreeMap<String, u32>,
+}
+
+fn prepare_craft(
+    registry: &RecipeRegistry,
+    id: &RecipeId,
+    batches: u32,
+    stock: &impl ItemStock,
+    station: Option<&StationContext>,
+    unlocks: &UnlockState,
+) -> Result<PreparedCraft, CraftingError> {
     let recipe = registry
         .get(id)
         .ok_or_else(|| CraftingError::RecipeNotFound(id.clone()))?;
@@ -1293,56 +1409,119 @@ pub fn execute_craft(
         return Err(CraftingError::RecipeLocked(recipe.id.clone()));
     }
     validate_station(recipe, station)?;
-    check_ingredients(recipe, batches, stock)?;
-
-    let (consumed, _catalysts) = aggregate_requirements(recipe, batches)?;
+    let (consumed, catalysts) = aggregate_requirements(recipe, batches)?;
+    check_requirements(id, &consumed, &catalysts, stock)?;
     let produced = aggregate_outputs(recipe, batches)?;
-
-    for (item_id, &qty) in &produced {
-        if !stock.can_add(item_id, qty) {
-            return Err(CraftingError::OutputCapacityExceeded {
-                recipe: recipe.id.clone(),
-                item_id: item_id.clone(),
-                quantity: qty,
-            });
-        }
-    }
-
-    for (item_id, &qty) in &consumed {
-        if !stock.remove_item(item_id, qty) {
-            return Err(CraftingError::InsufficientIngredients {
-                recipe: recipe.id.clone(),
-                shortages: vec![IngredientShortage {
-                    item_id: item_id.clone(),
-                    required: qty,
-                    available: stock.count_of(item_id),
-                    missing: qty.saturating_sub(stock.count_of(item_id)),
-                    is_catalyst: false,
-                }],
-            });
-        }
-    }
-
-    for (item_id, &qty) in &produced {
-        if !stock.add_item(item_id, qty) {
-            return Err(CraftingError::OutputCapacityExceeded {
-                recipe: recipe.id.clone(),
-                item_id: item_id.clone(),
-                quantity: qty,
-            });
-        }
-    }
-
     let base_total = recipe.craft_time_secs.max(0.0) * batches as f32;
-    let total_craft_time_secs = station.map_or(base_total, |s| s.effective_time(base_total));
-
-    Ok(CraftResult {
-        recipe_id: recipe.id.clone(),
+    let result = CraftResult {
+        recipe_id: id.clone(),
         batches,
         consumed,
         produced,
-        total_craft_time_secs,
-    })
+        total_craft_time_secs: station.map_or(base_total, |s| s.effective_time(base_total)),
+    };
+    Ok(PreparedCraft { result, catalysts })
+}
+
+/// Identifies one order within the [`CraftReservations`] that issued it.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ReservationId(u64);
+
+/// Holds ingredients and reusable tools for pending orders on one stock.
+/// Use this view for ordinary crafting or item changes while orders are pending.
+/// Cancellation (including dropping the view) releases holds in place, preserving
+/// stack metadata and requiring no space for refunds.
+pub struct CraftReservations<'a, S> {
+    stock: &'a mut S,
+    pending: BTreeMap<ReservationId, PreparedCraft>,
+}
+
+impl<'a, S: ItemStock> CraftReservations<'a, S> {
+    /// Opens an empty set of reservations for the borrowed stock.
+    pub fn new(stock: &'a mut S) -> Self {
+        Self {
+            stock,
+            pending: BTreeMap::new(),
+        }
+    }
+
+    /// Validates and holds the inputs for an order. Recipe quantities and time
+    /// are fixed here. Product capacity is checked at commit.
+    pub fn reserve(
+        &mut self,
+        registry: &RecipeRegistry,
+        id: &RecipeId,
+        batches: u32,
+        station: Option<&StationContext>,
+        unlocks: &UnlockState,
+    ) -> Result<ReservationId, CraftingError> {
+        let plan = prepare_craft(registry, id, batches, self, station, unlocks)?;
+        // A stale handle must never settle a different order, even on another stock.
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let order = ReservationId(
+            NEXT_ID
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+                .map_err(|_| CraftingError::Overflow {
+                    recipe: id.clone(),
+                    context: "reservation id exhausted".to_owned(),
+                })?,
+        );
+        self.pending.insert(order, plan);
+        Ok(order)
+    }
+
+    /// Commits an order once. An exchange error keeps the order available for
+    /// retry or cancellation. An absent order returns `Ok(None)`.
+    pub fn commit(&mut self, order: ReservationId) -> Result<Option<CraftResult>, CraftingError> {
+        let Some(plan) = self.pending.get(&order) else {
+            return Ok(None);
+        };
+        self.stock.apply_craft(&plan.result)?;
+        Ok(self.pending.remove(&order).map(|plan| plan.result))
+    }
+
+    /// Releases this order's holds. Returns whether the order was pending.
+    pub fn cancel(&mut self, order: ReservationId) -> bool {
+        self.pending.remove(&order).is_some()
+    }
+}
+
+impl<S: ItemStock> ItemStock for CraftReservations<'_, S> {
+    fn count_of(&self, item_id: &str) -> u32 {
+        self.pending
+            .values()
+            .fold(self.stock.count_of(item_id), |free, plan| {
+                let consumed = plan.result.consumed.get(item_id).copied().unwrap_or(0);
+                let catalyst = plan.catalysts.get(item_id).copied().unwrap_or(0);
+                free - consumed - catalyst
+            })
+    }
+
+    fn can_add(&self, item_id: &str, quantity: u32) -> bool {
+        self.stock.can_add(item_id, quantity)
+    }
+
+    fn output_errors(
+        &self,
+        recipe: &RecipeId,
+        consumed: &BTreeMap<String, u32>,
+        produced: &BTreeMap<String, u32>,
+    ) -> Vec<CraftingError> {
+        self.stock.output_errors(recipe, consumed, produced)
+    }
+
+    fn remove_item(&mut self, item_id: &str, quantity: u32) -> bool {
+        self.count_of(item_id) >= quantity && self.stock.remove_item(item_id, quantity)
+    }
+
+    fn add_item(&mut self, item_id: &str, quantity: u32) -> bool {
+        self.stock.add_item(item_id, quantity)
+    }
+
+    fn apply_craft(&mut self, craft: &CraftResult) -> Result<(), CraftingError> {
+        check_requirements(&craft.recipe_id, &craft.consumed, &BTreeMap::new(), self)?;
+        self.stock.apply_craft(craft)
+    }
 }
 
 /// Cumulative statistics tracked by [`BatchCraftExecutor`].
@@ -1762,6 +1941,134 @@ mod tests {
             })
         ));
         assert_eq!(stock, before);
+    }
+
+    #[test]
+    fn reservation_is_exclusive_and_cancel_releases_only_its_materials() {
+        let mut reg = RecipeRegistry::new();
+        let recipe = CraftingRecipe::new(
+            "polish",
+            "Polish",
+            vec![
+                Ingredient::new("stone", 2),
+                Ingredient::catalyst("stone", 1),
+            ],
+            vec![CraftOutput::new("tile", 1)],
+        );
+        let id = recipe.id.clone();
+        let unlocks = UnlockState::new();
+        reg.register(recipe).unwrap();
+        let mut stock = SimpleStock::from_items([("stone", 8)]);
+        assert_eq!(max_craftable_batches(reg.get(&id).unwrap(), &stock), 3);
+        assert!(matches!(
+            check_ingredients(reg.get(&id).unwrap(), 4, &stock),
+            Err(CraftingError::InsufficientIngredients { shortages, .. })
+                if shortages[0].required == 9
+        ));
+        {
+            let mut orders = CraftReservations::new(&mut stock);
+            let first = orders.reserve(&reg, &id, 2, None, &unlocks).unwrap();
+            let second = orders.reserve(&reg, &id, 1, None, &unlocks).unwrap();
+            assert_eq!(orders.count_of("stone"), 0);
+            assert!(!orders.remove_item("stone", 1));
+            assert!(orders.reserve(&reg, &id, 1, None, &unlocks).is_err());
+            assert!(execute_craft(&reg, &id, 1, &mut orders, None, &unlocks).is_err());
+            assert!(orders.cancel(first));
+            assert!(!orders.cancel(first));
+            assert_eq!(orders.commit(first), Ok(None));
+            assert_eq!(orders.count_of("stone"), 5);
+            assert_eq!(max_craftable_batches(reg.get(&id).unwrap(), &orders), 2);
+            assert!(orders.remove_item("stone", 5));
+            reg.unregister(&id);
+            let result = orders.commit(second).unwrap().unwrap();
+            assert_eq!(result.consumed["stone"], 2);
+            assert_eq!(orders.count_of("stone"), 1);
+            assert_eq!(orders.commit(second), Ok(None));
+        }
+        assert_eq!(stock, SimpleStock::from_items([("stone", 1), ("tile", 1)]));
+    }
+
+    #[test]
+    fn failed_exchange_can_be_retried_or_cancelled_without_partial_outputs() {
+        let reg = sample_registry();
+        let id = RecipeId::new("iron_ingot");
+        let forge = StationContext::new("forge", 1);
+        let unlocks = UnlockState::new();
+        let mut stock = SimpleStock::from_items([("iron_ore", 4), ("slag", u32::MAX)]);
+        let original = stock.clone();
+        let mut executor = BatchCraftExecutor::new();
+        assert!(matches!(
+            executor.execute(&reg, &id, 1, &mut stock, Some(&forge), &unlocks),
+            Err(CraftingError::OutputCapacityExceeded { .. })
+        ));
+        assert_eq!(executor.stats(), &CraftStats::default());
+        assert_eq!(stock, original);
+        let mut orders = CraftReservations::new(&mut stock);
+        let first = orders
+            .reserve(&reg, &id, 1, Some(&forge), &unlocks)
+            .unwrap();
+        let second = orders
+            .reserve(&reg, &id, 1, Some(&forge), &unlocks)
+            .unwrap();
+        for order in [first, second] {
+            assert!(orders.commit(order).is_err());
+            assert_eq!(orders.count_of("iron_ingot"), 0);
+            assert_eq!(orders.count_of("iron_ore"), 0);
+        }
+        assert!(orders.cancel(first));
+        assert!(orders.remove_item("slag", 1));
+        assert!(orders.commit(second).unwrap().is_some());
+        assert_eq!(
+            stock,
+            SimpleStock::from_items([("iron_ore", 2), ("iron_ingot", 1), ("slag", u32::MAX),])
+        );
+    }
+
+    #[test]
+    fn stock_exchange_restores_earlier_removals_if_a_later_input_is_unavailable() {
+        let reg = sample_registry();
+        let mut stock = SimpleStock::from_items([("iron_ingot", 3), ("wood", 1), ("hammer", 1)]);
+        let plan = prepare_craft(
+            &reg,
+            &RecipeId::new("iron_sword"),
+            1,
+            &stock,
+            Some(&StationContext::new("forge", 2)),
+            &UnlockState::new(),
+        )
+        .unwrap();
+        stock.set("wood", 0);
+        let original = stock.clone();
+        assert!(matches!(
+            stock.apply_craft(&plan.result),
+            Err(CraftingError::InsufficientIngredients { .. })
+        ));
+        assert_eq!(stock, original);
+    }
+
+    #[test]
+    fn dropped_holds_release_in_place_and_cannot_settle_a_new_order() {
+        let mut reg = RecipeRegistry::new();
+        let recipe = CraftingRecipe::new(
+            "reuse",
+            "Reuse",
+            vec![Ingredient::new("ore", 1)],
+            vec![CraftOutput::new("ore", 1)],
+        );
+        let id = recipe.id.clone();
+        reg.register(recipe).unwrap();
+        let mut stock = SimpleStock::from_items([("ore", u32::MAX)]);
+        let unlocks = UnlockState::new();
+        assert!(check_craft(&reg, &id, 1, &stock, None, &unlocks).can_craft);
+        let stale = CraftReservations::new(&mut stock)
+            .reserve(&reg, &id, 1, None, &unlocks)
+            .unwrap();
+        assert_eq!(stock.get("ore"), u32::MAX);
+        let mut orders = CraftReservations::new(&mut stock);
+        let fresh = orders.reserve(&reg, &id, 1, None, &unlocks).unwrap();
+        assert_eq!(orders.commit(stale), Ok(None));
+        assert!(orders.commit(fresh).unwrap().is_some());
+        assert_eq!(stock.get("ore"), u32::MAX);
     }
 
     #[test]

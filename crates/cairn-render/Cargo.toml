@@ -11,6 +11,7 @@ crate-type = ["rlib", "dylib"]
 
 [dependencies]
 cairn-scene.workspace = true
+cairn-components.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 glam.workspace = true

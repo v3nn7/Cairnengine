@@ -1,0 +1,379 @@
+{
+  "name": "Tidal arcade | reflection gallery",
+  "sun_direction": [
+    0.88,
+    -0.48,
+    -0.36
+  ],
+  "sun_color": [
+    2.05,
+    1.48,
+    0.88
+  ],
+  "ambient_color": [
+    0.14,
+    0.16,
+    0.19
+  ],
+  "sky_color": [
+    0.095,
+    0.19,
+    0.28
+  ],
+  "next_id": 13,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Original tide-worn court",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "mesh_path": "../tidal-court/assets/court.glb",
+      "visible": true,
+      "is_static": true
+    },
+    {
+      "id": 2,
+      "name": "Polished nickel panels, roughness 0.055",
+      "mesh": "Cube",
+      "position": [
+        -3.05,
+        0.01,
+        0.2
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        2.3,
+        0.16,
+        10.8
+      ],
+      "color": [
+        0.7,
+        0.69,
+        0.65
+      ],
+      "roughness": 0.055,
+      "metallic": 0.91,
+      "normal_map": false,
+      "visible": true,
+      "has_mesh_renderer": true,
+      "is_static": true
+    },
+    {
+      "id": 3,
+      "name": "Nickel panels, roughness 0.31",
+      "mesh": "Cube",
+      "position": [
+        -0.6999999999999997,
+        0.01,
+        0.2
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        2.3,
+        0.16,
+        10.8
+      ],
+      "color": [
+        0.7,
+        0.69,
+        0.65
+      ],
+      "roughness": 0.31,
+      "metallic": 0.91,
+      "normal_map": false,
+      "visible": true,
+      "has_mesh_renderer": true,
+      "is_static": true
+    },
+    {
+      "id": 4,
+      "name": "Nickel panels, roughness 0.56",
+      "mesh": "Cube",
+      "position": [
+        1.6500000000000004,
+        0.01,
+        0.2
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        2.3,
+        0.16,
+        10.8
+      ],
+      "color": [
+        0.7,
+        0.69,
+        0.65
+      ],
+      "roughness": 0.56,
+      "metallic": 0.91,
+      "normal_map": false,
+      "visible": true,
+      "has_mesh_renderer": true,
+      "is_static": true
+    },
+    {
+      "id": 5,
+      "name": "Court box reflection capture",
+      "position": [
+        0,
+        2.4,
+        -1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        17,
+        8,
+        18
+      ],
+      "has_mesh_renderer": false,
+      "visible": true,
+      "tag": "ReflectionProbe",
+      "is_static": true,
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube"
+    },
+    {
+      "id": 6,
+      "name": "Harbour signal board 0",
+      "mesh": "Cube",
+      "position": [
+        -3.8,
+        5.25,
+        -8.7
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1.1,
+        1.1,
+        0.18
+      ],
+      "color": [
+        0.9,
+        0.155,
+        0.018
+      ],
+      "metallic": 0.05,
+      "roughness": 0.7,
+      "is_static": true,
+      "visible": true
+    },
+    {
+      "id": 7,
+      "name": "Harbour signal board 1",
+      "mesh": "Cube",
+      "position": [
+        -2.6999999999999997,
+        5.25,
+        -8.7
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1.1,
+        1.1,
+        0.18
+      ],
+      "color": [
+        0.95,
+        0.86,
+        0.54
+      ],
+      "metallic": 0.05,
+      "roughness": 0.7,
+      "is_static": true,
+      "visible": true
+    },
+    {
+      "id": 8,
+      "name": "Harbour signal board 2",
+      "mesh": "Cube",
+      "position": [
+        -1.5999999999999996,
+        5.25,
+        -8.7
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1.1,
+        1.1,
+        0.18
+      ],
+      "color": [
+        0.9,
+        0.155,
+        0.018
+      ],
+      "metallic": 0.05,
+      "roughness": 0.7,
+      "is_static": true,
+      "visible": true
+    },
+    {
+      "id": 9,
+      "name": "Harbour signal board 3",
+      "mesh": "Cube",
+      "position": [
+        -0.49999999999999956,
+        5.25,
+        -8.7
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1.1,
+        1.1,
+        0.18
+      ],
+      "color": [
+        0.95,
+        0.86,
+        0.54
+      ],
+      "metallic": 0.05,
+      "roughness": 0.7,
+      "is_static": true,
+      "visible": true
+    },
+    {
+      "id": 10,
+      "name": "Harbour signal board 4",
+      "mesh": "Cube",
+      "position": [
+        0.6000000000000005,
+        5.25,
+        -8.7
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1.1,
+        1.1,
+        0.18
+      ],
+      "color": [
+        0.9,
+        0.155,
+        0.018
+      ],
+      "metallic": 0.05,
+      "roughness": 0.7,
+      "is_static": true,
+      "visible": true
+    },
+    {
+      "id": 11,
+      "name": "Harbour signal board 5",
+      "mesh": "Cube",
+      "position": [
+        1.7000000000000002,
+        5.25,
+        -8.7
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1.1,
+        1.1,
+        0.18
+      ],
+      "color": [
+        0.95,
+        0.86,
+        0.54
+      ],
+      "metallic": 0.05,
+      "roughness": 0.7,
+      "is_static": true,
+      "visible": true
+    },
+    {
+      "id": 12,
+      "name": "Harbour signal board 6",
+      "mesh": "Cube",
+      "position": [
+        2.8000000000000007,
+        5.25,
+        -8.7
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1.1,
+        1.1,
+        0.18
+      ],
+      "color": [
+        0.9,
+        0.155,
+        0.018
+      ],
+      "metallic": 0.05,
+      "roughness": 0.7,
+      "is_static": true,
+      "visible": true
+    }
+  ]
+}

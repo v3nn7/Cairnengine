@@ -1,0 +1,7 @@
+{
+  "name": "Tidal Court",
+  "version": "0.1.0",
+  "engine_version": "0.1.0",
+  "entry_scene": "tidal-court.cairn",
+  "description": "An original salt-worn stone arcade, shelves and deep tidal channel."
+}

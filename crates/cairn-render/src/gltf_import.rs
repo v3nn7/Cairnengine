@@ -1,12 +1,12 @@
-//! Loads the first triangle mesh from a `.glb` or `.gltf` + `.bin` file
-//! into the renderer's position/normal vertex layout.
-//!
-//! Skips skinning, textures, Draco, and data-URI buffers.
+//! Static glTF scenes baked into model space, with one index range per primitive.
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
-use glam::Vec3;
+use crate::gltf_loader::{
+    GltfAlphaMode, GltfMaterial, GltfMesh, GltfNode, GltfPbrMetallicRoughness, GltfScene,
+};
+use anyhow::{Context, Result, bail, ensure};
+use glam::{Mat4, Quat, Vec3};
 use serde::Deserialize;
 
 use crate::mesh::Vertex;
@@ -21,9 +21,66 @@ const MODE_TRIANGLES: u32 = 4;
 pub struct ImportedMesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    /// TEXCOORD_0 parallel to vertices.
+    pub uvs: Vec<[f32; 2]>,
+    /// Zero w selects the derivative-based tangent frame.
+    pub tangents: Vec<[f32; 4]>,
+    pub images: std::collections::HashMap<usize, image::RgbaImage>,
+    pub parts: Vec<MeshPart>,
+    pub warnings: Vec<String>,
 }
 
-/// Reads a `.glb` or `.gltf` file and returns the first mesh.
+impl ImportedMesh {
+    /// Bounds of the drawn geometry in model space.
+    pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
+        let mut positions = self
+            .indices
+            .iter()
+            .map(|&i| Vec3::from(self.vertices[i as usize].position));
+        let first = positions.next()?;
+        Some(positions.fold((first, first), |(min, max), p| (min.min(p), max.max(p))))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct MeshPart {
+    pub indices: std::ops::Range<u32>,
+    pub material: GltfPbrMetallicRoughness,
+    /// Base color, metallic-roughness and normal, in shader binding order.
+    pub maps: [Option<TextureRef>; 3],
+    pub normal_scale: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TextureRef {
+    pub image: usize,
+    pub sampler: TextureSampler,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextureSampler {
+    pub wrap_s: Option<u32>,
+    pub wrap_t: Option<u32>,
+    pub min_filter: Option<u32>,
+    pub mag_filter: Option<u32>,
+}
+
+#[derive(Deserialize, Debug)]
+struct Texture {
+    source: Option<usize>,
+    sampler: Option<usize>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct ImageSource {
+    buffer_view: Option<usize>,
+    mime_type: Option<String>,
+    uri: Option<String>,
+}
+
+/// Reads a `.glb` or `.gltf` file and imports its active scene.
 pub fn import_gltf_file(path: &Path) -> Result<ImportedMesh> {
     let bytes = std::fs::read(path)
         .with_context(|| format!("failed to read glTF file '{}'", path.display()))?;
@@ -41,7 +98,7 @@ pub fn import_gltf_bytes(bytes: &[u8], base_dir: Option<&Path>) -> Result<Import
     }
 }
 
-fn parse_glb(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
+pub(crate) fn parse_glb(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     if bytes.len() < 20 {
         bail!("GLB is too small");
     }
@@ -53,7 +110,7 @@ fn parse_glb(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
         bail!("unsupported GLB version {version}");
     }
     let total = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-    if total > bytes.len() || total < 20 {
+    if total != bytes.len() || total < 20 {
         bail!("GLB length {total} does not match the buffer");
     }
     let mut offset = 12usize;
@@ -63,7 +120,7 @@ fn parse_glb(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
         let len = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
         let ty = &bytes[offset + 4..offset + 8];
         offset += 8;
-        if offset + len > total {
+        if len > total - offset || len % 4 != 0 {
             bail!("GLB chunk extends past the file length");
         }
         let chunk = &bytes[offset..offset + len];
@@ -74,6 +131,7 @@ fn parse_glb(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
         }
         offset += len;
     }
+    ensure!(offset == total, "truncated GLB chunk header");
     let json = json.ok_or_else(|| anyhow::anyhow!("GLB has no JSON chunk"))?;
     Ok((json, bin.unwrap_or_default()))
 }
@@ -82,6 +140,19 @@ fn parse_glb(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
 #[serde(rename_all = "camelCase")]
 struct Doc {
     #[serde(default)]
+    images: Vec<ImageSource>,
+    #[serde(default)]
+    textures: Vec<Texture>,
+    #[serde(default)]
+    samplers: Vec<TextureSampler>,
+    scene: Option<usize>,
+    #[serde(default)]
+    scenes: Vec<GltfScene>,
+    #[serde(default)]
+    nodes: Vec<GltfNode>,
+    #[serde(default)]
+    materials: Vec<GltfMaterial>,
+    #[serde(default)]
     meshes: Vec<GltfMesh>,
     #[serde(default)]
     buffers: Vec<GltfBuffer>,
@@ -89,26 +160,6 @@ struct Doc {
     buffer_views: Vec<BufferView>,
     #[serde(default)]
     accessors: Vec<Accessor>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GltfMesh {
-    #[serde(default)]
-    primitives: Vec<Primitive>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Primitive {
-    #[serde(default)]
-    attributes: serde_json::Map<String, serde_json::Value>,
-    #[serde(default)]
-    indices: Option<usize>,
-    #[serde(default = "triangles")]
-    mode: u32,
-}
-
-fn triangles() -> u32 {
-    MODE_TRIANGLES
 }
 
 #[derive(Debug, Deserialize)]
@@ -134,6 +185,9 @@ struct BufferView {
 #[serde(rename_all = "camelCase")]
 struct Accessor {
     #[serde(default)]
+    normalized: bool,
+    sparse: Option<serde_json::Value>,
+    #[serde(default)]
     buffer_view: Option<usize>,
     #[serde(default)]
     byte_offset: usize,
@@ -148,18 +202,75 @@ fn decode_mesh(
     base_dir: Option<&Path>,
     glb_bin: Option<&[u8]>,
 ) -> Result<ImportedMesh> {
-    let doc: Doc = serde_json::from_slice(json).context("glTF JSON")?;
-    let mesh = doc
-        .meshes
-        .first()
-        .ok_or_else(|| anyhow::anyhow!("glTF has no meshes"))?;
-
+    let raw: serde_json::Value = serde_json::from_slice(json).context("glTF JSON")?;
+    let mut warnings = Vec::new();
+    if let Some(asset) = raw.get("asset") {
+        ensure!(asset["version"] == "2.0", "expected glTF 2.0");
+    }
+    ensure!(
+        raw["extensionsRequired"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "unsupported required glTF extensions: {}",
+        raw["extensionsRequired"]
+    );
+    if raw["meshes"].as_array().into_iter().flatten().any(|m| {
+        m["primitives"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|p| p.get("targets").is_some())
+    }) {
+        warnings.push("Morph targets ignored, using base geometry".into());
+    }
+    for field in ["animations", "skins", "cameras", "extensionsUsed"] {
+        if raw[field].as_array().is_some_and(|v| !v.is_empty()) {
+            warnings.push(format!("Static import ignores {field}"));
+        }
+    }
+    for node in raw["nodes"].as_array().into_iter().flatten() {
+        ensure!(
+            node.get("matrix").is_none()
+                || ["translation", "rotation", "scale"]
+                    .iter()
+                    .all(|k| node.get(k).is_none()),
+            "node mixes matrix and TRS"
+        );
+    }
+    for name in ["occlusionTexture", "emissiveTexture"] {
+        if raw["materials"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|m| m.get(name).is_some())
+        {
+            warnings.push(format!("Ignoring unsupported {name}"));
+        }
+    }
+    let doc: Doc = serde_json::from_value(raw).context("glTF structure")?;
+    ensure!(!doc.meshes.is_empty(), "glTF has no meshes");
+    if doc.scenes.len() > 1 {
+        warnings.push("Only the active glTF scene is imported".into());
+    }
+    if doc.materials.iter().any(|m| {
+        m.alpha_mode != GltfAlphaMode::Opaque || m.double_sided || m.emissive_factor != [0.; 3]
+    }) {
+        warnings.push("Alpha modes, double-sided and emissive materials are ignored".into());
+    }
     let mut buffers: Vec<Option<Vec<u8>>> = Vec::with_capacity(doc.buffers.len());
+    ensure!(
+        glb_bin.is_none() || doc.buffers.len() == 1,
+        "GLB must contain a single embedded buffer"
+    );
     for (index, buffer) in doc.buffers.iter().enumerate() {
         if index == 0
             && let Some(bin) = glb_bin
         {
-            buffers.push(Some(bin[..buffer.byte_length.min(bin.len())].to_vec()));
+            ensure!(
+                buffer.uri.is_none() && buffer.byte_length <= bin.len(),
+                "invalid GLB binary buffer length or URI"
+            );
+            buffers.push(Some(bin[..buffer.byte_length].to_vec()));
             continue;
         }
         let Some(uri) = buffer.uri.as_deref() else {
@@ -172,74 +283,347 @@ fn decode_mesh(
         let path = resolve_uri(uri, base_dir)?;
         let bytes = std::fs::read(&path)
             .with_context(|| format!("failed to read glTF buffer '{}'", path.display()))?;
-        buffers.push(Some(bytes));
+        ensure!(bytes.len() >= buffer.byte_length, "truncated glTF buffer");
+        buffers.push(Some(bytes[..buffer.byte_length].to_vec()));
     }
 
-    let mut positions = Vec::new();
-    let mut normals: Option<Vec<[f32; 3]>> = None;
-    let mut indices = Vec::new();
-
-    for primitive in &mesh.primitives {
-        if primitive.mode != MODE_TRIANGLES {
-            continue;
-        }
-        let Some(pos_index) = attr_index(&primitive.attributes, "POSITION") else {
-            continue;
-        };
-        let prim_pos = read_vec3(&doc, &buffers, pos_index)?;
-        let base = positions.len() as u32;
-        let prim_indices = if let Some(accessor) = primitive.indices {
-            read_indices(&doc, &buffers, accessor)?
-        } else if prim_pos.len() % 3 == 0 {
-            (0..prim_pos.len() as u32).collect()
-        } else {
-            bail!("non-indexed triangle positions are not divisible by 3");
-        };
-        if let Some(normal_index) = attr_index(&primitive.attributes, "NORMAL") {
-            if normals.is_none() {
-                normals = Some(vec![[0.0, 0.0, 0.0]; positions.len()]);
-            }
-            let prim_normals = read_vec3(&doc, &buffers, normal_index)?;
-            if prim_normals.len() == prim_pos.len() {
-                normals.as_mut().unwrap().extend(prim_normals);
-            } else if let Some(dst) = normals.as_mut() {
-                dst.extend(std::iter::repeat_n([0.0, 0.0, 0.0], prim_pos.len()));
-            }
-        } else if let Some(dst) = normals.as_mut() {
-            dst.extend(std::iter::repeat_n([0.0, 0.0, 0.0], prim_pos.len()));
-        }
-        positions.extend(prim_pos);
-        for index in prim_indices {
-            indices.push(base + index);
-        }
-    }
-
-    if positions.is_empty() || indices.is_empty() {
-        bail!("first mesh has no triangle positions");
-    }
-
-    let mut generated = match normals {
-        Some(normals) if normals.len() == positions.len() => normals,
-        _ => vec![[0.0, 0.0, 0.0]; positions.len()],
+    let mut out = ImportedMesh {
+        vertices: vec![],
+        indices: vec![],
+        uvs: vec![],
+        tangents: vec![],
+        images: Default::default(),
+        parts: vec![],
+        warnings,
     };
-    let flat = flat_normals(&positions, &indices);
-    for (slot, face) in generated.iter_mut().zip(flat) {
-        if *slot == [0.0, 0.0, 0.0] {
-            *slot = face;
+    for (mesh_id, world) in mesh_instances(&doc)? {
+        let mesh = doc.meshes.get(mesh_id).context("missing node mesh")?;
+        ensure!(
+            !mesh.primitives.is_empty(),
+            "mesh {mesh_id} has no primitives"
+        );
+        for (i, prim) in mesh.primitives.iter().enumerate() {
+            if prim.mode != MODE_TRIANGLES {
+                out.warnings.push(format!(
+                    "Skipped mesh {mesh_id} primitive {i}: mode {} is not TRIANGLES",
+                    prim.mode
+                ));
+                continue;
+            }
+            append_primitive(&mut out, &doc, &buffers, prim, world)
+                .with_context(|| format!("mesh {mesh_id}, primitive {i}"))?;
         }
     }
-
-    let vertices = positions
-        .into_iter()
-        .zip(generated)
-        .map(|(position, normal)| Vertex { position, normal })
-        .collect();
-
-    Ok(ImportedMesh { vertices, indices })
+    ensure!(
+        !out.indices.is_empty(),
+        "active scene has no supported triangles"
+    );
+    out.warnings.sort();
+    out.warnings.dedup();
+    Ok(out)
 }
 
-fn attr_index(attrs: &serde_json::Map<String, serde_json::Value>, name: &str) -> Option<usize> {
-    attrs.get(name)?.as_u64().map(|v| v as usize)
+fn mesh_instances(doc: &Doc) -> Result<Vec<(usize, Mat4)>> {
+    if doc.nodes.is_empty() && doc.scenes.is_empty() && doc.scene.is_none() {
+        // Older mesh-only files have no scene graph.
+        return Ok((0..doc.meshes.len()).map(|i| (i, Mat4::IDENTITY)).collect());
+    }
+    let roots = if doc.scenes.is_empty() && doc.scene.is_none() {
+        let mut child = vec![false; doc.nodes.len()];
+        for &i in doc.nodes.iter().flat_map(|n| &n.children) {
+            *child.get_mut(i).context("invalid child node")? = true;
+        }
+        (0..doc.nodes.len()).filter(|&i| !child[i]).collect()
+    } else {
+        doc.scenes
+            .get(doc.scene.unwrap_or(0))
+            .context("missing active scene")?
+            .nodes
+            .clone()
+    };
+    let mut stack: Vec<_> = roots
+        .into_iter()
+        .rev()
+        .map(|i| (i, Mat4::IDENTITY))
+        .collect();
+    let mut visited = vec![false; doc.nodes.len()];
+    let mut result = Vec::new();
+    while let Some((i, parent)) = stack.pop() {
+        let n = doc.nodes.get(i).context("missing glTF node")?;
+        ensure!(!visited[i], "cycle or repeated node {i}");
+        visited[i] = true;
+        let local = if let Some(matrix) = &n.matrix {
+            Mat4::from_cols_array(matrix)
+        } else {
+            let q = Quat::from_array(n.rotation);
+            ensure!(
+                (q.length_squared() - 1.).abs() < 0.001,
+                "invalid node rotation"
+            );
+            Mat4::from_scale_rotation_translation(
+                n.scale.into(),
+                q.normalize(),
+                n.translation.into(),
+            )
+        };
+        let world = parent * local;
+        ensure!(
+            world.is_finite() && world.row(3) == glam::Vec4::W,
+            "invalid transform for node {i}"
+        );
+        if let Some(id) = n.mesh {
+            result.push((id, world));
+        }
+        stack.extend(n.children.iter().rev().map(|&j| (j, world)));
+    }
+    ensure!(
+        !doc.scenes.is_empty() || visited.iter().all(|&v| v),
+        "cycle in node hierarchy"
+    );
+    Ok(result)
+}
+
+fn resolve_map(
+    out: &mut ImportedMesh,
+    doc: &Doc,
+    buffers: &[Option<Vec<u8>>],
+    info: &crate::gltf_loader::GltfTextureInfo,
+) -> Result<Option<TextureRef>> {
+    let texture = doc.textures.get(info.index).context("missing texture")?;
+    let image = texture.source.context("missing texture source")?;
+    let src = doc.images.get(image).context("missing source image")?;
+    if src.uri.is_some() {
+        ensure!(src.buffer_view.is_none(), "image mixes URI and bufferView");
+        out.warnings.push(format!(
+            "Skipped image {image}: URI images are unsupported, using material factors."
+        ));
+        return Ok(None);
+    }
+    ensure!(info.tex_coord == 0, "only TEXCOORD_0 is supported");
+    let sampler = match texture.sampler {
+        Some(i) => *doc.samplers.get(i).context("missing sampler")?,
+        None => TextureSampler::default(),
+    };
+    ensure!(
+        [sampler.wrap_s, sampler.wrap_t]
+            .into_iter()
+            .flatten()
+            .all(|v| matches!(v, 33071 | 33648 | 10497))
+            && matches!(sampler.mag_filter, None | Some(9728 | 9729))
+            && matches!(sampler.min_filter, None | Some(9728 | 9729 | 9984..=9987)),
+        "invalid texture sampler"
+    );
+    if !out.images.contains_key(&image) {
+        let format = match src.mime_type.as_deref() {
+            Some("image/png") => image::ImageFormat::Png,
+            Some("image/jpeg") => image::ImageFormat::Jpeg,
+            _ => bail!("expected embedded PNG or JPEG"),
+        };
+        let view = doc
+            .buffer_views
+            .get(src.buffer_view.context("missing image bufferView")?)
+            .context("invalid image bufferView")?;
+        let data = buffers
+            .get(view.buffer)
+            .and_then(Option::as_deref)
+            .and_then(|b| b.get(view.byte_offset..))
+            .and_then(|b| b.get(..view.byte_length))
+            .context("image outside buffer")?;
+        let reader = || image::ImageReader::with_format(std::io::Cursor::new(data), format);
+        let (w, h) = reader()
+            .into_dimensions()
+            .context("invalid embedded image header")?;
+        let used: usize = out.images.values().map(|img| img.as_raw().len()).sum();
+        ensure!(
+            w > 0
+                && h > 0
+                && w <= 8192
+                && h <= 8192
+                && used + 4 * w as usize * h as usize <= 256 * 1024 * 1024,
+            "texture exceeds 8192px or 256 MiB model budget"
+        );
+        let mut decoder = reader();
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(256 * 1024 * 1024);
+        decoder.limits(limits);
+        out.images.insert(
+            image,
+            decoder
+                .decode()
+                .context("invalid embedded image")?
+                .into_rgba8(),
+        );
+    }
+    Ok(Some(TextureRef { image, sampler }))
+}
+
+fn append_primitive(
+    out: &mut ImportedMesh,
+    doc: &Doc,
+    buffers: &[Option<Vec<u8>>],
+    prim: &crate::gltf_loader::GltfPrimitive,
+    world: Mat4,
+) -> Result<()> {
+    for name in prim.attributes.keys() {
+        if !matches!(
+            name.as_str(),
+            "POSITION" | "NORMAL" | "TEXCOORD_0" | "TANGENT"
+        ) {
+            out.warnings.push(format!("Ignoring attribute {name}"));
+        }
+    }
+    let material = match prim.material {
+        Some(id) => doc
+            .materials
+            .get(id)
+            .context("missing material")?
+            .pbr_metallic_roughness
+            .clone(),
+        None => GltfPbrMetallicRoughness::default(),
+    };
+    ensure!(
+        material
+            .base_color_factor
+            .into_iter()
+            .chain([material.metallic_factor, material.roughness_factor])
+            .all(|x| (0.0..=1.0).contains(&x)),
+        "PBR factor outside 0..1"
+    );
+    let pos = read_vec3(
+        doc,
+        buffers,
+        *prim
+            .attributes
+            .get("POSITION")
+            .context("missing POSITION")?,
+    )?;
+    let mut idx = if let Some(id) = prim.indices {
+        read_indices(doc, buffers, id)?
+    } else {
+        ensure!(pos.len() % 3 == 0, "incomplete triangle");
+        (0..u32::try_from(pos.len())?).collect()
+    };
+    ensure!(
+        idx.iter().all(|&i| (i as usize) < pos.len()),
+        "index outside POSITION accessor"
+    );
+    let uv = prim
+        .attributes
+        .get("TEXCOORD_0")
+        .map(|&i| read_uv(doc, buffers, i))
+        .transpose()?;
+    let normal = prim
+        .material
+        .and_then(|id| doc.materials[id].normal_texture.as_ref());
+    let normal_scale = normal.map_or(1., |m| m.scale);
+    ensure!(normal_scale.is_finite(), "invalid normal scale");
+    let mut maps = [None; 3];
+    for (slot, info) in [
+        material.base_color_texture.as_ref(),
+        material.metallic_roughness_texture.as_ref(),
+        normal.map(|m| &m.info),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(info) = info {
+            maps[slot] = resolve_map(out, doc, buffers, info)
+                .with_context(|| format!("texture {}", info.index))?;
+            ensure!(
+                maps[slot].is_none() || uv.is_some(),
+                "textured primitive requires TEXCOORD_0"
+            );
+        }
+    }
+    let tangents = prim
+        .attributes
+        .get("TANGENT")
+        .map(|&i| read_tangents(doc, buffers, i, pos.len()))
+        .transpose()?;
+    let normals = prim
+        .attributes
+        .get("NORMAL")
+        .map(|&i| read_vec3(doc, buffers, i))
+        .transpose()?;
+    ensure!(
+        uv.as_ref().is_none_or(|v| v.len() == pos.len())
+            && normals.as_ref().is_none_or(|v| v.len() == pos.len()),
+        "attribute count mismatch"
+    );
+    let det = world.determinant();
+    ensure!(det.is_finite() && det != 0.0, "singular node transform");
+    let normal_matrix = world.inverse().transpose();
+    if det < 0.0 {
+        for t in idx.chunks_exact_mut(3) {
+            t.swap(1, 2);
+        }
+    }
+    let start = u32::try_from(out.indices.len())?;
+    // Split shared vertices for flat shading when the file omits normals.
+    let count = if normals.is_some() {
+        pos.len()
+    } else {
+        idx.len()
+    };
+    ensure!(
+        out.vertices.len() + count <= 4_000_000 && out.indices.len() + idx.len() <= 12_000_000,
+        "static model exceeds geometry budget"
+    );
+    let base = out.vertices.len() as u32;
+    let mut push = |i: usize, n: Vec3| -> Result<()> {
+        let position = world.transform_point3(pos[i].into());
+        ensure!(
+            position.is_finite() && n.is_finite() && n.length_squared() > 0.0,
+            "invalid transformed vertex or normal"
+        );
+        out.vertices.push(Vertex {
+            position: position.to_array(),
+            normal: n.to_array(),
+        });
+        let tangent = if let Some(ts) = &tangents {
+            let [x, y, z, w] = ts[i];
+            let t = world
+                .transform_vector3(Vec3::new(x, y, z))
+                .try_normalize()
+                .context("invalid tangent")?;
+            t.extend(w * det.signum()).to_array()
+        } else {
+            [0.; 4]
+        };
+        out.tangents.push(tangent);
+        out.uvs.push(uv.as_ref().map_or([0.; 2], |v| v[i]));
+        Ok(())
+    };
+    if let Some(ns) = normals {
+        for (i, n) in ns.into_iter().enumerate() {
+            push(
+                i,
+                normal_matrix
+                    .transform_vector3(n.into())
+                    .normalize_or_zero(),
+            )?;
+        }
+        out.indices.extend(idx.into_iter().map(|i| base + i));
+    } else {
+        for t in idx.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| world.transform_point3(pos[i as usize].into()));
+            let n = (b - a)
+                .cross(c - a)
+                .try_normalize()
+                .context("degenerate triangle without normals")?;
+            for &i in t {
+                push(i as usize, n)?;
+            }
+        }
+        out.indices.extend(base..base + count as u32);
+    }
+    out.parts.push(MeshPart {
+        indices: start..out.indices.len() as u32,
+        material,
+        maps,
+        normal_scale,
+    });
+    Ok(())
 }
 
 fn resolve_uri(uri: &str, base_dir: Option<&Path>) -> Result<PathBuf> {
@@ -305,8 +689,78 @@ fn view_bytes<'a>(
     if start > view_end || view_end > buffer.len() {
         bail!("accessor {accessor_index} is outside its buffer view");
     }
+    ensure!(accessor.sparse.is_none(), "sparse accessors unsupported");
+    ensure!(
+        accessor.count > 0 && accessor.count <= 12_000_000,
+        "invalid or excessive accessor count"
+    );
     let stride = view.byte_stride.unwrap_or(0);
+    ensure!(
+        view.byte_stride.is_none() || (4..=252).contains(&stride) && stride % 4 == 0,
+        "invalid byteStride"
+    );
     Ok((&buffer[start..view_end], accessor, stride))
+}
+
+fn read_tangents(
+    doc: &Doc,
+    buffers: &[Option<Vec<u8>>],
+    i: usize,
+    count: usize,
+) -> Result<Vec<[f32; 4]>> {
+    let (bytes, a, stride) = view_bytes(doc, buffers, i)?;
+    let stride = if stride == 0 { 16 } else { stride };
+    ensure!(
+        a.ty == "VEC4"
+            && a.component_type == GL_FLOAT
+            && a.count == count
+            && stride >= 16
+            && (count - 1) * stride + 16 <= bytes.len(),
+        "invalid TANGENT accessor"
+    );
+    bytes
+        .chunks(stride)
+        .take(count)
+        .map(|v| {
+            let t: [f32; 4] = std::array::from_fn(|j| {
+                f32::from_le_bytes(v[j * 4..j * 4 + 4].try_into().unwrap())
+            });
+            ensure!(
+                t.iter().all(|f| f.is_finite()) && t[3].abs() == 1.0,
+                "invalid tangent handedness or direction"
+            );
+            Ok(t)
+        })
+        .collect()
+}
+
+fn read_uv(doc: &Doc, buffers: &[Option<Vec<u8>>], i: usize) -> Result<Vec<[f32; 2]>> {
+    let (bytes, a, stride) = view_bytes(doc, buffers, i)?;
+    ensure!(a.ty == "VEC2", "TEXCOORD_0 must be VEC2");
+    let width = match (a.component_type, a.normalized) {
+        (GL_FLOAT, false) => 8,
+        (5121, true) => 2,
+        (GL_UNSIGNED_SHORT, true) => 4,
+        _ => bail!("unsupported UV encoding"),
+    };
+    let step = if stride == 0 { width } else { stride };
+    ensure!(
+        step >= width && (a.count - 1) * step + width <= bytes.len(),
+        "invalid UV range"
+    );
+    bytes
+        .chunks(step)
+        .take(a.count)
+        .map(|v| {
+            let uv = [0, 1].map(|j| match width {
+                2 => v[j] as f32 / 255.,
+                4 => u16::from_le_bytes([v[j * 2], v[j * 2 + 1]]) as f32 / 65535.,
+                _ => f32::from_le_bytes(v[j * 4..j * 4 + 4].try_into().unwrap()),
+            });
+            ensure!(uv.iter().all(|x| x.is_finite()), "non-finite UV");
+            Ok(uv)
+        })
+        .collect()
 }
 
 fn read_vec3(
@@ -319,6 +773,10 @@ fn read_vec3(
         bail!("POSITION/NORMAL accessors must be FLOAT VEC3");
     }
     let stride = if stride == 0 { 12 } else { stride };
+    ensure!(
+        stride >= 12 && (accessor.count - 1) * stride + 12 <= bytes.len(),
+        "invalid VEC3 range"
+    );
     let mut out = Vec::with_capacity(accessor.count);
     for i in 0..accessor.count {
         let at = i * stride;
@@ -342,14 +800,19 @@ fn read_indices(doc: &Doc, buffers: &[Option<Vec<u8>>], accessor_index: usize) -
         bail!("index accessor must be SCALAR");
     }
     let width = match accessor.component_type {
+        5121 => 1,
         GL_UNSIGNED_SHORT => 2,
         GL_UNSIGNED_INT => 4,
         _ => bail!(
-            "index component type {} is not u16 or u32",
+            "index component type {} is not u8, u16 or u32",
             accessor.component_type
         ),
     };
     let stride = if stride == 0 { width } else { stride };
+    ensure!(
+        stride >= width && (accessor.count - 1) * stride + width <= bytes.len(),
+        "invalid index range"
+    );
     if accessor.count % 3 != 0 {
         bail!("index count {} is not divisible by 3", accessor.count);
     }
@@ -359,7 +822,9 @@ fn read_indices(doc: &Doc, buffers: &[Option<Vec<u8>>], accessor_index: usize) -
         if at + width > bytes.len() {
             bail!("index accessor ran past its buffer");
         }
-        let index = if width == 2 {
+        let index = if width == 1 {
+            bytes[at] as u32
+        } else if width == 2 {
             u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as u32
         } else {
             u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
@@ -369,31 +834,260 @@ fn read_indices(doc: &Doc, buffers: &[Option<Vec<u8>>], accessor_index: usize) -
     Ok(out)
 }
 
-fn flat_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
-    let mut normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    for tri in indices.as_chunks::<3>().0 {
-        let ids = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
-        if ids.iter().any(|i| *i >= positions.len()) {
-            continue;
-        }
-        let a = Vec3::from(positions[ids[0]]);
-        let b = Vec3::from(positions[ids[1]]);
-        let c = Vec3::from(positions[ids[2]]);
-        let n = (b - a).cross(c - a);
-        if n.length_squared() < 1e-12 {
-            continue;
-        }
-        let n = n.normalize().to_array();
-        for id in ids {
-            normals[id] = n;
-        }
-    }
-    normals
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ARCH: &[u8] = include_bytes!("../../../examples/stone-arch/assets/arch.glb");
+
+    #[test]
+    fn arch_draws_indexed_stone_and_nonindexed_bronze_with_nested_transform() {
+        let mesh = import_gltf_bytes(ARCH, None).unwrap();
+        assert!(mesh.warnings.is_empty());
+        assert_eq!(mesh.parts.len(), 3);
+        let stone = &mesh.parts[0];
+        let band = &mesh.parts[1];
+        let diamond = &mesh.parts[2];
+        assert_eq!(stone.material.roughness_factor, 0.86);
+        assert_eq!(stone.material.metallic_factor, 0.);
+        assert_eq!(band.material, diamond.material);
+        assert_eq!(diamond.material.base_color_factor, [0.96, 0.39, 0.08, 1.]);
+        assert_eq!(diamond.material.metallic_factor, 0.85);
+        assert_eq!(diamond.material.roughness_factor, 0.26);
+        assert_eq!(stone.indices.end, band.indices.start);
+        assert_eq!(band.indices.end, diamond.indices.start);
+        assert_eq!(diamond.indices.len(), 84);
+        assert_eq!(diamond.indices.end as usize, mesh.indices.len());
+        let i = mesh.indices[diamond.indices.start as usize] as usize;
+        assert_eq!(mesh.uvs[i + 1], [1., 0.]);
+        let rotation = Mat4::from_rotation_y(0.3);
+        let expected = rotation.transform_point3(Vec3::new(0., 4.2 - 0.306, 0.635));
+        assert!(expected.abs_diff_eq(mesh.vertices[i].position.into(), 1e-5));
+        assert!(
+            rotation
+                .transform_vector3(Vec3::Z)
+                .abs_diff_eq(mesh.vertices[i].normal.into(), 1e-5)
+        );
+    }
+
+    #[test]
+    fn embedded_maps_are_shared_and_keep_linear_channel_data() {
+        let model = import_gltf_bytes(ARCH, None).unwrap();
+        assert_eq!(model.images.len(), 6);
+        let stone = &model.parts[0];
+        let bronze = &model.parts[1];
+        assert_eq!(stone.maps.map(|m| m.unwrap().image), [0, 1, 2]);
+        assert_eq!(bronze.maps.map(|m| m.unwrap().image), [3, 4, 5]);
+        assert_eq!(model.parts[2].maps, bronze.maps);
+        assert_eq!(stone.normal_scale, 0.85);
+        assert_eq!(bronze.normal_scale, 0.7);
+        let mr = &model.images[&1];
+        assert_eq!(mr.dimensions(), (128, 128));
+        assert!(mr.pixels().all(|p| p[0] == 255 && p[1] > 0 && p[2] == 0));
+        assert!(model.images[&2].pixels().any(|p| p[0] > 140 && p[2] > 200));
+        assert_eq!(model.tangents.len(), model.vertices.len());
+    }
+
+    #[test]
+    fn bad_texture_references_missing_uv_and_invalid_png_are_errors() {
+        let (json, mut bin) = parse_glb(ARCH).unwrap();
+        let original: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        for (ptr, value, reason) in [
+            (
+                "/textures/0/source",
+                serde_json::json!(999),
+                "missing source image",
+            ),
+            (
+                "/images/0/bufferView",
+                serde_json::json!(999),
+                "invalid image bufferView",
+            ),
+            (
+                "/images/0/mimeType",
+                serde_json::json!("image/gif"),
+                "PNG or JPEG",
+            ),
+            (
+                "/materials/0/normalTexture",
+                serde_json::json!({"index":2,"texCoord":1}),
+                "only TEXCOORD_0",
+            ),
+            (
+                "/meshes/0/primitives/0/attributes",
+                serde_json::json!({"POSITION":0}),
+                "requires TEXCOORD_0",
+            ),
+        ] {
+            let mut doc = original.clone();
+            *doc.pointer_mut(ptr).unwrap() = value;
+            let err =
+                decode_mesh(&serde_json::to_vec(&doc).unwrap(), None, Some(&bin)).unwrap_err();
+            assert!(format!("{err:#}").contains(reason), "{err:#}");
+        }
+        let view = original["images"][0]["bufferView"].as_u64().unwrap() as usize;
+        let offset = original["bufferViews"][view]["byteOffset"]
+            .as_u64()
+            .unwrap() as usize;
+        bin[offset] = 0;
+        let err = decode_mesh(&json, None, Some(&bin)).unwrap_err();
+        assert!(format!("{err:#}").contains("image header"));
+    }
+
+    #[test]
+    fn uri_image_keeps_material_factors_and_other_maps() {
+        let (json, bin) = parse_glb(ARCH).unwrap();
+        let mut doc: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        doc["images"][0] = serde_json::json!({"uri":"legacy.png"});
+        let model = decode_mesh(&serde_json::to_vec(&doc).unwrap(), None, Some(&bin)).unwrap();
+        let part = &model.parts[0];
+        assert!(part.maps[0].is_none());
+        assert!(part.maps[1].is_some() && part.maps[2].is_some());
+        assert_eq!(part.material.base_color_factor, [0.62, 0.49, 0.35, 1.0]);
+        assert!(!model.images.contains_key(&0));
+        assert!(
+            model
+                .warnings
+                .iter()
+                .any(|w| w.contains("URI images are unsupported"))
+        );
+    }
+
+    #[test]
+    fn jpeg_and_default_normal_scale() {
+        let (json, mut bin) = parse_glb(ARCH).unwrap();
+        let mut doc: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        let mut jpg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpg)
+            .encode(&[180, 90, 35], 1, 1, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let view = doc["images"][0]["bufferView"].as_u64().unwrap() as usize;
+        doc["images"][0]["mimeType"] = serde_json::json!("image/jpeg");
+        doc["bufferViews"][view] =
+            serde_json::json!({"buffer":0,"byteOffset":bin.len(),"byteLength":jpg.len()});
+        bin.extend(jpg);
+        doc["buffers"][0]["byteLength"] = serde_json::json!(bin.len());
+        doc["materials"][0]["normalTexture"] = serde_json::json!({"index":2});
+        let model = decode_mesh(&serde_json::to_vec(&doc).unwrap(), None, Some(&bin)).unwrap();
+        assert_eq!(model.images[&0].dimensions(), (1, 1));
+        assert_eq!(model.parts[0].normal_scale, 1.);
+    }
+
+    #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn each_map_changes_the_headless_render() -> Result<()> {
+        use crate::{GpuContext, SceneRenderer, ShadingMode};
+        use cairn_scene::{FlyCamera, Scene};
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/stone-arch");
+        let mut scene = Scene::load(&root.join("arch.cairn"))?;
+        let gpu = GpuContext::new_headless(384, 216)?;
+        let mut renderer = SceneRenderer::new_headless(&gpu.device);
+        renderer.set_show_grid(false);
+        let dir = std::env::temp_dir().join(format!("cairn-maps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        renderer.set_project_root(&dir);
+        let (json, bin) = parse_glb(ARCH)?;
+        let mut render = |name: &str, mode| -> Result<Vec<u8>> {
+            let mut doc: serde_json::Value = serde_json::from_slice(&json)?;
+            for material in doc["materials"].as_array_mut().unwrap() {
+                // Keep the normal-map signal measurable after mip filtering at this test resolution.
+                material["normalTexture"]["scale"] = serde_json::json!(6.0);
+                if name == "normalTexture" {
+                    material.as_object_mut().unwrap().remove(name);
+                } else {
+                    material["pbrMetallicRoughness"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove(name);
+                }
+            }
+            let mut header = serde_json::to_vec(&doc)?;
+            header.resize(header.len().next_multiple_of(4), b' ');
+            let mut file = ARCH[..20].to_vec();
+            file[8..12].copy_from_slice(&((28 + header.len() + bin.len()) as u32).to_le_bytes());
+            file[12..16].copy_from_slice(&(header.len() as u32).to_le_bytes());
+            file.extend(header);
+            file.extend((bin.len() as u32).to_le_bytes());
+            file.extend(b"BIN\0");
+            file.extend_from_slice(&bin);
+            let path = format!("{name}.glb");
+            std::fs::write(dir.join(&path), file)?;
+            scene.entities[1].mesh_path = Some(path);
+            let output = dir.join("frame.png");
+            renderer.render_to_png(
+                &gpu.device,
+                &gpu.queue,
+                384,
+                216,
+                &FlyCamera::default(),
+                &scene,
+                mode,
+                &output,
+            )?;
+            Ok(image::open(output)?.into_rgb8().into_raw())
+        };
+        for (map, mode) in [
+            ("baseColorTexture", ShadingMode::Unlit),
+            ("metallicRoughnessTexture", ShadingMode::Shaded),
+            ("normalTexture", ShadingMode::Normals),
+        ] {
+            let full = render("full", mode)?;
+            let disabled = render(map, mode)?;
+            let changed = full
+                .iter()
+                .zip(disabled)
+                .filter(|(a, b)| a.abs_diff(*b) > 2)
+                .count();
+            assert!(changed > 100, "{map} affected only {changed} channels");
+        }
+        // A replacement under the same asset path is picked up by the editor's Reload models.
+        scene.entities[1].mesh_path = Some("full.glb".to_owned());
+        let output = dir.join("frame.png");
+        let render_current = |renderer: &mut SceneRenderer| -> Result<Vec<u8>> {
+            renderer.render_to_png(
+                &gpu.device,
+                &gpu.queue,
+                384,
+                216,
+                &FlyCamera::default(),
+                &scene,
+                ShadingMode::Unlit,
+                &output,
+            )?;
+            Ok(image::open(&output)?.into_rgb8().into_raw())
+        };
+        let original = render_current(&mut renderer)?;
+        std::fs::copy(dir.join("baseColorTexture.glb"), dir.join("full.glb"))?;
+        assert_eq!(original, render_current(&mut renderer)?);
+        renderer.reload_project_models();
+        assert_ne!(original, render_current(&mut renderer)?);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_assets_fail_before_upload() {
+        assert!(import_gltf_bytes(&ARCH[..ARCH.len() - 1], None).is_err());
+        let (json, bin) = parse_glb(ARCH).unwrap();
+        let original: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        for (ptr, value, reason) in [
+            ("/nodes/1/children/0", 0, "cycle"),
+            ("/accessors/0/count", usize::MAX, "count"),
+            ("/meshes/0/primitives/0/material", 999, "material"),
+        ] {
+            let mut doc = original.clone();
+            *doc.pointer_mut(ptr).unwrap() = serde_json::json!(value);
+            let e = decode_mesh(&serde_json::to_vec(&doc).unwrap(), None, Some(&bin)).unwrap_err();
+            assert!(format!("{e:#}").contains(reason), "{e:#}");
+        }
+        let mut bad = bin;
+        let offset = original["bufferViews"][3]["byteOffset"].as_u64().unwrap() as usize;
+        bad[offset..offset + 2].fill(255);
+        assert!(
+            format!("{:#}", decode_mesh(&json, None, Some(&bad)).unwrap_err())
+                .contains("index outside")
+        );
+    }
 
     #[test]
     fn glb_triangle_roundtrip_positions_and_index_count() {

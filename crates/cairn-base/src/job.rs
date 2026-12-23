@@ -4,8 +4,27 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 type BoxedJob = Box<dyn FnOnce() + Send + 'static>;
+
+/// Cumulative timing for finished jobs on a profiled worker pool.
+///
+/// Durations use a monotonic wall clock. Queue wait includes submission and
+/// dispatch, and run time includes blocking and OS preemption.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct JobMetrics {
+    /// Jobs whose closures returned or unwound.
+    pub finished_jobs: u64,
+    /// Sum of the intervals from submit to start.
+    pub total_queue_wait: Duration,
+    /// Longest interval from submit to start.
+    pub max_queue_wait: Duration,
+    /// Sum of the intervals from start to finish across all workers.
+    pub total_run_time: Duration,
+    /// Longest interval from start to finish.
+    pub max_run_time: Duration,
+}
 
 struct QueueState {
     jobs: VecDeque<BoxedJob>,
@@ -27,14 +46,44 @@ impl Drop for PendingGuard<'_> {
     }
 }
 
+struct JobTimer<'a> {
+    metrics: &'a Mutex<JobMetrics>,
+    submitted_at: Instant,
+    started_at: Instant,
+}
+
+impl Drop for JobTimer<'_> {
+    fn drop(&mut self) {
+        let run_time = self.started_at.elapsed();
+        let queue_wait = self.started_at.duration_since(self.submitted_at);
+        let mut metrics = self.metrics.lock().unwrap();
+        metrics.finished_jobs = metrics.finished_jobs.saturating_add(1);
+        metrics.total_queue_wait = metrics.total_queue_wait.saturating_add(queue_wait);
+        metrics.max_queue_wait = metrics.max_queue_wait.max(queue_wait);
+        metrics.total_run_time = metrics.total_run_time.saturating_add(run_time);
+        metrics.max_run_time = metrics.max_run_time.max(run_time);
+    }
+}
+
 /// Multi-threaded job scheduler backing CPU-parallel engine tasks.
 pub struct JobSystem {
     shared: Arc<SharedQueue>,
     workers: Vec<JoinHandle<()>>,
+    metrics: Option<Arc<Mutex<JobMetrics>>>,
 }
 
 impl JobSystem {
     pub fn new(worker_count: usize) -> Self {
+        Self::start(worker_count, false)
+    }
+
+    /// Creates a scheduler that times worker jobs from [`Self::submit`] and
+    /// [`Self::spawn_result`].
+    pub fn new_profiled(worker_count: usize) -> Self {
+        Self::start(worker_count, true)
+    }
+
+    fn start(worker_count: usize, profiling: bool) -> Self {
         let count = worker_count.max(1);
         let shared = Arc::new(SharedQueue {
             state: Mutex::new(QueueState {
@@ -70,7 +119,11 @@ impl JobSystem {
                 .expect("spawn cairn job worker");
             workers.push(handle);
         }
-        Self { shared, workers }
+        Self {
+            shared,
+            workers,
+            metrics: profiling.then(Arc::default),
+        }
     }
 
     /// Returns the number of worker threads owned by this scheduler.
@@ -83,8 +136,32 @@ impl JobSystem {
         self.shared.pending.load(Ordering::Acquire)
     }
 
+    /// Returns a cumulative snapshot for a scheduler created with [`Self::new_profiled`].
+    ///
+    /// Each job enters the snapshot after its closure exits, before it stops
+    /// counting as pending. A typed result may arrive before the timing does.
+    pub fn metrics(&self) -> Option<JobMetrics> {
+        self.metrics
+            .as_ref()
+            .map(|metrics| *metrics.lock().unwrap())
+    }
+
     pub fn submit(&self, job: impl FnOnce() + Send + 'static) {
-        let boxed: BoxedJob = Box::new(job);
+        let boxed: BoxedJob = match &self.metrics {
+            Some(metrics) => {
+                let submitted_at = Instant::now();
+                let metrics = Arc::clone(metrics);
+                Box::new(move || {
+                    let _timer = JobTimer {
+                        metrics: &metrics,
+                        submitted_at,
+                        started_at: Instant::now(),
+                    };
+                    job();
+                })
+            }
+            None => Box::new(job),
+        };
         let mut state = self.shared.state.lock().unwrap();
         self.shared.pending.fetch_add(1, Ordering::AcqRel);
         state.jobs.push_back(boxed);
@@ -168,6 +245,7 @@ mod tests {
     #[test]
     fn job_system_runs_submitted_jobs_and_parallel_for() {
         let js = JobSystem::new(4);
+        assert_eq!(js.metrics(), None);
         let sum = Arc::new(AtomicUsize::new(0));
         for i in 1..=10 {
             let s = Arc::clone(&sum);

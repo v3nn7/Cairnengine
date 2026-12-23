@@ -1,0 +1,267 @@
+{
+  "name": "Transform Track Lab",
+  "entities": [
+    {
+      "id": 1,
+      "name": "Ground",
+      "box_collider": { "is_trigger": false, "center": [0, 0, 0], "size": [1, 1, 1] },
+      "position": [
+        0,
+        -0.1,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        12,
+        0.2,
+        12
+      ],
+      "color": [
+        0.2,
+        0.23,
+        0.25
+      ],
+      "mesh": "Cube",
+      "visible": true
+    },
+    {
+      "id": 2,
+      "name": "Joint",
+      "position": [
+        0,
+        1.8,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false
+    },
+    {
+      "id": 3,
+      "name": "Arm",
+      "position": [
+        0.5,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        0.14,
+        0.14
+      ],
+      "color": [
+        0.32,
+        0.68,
+        0.85
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "parent_id": 2
+    },
+    {
+      "id": 4,
+      "name": "Amber tip",
+      "position": [
+        1,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.17,
+        0.17,
+        0.17
+      ],
+      "color": [
+        0.95,
+        0.58,
+        0.17
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "parent_id": 2
+    },
+    {
+      "id": 5,
+      "name": "Camera",
+      "position": [
+        0,
+        1.9,
+        5
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "camera_component": {
+        "fov_deg": 60,
+        "near": 0.1,
+        "far": 200,
+        "is_main": true
+      }
+    }
+  ],
+  "sun_direction": [
+    -0.45,
+    -0.85,
+    -0.27
+  ],
+  "sun_color": [
+    1,
+    0.97,
+    0.9
+  ],
+  "ambient_color": [
+    0.3,
+    0.33,
+    0.38
+  ],
+  "next_id": 6,
+  "play_timeline": {
+    "duration": 2,
+    "current_time": 0,
+    "looping": true,
+    "playing": true,
+    "position_tracks": [
+      {
+        "entity_id": 2,
+        "interpolation": "Linear",
+        "keyframes": [
+          {
+            "time": 0,
+            "value": [
+              0,
+              1.8,
+              0
+            ]
+          },
+          {
+            "time": 1,
+            "value": [
+              0.5,
+              1.8,
+              0
+            ]
+          },
+          {
+            "time": 2,
+            "value": [
+              0,
+              1.8,
+              0
+            ]
+          }
+        ]
+      }
+    ],
+    "rotation_tracks": [
+      {
+        "entity_id": 2,
+        "interpolation": "Linear",
+        "keyframes": [
+          {
+            "time": 0,
+            "value": [
+              0,
+              0,
+              -0.5,
+              0.8660254
+            ]
+          },
+          {
+            "time": 1,
+            "value": [
+              0,
+              0,
+              0.5,
+              0.8660254
+            ]
+          },
+          {
+            "time": 2,
+            "value": [
+              0,
+              0,
+              -0.5,
+              0.8660254
+            ]
+          }
+        ]
+      }
+    ],
+    "scale_tracks": [
+      {
+        "entity_id": 4,
+        "interpolation": "SmoothStep",
+        "keyframes": [
+          {
+            "time": 0,
+            "value": [
+              0.17,
+              0.17,
+              0.17
+            ]
+          },
+          {
+            "time": 1,
+            "value": [
+              0.31,
+              0.31,
+              0.31
+            ]
+          },
+          {
+            "time": 2,
+            "value": [
+              0.17,
+              0.17,
+              0.17
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

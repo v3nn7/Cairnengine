@@ -7,8 +7,14 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+cairn-collab = { path = "../cairn-collab" }
+cairn-gameplay = { path = "../cairn-gameplay" }
 cairn-base.workspace = true
 cairn-scene.workspace = true
+cairn-dynamics.workspace = true
+cairn-procedural = { path = "../cairn-procedural" }
+serde.workspace = true
+cairn-sound.workspace = true
 cairn-tools.workspace = true
 cairn-render.workspace = true
 wgpu.workspace = true

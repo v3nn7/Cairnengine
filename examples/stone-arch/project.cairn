@@ -1,0 +1,7 @@
+{
+  "name": "Stone Arch",
+  "version": "0.1.0",
+  "engine_version": "0.1.0",
+  "entry_scene": "arch.cairn",
+  "description": "Textured sandstone gate with patinated bronze inlays"
+}

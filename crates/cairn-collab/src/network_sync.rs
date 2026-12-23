@@ -585,6 +585,7 @@ pub fn encode_delta(
 }
 
 /// Decodes `delta` against `base` (or empty world when `delta.base_tick` is `None`).
+/// The baseline may be a raw simulation snapshot and is quantized before use.
 pub fn decode_delta(
     base: Option<&WorldSnapshot>,
     delta: &SnapshotDelta,
@@ -594,7 +595,7 @@ pub fn decode_delta(
         return Err(DeltaError::InvalidQuantizationConfig);
     }
 
-    let mut entities: BTreeMap<NetworkEntityId, QuantizedEntityState> = match delta.base_tick {
+    let entities = match delta.base_tick {
         None => BTreeMap::new(),
         Some(expected) => {
             let base_snapshot = base.ok_or(DeltaError::BaseTickMismatch {
@@ -607,28 +608,60 @@ pub fn decode_delta(
                     actual: base_snapshot.tick,
                 });
             }
-            base_snapshot.quantize(config)
+            base_snapshot
+                .entities
+                .iter()
+                .map(|(&id, state)| (id, state.quantize(config).dequantize(config)))
+                .collect()
         }
     };
 
+    apply_replica_delta(entities, delta, config)
+}
+
+/// Apply changes to a validated, already decoded baseline. Avoid quantizing
+/// unchanged fields again when receiving a chain of updates on the wire.
+pub(crate) fn apply_replica_delta(
+    mut entities: BTreeMap<NetworkEntityId, EntityState>,
+    delta: &SnapshotDelta,
+    config: &QuantizationConfig,
+) -> Result<WorldSnapshot, DeltaError> {
     for &id in &delta.despawned {
         entities.remove(&id);
     }
 
     for (&id, entity_delta) in &delta.updated {
         let state = entities.get_mut(&id).ok_or(DeltaError::UnknownEntity(id))?;
-        entity_delta.apply(state)?;
+        let mut packed = state.quantize(config);
+        entity_delta.apply(&mut packed)?;
+        let changed = packed.dequantize(config);
+        // Repacking an unchanged rotation can select a different largest
+        // component near a tie. Only install fields sent by the host.
+        if entity_delta.mask & DELTA_POSITION != 0 {
+            state.position = changed.position;
+        }
+        if entity_delta.mask & DELTA_ROTATION != 0 {
+            state.rotation = changed.rotation;
+        }
+        if entity_delta.mask & DELTA_VELOCITY != 0 {
+            state.velocity = changed.velocity;
+        }
+        if entity_delta.mask & DELTA_SCALE != 0 {
+            state.scale = changed.scale;
+        }
+        if entity_delta.mask & DELTA_FLAGS != 0 {
+            state.flags = changed.flags;
+        }
     }
 
     for (&id, &spawn_state) in &delta.spawned {
-        entities.insert(id, spawn_state);
+        entities.insert(id, spawn_state.dequantize(config));
     }
 
-    let mut out = WorldSnapshot::new(delta.target_tick);
-    for (id, q_state) in entities {
-        out.insert(id, q_state.dequantize(config));
-    }
-    Ok(out)
+    Ok(WorldSnapshot {
+        tick: delta.target_tick,
+        entities,
+    })
 }
 
 /// Serializes a [`SnapshotDelta`] to compact JSON.

@@ -154,7 +154,7 @@ impl CompareOp {
     }
 }
 
-/// Boolean predicate evaluated against [`DialogueVariables`].
+/// Boolean predicate over dialogue variables and the runner's visit history.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum DialogueCondition {
@@ -168,6 +168,8 @@ pub enum DialogueCondition {
         cmp: CompareOp,
         value: DialogueValue,
     },
+    /// True if this runner has entered the node, including the current visit.
+    Visited { node_id: DialogueNodeId },
     /// True if every nested condition evaluates to true (empty is true).
     And { conditions: Vec<DialogueCondition> },
     /// True if at least one nested condition evaluates to true (empty is false).
@@ -249,6 +251,13 @@ impl DialogueCondition {
     /// Variable must be boolean `false`.
     pub fn is_false(key: impl Into<String>) -> Self {
         Self::eq(key, false)
+    }
+
+    /// Requires a previous or current visit to the given node.
+    pub fn visited(node_id: impl Into<DialogueNodeId>) -> Self {
+        Self::Visited {
+            node_id: node_id.into(),
+        }
     }
 
     /// Logical conjunction.
@@ -435,8 +444,18 @@ impl DialogueVariables {
         self.values.iter().map(|(k, v)| (k.as_str(), v))
     }
 
-    /// Evaluates a single [`DialogueCondition`] against these variables.
+    /// Evaluates a condition with empty visit history. Use
+    /// [`DialogueRunner::evaluate_condition`] for a running conversation.
     pub fn evaluate(&self, condition: &DialogueCondition) -> bool {
+        self.evaluate_with_history(condition, &BTreeSet::new())
+    }
+
+    fn evaluate_with_history(
+        &self,
+        condition: &DialogueCondition,
+        visited: &BTreeSet<DialogueNodeId>,
+    ) -> bool {
+        let evaluate = |c: &DialogueCondition| self.evaluate_with_history(c, visited);
         match condition {
             DialogueCondition::IsSet { key } => self.values.contains_key(key),
             DialogueCondition::IsUnset { key } => !self.values.contains_key(key),
@@ -446,9 +465,10 @@ impl DialogueVariables {
                 };
                 compare_values(actual, *cmp, value)
             }
-            DialogueCondition::And { conditions } => conditions.iter().all(|c| self.evaluate(c)),
-            DialogueCondition::Or { conditions } => conditions.iter().any(|c| self.evaluate(c)),
-            DialogueCondition::Not { condition } => !self.evaluate(condition),
+            DialogueCondition::Visited { node_id } => visited.contains(node_id),
+            DialogueCondition::And { conditions } => conditions.iter().all(evaluate),
+            DialogueCondition::Or { conditions } => conditions.iter().any(evaluate),
+            DialogueCondition::Not { condition } => !evaluate(condition),
         }
     }
 
@@ -1140,8 +1160,16 @@ pub struct DialogueStepResult {
     pub ended: bool,
 }
 
+// Borrow the live state when writing and own the decoded state when loading.
+#[derive(Serialize, Deserialize)]
+struct DialogueSave<R, V> {
+    graph_id: String,
+    runner: R,
+    variables: V,
+}
+
 /// Stateful cursor executing a [`DialogueGraph`] against [`DialogueVariables`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DialogueRunner {
     current_node: Option<DialogueNodeId>,
     visited_nodes: BTreeSet<DialogueNodeId>,
@@ -1170,6 +1198,52 @@ impl DialogueRunner {
     pub fn with_max_branch_hops(mut self, limit: usize) -> Self {
         self.max_branch_hops = limit;
         self
+    }
+
+    /// Saves the cursor, visited nodes, spent single-use choices, branch limit and variables.
+    pub fn save_json(
+        &self,
+        graph: &DialogueGraph,
+        vars: &DialogueVariables,
+    ) -> Result<String, serde_json::Error> {
+        if let Some((key, _)) = vars
+            .iter()
+            .find(|(_, value)| matches!(value, DialogueValue::Float(number) if !number.is_finite()))
+        {
+            return Err(serde::ser::Error::custom(format!(
+                "dialogue variable '{key}' is not a finite JSON number"
+            )));
+        }
+        serde_json::to_string(&DialogueSave {
+            graph_id: graph.id.clone(),
+            runner: self,
+            variables: vars,
+        })
+    }
+
+    /// Restores a save for this graph without executing mutations or emitting events.
+    /// An active cursor must still identify a line in the supplied graph.
+    pub fn load_json(
+        graph: &DialogueGraph,
+        json: &str,
+    ) -> Result<(Self, DialogueVariables), serde_json::Error> {
+        let save: DialogueSave<Self, DialogueVariables> = serde_json::from_str(json)?;
+        if save.graph_id != graph.id {
+            return Err(serde::de::Error::custom(format!(
+                "dialogue save belongs to graph '{}' instead of '{}'",
+                save.graph_id, graph.id
+            )));
+        }
+        if let Some(id) = save.runner.current_node_id()
+            && graph
+                .get_node(id)
+                .is_none_or(|node| node.kind != DialogueNodeKind::Line)
+        {
+            return Err(serde::de::Error::custom(format!(
+                "saved dialogue line '{id}' is missing or has changed kind"
+            )));
+        }
+        Ok((save.runner, save.variables))
     }
 
     /// Starts execution at `graph.entry`.
@@ -1231,6 +1305,15 @@ impl DialogueRunner {
     pub fn reset_history(&mut self) {
         self.visited_nodes.clear();
         self.chosen_once.clear();
+    }
+
+    /// Evaluates a choice or host-supplied condition with this runner's visit history.
+    pub fn evaluate_condition(
+        &self,
+        condition: &DialogueCondition,
+        vars: &DialogueVariables,
+    ) -> bool {
+        vars.evaluate_with_history(condition, &self.visited_nodes)
     }
 
     /// Returns the choices on the current node that satisfy conditions and `once` rules.
@@ -1344,7 +1427,10 @@ impl DialogueRunner {
         {
             return false;
         }
-        vars.evaluate_all(&choice.conditions)
+        choice
+            .conditions
+            .iter()
+            .all(|condition| self.evaluate_condition(condition, vars))
     }
 
     fn enter_node(
@@ -1674,6 +1760,80 @@ mod tests {
         // Second conversation routes through branch node to welcome_back.
         let step = runner.start(&graph, &mut vars).unwrap();
         assert_eq!(step.node_id.as_deref(), Some("welcome_back"));
+    }
+
+    #[test]
+    fn saved_conversation_resumes_with_history_and_spent_event_choice() {
+        let mut graph = DialogueGraph::new("delivery").with_entry("offer");
+        graph.add_node(
+            DialogueNode::line("offer", None, DialogueText::plain("Take the parcel?"))
+                .with_on_enter(DialogueMutation::add("visits", 1))
+                .with_choice(
+                    DialogueChoice::new("take", DialogueText::plain("Take"), Some("route".into()))
+                        .with_mutation(DialogueMutation::emit("received_parcel"))
+                        .once(),
+                ),
+        );
+        let delivered = DialogueCondition::and(vec![
+            DialogueCondition::visited("offer"),
+            DialogueCondition::negate(DialogueCondition::visited("missing")),
+        ]);
+        graph.add_node(
+            DialogueNode::branch("route").with_choice(
+                DialogueChoice::new("return", DialogueText::plain(""), Some("offer".into()))
+                    .with_condition(delivered.clone()),
+            ),
+        );
+        let mut vars = DialogueVariables::new();
+        let mut runner = DialogueRunner::new().with_max_branch_hops(1);
+        runner.start(&graph, &mut vars).unwrap();
+        let step = runner.choose(&graph, "take", &mut vars).unwrap();
+        assert_eq!(
+            step.events,
+            vec![DialogueEvent {
+                name: "received_parcel".into(),
+                payload: None
+            }]
+        );
+
+        let saved = runner.save_json(&graph, &vars).unwrap();
+        let (mut resumed, mut vars) = DialogueRunner::load_json(&graph, &saved).unwrap();
+        assert_eq!(resumed.current_node_id(), Some("offer"));
+        assert_eq!(resumed.max_branch_hops, 1);
+        assert_eq!(vars.get_int("visits"), Some(2));
+        assert!(resumed.has_visited("route"));
+        assert!(resumed.evaluate_condition(&delivered, &vars));
+        assert!(!vars.evaluate(&delivered));
+        assert!(resumed.available_choices(&graph, &vars).is_empty());
+        assert!(matches!(
+            resumed.choose(&graph, "take", &mut vars),
+            Err(DialogueError::ChoiceUnavailable { .. })
+        ));
+        let step = resumed.advance(&graph, &mut vars).unwrap();
+        assert!(step.ended && step.events.is_empty());
+        let ended = resumed.save_json(&graph, &vars).unwrap();
+        assert!(
+            !DialogueRunner::load_json(&graph, &ended)
+                .unwrap()
+                .0
+                .is_active()
+        );
+    }
+
+    #[test]
+    fn dialogue_save_rejects_wrong_graph_stale_cursor_and_non_finite_values() {
+        let mut graph = sample_merchant_graph();
+        let mut vars = DialogueVariables::new();
+        let mut runner = DialogueRunner::new();
+        runner.start(&graph, &mut vars).unwrap();
+        let save = runner.save_json(&graph, &vars).unwrap();
+        assert!(DialogueRunner::load_json(&DialogueGraph::new("other"), &save).is_err());
+        graph.remove_node("greet_new");
+        assert!(DialogueRunner::load_json(&graph, &save).is_err());
+        graph.add_node(DialogueNode::end("greet_new"));
+        assert!(DialogueRunner::load_json(&graph, &save).is_err());
+        vars.set("score", f64::INFINITY);
+        assert!(runner.save_json(&graph, &vars).is_err());
     }
 
     #[test]

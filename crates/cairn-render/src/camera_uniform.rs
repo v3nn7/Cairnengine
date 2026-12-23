@@ -132,7 +132,12 @@ impl CameraUniform {
                 continue;
             }
             if ent.has_mesh_renderer
+                && !ent.tag.eq_ignore_ascii_case("water")
+                && !ent.tag.eq_ignore_ascii_case("IrradianceVolume")
                 && ent.mesh == cairn_scene::MeshKind::Cube
+                // Imported mesh entities also carry the default Cube enum. Their GLB
+                // silhouette must not cast or reflect an additional invisible unit cube.
+                && ent.mesh_path.as_deref().is_none_or(|path| path.trim().is_empty())
                 && refl_count < 16
                 && ent.scale.y > 0.15
             {
@@ -227,6 +232,28 @@ mod tests {
         assert_eq!(u.debug_flags[0], 1.0);
         assert_eq!(mode.next().next(), ShadingMode::Unlit);
         assert_eq!(ShadingMode::Normals.next(), ShadingMode::Shaded);
+    }
+
+    #[test]
+    fn imported_mesh_does_not_occlude_as_an_invisible_unit_cube() {
+        let camera = FlyCamera::default();
+        let mut scene = Scene::default_demo();
+        scene.entities.clear();
+        let id = scene.add_cube("arch", glam::Vec3::ZERO);
+        assert_eq!(
+            CameraUniform::from_camera_and_scene(&camera, &scene, 1.0).debug_flags[2],
+            1.0
+        );
+        scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .unwrap()
+            .mesh_path = Some("assets/arch.glb".into());
+        assert_eq!(
+            CameraUniform::from_camera_and_scene(&camera, &scene, 1.0).debug_flags[2],
+            0.0
+        );
     }
 
     #[test]

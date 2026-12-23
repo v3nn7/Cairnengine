@@ -1,0 +1,7 @@
+{
+  "name": "Wet Rock Route",
+  "version": "0.1.0",
+  "engine_version": "0.1.0",
+  "entry_scene": "rock.cairn",
+  "description": "Matched dry and wet dielectric samples; wet selected by the explicit wet-rock tag"
+}

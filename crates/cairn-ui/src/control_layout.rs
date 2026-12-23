@@ -506,6 +506,21 @@ impl Default for UiControlLayout {
 }
 
 impl UiControlLayout {
+    /// Left-aligned fill for an anchored HUD meter. Apply to a child of a plain
+    /// track panel. Reassign the layout when the value changes. An empty meter
+    /// still has a bottom anchor, so it never falls back to an absolute rect.
+    pub fn horizontal_fill(fraction: f32) -> Self {
+        let fraction = if fraction.is_finite() {
+            fraction.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        Self {
+            anchor: [0.0, 0.0, fraction, 1.0],
+            ..Default::default()
+        }
+    }
+
     /// `true` for Godot's position-mode semantics (anchors and offsets all zero);
     /// such nodes keep [`UiNode::rect`] as their authoritative absolute rect
     /// (see [`resolve_ui_tree`]).
@@ -1291,8 +1306,13 @@ fn compute_metrics(node: &UiNode) -> MetricsNode {
 /// visible children. Container children are placed by the container's sort pass;
 /// other children resolve from anchors/offsets against the parent's rect, except
 /// position-mode (legacy) children, which keep their absolute `rect`.
-fn place_node(node: &UiNode, metrics: &MetricsNode, abs_rect: UiRect, out: &mut ResolvedUi) {
-    out.rects.insert(node.id.clone(), abs_rect);
+fn place_node<'a>(
+    node: &'a UiNode,
+    metrics: &MetricsNode,
+    abs_rect: UiRect,
+    emit: &mut impl FnMut(&'a UiNode, UiRect),
+) {
+    emit(node, abs_rect);
 
     let origin = (abs_rect.x, abs_rect.y);
     let layout = &node.layout;
@@ -1324,20 +1344,19 @@ fn place_node(node: &UiNode, metrics: &MetricsNode, abs_rect: UiRect, out: &mut 
             ),
             UiContainerKind::None => Vec::new(),
         };
-        let visible: Vec<(&UiNode, &MetricsNode)> = node
+        let visible = node
             .children
             .iter()
             .zip(&metrics.children)
-            .filter(|(c, _)| c.visible)
-            .collect();
-        for ((child, child_metrics_node), rect) in visible.into_iter().zip(rects) {
+            .filter(|(c, _)| c.visible);
+        for ((child, child_metrics_node), rect) in visible.zip(rects) {
             let child_abs = UiRect::new(
                 origin.0 + rect.x,
                 origin.1 + rect.y,
                 rect.width,
                 rect.height,
             );
-            place_node(child, child_metrics_node, child_abs, out);
+            place_node(child, child_metrics_node, child_abs, emit);
         }
     } else {
         for (child, child_node) in node.children.iter().zip(&metrics.children) {
@@ -1361,7 +1380,7 @@ fn place_node(node: &UiNode, metrics: &MetricsNode, abs_rect: UiRect, out: &mut 
                     local.height,
                 )
             };
-            place_node(child, child_node, child_abs, out);
+            place_node(child, child_node, child_abs, emit);
         }
     }
 }
@@ -1382,8 +1401,24 @@ fn place_node(node: &UiNode, metrics: &MetricsNode, abs_rect: UiRect, out: &mut 
 ///
 /// Returned rects are viewport-absolute (parent offsets accumulated).
 pub fn resolve_ui_tree(root: &UiNode, viewport: UiSize) -> ResolvedUi {
-    let metrics = compute_metrics(root);
     let mut out = ResolvedUi::new();
+    visit_ui_tree(root, viewport, |node, rect| {
+        out.rects.insert(node.id.clone(), rect);
+    });
+    out
+}
+
+/// Emit in paint order so runtime frames can keep node references and avoid
+/// cloning IDs or losing overlapping siblings in a sorted ID map.
+pub(crate) fn visit_ui_tree<'a>(
+    root: &'a UiNode,
+    viewport: UiSize,
+    mut emit: impl FnMut(&'a UiNode, UiRect),
+) {
+    if !root.visible {
+        return;
+    }
+    let metrics = compute_metrics(root);
     let root_abs = if root.layout.is_position_mode() {
         root.rect
     } else {
@@ -1394,8 +1429,7 @@ pub fn resolve_ui_tree(root: &UiNode, viewport: UiSize) -> ResolvedUi {
             metrics.metrics.combined_max,
         )
     };
-    place_node(root, &metrics, root_abs, &mut out);
-    out
+    place_node(root, &metrics, root_abs, &mut emit);
 }
 
 #[cfg(test)]
@@ -2583,6 +2617,9 @@ mod tests {
         assert!(!resolved.contains("hidden"));
         assert!(!resolved.contains("deep"));
         assert_eq!(resolved.len(), 2);
+
+        root.visible = false;
+        assert!(resolve_ui_tree(&root, UiSize::new(800.0, 600.0)).is_empty());
     }
 
     #[test]

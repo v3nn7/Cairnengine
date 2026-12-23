@@ -1,0 +1,79 @@
+{
+  "name": "Stone Arch",
+  "sun_direction": [
+    0.88,
+    -0.52,
+    -0.48
+  ],
+  "sun_color": [
+    1,
+    0.91,
+    0.76
+  ],
+  "ambient_color": [
+    0.22,
+    0.25,
+    0.32
+  ],
+  "sky_color": [
+    0.1,
+    0.16,
+    0.24
+  ],
+  "next_id": 3,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Slate",
+      "position": [
+        0,
+        -0.1,
+        0
+      ],
+      "scale": [
+        32,
+        0.2,
+        32
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "color": [
+        0.125,
+        0.155,
+        0.19
+      ],
+      "mesh": "Cube",
+      "visible": true
+    },
+    {
+      "id": 2,
+      "name": "Gate",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "mesh_path": "assets/arch.glb"
+    }
+  ]
+}

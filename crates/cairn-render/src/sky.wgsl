@@ -62,6 +62,7 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     let sun_disc = smoothstep(0.997, 0.9994, sun_dot) * 2.1;
     sky += camera.sun_color.rgb * (sun_halo + sun_disc);
 
+    if camera.debug_flags.x < 0.5 { return vec4<f32>(sky, 1.0); }
     let mapped = (sky * (2.51 * sky + 0.03)) / (sky * (2.43 * sky + 0.59) + 0.14);
     return vec4<f32>(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

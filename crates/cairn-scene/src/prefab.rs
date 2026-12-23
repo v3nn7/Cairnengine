@@ -4,7 +4,7 @@ use crate::scene::{Entity, Scene};
 use anyhow::{Context, Result};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -54,14 +54,14 @@ impl Prefab {
         parent_id: Option<u64>,
         offset: Vec3,
     ) -> Option<u64> {
-        if self.entities.is_empty() {
+        let source_ids: BTreeSet<_> = self.entities.iter().map(|e| e.id).collect();
+        if source_ids.len() != self.entities.len() || !source_ids.contains(&self.root_id) {
             return None;
         }
+        let fresh = scene.reserve_entity_ids(self.entities.len())?;
         let mut id_map = BTreeMap::new();
         let mut new_root = None;
-        let max_existing = scene.entities.iter().map(|e| e.id).max().unwrap_or(0);
-        for (offset, src) in self.entities.iter().enumerate() {
-            let nid = max_existing + 1 + offset as u64;
+        for (nid, src) in fresh.zip(&self.entities) {
             id_map.insert(src.id, nid);
             if src.id == self.root_id {
                 new_root = Some(nid);
@@ -193,6 +193,26 @@ mod tests {
         assert_eq!(new_child.len(), 1);
         assert_ne!(new_child[0], child);
         assert!((scene.world_position(new_child[0]) - Vec3::new(5.0, 2.0, 0.0)).length() < 1e-4);
+    }
+
+    #[test]
+    fn respawned_prefabs_and_normal_entities_never_reuse_ids() {
+        let mut scene = Scene::default_demo();
+        let src = scene.add_empty("source", None);
+        scene.add_empty("nested", Some(src));
+        let prefab = Prefab::from_scene(&scene, src, "POI").unwrap();
+        let first = prefab.instantiate(&mut scene, None, Vec3::ZERO).unwrap();
+        let child = scene.children_of(Some(first))[0];
+        assert_eq!(scene.delete_entity_recursive(first), 2);
+        let second = prefab.instantiate(&mut scene, None, Vec3::ZERO).unwrap();
+        let next_child = scene.children_of(Some(second))[0];
+        let plain = scene.add_cube("normal", Vec3::ZERO);
+        assert!(child < second && second < next_child && next_child < plain);
+        let ids: BTreeSet<_> = scene.entities.iter().map(|e| e.id).collect();
+        assert_eq!(ids.len(), scene.entities.len());
+        let json = serde_json::to_string(&scene).unwrap();
+        let mut loaded: Scene = serde_json::from_str(&json).unwrap();
+        assert!(loaded.add_empty("after load", None) > plain);
     }
 
     #[test]

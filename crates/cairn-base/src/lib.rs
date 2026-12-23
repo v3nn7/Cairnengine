@@ -24,7 +24,7 @@ pub mod uuid;
 pub use alloc::{ArenaAllocator, FrameAllocator, PoolAllocator, PoolHandle};
 pub use animation::{AnimatorStateMachine, StateTransition, TransitionCondition};
 pub use ik::{TwoBoneIkResult, solve_two_bone_ik};
-pub use job::JobSystem;
+pub use job::{JobMetrics, JobSystem};
 pub use lock_free::LockFreeQueue;
 pub use runtime::{InputActions, Localization, SaveData};
 pub use time::Time;

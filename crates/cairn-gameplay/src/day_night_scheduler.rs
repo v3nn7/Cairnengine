@@ -5,6 +5,7 @@
 //! or custom events) are crossed, and supports full `serde` state snapshots for
 //! save/load persistence.
 
+use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
@@ -227,6 +228,34 @@ impl PhaseConfig {
         best_phase
     }
 
+    /// World-space unit vector toward the sun (+X at dawn, +Y at noon).
+    /// The orbit passes through all four configured hours. Coincident or out-of-order
+    /// phases use a uniform 24-hour orbit anchored at dawn.
+    pub fn sun_direction_at(&self, hour: f64) -> Vec3 {
+        let dawn = self.hour_for(DayPhase::Dawn);
+        let since_dawn = |hour| normalize_hour(hour - dawn);
+        let elapsed = since_dawn(normalize_hour(hour));
+        let anchors = [
+            0.0,
+            since_dawn(self.hour_for(DayPhase::Noon)),
+            since_dawn(self.hour_for(DayPhase::Dusk)),
+            since_dawn(self.hour_for(DayPhase::Midnight)),
+            HOURS_PER_DAY,
+        ];
+        let mut quarter = elapsed / 6.0;
+        if anchors.windows(2).all(|pair| pair[0] < pair[1]) {
+            let i = anchors.partition_point(|&start| start <= elapsed) - 1;
+            let span = anchors[i + 1] - anchors[i];
+            let t = (elapsed - anchors[i]) / span;
+            let longest = anchors.windows(2).map(|p| p[1] - p[0]).fold(0.0, f64::max);
+            // A common angular speed at each boundary avoids a jerk when phase lengths differ.
+            let smooth = t * t * (3.0 - 2.0 * t);
+            quarter = i as f64 + smooth + (t - smooth) * (span / longest);
+        }
+        let (up, east) = (quarter * std::f64::consts::FRAC_PI_2).sin_cos();
+        Vec3::new(east as f32, up as f32, 0.0)
+    }
+
     /// Returns `true` if the four phase hours are strictly distinct.
     pub fn has_distinct_hours(&self) -> bool {
         let hours = [
@@ -324,6 +353,32 @@ pub struct DayNightSnapshot {
     pub phase_config: PhaseConfig,
     pub events: Vec<ScheduledEventDef>,
     pub next_id: u64,
+}
+
+// The decimal fields remain readable by older snapshot consumers. The optional
+// bit patterns avoid a possible one-ULP shift when a JSON parser reads them.
+#[derive(Serialize, Deserialize)]
+struct JsonClockSave {
+    #[serde(flatten)]
+    state: DayNightSnapshot,
+    #[serde(default)]
+    clock_bits_v1: Option<Vec<u64>>,
+}
+
+impl DayNightSnapshot {
+    fn clock_values_v1(&mut self) -> impl Iterator<Item = &mut f64> {
+        [
+            &mut self.hour,
+            &mut self.seconds_per_game_day,
+            &mut self.time_scale,
+            &mut self.phase_config.midnight_hour,
+            &mut self.phase_config.dawn_hour,
+            &mut self.phase_config.noon_hour,
+            &mut self.phase_config.dusk_hour,
+        ]
+        .into_iter()
+        .chain(self.events.iter_mut().map(|event| &mut event.hour))
+    }
 }
 
 type ClockCallback = Box<dyn FnMut(&ClockEvent) + Send>;
@@ -571,6 +626,11 @@ impl DayNightScheduler {
         self.phase_config.phase_at(self.hour)
     }
 
+    /// Returns the direction toward the sun for the current game clock (+Y up).
+    pub fn sun_direction(&self) -> Vec3 {
+        self.phase_config.sun_direction_at(self.hour)
+    }
+
     /// Returns total elapsed in-game hours since day 0, hour 0.
     pub fn total_hours_elapsed(&self) -> f64 {
         self.day as f64 * HOURS_PER_DAY + self.hour
@@ -618,12 +678,11 @@ impl DayNightScheduler {
             return Vec::new();
         }
 
-        let start_day = self.day;
-        let start_hour = self.hour;
-
-        let raw_end_hour = start_hour + delta_hours;
+        let raw_end_hour = self.hour + delta_hours;
         let whole_days = (raw_end_hour / HOURS_PER_DAY).floor();
-        let mut end_day = start_day.saturating_add(whole_days as u64);
+        let Some(mut end_day) = self.day.checked_add(whole_days as u64) else {
+            return self.advance_until(u64::MAX, f64::from_bits(HOURS_PER_DAY.to_bits() - 1));
+        };
         let mut end_hour = raw_end_hour - whole_days * HOURS_PER_DAY;
         if end_hour >= HOURS_PER_DAY {
             end_day = end_day.saturating_add(1);
@@ -632,6 +691,27 @@ impl DayNightScheduler {
             end_hour = 0.0;
         }
 
+        self.advance_until(end_day, end_hour)
+    }
+
+    /// Skips to the next occurrence of a phase, dispatching all events along the way.
+    /// Like `advance_hours`, this explicit skip also works while paused. Starting
+    /// on the phase itself targets tomorrow. At the day limit tomorrow is unavailable.
+    pub fn advance_to_phase(&mut self, phase: DayPhase) -> Vec<ClockEvent> {
+        let hour = self.phase_config.hour_for(phase);
+        let day = if hour > self.hour {
+            self.day
+        } else if let Some(tomorrow) = self.day.checked_add(1) {
+            tomorrow
+        } else {
+            return Vec::new();
+        };
+        self.advance_until(day, hour)
+    }
+
+    fn advance_until(&mut self, end_day: u64, end_hour: f64) -> Vec<ClockEvent> {
+        let start_day = self.day;
+        let start_hour = self.hour;
         self.day = end_day;
         self.hour = end_hour;
 
@@ -645,8 +725,10 @@ impl DayNightScheduler {
             let h = def.hour;
             let first_day = if h > start_hour {
                 start_day
+            } else if let Some(tomorrow) = start_day.checked_add(1) {
+                tomorrow
             } else {
-                start_day.saturating_add(1)
+                continue;
             };
 
             let last_day = if h <= end_hour {
@@ -763,6 +845,42 @@ impl DayNightScheduler {
         }
     }
 
+    /// Saves the clock and schedules as JSON, preserving exact floating-point values for replay.
+    pub fn save_json(&self) -> serde_json::Result<String> {
+        let mut state = self.snapshot();
+        let bits = state
+            .clock_values_v1()
+            .map(|value| value.to_bits())
+            .collect();
+        serde_json::to_string(&JsonClockSave {
+            state,
+            clock_bits_v1: Some(bits),
+        })
+    }
+
+    /// Loads a JSON save or a legacy decimal snapshot. Reattach callbacks using their schedule IDs.
+    pub fn load_json(json: &str) -> serde_json::Result<Self> {
+        use serde::de::Error;
+        let JsonClockSave {
+            mut state,
+            clock_bits_v1,
+        } = serde_json::from_str(json)?;
+        if let Some(bits) = clock_bits_v1 {
+            if bits.len() != state.clock_values_v1().count() {
+                return Err(serde_json::Error::custom(
+                    "invalid number of clock bit patterns",
+                ));
+            }
+            for (value, bits) in state.clock_values_v1().zip(bits) {
+                *value = f64::from_bits(bits);
+                if !value.is_finite() {
+                    return Err(serde_json::Error::custom("non-finite saved clock value"));
+                }
+            }
+        }
+        Ok(Self::from_snapshot(state))
+    }
+
     /// Restores a scheduler from a [`DayNightSnapshot`] (callbacks must be re-attached).
     pub fn from_snapshot(snapshot: DayNightSnapshot) -> Self {
         let mut events = snapshot.events;
@@ -804,6 +922,108 @@ impl DayNightScheduler {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn sun_follows_configured_phases_continuously_across_midnight() {
+        let config = PhaseConfig::new(3.5, 9.0, 16.25, 23.0);
+        let mut clock = DayNightScheduler::new(0, 0.0).with_phase_config(config);
+        for (phase, expected) in [
+            (DayPhase::Dawn, Vec3::X),
+            (DayPhase::Noon, Vec3::Y),
+            (DayPhase::Dusk, -Vec3::X),
+            (DayPhase::Midnight, -Vec3::Y),
+        ] {
+            let hour = config.hour_for(phase);
+            clock.set_time(0, hour);
+            assert!(clock.sun_direction().distance(expected) < 1e-6);
+            assert!(config.sun_direction_at(hour - 1e-5).distance(expected) < 1e-4);
+            assert!(config.sun_direction_at(hour + 1e-5).distance(expected) < 1e-4);
+        }
+        assert!(
+            config
+                .sun_direction_at(23.99999)
+                .distance(config.sun_direction_at(0.0))
+                < 1e-4
+        );
+        for i in 0..96 {
+            let direction = config.sun_direction_at(f64::from(i) / 4.0);
+            assert!((direction.length() - 1.0).abs() < 1e-6);
+        }
+        let colliding = PhaseConfig::new(0.0, 5.0, 5.0, 18.0);
+        assert!(colliding.sun_direction_at(11.0).distance(Vec3::Y) < 1e-6);
+    }
+
+    #[test]
+    fn skipping_to_phase_uses_exact_hour_and_dispatches_crossed_events_once() {
+        let config = PhaseConfig::new(0.0, 6.123456789012345, 12.0, 18.0);
+        let mut clock = DayNightScheduler::new(3, 23.0).with_phase_config(config);
+        clock.set_paused(true);
+        let [midnight, dawn, noon, dusk] = clock.register_default_phases();
+        let bell = clock.schedule(
+            "bell",
+            ClockEventKind::Custom("bell".into()),
+            config.dawn_hour,
+            ScheduleRepeat::OnceOnDay { day: 4 },
+        );
+        let events = clock.advance_to_phase(DayPhase::Dawn);
+        assert_eq!(
+            events.iter().map(|e| e.id).collect::<Vec<_>>(),
+            [midnight, dawn, bell]
+        );
+        assert!(events.iter().all(|e| e.day == 4));
+        assert_eq!(clock.hour().to_bits(), config.dawn_hour.to_bits());
+        let events = clock.advance_to_phase(DayPhase::Dawn);
+        assert_eq!(
+            events.iter().map(|e| e.id).collect::<Vec<_>>(),
+            [noon, dusk, midnight, dawn]
+        );
+        assert_eq!(clock.day(), 5);
+        assert!(clock.is_paused());
+    }
+
+    #[test]
+    fn json_resume_replays_fractional_boundaries_and_one_shots() {
+        let day = (1_u64 << 54) + 1;
+        let threshold = 7.123456789012345_f64;
+        let before = f64::from_bits(threshold.to_bits() - 1);
+        let mut clock = DayNightScheduler::new(day, 0.0).with_seconds_per_day(713.0987654321);
+        clock.set_phase_config(PhaseConfig::new(0.0, threshold, 12.0, 18.0));
+        clock.set_time_scale(1.23456789012345);
+        let [_, dawn, _, _] = clock.register_default_phases();
+        let spent = clock.schedule(
+            "early",
+            ClockEventKind::Custom("early".into()),
+            1.0,
+            ScheduleRepeat::OnceOnDay { day },
+        );
+        let bell = clock.schedule(
+            "bell",
+            ClockEventKind::Custom("bell".into()),
+            threshold,
+            ScheduleRepeat::OnceOnDay { day },
+        );
+        clock.advance_hours(before);
+        assert!(!clock.get_event(spent).unwrap().enabled);
+
+        let save = clock.save_json().unwrap();
+        let mut resumed = DayNightScheduler::load_json(&save).unwrap();
+        assert_eq!(resumed.save_json().unwrap(), save);
+        let step = threshold - before;
+        let events = clock.advance_hours(step);
+        assert_eq!(
+            events.iter().map(|event| event.id).collect::<Vec<_>>(),
+            [dawn, bell]
+        );
+        assert_eq!(resumed.advance_hours(step), events);
+        for seconds in [0.125, 60.0, 1720.25] {
+            assert_eq!(resumed.advance(seconds), clock.advance(seconds));
+            assert_eq!(resumed.save_json().unwrap(), clock.save_json().unwrap());
+            assert_eq!(resumed.sun_direction(), clock.sun_direction());
+        }
+        let legacy = serde_json::to_string(&DayNightScheduler::new(2, 6.0).snapshot()).unwrap();
+        let old = DayNightScheduler::load_json(&legacy).unwrap();
+        assert_eq!((old.day(), old.hour()), (2, 6.0));
+    }
 
     #[test]
     fn normalize_hour_wraps_positive_and_negative() {

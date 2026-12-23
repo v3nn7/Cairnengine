@@ -413,12 +413,18 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cairn-base",
+ "cairn-collab",
+ "cairn-dynamics",
+ "cairn-gameplay",
+ "cairn-procedural",
  "cairn-render",
  "cairn-scene",
+ "cairn-sound",
  "cairn-tools",
  "env_logger",
  "glam",
  "log",
+ "serde",
  "serde_json",
  "wgpu",
  "winit",
@@ -507,6 +513,7 @@ dependencies = [
  "cairn-components",
  "cairn-dynamics",
  "cairn-render",
+ "cairn-rimgui",
  "cairn-scene",
  "cairn-script-core",
  "cairn-sound",
@@ -595,6 +602,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "cairn-components",
  "cairn-scene",
  "glam",
  "image",
@@ -605,6 +613,13 @@ dependencies = [
  "serde_json",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "cairn-rimgui"
+version = "0.1.0"
+dependencies = [
+ "rimgui",
 ]
 
 [[package]]

@@ -1,0 +1,201 @@
+use super::{Probe, SIDE};
+use glam::{Vec2, Vec3};
+use std::f32::consts::{FRAC_1_PI, FRAC_PI_2};
+
+/// The nearest *opaque* hit on a unit-length world-space ray. The geometric
+/// normal points out of the surface, even when hit from the back.
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    pub distance: f32,
+    pub normal: Vec3,
+    /// Linear diffuse reflectance, including the material's (1 - metallic).
+    pub diffuse: Vec3,
+    /// Linear outgoing radiance from an emitter.
+    pub emission: Vec3,
+}
+
+pub trait Scene {
+    fn trace(&self, origin: Vec3, direction: Vec3) -> Option<Hit>;
+    /// Sky radiance excluding the sun disk.
+    fn sky(&self, direction: Vec3) -> Vec3;
+
+    /// Override with a faster any-hit query when available.
+    fn occluded(&self, origin: Vec3, direction: Vec3) -> bool {
+        self.trace(origin, direction).is_some()
+    }
+
+    /// Override for closed geometry. Open surfaces can use the default.
+    fn inside_solid(&self, _origin: Vec3) -> bool {
+        false
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Sun {
+    /// Points *toward* the sun (negate CameraUniform.sun_dir.xyz).
+    pub direction: Vec3,
+    /// Normal-incidence irradiance in linear RGB.
+    pub irradiance: Vec3,
+    /// Apparent angular radius in radians. Zero selects a single hard ray.
+    pub radius: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Quality {
+    Preview,
+    Fine,
+}
+
+struct Ray {
+    dir: Vec3,
+    area: f32,
+}
+
+/// Precomputed quadrature. Reuse across captures for a fixed sun and quality.
+pub struct Baker {
+    rays: Vec<Ray>,
+    sun_rays: Vec<(Vec3, Vec3)>,
+}
+
+impl Baker {
+    /// Returns None for an invalid sun. Pass no sun for sky and emitters only.
+    pub fn new(quality: Quality, sun: Option<Sun>) -> Option<Self> {
+        let (strata, taps) = match quality {
+            Quality::Preview => (2, 4),
+            Quality::Fine => (4, 12),
+        };
+        let mut sun_rays = Vec::new();
+        if let Some(sun) = sun {
+            let axis = sun.direction.try_normalize()?;
+            if !sun.irradiance.is_finite()
+                || sun.irradiance.min_element() < 0.0
+                || !(0.0..FRAC_PI_2).contains(&sun.radius)
+            {
+                return None;
+            }
+            let (u, v) = axis.any_orthonormal_pair();
+            let count = if sun.radius == 0.0 { 1 } else { taps };
+            for i in 0..count {
+                // Uniform projected disk. Divide by z to integrate solid angle,
+                // keeping normal-incidence flux fixed as the radius changes.
+                let r = sun.radius.sin() * ((i as f32 + 0.5) / count as f32).sqrt();
+                let (s, c) = (i as f32 * 2.399_963_1).sin_cos();
+                let z = (1.0 - r * r).sqrt();
+                let l = axis * z + (u * c + v * s) * r;
+                sun_rays.push((l, sun.irradiance * (FRAC_1_PI / (z * count as f32))));
+            }
+        }
+
+        // Keep each octahedral texel's samples contiguous. Every direction has
+        // coverage, including the folded -Z corners of the map.
+        let mut rays = Vec::with_capacity(SIDE * SIDE * strata * strata);
+        for bin in 0..SIDE * SIDE {
+            let cell = Vec2::new((bin % SIDE) as f32, (bin / SIDE) as f32);
+            for sub in 0..strata * strata {
+                let offset = Vec2::new((sub % strata) as f32, (sub / strata) as f32);
+                let uv = (cell + (offset + 0.5) / strata as f32) / SIDE as f32;
+                rays.push(octahedral_ray(uv * 2.0 - 1.0));
+            }
+        }
+        Some(Self { rays, sun_rays })
+    }
+
+    fn incoming(
+        &self,
+        scene: &impl Scene,
+        origin: Vec3,
+        dir: Vec3,
+        step: f32,
+    ) -> Option<(Vec3, f32)> {
+        let Some(hit) = scene.trace(origin, dir) else {
+            return Some((scene.sky(dir), 1.0));
+        };
+        if !hit.distance.is_finite()
+            || hit.distance <= 0.0
+            || !hit.diffuse.is_finite()
+            || !hit.emission.is_finite()
+        {
+            return None;
+        }
+        let n = hit.normal.try_normalize()?;
+        let depth = (0.5 * hit.distance / step).min(1.0);
+        if n.dot(dir) >= 0.0 {
+            // An opaque backface still blocks light and contributes depth.
+            return Some((Vec3::ZERO, depth));
+        }
+        let p = origin + dir * hit.distance + n * (0.001 * step);
+        if !p.is_finite() {
+            return None;
+        }
+        let mut reflected = Vec3::ZERO;
+        let diffuse = hit.diffuse.clamp(Vec3::ZERO, Vec3::ONE);
+        if diffuse != Vec3::ZERO {
+            for &(l, flux_over_pi) in &self.sun_rays {
+                let cosine = n.dot(l);
+                if cosine > 0.0 && !scene.occluded(p, l) {
+                    reflected += flux_over_pi * cosine;
+                }
+            }
+        }
+        Some((hit.emission.max(Vec3::ZERO) + diffuse * reflected, depth))
+    }
+
+    pub(super) fn capture(&self, scene: &impl Scene, origin: Vec3, step: f32) -> Option<Probe> {
+        if scene.inside_solid(origin) {
+            return None;
+        }
+        let mut cube = [Vec3::ZERO; 6];
+        let mut weights = [0.0; 6];
+        let mut depth = [0; SIDE * SIDE];
+        let samples = self.rays.len() / depth.len();
+        for (bin, rays) in self.rays.chunks_exact(samples).enumerate() {
+            let mut moments = Vec3::ZERO;
+            for ray in rays {
+                let (li, distance) = self.incoming(scene, origin, ray.dir, step)?;
+                if !li.is_finite() {
+                    return None;
+                }
+                moments += Vec3::new(distance, distance * distance, 1.0) * ray.area;
+                for axis in 0..3 {
+                    let component = ray.dir[axis];
+                    let face = 2 * axis + usize::from(component < 0.0);
+                    let weight = component.abs() * ray.area;
+                    cube[face] += li.max(Vec3::ZERO) * weight;
+                    weights[face] += weight;
+                }
+            }
+            let mean = moments.x / moments.z;
+            let sigma = (moments.y / moments.z - mean * mean).max(0.0).sqrt();
+            depth[bin] = unorm16(mean) | (unorm16(sigma) << 16);
+        }
+        let mut faces = [[0.0; 4]; 6];
+        for i in 0..6 {
+            let color = cube[i] / weights[i];
+            if !color.is_finite() {
+                return None;
+            }
+            faces[i] = color.extend(0.0).to_array();
+        }
+        faces[0][3] = 1.0;
+        Some(Probe { faces, depth })
+    }
+}
+
+fn unorm16(v: f32) -> u32 {
+    (v.clamp(0.0, 1.0) * 65535.0).round() as u32
+}
+
+fn octahedral_ray(p: Vec2) -> Ray {
+    let mut v = p.extend(1.0 - p.x.abs() - p.y.abs());
+    if v.z < 0.0 {
+        v.x = (1.0 - p.y.abs()) * p.x.signum();
+        v.y = (1.0 - p.x.abs()) * p.y.signum();
+    }
+    // Jacobian of projecting an octahedron face onto the unit sphere.
+    // Common area factors cancel in both normalized weighted averages.
+    let inv = v.length_recip();
+    Ray {
+        dir: v * inv,
+        area: inv * inv * inv,
+    }
+}

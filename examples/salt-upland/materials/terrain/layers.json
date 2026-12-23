@@ -1,0 +1,25 @@
+{
+  "elevations": [
+    -0.35,
+    0.7,
+    3.65,
+    5.3
+  ],
+  "rock_slope_degrees": [
+    29,
+    48
+  ],
+  "repeats_per_metre": [
+    1.1,
+    0.55,
+    0.75,
+    0.5
+  ],
+  "roughness": [
+    0.91,
+    0.79,
+    0.87,
+    0.73
+  ],
+  "height_contrast": 2.2
+}

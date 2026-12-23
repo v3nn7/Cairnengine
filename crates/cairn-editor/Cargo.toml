@@ -15,6 +15,7 @@ cairn-script-core.workspace = true
 cairn-sound.workspace = true
 cairn-tools.workspace = true
 cairn-render.workspace = true
+cairn-rimgui = { path = "../cairn-rimgui" }
 wgpu.workspace = true
 winit.workspace = true
 rimgui = "0.2.0"

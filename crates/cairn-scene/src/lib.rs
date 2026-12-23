@@ -15,6 +15,7 @@ pub mod scene_graph_eval;
 pub mod scene_patch;
 pub mod state_snapshot;
 pub mod timeline;
+pub mod rotation_track;
 pub mod world_streaming;
 
 pub use camera::{CameraInput, FlyCamera};
@@ -29,4 +30,17 @@ pub use scene::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent, LightKind,
     MeshKind, RigidbodyComponent, Scene, ScriptComponent,
 };
+pub use rotation_track::{RotationKeyframe, RotationTrack};
 pub use timeline::{InterpolationMode, Timeline, Vec3Keyframe, Vec3Track};
+
+pub mod skeleton;
+pub use skeleton::{RigNode, Skeleton, SkeletonAsset, SkinJoint, SkinSampler};
+
+pub mod gltf_rig;
+
+pub mod next_38_save_migrations;
+
+pub mod actor_animation;
+pub mod next_24_animation_blend;
+pub mod next_60_input_actions;
+pub use skeleton::{next_25_limb_ik, next_26_animation_layers};

@@ -1,6 +1,13 @@
-//! Serializable runtime UI node tree, documents, and menus with hit-testing.
+//! Serializable UI documents, menus and resolution-independent game frames.
+//!
+//! Use [`GameUi::frame`] for both drawing and input in screen pixels. The
+//! original [`GameUi::hit_test`] works directly on authored document rectangles.
+//! See `cargo run -p cairn-ui --example pause_menu` for a complete SVG backend.
 
-use crate::control_layout::UiControlLayout;
+mod frame;
+pub use frame::{UiFrame, UiPlacedNode, UiPrimitive, UiViewport};
+
+use crate::control_layout::{UiContainerKind, UiControlLayout, UiGrowDirection, UiSize};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -300,6 +307,29 @@ impl GameMenu {
         self.items.get(self.selected_index).map(String::as_str)
     }
 
+    /// ID to pass to [`UiFrame::paint`] for keyboard or gamepad focus.
+    pub fn selected_id(&self, id_prefix: &str) -> Option<String> {
+        self.selected()
+            .map(|_| format!("{id_prefix}_item_{}", self.selected_index))
+    }
+
+    /// Select an enabled menu button returned by [`UiFrame::hit_test`].
+    /// Returns the activated index, including when the item was already selected.
+    pub fn select_hit(&mut self, id_prefix: &str, hit: &UiNode) -> Option<usize> {
+        if !hit.visible || !matches!(hit.kind, UiNodeKind::Button { enabled: true, .. }) {
+            return None;
+        }
+        let index = hit
+            .id
+            .strip_prefix(id_prefix)?
+            .strip_prefix("_item_")?
+            .parse::<usize>()
+            .ok()?;
+        self.items.get(index)?;
+        self.selected_index = index;
+        Some(index)
+    }
+
     pub fn select_next(&mut self) {
         if !self.items.is_empty() {
             self.selected_index = (self.selected_index + 1) % self.items.len();
@@ -356,6 +386,86 @@ impl GameMenu {
         }
 
         UiDocument::new(self.title.clone(), root)
+    }
+
+    /// A responsive menu centered in the parent, up to `max_width` logical units.
+    /// The title and visible actions determine its height. Long menus show the
+    /// page containing the selection. Rebuild on resize or after navigating
+    /// between pages with [`Self::select_next`] or [`Self::select_prev`].
+    /// Use the returned root under a full-screen overlay to keep a HUD visible.
+    pub fn centered_document(
+        &self,
+        id_prefix: &str,
+        max_width: f32,
+        viewport: UiViewport,
+    ) -> UiDocument {
+        const PADDING: i32 = 20;
+        const GAP: i32 = 8;
+        const ROW: f32 = 44.0;
+        const MARGIN: f32 = 16.0;
+        let available = viewport.logical_size().height - 2.0 * (MARGIN + PADDING as f32) - ROW;
+        let per_page = (available / (ROW + GAP as f32)).floor().max(1.0) as usize;
+        let pages = self.items.len().div_ceil(per_page);
+        let page = self.selected_index.min(self.items.len().saturating_sub(1)) / per_page;
+        let title = if pages > 1 {
+            format!("{}   {}/{}", self.title, page + 1, pages)
+        } else {
+            self.title.clone()
+        };
+        let panel = UiNode::panel(
+            format!("{id_prefix}_panel"),
+            UiRect::default(),
+            UiColor::rgba(0.009, 0.016, 0.026, 0.98),
+        )
+        .with_layout(UiControlLayout {
+            anchor: [0.0, 0.5, 1.0, 0.5],
+            offset: [MARGIN, 0.0, -MARGIN, 0.0],
+            custom_maximum_size: UiSize::new(max_width.max(2.0 * PADDING as f32 + ROW), -1.0),
+            h_grow: UiGrowDirection::Both,
+            v_grow: UiGrowDirection::Both,
+            container: UiContainerKind::Margin,
+            margins: [PADDING; 4],
+            ..Default::default()
+        });
+        let mut list = UiNode::panel(
+            format!("{id_prefix}_list"),
+            UiRect::default(),
+            UiColor::TRANSPARENT,
+        )
+        .with_layout(UiControlLayout {
+            container: UiContainerKind::VBox,
+            separation: GAP,
+            ..Default::default()
+        });
+        let row = UiControlLayout {
+            custom_minimum_size: UiSize::new(0.0, ROW),
+            ..Default::default()
+        };
+        list.add_child(
+            UiNode::new(
+                format!("{id_prefix}_title"),
+                UiRect::default(),
+                UiNodeKind::Label {
+                    text: title,
+                    font_size: 26.0,
+                    color: UiColor::WHITE,
+                },
+            )
+            .with_layout(row.clone()),
+        );
+        for (index, item) in self
+            .items
+            .iter()
+            .enumerate()
+            .skip(page * per_page)
+            .take(per_page)
+        {
+            list.add_child(
+                UiNode::button(format!("{id_prefix}_item_{index}"), UiRect::default(), item)
+                    .with_layout(row.clone()),
+            );
+        }
+        UiDocument::new(&self.title, panel.with_child(list))
     }
 }
 

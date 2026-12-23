@@ -1,0 +1,7 @@
+{
+  "name": "Coastal Windsock",
+  "version": "0.1.0",
+  "engine_version": "0.1.0",
+  "entry_scene": "windsock.cairn",
+  "description": "Original three-joint skinned glTF control scene."
+}

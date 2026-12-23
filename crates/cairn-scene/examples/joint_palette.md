@@ -1,0 +1,8 @@
+# glTF joint palette (CPU)
+From the repository root, run `cargo run -p cairn-scene --example sample_skin` to print the actual matrices for the bundled skinned triangle at rest and at the end of its animation. One joint has an animated non-joint ancestor. The mesh has a translated parent, and the skin's joint order differs from traversal order.
+
+`gltf_rig::decode_gltf_skin(json, buffers, skin_id, mesh_node, animation_index)` accepts glTF 2.0 JSON plus borrowed buffers in document index order. Pass JSON/BIN chunks for GLB, or bytes loaded by the application's normal resource policy for external .bin files. It does not open files or URLs. Returns a compiled skeleton and ordinary Cairn timeline. With no animation, it samples the rest pose. Supports dense little-endian FLOAT TRS channels with LINEAR or STEP interpolation, including interleaved views; sparse, quantized, and CUBICSPLINE channels are not decoded. Morph targets and vertex attribute uploads are outside the skin sampler.
+
+Bind once with `rig.bind_clip(&clip)?`, then use `sampler.sample_at(seconds)?` each frame. A playing scene exposes `PlaySession::timeline_time()`; use `decode_gltf_skin_for_scene(..., entity_ids)` to map asset indices to fresh scene entity IDs before applying the clip. Matrices are returned in glTF skin.joints order, in mesh space, with the mesh transform removed exactly once. Bind matrices are identity if omitted by the asset. A singular animated mesh returns an error rather than emitting NaNs.
+
+This example and the regression tests exercise CPU animation. The static editor model importer and GPU vertex shader are not connected to this new decoder.

@@ -1,0 +1,7 @@
+{
+  "name": "Lantern Passage",
+  "version": "0.1.0",
+  "engine_version": "0.1.0",
+  "entry_scene": "lantern.cairn",
+  "description": "Shadowed harbour lamps illuminating mist, a printed landing and the tidal court."
+}

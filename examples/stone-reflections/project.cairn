@@ -1,0 +1,7 @@
+{
+  "name": "Tidal Reflection Gallery",
+  "version": "0.1.0",
+  "engine_version": "0.1.0",
+  "entry_scene": "gallery.cairn",
+  "description": "A matched HDR reflection test: the same tidal arcade over polished, satin and brushed nickel sheets."
+}

@@ -1,0 +1,224 @@
+//! One-pass HDR filmic resolve and spatial AA for Cairn's forward scene.
+//! See README.md for integration, especially the two input conventions.
+use wgpu::util::DeviceExt;
+
+pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const SHADER: &str = include_str!("resolve.wgsl");
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    /// None accepts Cairn's existing, already tone-mapped linear output.
+    /// Some(ev) requires unmapped scene-linear radiance from both sky and mesh.
+    pub exposure_ev: Option<f32>,
+    /// Strength of the spatial filter in [0, 1]. Zero reads only the center.
+    pub aa: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            exposure_ev: None,
+            aa: 1.0,
+        }
+    }
+}
+
+impl Settings {
+    /// Preserve debug shading, still honoring the output transfer function.
+    pub const BYPASS: Self = Self {
+        exposure_ev: None,
+        aa: 0.0,
+    };
+
+    /// Apply exposure and the filmic curve before spatial filtering.
+    pub fn filmic(exposure_ev: f32) -> Self {
+        Self {
+            exposure_ev: Some(exposure_ev),
+            ..Self::default()
+        }
+    }
+
+    fn uniform(self, format: wgpu::TextureFormat) -> [f32; 4] {
+        let gain = match self.exposure_ev {
+            None => 0.0,
+            Some(ev) if ev.is_finite() => ev.clamp(-16.0, 16.0).exp2(),
+            Some(_) => 1.0,
+        };
+        let aa = if self.aa.is_finite() {
+            self.aa.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        // Match the display transfer of Cairn's preferred sRGB surface on
+        // plain 8-bit swapchains. Float destinations keep linear values.
+        let manual_srgb = matches!(
+            format,
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+        );
+        [gain, aa, if manual_srgb { 1.0 } else { 0.0 }, 0.0]
+    }
+}
+
+struct Input {
+    view: wgpu::TextureView,
+    uniform: [f32; 4],
+    binding: wgpu::BindGroup,
+}
+
+impl Input {
+    fn new(
+        device: &wgpu::Device,
+        pipeline: &wgpu::RenderPipeline,
+        view: wgpu::TextureView,
+        uniform: [f32; 4],
+    ) -> Self {
+        // Immutable settings let two views with different exposures share
+        // one submission without a later queue write changing the first draw.
+        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Cairn post settings"),
+            contents: bytemuck::bytes_of(&uniform),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Cairn post input"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: params.as_entire_binding(),
+                },
+            ],
+        });
+        Self {
+            view,
+            uniform,
+            binding,
+        }
+    }
+}
+
+/// Reuse one instance per device, destination format and viewport.
+pub struct PostFx {
+    pipeline: wgpu::RenderPipeline,
+    format: wgpu::TextureFormat,
+    input: Option<Input>,
+}
+
+impl PostFx {
+    /// Pass the final view's format. Use SCENE_FORMAT for sky and mesh pipelines.
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Cairn filmic and spatial AA"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Cairn post resolve"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("fullscreen"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("resolve"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self {
+            pipeline,
+            format,
+            input: None,
+        }
+    }
+
+    /// Render the opaque scene to this single-sampled attachment with Store.
+    /// Size changes replace the attachment. Stable frames allocate nothing.
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        settings: Settings,
+    ) -> &wgpu::TextureView {
+        let size = wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        };
+        let uniform = settings.uniform(self.format);
+        match &mut self.input {
+            Some(input) if input.view.texture().size() == size => {
+                if input.uniform != uniform {
+                    *input = Input::new(device, &self.pipeline, input.view.clone(), uniform);
+                }
+            }
+            _ => {
+                let view = device
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some("Cairn post scene"),
+                        size,
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: SCENE_FORMAT,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::TEXTURE_BINDING
+                            | wgpu::TextureUsages::COPY_DST
+                            | wgpu::TextureUsages::COPY_SRC,
+                        view_formats: &[],
+                    })
+                    .create_view(&Default::default());
+                self.input = Some(Input::new(device, &self.pipeline, view, uniform));
+            }
+        }
+        &self.input.as_ref().unwrap().view
+    }
+
+    /// End the scene pass first. The destination must be distinct, single
+    /// sampled and the same size. Draw grid and UI after this call.
+    pub fn encode(&self, encoder:&mut wgpu::CommandEncoder,destination:&wgpu::TextureView){self.resolve(encoder,destination,None);}
+    pub(crate) fn resolve_pipeline(&self)->&wgpu::RenderPipeline{&self.pipeline}
+    pub(crate) fn meter_input(&self)->Option<(&wgpu::TextureView,[f32;4])>{self.input.as_ref().map(|i|(&i.view,i.uniform))}
+    pub(crate) fn resolve(&self,encoder:&mut wgpu::CommandEncoder,destination:&wgpu::TextureView,binding:Option<&wgpu::BindGroup>){
+        let input = self
+            .input
+            .as_ref()
+            .expect("call PostFx::prepare before encode");
+        debug_assert_eq!(destination.texture().size(), input.view.texture().size());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Cairn post resolve"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: destination,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0,binding.unwrap_or(&input.binding),&[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+#[cfg(test)]
+mod tests;

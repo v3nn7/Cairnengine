@@ -431,6 +431,10 @@ pub struct AbilityDef {
     /// Effects automatically applied to the owner when the ability commits
     /// (immediately if `windup == 0.0`, otherwise when windup completes).
     pub on_activate_effects: Vec<GameplayEffectDef>,
+    /// Tags granted only during cooldown. Other abilities can block on a shared
+    /// tag such as `"Cooldown.Movement"` to share a recovery period.
+    #[serde(default)]
+    pub grants_tags_while_on_cooldown: TagContainer,
 }
 
 impl AbilityDef {
@@ -448,6 +452,7 @@ impl AbilityDef {
             grants_tags_while_active: TagContainer::new(),
             cancel_on_blocked_tag: false,
             on_activate_effects: Vec::new(),
+            grants_tags_while_on_cooldown: TagContainer::new(),
         }
     }
 }
@@ -579,13 +584,19 @@ impl AbilitySystemComponent {
         self.tags.remove(tag)
     }
 
-    /// Returns the combined set of innate tags, tags granted by in-progress
-    /// abilities, and tags granted by active effects.
+    /// Returns innate tags, tags granted by the current ability phases, and
+    /// tags granted by active effects.
     pub fn effective_tags(&self) -> TagContainer {
         let mut combined = self.tags.clone();
         for instance in self.abilities.values() {
-            if instance.state.is_in_progress() {
-                combined.extend_from(&instance.def.grants_tags_while_active);
+            match instance.state {
+                ActivationState::Windup { .. } | ActivationState::Active { .. } => {
+                    combined.extend_from(&instance.def.grants_tags_while_active);
+                }
+                ActivationState::Cooldown { .. } => {
+                    combined.extend_from(&instance.def.grants_tags_while_on_cooldown);
+                }
+                ActivationState::Ready => {}
             }
         }
         for effect in &self.effects {
@@ -1218,6 +1229,51 @@ mod tests {
         }));
         assert!(!asc.has_tag("State.Action.Casting"));
         assert!(asc.ability("slam").expect("slam").state.is_on_cooldown());
+    }
+
+    #[test]
+    fn movement_cooldown_blocks_related_abilities_until_the_last_source_ends() {
+        let mut asc = AbilitySystemComponent::new();
+        let tag = "Cooldown.Movement";
+        let mut sprint = AbilityDef::new("sprint", "Sprint");
+        sprint.active_duration = 1.0;
+        sprint.cooldown = 2.0;
+        sprint.grants_tags_while_on_cooldown = TagContainer::from_tags([tag]);
+        let mut glide = AbilityDef::new("glide", "Glide");
+        glide.cooldown = 3.0;
+        glide.grants_tags_while_on_cooldown = TagContainer::from_tags([tag]);
+        let mut jump = AbilityDef::new("jump", "Jump");
+        jump.blocked_tags = TagContainer::from_tags(["Cooldown"]);
+        jump.costs.push(ResourceCost::new("stamina", 5.0));
+        asc.set_resource("stamina", ResourcePool::new(10.0, 0.0));
+        for def in [sprint, glide, jump] {
+            asc.grant_ability(def, 1);
+        }
+
+        asc.try_activate("sprint").unwrap();
+        assert!(asc.can_activate("jump").is_ok());
+        asc.tick(1.0);
+        asc.try_activate("glide").unwrap();
+        assert!(asc.reset_cooldown("glide"));
+        assert_eq!(
+            asc.try_activate("jump"),
+            Err(ActivationError::BlockedByTags(vec!["Cooldown".to_string()]))
+        );
+        assert_eq!(asc.resource("stamina").unwrap().current, 10.0);
+        asc.tick(2.0);
+        asc.try_activate("jump").unwrap();
+        assert_eq!(asc.resource("stamina").unwrap().current, 5.0);
+    }
+
+    #[test]
+    fn older_ability_definitions_default_to_empty_cooldown_tags() {
+        let mut saved = serde_json::to_value(AbilityDef::new("vault", "Vault")).unwrap();
+        saved
+            .as_object_mut()
+            .unwrap()
+            .remove("grants_tags_while_on_cooldown");
+        let def: AbilityDef = serde_json::from_value(saved).unwrap();
+        assert!(def.grants_tags_while_on_cooldown.is_empty());
     }
 
     #[test]

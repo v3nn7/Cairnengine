@@ -40,6 +40,9 @@ mod tests {
     fn built_in_wgsl_shaders_validate_cleanly() {
         validate_wgsl_source(include_str!("shader.wgsl"), "shader.wgsl").unwrap();
         validate_wgsl_source(include_str!("sky.wgsl"), "sky.wgsl").unwrap();
+        validate_wgsl_source(&crate::forward_source::source(false), "forward/production").unwrap();
+        validate_wgsl_source(&crate::forward_source::source(true), "forward/probes").unwrap();
+        validate_wgsl_source(&crate::forward_source::sky_source(), "sky/production").unwrap();
     }
 
     #[test]

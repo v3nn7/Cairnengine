@@ -26,33 +26,33 @@ pub const HUB_COL32_WARNING: u32 = im_col32(238, 190, 92, 255);
 pub const HUB_COL32_ERROR: u32 = im_col32(235, 97, 97, 255);
 
 // ---------------------------------------------------------------------------
-// Obsidian preset constants (neutral-cool slate charcoal + steel blue)
+// Obsidian preset constants (neutral-cool slate charcoal + periwinkle)
 // ---------------------------------------------------------------------------
 
-pub const OBSIDIAN_BG_DEEP: Vec4 = rgb(18, 20, 25);
-pub const OBSIDIAN_BG_SIDEBAR: Vec4 = rgb(24, 27, 34);
-pub const OBSIDIAN_BG_PANEL: Vec4 = rgb(31, 35, 43);
-pub const OBSIDIAN_BG_CARD: Vec4 = rgb(38, 43, 53);
-pub const OBSIDIAN_BG_CARD_HOVER: Vec4 = rgb(47, 53, 66);
-pub const OBSIDIAN_BG_INPUT: Vec4 = rgb(22, 25, 31);
-pub const OBSIDIAN_BG_WIDGET: Vec4 = rgb(46, 52, 64);
-pub const OBSIDIAN_BG_WIDGET_HOVER: Vec4 = rgb(58, 66, 82);
-pub const OBSIDIAN_BORDER: Vec4 = rgb(52, 59, 73);
-pub const OBSIDIAN_BORDER_SUBTLE: Vec4 = rgb(40, 45, 56);
-pub const OBSIDIAN_ACCENT: Vec4 = rgb(47, 116, 192);
-pub const OBSIDIAN_ACCENT_BRIGHT: Vec4 = rgb(90, 162, 240);
-pub const OBSIDIAN_ACCENT_MUTED: Vec4 = rgb(34, 62, 96);
-pub const OBSIDIAN_TEXT: Vec4 = rgb(230, 234, 242);
-pub const OBSIDIAN_TEXT_MUTED: Vec4 = rgb(146, 155, 173);
+pub const OBSIDIAN_BG_DEEP: Vec4 = rgb(12, 14, 21);
+pub const OBSIDIAN_BG_SIDEBAR: Vec4 = rgb(18, 20, 29);
+pub const OBSIDIAN_BG_PANEL: Vec4 = rgb(24, 26, 36);
+pub const OBSIDIAN_BG_CARD: Vec4 = rgb(32, 35, 47);
+pub const OBSIDIAN_BG_CARD_HOVER: Vec4 = rgb(42, 46, 62);
+pub const OBSIDIAN_BG_INPUT: Vec4 = rgb(18, 20, 28);
+pub const OBSIDIAN_BG_WIDGET: Vec4 = rgb(40, 43, 58);
+pub const OBSIDIAN_BG_WIDGET_HOVER: Vec4 = rgb(52, 56, 74);
+pub const OBSIDIAN_BORDER: Vec4 = rgb(54, 58, 75);
+pub const OBSIDIAN_BORDER_SUBTLE: Vec4 = rgb(42, 46, 61);
+pub const OBSIDIAN_ACCENT: Vec4 = rgb(123, 143, 245);
+pub const OBSIDIAN_ACCENT_BRIGHT: Vec4 = rgb(159, 177, 255);
+pub const OBSIDIAN_ACCENT_MUTED: Vec4 = rgb(48, 58, 96);
+pub const OBSIDIAN_TEXT: Vec4 = rgb(241, 243, 250);
+pub const OBSIDIAN_TEXT_MUTED: Vec4 = rgb(164, 172, 194);
 
-pub const OBSIDIAN_COL32_BG_DEEP: u32 = im_col32(18, 20, 25, 255);
-pub const OBSIDIAN_COL32_BG_CARD: u32 = im_col32(38, 43, 53, 255);
-pub const OBSIDIAN_COL32_BG_CARD_HOVER: u32 = im_col32(47, 53, 66, 255);
-pub const OBSIDIAN_COL32_BORDER: u32 = im_col32(52, 59, 73, 255);
-pub const OBSIDIAN_COL32_ACCENT: u32 = im_col32(47, 116, 192, 255);
-pub const OBSIDIAN_COL32_ACCENT_GLOW: u32 = im_col32(90, 162, 240, 64);
-pub const OBSIDIAN_COL32_TEXT: u32 = im_col32(230, 234, 242, 255);
-pub const OBSIDIAN_COL32_TEXT_MUTED: u32 = im_col32(146, 155, 173, 255);
+pub const OBSIDIAN_COL32_BG_DEEP: u32 = im_col32(12, 14, 21, 255);
+pub const OBSIDIAN_COL32_BG_CARD: u32 = im_col32(32, 35, 47, 255);
+pub const OBSIDIAN_COL32_BG_CARD_HOVER: u32 = im_col32(42, 46, 62, 255);
+pub const OBSIDIAN_COL32_BORDER: u32 = im_col32(54, 58, 75, 255);
+pub const OBSIDIAN_COL32_ACCENT: u32 = im_col32(123, 143, 245, 255);
+pub const OBSIDIAN_COL32_ACCENT_GLOW: u32 = im_col32(159, 177, 255, 38);
+pub const OBSIDIAN_COL32_TEXT: u32 = im_col32(241, 243, 250, 255);
+pub const OBSIDIAN_COL32_TEXT_MUTED: u32 = im_col32(164, 172, 194, 255);
 
 // ---------------------------------------------------------------------------
 // Midnight preset constants (deep indigo-navy + bright cobalt-cyan)
@@ -115,7 +115,7 @@ pub const ESPRESSO_COL32_TEXT_MUTED: u32 = im_col32(168, 152, 140, 255);
 /// Built-in color themes available in Cairn Hub.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HubThemePreset {
-    /// Cool slate charcoal with steel-blue accents (default).
+    /// Cool slate charcoal with periwinkle accents (default).
     #[default]
     Obsidian,
     /// Deep indigo-navy with bright cobalt-cyan accents.
@@ -321,15 +321,15 @@ pub fn apply_hub_theme(ctx: &mut Context, preset: HubThemePreset) {
     s.window_rounding = 0.0;
     s.child_rounding = 6.0;
     s.popup_rounding = 6.0;
-    s.frame_rounding = 4.0;
+    s.frame_rounding = 7.0;
     s.grab_rounding = 3.0;
     s.tab_rounding = 4.0;
     s.scrollbar_rounding = 6.0;
     s.window_padding = Vec2::new(10.0, 10.0);
-    s.frame_padding = Vec2::new(8.0, 5.0);
+    s.frame_padding = Vec2::new(12.0, 10.0);
     s.item_spacing = Vec2::new(8.0, 6.0);
     s.item_inner_spacing = Vec2::new(6.0, 4.0);
-    s.window_border_size = 1.0;
+    s.window_border_size = 0.0;
     s.child_border_size = 1.0;
     s.popup_border_size = 1.0;
     s.frame_border_size = 1.0;
