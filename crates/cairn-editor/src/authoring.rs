@@ -160,7 +160,9 @@ impl Authoring {
         self.message = None;
     }
     pub(super) fn on_scene_changed(&mut self) {
-        self.workspace=None; self.visual=None; self.clear_drafts();
+        self.workspace = None;
+        self.visual = None;
+        self.clear_drafts();
     }
     pub(super) fn reset(&mut self) {
         *self = Default::default();

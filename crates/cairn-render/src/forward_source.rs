@@ -4,7 +4,11 @@
 //! a feature.
 
 fn patch(src: &mut String, before: &str, after: &str) {
-    assert_eq!(src.matches(before).count(), 1, "forward WGSL anchor: {before}");
+    assert_eq!(
+        src.matches(before).count(),
+        1,
+        "forward WGSL anchor: {before}"
+    );
     *src = src.replacen(before, after, 1);
 }
 
@@ -12,32 +16,59 @@ fn patch(src: &mut String, before: &str, after: &str) {
 /// False requires exactly the legacy forward bindings.
 pub fn source(probes: bool) -> String {
     let mut scene = include_str!("shader.wgsl").replace("\r\n", "\n");
-    patch(&mut scene, "let albedo = in.color * select", "var albedo = in.color * select");
-    patch(&mut scene, "let roughness = clamp(in.pbr.x * mr.y", "var roughness = clamp(in.pbr.x * mr.y");
-    patch(&mut scene, "let use_normal_map = in.pbr.w > 0.5;", "let use_normal_map = route_relief_enabled(in.pbr.w);");
-    patch(&mut scene,
+    patch(
+        &mut scene,
+        "let albedo = in.color * select",
+        "var albedo = in.color * select",
+    );
+    patch(
+        &mut scene,
+        "let roughness = clamp(in.pbr.x * mr.y",
+        "var roughness = clamp(in.pbr.x * mr.y",
+    );
+    patch(
+        &mut scene,
+        "let use_normal_map = in.pbr.w > 0.5;",
+        "let use_normal_map = route_relief_enabled(in.pbr.w);",
+    );
+    patch(
+        &mut scene,
         "let v = normalize(camera.camera_pos.xyz - in.world_pos);\n    let ndotl",
-        "let v = normalize(camera.camera_pos.xyz - in.world_pos);\n    let wet_route = route_wet_rock(in.pbr.w, metallic);\n    if (wet_route) {\n        let surface = route_wet_surface(albedo, roughness, geo_n, n, v);\n        n = surface.n;\n        roughness = surface.roughness;\n        albedo = surface.reflected;\n    }\n    let ndotl");
-    patch(&mut scene, "if (!is_ground) {\n        // Subtle architectural edge bevel", "if (!is_ground && !wet_route) {\n        // Subtle architectural edge bevel");
+        "let v = normalize(camera.camera_pos.xyz - in.world_pos);\n    let wet_route = route_wet_rock(in.pbr.w, metallic);\n    if (wet_route) {\n        let surface = route_wet_surface(albedo, roughness, geo_n, n, v);\n        n = surface.n;\n        roughness = surface.roughness;\n        albedo = surface.reflected;\n    }\n    let ndotl",
+    );
+    patch(
+        &mut scene,
+        "if (!is_ground) {\n        // Subtle architectural edge bevel",
+        "if (!is_ground && !wet_route) {\n        // Subtle architectural edge bevel",
+    );
     // Receiver-plane derivatives are evaluated above all divergent control
     // flow. Remove the approximate AABB shadow multiplier for real direct sun.
-    patch(&mut scene,
+    patch(
+        &mut scene,
         "let map_shadow = sample_shadow_pcss(in.light_clip_pos, ndotl);",
-        "let map_shadow = transport_sun_shadow(in.light_clip_pos, camera.light_view_proj, cross(dx, dy), camera.sun_dir.w);");
-    patch(&mut scene,
+        "let map_shadow = transport_sun_shadow(in.light_clip_pos, camera.light_view_proj, cross(dx, dy), camera.sun_dir.w);",
+    );
+    patch(
+        &mut scene,
         "var box_shadow = 1.0;\n    let box_count_main = i32(camera.debug_flags.z + 0.5);\n    if (ndotl > 0.001 && box_count_main > 0) {\n        box_shadow = trace_box_shadow_soft(in.world_pos + geo_n * 0.035, l, -1, 12);\n    }\n    let shadow = min(map_shadow, box_shadow);",
-        "let shadow = map_shadow;");
+        "let shadow = map_shadow;",
+    );
     // Keep indirect specular and direct GGX exactly once. Optional baked
     // transport is a replacement for diffuse ambient, not an additive GI term.
     if probes {
-        patch(&mut scene, "let ambient = compute_shadow_ambient(\n        camera.ambient_color.rgb,\n        sky_fill,\n        shadow,\n        ndotl,\n        hemi,\n        mat_ao * contact_ao,\n    );",
-            "var ambient = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, shadow, ndotl, hemi, mat_ao * contact_ao);\n    if (camera.sky_color.w > 0.0) {\n        let fallback = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, shadow, ndotl, hemi, 1.0);\n        let solved = transport_diffuse(in.world_pos, geo_n, n, fallback) * mat_ao * contact_ao;\n        ambient = mix(ambient, solved, clamp(camera.sky_color.w, 0.0, 1.0));\n    }");
+        patch(
+            &mut scene,
+            "let ambient = compute_shadow_ambient(\n        camera.ambient_color.rgb,\n        sky_fill,\n        shadow,\n        ndotl,\n        hemi,\n        mat_ao * contact_ao,\n    );",
+            "var ambient = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, shadow, ndotl, hemi, mat_ao * contact_ao);\n    if (camera.sky_color.w > 0.0) {\n        let fallback = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, shadow, ndotl, hemi, 1.0);\n        let solved = transport_diffuse(in.world_pos, geo_n, n, fallback) * mat_ao * contact_ao;\n        ambient = mix(ambient, solved, clamp(camera.sky_color.w, 0.0, 1.0));\n    }",
+        );
     }
     // Physical aerial perspective replaces the legacy distance fog. Real
     // meshes do not fade into the sky based on an arbitrary horizontal radius.
-    patch(&mut scene,
+    patch(
+        &mut scene,
         "let dist = length(camera.camera_pos.xyz - in.world_pos);\n    let dist_fog = clamp((dist - 12.0) / 46.0, 0.0, 1.0);\n    var ground_edge_fade = 0.0;\n    if (is_ground) {\n        ground_edge_fade = smoothstep(8.5, 22.0, length(in.world_pos.xz));\n    }\n    let fog = max(dist_fog * dist_fog, ground_edge_fade);\n    var final_rgb = mix(lit, horizon_col, fog);",
-        "var final_rgb = cairn_aerial_perspective(lit, in.world_pos, 0.0);");
+        "var final_rgb = cairn_aerial_perspective(lit, in.world_pos, 0.0);",
+    );
     for extension in [
         include_str!("experimental_materials/natural.wgsl"),
         include_str!("natural_route.wgsl"),
@@ -57,16 +88,24 @@ pub fn source(probes: bool) -> String {
 
 /// Full forward shader when the reserved cascade receiver is bound. The
 /// old single-map path remains usable if a camera/atlas fit is unavailable.
-pub fn runtime_source(probes: bool, local:bool) -> String {
+pub fn runtime_source(probes: bool, local: bool) -> String {
     let mut scene = source(probes);
-    patch(&mut scene,
+    patch(
+        &mut scene,
         "let map_shadow = transport_sun_shadow(in.light_clip_pos, camera.light_view_proj, cross(dx, dy), camera.sun_dir.w);",
-        "let map_shadow = scene_sun_shadow(in.world_pos,in.light_clip_pos,cross(dx,dy),camera.sun_dir.w);");
+        "let map_shadow = scene_sun_shadow(in.world_pos,in.light_clip_pos,cross(dx,dy),camera.sun_dir.w);",
+    );
     if local {
-        patch(&mut scene,"let incoming = pl_col * (pl_intensity * punctual_attenuation(d2, pl_range));",
-            "let incoming = pl_col * (pl_intensity * punctual_attenuation(d2, pl_range) * local_shadow_factor(u32(i), -to_light, geo_n, shadow_sampler));");
-        patch(&mut scene,"let atten = punctual_attenuation(d2, pl_range) * camera.point_light_color[i].w;",
-            "let atten = punctual_attenuation(d2, pl_range) * camera.point_light_color[i].w * local_light_cone(u32(i), -to_l);");
+        patch(
+            &mut scene,
+            "let incoming = pl_col * (pl_intensity * punctual_attenuation(d2, pl_range));",
+            "let incoming = pl_col * (pl_intensity * punctual_attenuation(d2, pl_range) * local_shadow_factor(u32(i), -to_light, geo_n, shadow_sampler));",
+        );
+        patch(
+            &mut scene,
+            "let atten = punctual_attenuation(d2, pl_range) * camera.point_light_color[i].w;",
+            "let atten = punctual_attenuation(d2, pl_range) * camera.point_light_color[i].w * local_light_cone(u32(i), -to_l);",
+        );
         scene.push_str(crate::next_51_local_light_shadow::RECEIVER_WGSL);
     }
     scene.push_str(include_str!("next_05_cascade_shadow/cascade.wgsl"));
@@ -78,10 +117,21 @@ pub fn runtime_source(probes: bool, local:bool) -> String {
 /// HDR resolve, so those retain their original per-shader display mapping.
 pub fn sky_source() -> String {
     let mut sky = include_str!("experimental_atmosphere/sky.wgsl").replace("\r\n", "\n");
-    patch(&mut sky, "    sky_color: vec4f,", "    sky_color: vec4f,\n    debug_flags: vec4f,");
-    patch(&mut sky, "    // Match the current scene's single tone map into an sRGB render target.",
-        "    if camera.debug_flags.x < 0.5 { return vec4f(hdr, 1.0); }\n    // Debug passes bypass the scene-wide resolve.");
-    format!("{}\n{}", include_str!("experimental_atmosphere/atmosphere.wgsl"), sky)
+    patch(
+        &mut sky,
+        "    sky_color: vec4f,",
+        "    sky_color: vec4f,\n    debug_flags: vec4f,",
+    );
+    patch(
+        &mut sky,
+        "    // Match the current scene's single tone map into an sRGB render target.",
+        "    if camera.debug_flags.x < 0.5 { return vec4f(hdr, 1.0); }\n    // Debug passes bypass the scene-wide resolve.",
+    );
+    format!(
+        "{}\n{}",
+        include_str!("experimental_atmosphere/atmosphere.wgsl"),
+        sky
+    )
 }
 
 #[cfg(test)]
@@ -91,20 +141,35 @@ mod tests {
     #[test]
     fn production_sources_validate_and_probe_binding_is_conditional() {
         let validate = |s: &str| {
-            let m = naga::front::wgsl::parse_str(s).unwrap_or_else(|e| panic!("{}", e.emit_to_string(s)));
-            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
-                .validate(&m).unwrap_or_else(|e| panic!("{}", e.emit_to_string(s)));
+            let m = naga::front::wgsl::parse_str(s)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(s)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&m)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(s)));
             m
         };
         for enabled in [false, true] {
             let shader = source(enabled);
             let m = validate(&shader);
-            assert_eq!(enabled, m.global_variables.iter().any(|(_, g)| g.binding.as_ref().is_some_and(|b| b.group == 1 && b.binding == 2)));
+            assert_eq!(
+                enabled,
+                m.global_variables.iter().any(|(_, g)| g
+                    .binding
+                    .as_ref()
+                    .is_some_and(|b| b.group == 1 && b.binding == 2))
+            );
             assert!(shader.contains("let wet_route = route_wet_rock"));
             assert!(shader.contains("let shadow = map_shadow;"));
             assert!(shader.contains("var final_rgb = cairn_aerial_perspective"));
         }
-        for probe in [false,true] { for local in [false,true] {validate(&runtime_source(probe,local));} }
+        for probe in [false, true] {
+            for local in [false, true] {
+                validate(&runtime_source(probe, local));
+            }
+        }
         validate(&sky_source());
     }
 }

@@ -10,12 +10,12 @@ pub mod play_replay;
 pub mod play_session;
 pub mod prefab;
 pub mod prefab_instance;
+pub mod rotation_track;
 pub mod scene;
 pub mod scene_graph_eval;
 pub mod scene_patch;
 pub mod state_snapshot;
 pub mod timeline;
-pub mod rotation_track;
 pub mod world_streaming;
 
 pub use camera::{CameraInput, FlyCamera};
@@ -26,11 +26,11 @@ pub use material_graph::{
 pub use play_replay::PlayReplay;
 pub use play_session::{PlayEvent, PlayInput, PlaySession, resolve_player_collision};
 pub use prefab::{Prefab, ScenePatch, ScenePatchOp};
+pub use rotation_track::{RotationKeyframe, RotationTrack};
 pub use scene::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent, LightKind,
     MeshKind, RigidbodyComponent, Scene, ScriptComponent,
 };
-pub use rotation_track::{RotationKeyframe, RotationTrack};
 pub use timeline::{InterpolationMode, Timeline, Vec3Keyframe, Vec3Track};
 
 pub mod skeleton;

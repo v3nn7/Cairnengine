@@ -270,7 +270,7 @@ pub struct Scene {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play_timeline: Option<crate::timeline::Timeline>,
     /// Optional per-actor clip graphs; empty scenes retain their existing wire representation.
-    #[serde(default, skip_serializing_if="Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub play_animators: Vec<crate::actor_animation::ActorAnimation>,
     next_id: u64,
 }
@@ -380,10 +380,18 @@ impl Scene {
 
     /// Allocate instance IDs through the same cursor as normal authored entities.
     pub(crate) fn reserve_entity_ids(&mut self, count: usize) -> Option<std::ops::Range<u64>> {
-        let live = self.entities.iter().map(|e| e.id).max().unwrap_or(0).checked_add(1)?;
+        let live = self
+            .entities
+            .iter()
+            .map(|e| e.id)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)?;
         let first = self.next_id.max(live);
         let end = first.checked_add(u64::try_from(count).ok()?)?;
-        if end == u64::MAX { return None; }
+        if end == u64::MAX {
+            return None;
+        }
         self.next_id = end;
         Some(first..end)
     }

@@ -6,7 +6,11 @@ pub use pass::{WaterInput, WaterPass};
 use crate::water_surface::WaterSurface;
 use bytemuck::{Pod, Zeroable};
 
-pub const WATER_WGSL: &str = concat!(include_str!("../experimental_atmosphere/atmosphere.wgsl"), "\n", include_str!("water.wgsl"));
+pub const WATER_WGSL: &str = concat!(
+    include_str!("../experimental_atmosphere/atmosphere.wgsl"),
+    "\n",
+    include_str!("water.wgsl")
+);
 pub const GRID_SEGMENTS: u16 = 128;
 pub const MAX_WAVES: usize = 8;
 
@@ -56,9 +60,11 @@ impl Default for WaterSettings {
 /// Scene markers are finite bodies of water. Estimate wind fetch from the smaller
 /// span: a sheltered pool must not inherit half-meter ocean swell at its banks.
 /// This selects the visual spectrum only; gameplay's WaterSurface stays unchanged.
-pub(crate) fn authored_patch(height: f32, center_xz: [f32; 2], extent_xz: [f32; 2])
-    -> (WaterSurface, WaterSettings)
-{
+pub(crate) fn authored_patch(
+    height: f32,
+    center_xz: [f32; 2],
+    extent_xz: [f32; 2],
+) -> (WaterSurface, WaterSettings) {
     let span = extent_xz[0].min(extent_xz[1]).max(0.01);
     let fetch = (span / 160.0).clamp(0.035, 1.0);
     let mut surface = WaterSurface::calm_ocean(height);
@@ -67,7 +73,9 @@ pub(crate) fn authored_patch(height: f32, center_xz: [f32; 2], extent_xz: [f32; 
         wave.wavelength *= fetch.sqrt();
     }
     let settings = WaterSettings {
-        center_xz, extent_xz, linear_hdr: true,
+        center_xz,
+        extent_xz,
+        linear_hdr: true,
         shore_foam: 0.13 + 0.49 * fetch,
         shore_width: 0.10 + 0.22 * fetch,
         ripple_strength: 0.72 + 0.28 * fetch,

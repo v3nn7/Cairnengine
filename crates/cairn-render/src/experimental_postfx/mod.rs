@@ -192,10 +192,21 @@ impl PostFx {
 
     /// End the scene pass first. The destination must be distinct, single
     /// sampled and the same size. Draw grid and UI after this call.
-    pub fn encode(&self, encoder:&mut wgpu::CommandEncoder,destination:&wgpu::TextureView){self.resolve(encoder,destination,None);}
-    pub(crate) fn resolve_pipeline(&self)->&wgpu::RenderPipeline{&self.pipeline}
-    pub(crate) fn meter_input(&self)->Option<(&wgpu::TextureView,[f32;4])>{self.input.as_ref().map(|i|(&i.view,i.uniform))}
-    pub(crate) fn resolve(&self,encoder:&mut wgpu::CommandEncoder,destination:&wgpu::TextureView,binding:Option<&wgpu::BindGroup>){
+    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder, destination: &wgpu::TextureView) {
+        self.resolve(encoder, destination, None);
+    }
+    pub(crate) fn resolve_pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.pipeline
+    }
+    pub(crate) fn meter_input(&self) -> Option<(&wgpu::TextureView, [f32; 4])> {
+        self.input.as_ref().map(|i| (&i.view, i.uniform))
+    }
+    pub(crate) fn resolve(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        destination: &wgpu::TextureView,
+        binding: Option<&wgpu::BindGroup>,
+    ) {
         let input = self
             .input
             .as_ref()
@@ -215,7 +226,7 @@ impl PostFx {
             ..Default::default()
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0,binding.unwrap_or(&input.binding),&[]);
+        pass.set_bind_group(0, binding.unwrap_or(&input.binding), &[]);
         pass.draw(0..3, 0..1);
     }
 }

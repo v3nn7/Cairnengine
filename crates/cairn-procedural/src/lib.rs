@@ -4,10 +4,10 @@ pub mod landscape;
 pub mod procedural_city;
 pub mod procedural_dungeon;
 pub mod voxel_chunk;
+pub mod voxel_glb;
+pub mod voxel_runtime;
 pub mod voxel_terrain;
 pub mod voxel_world;
-pub mod voxel_runtime;
-pub mod voxel_glb;
 
 pub use landscape::Landscape;
 

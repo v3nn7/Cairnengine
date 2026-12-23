@@ -30,7 +30,7 @@ impl Mist {
 pub struct VolumePass {
     pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
-    occluders:Option<wgpu::BindGroup>,
+    occluders: Option<wgpu::BindGroup>,
     bindings: Option<(wgpu::TextureView, wgpu::BindGroup)>,
 }
 
@@ -38,19 +38,31 @@ impl VolumePass {
     /// None for mist inherits the shared shader's defaults. Invalid overrides
     /// return None before allocating resources.
     pub fn new(device: &wgpu::Device, mist: Option<Mist>) -> Option<Self> {
-        Self::new_with_visibility(device,mist,None)
+        Self::new_with_visibility(device, mist, None)
     }
-    pub fn new_with_visibility(device:&wgpu::Device,mist:Option<Mist>,visibility:Option<(&str,&[wgpu::BindGroupEntry])>)->Option<Self>{
+    pub fn new_with_visibility(
+        device: &wgpu::Device,
+        mist: Option<Mist>,
+        visibility: Option<(&str, &[wgpu::BindGroupEntry])>,
+    ) -> Option<Self> {
         let overrides = match mist {
             Some(m) => Some(m.overrides()?),
             None => None,
         };
-        let shader_source=visibility.map(|(recv,_)|{
-            let mut s=VOLUME_WGSL.replace("fn vl_integrate(lamp:","fn vl_integrate(slot:u32,lamp:")
-                .replace("vl_integrate(vl.lamps[in.slot]","vl_integrate(in.slot,vl.lamps[in.slot]")
-                .replace("let weight = cone * window", "let weight = vl_visibility(slot,from_light) * cone * window");
+        let shader_source = visibility.map(|(recv, _)| {
+            let mut s = VOLUME_WGSL
+                .replace("fn vl_integrate(lamp:", "fn vl_integrate(slot:u32,lamp:")
+                .replace(
+                    "vl_integrate(vl.lamps[in.slot]",
+                    "vl_integrate(in.slot,vl.lamps[in.slot]",
+                )
+                .replace(
+                    "let weight = cone * window",
+                    "let weight = vl_visibility(slot,from_light) * cone * window",
+                );
             s.push_str(recv);
-            s.push_str(r#"
+            s.push_str(
+                r#"
 @group(1) @binding(1) var vl_cmp: sampler_comparison;
 fn vl_visibility(slot:u32,delta:vec3f)->f32{
     let l=lls_lights[slot];if l.mode.z<0.0 {return 1.0;}
@@ -58,11 +70,15 @@ fn vl_visibility(slot:u32,delta:vec3f)->f32{
     let p=lls_project(slot,delta/d);let z=d*p.z;if z<=l.lens.x{return 1.0;}
     let shadow_z=l.lens.y/(l.lens.y-l.lens.x)*(1.0-l.lens.x/z);
     return textureSampleCompareLevel(lls_atlas,vl_cmp,p.xy,shadow_z-0.00012);
-}"#);s
+}"#,
+            );
+            s
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Cairn local single scattering"),
-            source: wgpu::ShaderSource::Wgsl(shader_source.as_deref().unwrap_or(VOLUME_WGSL).into()),
+            source: wgpu::ShaderSource::Wgsl(
+                shader_source.as_deref().unwrap_or(VOLUME_WGSL).into(),
+            ),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Cairn additive volumetric lights"),
@@ -105,9 +121,16 @@ fn vl_visibility(slot:u32,delta:vec3f)->f32{
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let occluders=visibility.map(|(_,entries)|device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Cairn mist shadow atlas"),layout:&pipeline.get_bind_group_layout(1),entries}));
+        let occluders = visibility.map(|(_, entries)| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Cairn mist shadow atlas"),
+                layout: &pipeline.get_bind_group_layout(1),
+                entries,
+            })
+        });
         Some(Self {
-            occluders,pipeline,
+            occluders,
+            pipeline,
             uniform,
             bindings: None,
         })
@@ -173,7 +196,9 @@ fn vl_visibility(slot:u32,delta:vec3f)->f32{
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings.as_ref().unwrap().1, &[]);
-        if let Some(g)=&self.occluders {pass.set_bind_group(1,g,&[]);}
+        if let Some(g) = &self.occluders {
+            pass.set_bind_group(1, g, &[]);
+        }
         for draw in &frame.draws[..frame.report().draws as usize] {
             let [x, y, w, h] = draw.rect;
             pass.set_scissor_rect(x, y, w, h);

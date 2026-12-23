@@ -1,12 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio_out;
+mod authoring;
 mod documents;
 mod lookdev;
-mod precision_view;
-mod authoring;
-mod pipeline;
-mod play_controls;
+mod model_previews;
 mod next_40_prefab_workspace;
 mod next_41_precision_gizmos;
 mod next_42_asset_browser_plus;
@@ -14,7 +12,9 @@ mod next_43_material_graph;
 mod next_44_animation_editor;
 mod next_45_visual_graph;
 mod next_46_debug_overlay;
-mod model_previews;
+mod pipeline;
+mod play_controls;
+mod precision_view;
 #[allow(dead_code)]
 mod prefs_audio;
 #[allow(dead_code)]
@@ -241,7 +241,14 @@ enum CenterTab {
     VisualScript,
 }
 impl CenterTab {
- fn authoring(self)->Option<authoring::Tab>{match self{Self::Prefabs=>Some(authoring::Tab::Prefab),Self::Materials=>Some(authoring::Tab::Material),Self::VisualScript=>Some(authoring::Tab::Visual),_=>None}}
+    fn authoring(self) -> Option<authoring::Tab> {
+        match self {
+            Self::Prefabs => Some(authoring::Tab::Prefab),
+            Self::Materials => Some(authoring::Tab::Material),
+            Self::VisualScript => Some(authoring::Tab::Visual),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,7 +280,9 @@ fn parse_cli_args() -> EditorCliArgs {
     let mut out = EditorCliArgs::default();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
-        if arg == "--workspace" { out.workspace=args.next(); } else if arg == "--lighting" {
+        if arg == "--workspace" {
+            out.workspace = args.next();
+        } else if arg == "--lighting" {
             out.lighting = true;
         } else if arg == "--project" {
             out.project = args.next().map(PathBuf::from);
@@ -429,8 +438,19 @@ fn draw_asset_card(
             im_col32(130, 212, 190, 255),
         ),
         6 => ("Audio", im_col32(210, 156, 212, 255)),
-        _ if ["png","jpg","jpeg","bmp","webp","tga","tif","tiff"].iter().any(|ext|Path::new(path).extension().is_some_and(|s|s.eq_ignore_ascii_case(ext)))=>("Texture",im_col32(153,183,228,255)),
-        _ if path.to_ascii_lowercase().ends_with(".wgsl")=>("Shader",im_col32(153,180,228,255)),
+        _ if ["png", "jpg", "jpeg", "bmp", "webp", "tga", "tif", "tiff"]
+            .iter()
+            .any(|ext| {
+                Path::new(path)
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(ext))
+            }) =>
+        {
+            ("Texture", im_col32(153, 183, 228, 255))
+        }
+        _ if path.to_ascii_lowercase().ends_with(".wgsl") => {
+            ("Shader", im_col32(153, 180, 228, 255))
+        }
         _ => ("File", im_col32(162, 171, 191, 255)),
     };
     let (bg, border) = if selected {
@@ -460,7 +480,12 @@ fn draw_asset_card(
     dl.add_rect_filled_ex(position, max, bg, 6.0, rimgui::DrawFlags::NONE);
     dl.add_rect_ex(position, max, border, 6.0, rimgui::DrawFlags::NONE, 1.0);
     // Keep thumbnails and labels in separate, consistently aligned lanes.
-    dl.add_line(Vec2::new(position.x+1.0,max.y-42.0),Vec2::new(max.x-1.0,max.y-42.0),border,1.0);
+    dl.add_line(
+        Vec2::new(position.x + 1.0, max.y - 42.0),
+        Vec2::new(max.x - 1.0, max.y - 42.0),
+        border,
+        1.0,
+    );
 
     let icon = |x, y| {
         Vec2::new(
@@ -1152,7 +1177,8 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
     fn undo(&mut self) {
         precision_view::cancel(self);
         if let Some(prev) = self.undo_stack.pop() {
-            self.animation.cancel_edit(); self.authoring.undo();
+            self.animation.cancel_edit();
+            self.authoring.undo();
             self.redo_stack.push(self.scene.clone());
             self.scene = prev;
             if let Some(sel) = self.selected_entity_id
@@ -1168,7 +1194,8 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
     fn redo(&mut self) {
         precision_view::cancel(self);
         if let Some(next) = self.redo_stack.pop() {
-            self.animation.cancel_edit(); self.authoring.redo();
+            self.animation.cancel_edit();
+            self.authoring.redo();
             self.undo_stack.push(self.scene.clone());
             self.scene = next;
             self.dirty = true;
@@ -1178,7 +1205,8 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
 
     fn load_play_scripts(&mut self) {
         self.play_elapsed = 0.0;
-        self.script_workbench.begin(self.project.as_ref().map(|p|p.root_dir.as_path()));
+        self.script_workbench
+            .begin(self.project.as_ref().map(|p| p.root_dir.as_path()));
     }
 
     fn enter_play_mode(&mut self) {
@@ -1186,7 +1214,8 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
         if self.is_playing {
             return;
         }
-        self.animation.close(); self.authoring.clear_drafts();
+        self.animation.close();
+        self.authoring.clear_drafts();
         self.play_scene_backup = Some(self.scene.clone());
         self.play_camera_backup = Some(self.camera.clone());
         self.is_playing = true;
@@ -1366,7 +1395,8 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
                 };
                 self.scene = scene;
                 self.dirty = false;
-                self.authoring.reset(); self.animation=Default::default();
+                self.authoring.reset();
+                self.animation = Default::default();
                 self.undo_stack.clear();
                 self.redo_stack.clear();
                 self.collapsed_entities.clear();
@@ -1573,8 +1603,16 @@ impl ApplicationHandler for CairnEditorApp {
             .as_ref()
             .filter(|p| p.root_dir.join("assets").is_dir())
             .map_or_else(String::new, |_| "assets".to_owned());
-        let browser = project.as_ref().and_then(|p|next_42_asset_browser_plus::AssetBrowserPlus::open(&p.root_dir,list_asset_entries,documents::scene_asset).map_err(|e|log::warn!("Asset catalog: {e:#}")).ok());
-        let pipeline = pipeline::Pipeline::new(project.as_ref().map(|p|p.root_dir.as_path()));
+        let browser = project.as_ref().and_then(|p| {
+            next_42_asset_browser_plus::AssetBrowserPlus::open(
+                &p.root_dir,
+                list_asset_entries,
+                documents::scene_asset,
+            )
+            .map_err(|e| log::warn!("Asset catalog: {e:#}"))
+            .ok()
+        });
+        let pipeline = pipeline::Pipeline::new(project.as_ref().map(|p| p.root_dir.as_path()));
         self.state = Some(EditorState {
             gpu,
             window,
@@ -1644,8 +1682,23 @@ impl ApplicationHandler for CairnEditorApp {
             time: Time::new(),
             physics: PhysicsWorld::new(),
             profiler: Profiler::new(),
-            animation: Default::default(), authoring: Default::default(), pipeline, browser, overlay: next_46_debug_overlay::DebugOverlay::new(8192),
-            overlay_layers: {let mut layers=next_46_debug_overlay::Layers::default();if self.workspace.as_deref()==Some("colliders"){layers.set(next_46_debug_overlay::Category::Collider,true);layers.set(next_46_debug_overlay::Category::Trigger,true);}layers}, overlay_error: None, initial_workspace: self.workspace.clone(), timeline_open: false, controls:Default::default(),
+            animation: Default::default(),
+            authoring: Default::default(),
+            pipeline,
+            browser,
+            overlay: next_46_debug_overlay::DebugOverlay::new(8192),
+            overlay_layers: {
+                let mut layers = next_46_debug_overlay::Layers::default();
+                if self.workspace.as_deref() == Some("colliders") {
+                    layers.set(next_46_debug_overlay::Category::Collider, true);
+                    layers.set(next_46_debug_overlay::Category::Trigger, true);
+                }
+                layers
+            },
+            overlay_error: None,
+            initial_workspace: self.workspace.clone(),
+            timeline_open: false,
+            controls: Default::default(),
             pressed_keys: HashSet::new(),
             modifiers: ModifiersState::empty(),
             right_mouse_down: false,
@@ -1712,7 +1765,8 @@ impl ApplicationHandler for CairnEditorApp {
 
         match event {
             WindowEvent::CloseRequested => {
-                precision_view::cancel(state);state.controls.clear();
+                precision_view::cancel(state);
+                state.controls.clear();
                 if state.is_playing {
                     state.exit_play_mode();
                 }
@@ -1724,10 +1778,20 @@ impl ApplicationHandler for CairnEditorApp {
                     event_loop.exit();
                 }
             }
-            WindowEvent::DroppedFile(source) if source.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("glb")||s.eq_ignore_ascii_case("gltf")) => {
-                match state.pipeline.enqueue(&state.job_system,&source) {
-                    Ok(())=>state.log(LogLevel::Info,format!("Queued model import: {}",source.display())),
-                    Err(e)=>state.log(LogLevel::Warn,format!("Cannot import: {e:#}"))
+            WindowEvent::DroppedFile(source)
+                if source
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| {
+                        s.eq_ignore_ascii_case("glb") || s.eq_ignore_ascii_case("gltf")
+                    }) =>
+            {
+                match state.pipeline.enqueue(&state.job_system, &source) {
+                    Ok(()) => state.log(
+                        LogLevel::Info,
+                        format!("Queued model import: {}", source.display()),
+                    ),
+                    Err(e) => state.log(LogLevel::Warn, format!("Cannot import: {e:#}")),
                 }
             }
             WindowEvent::Resized(size) => {
@@ -1737,7 +1801,8 @@ impl ApplicationHandler for CairnEditorApp {
                 state.modifiers = new_mods.state();
             }
             WindowEvent::Focused(false) => {
-                precision_view::cancel(state);state.controls.clear();
+                precision_view::cancel(state);
+                state.controls.clear();
                 state.hierarchy_drag = None;
                 state.navigation_drag = None;
                 state.pressed_keys.clear();
@@ -1746,7 +1811,13 @@ impl ApplicationHandler for CairnEditorApp {
                 let _ = state.window.set_cursor_grab(CursorGrabMode::None);
                 state.window.set_cursor_visible(true);
             }
-            WindowEvent::MouseInput {state:button_state,button:MouseButton::Left,..}=>{state.controls.left=button_state==ElementState::Pressed;}
+            WindowEvent::MouseInput {
+                state: button_state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                state.controls.left = button_state == ElementState::Pressed;
+            }
             WindowEvent::MouseInput {
                 state: btn_state,
                 button: MouseButton::Middle,
@@ -1788,7 +1859,8 @@ impl ApplicationHandler for CairnEditorApp {
             } => {
                 let pressed = btn_state == ElementState::Pressed;
                 if pressed
-                    && !state.precision_gizmo.is_active() && state.viewport_hovered
+                    && !state.precision_gizmo.is_active()
+                    && state.viewport_hovered
                     && state.navigation_drag.is_none()
                     && (state.is_playing || state.center_tab == CenterTab::Scene)
                 {
@@ -1805,7 +1877,8 @@ impl ApplicationHandler for CairnEditorApp {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if !state.precision_gizmo.is_active() && !state.is_playing
+                if !state.precision_gizmo.is_active()
+                    && !state.is_playing
                     && state.viewport_hovered
                     && state.center_tab == CenterTab::Scene
                 {
@@ -1826,9 +1899,19 @@ impl ApplicationHandler for CairnEditorApp {
                             let shift = state.modifiers.shift_key()
                                 || state.pressed_keys.contains(&KeyCode::ShiftLeft)
                                 || state.pressed_keys.contains(&KeyCode::ShiftRight);
-                            if state.prefs_open && state.controls.bind_key(code){return;}
-                            if code==KeyCode::Escape && state.precision_gizmo.is_active(){precision_view::cancel(state);return;}
-                            let scene_keys=!state.precision_gizmo.is_active() && !state.prefs_open && !state.im_ctx.io.want_text_input && state.center_tab==CenterTab::Scene && !state.is_playing && !state.timeline_open;
+                            if state.prefs_open && state.controls.bind_key(code) {
+                                return;
+                            }
+                            if code == KeyCode::Escape && state.precision_gizmo.is_active() {
+                                precision_view::cancel(state);
+                                return;
+                            }
+                            let scene_keys = !state.precision_gizmo.is_active()
+                                && !state.prefs_open
+                                && !state.im_ctx.io.want_text_input
+                                && state.center_tab == CenterTab::Scene
+                                && !state.is_playing
+                                && !state.timeline_open;
                             if scene_keys && ctrl && shift && code == KeyCode::KeyZ {
                                 state.redo();
                             } else if scene_keys && ctrl && code == KeyCode::KeyZ {
@@ -1841,7 +1924,8 @@ impl ApplicationHandler for CairnEditorApp {
                                 state.save_scene();
                             } else if state.is_playing && code == KeyCode::Escape {
                                 state.exit_play_mode();
-                            } else if scene_keys && !ctrl
+                            } else if scene_keys
+                                && !ctrl
                                 && !state.is_playing
                                 && !state.right_mouse_down
                                 && !state.im_ctx.io.want_text_input
@@ -1917,15 +2001,40 @@ impl ApplicationHandler for CairnEditorApp {
 
 fn render_frame(state: &mut EditorState) {
     for (level, msg, imported) in state.pipeline.poll() {
-        if let Some(path)=imported { if let Some(b)=state.browser.as_mut(){b.refresh();} state.asset_filter.clear();state.asset_folder="assets".into();state.selected_model_asset=Some(path); }
-        state.log(level,msg);
+        if let Some(path) = imported {
+            if let Some(b) = state.browser.as_mut() {
+                b.refresh();
+            }
+            state.asset_filter.clear();
+            state.asset_folder = "assets".into();
+            state.selected_model_asset = Some(path);
+        }
+        state.log(level, msg);
     }
-    if let Some(b)=state.browser.as_mut() { b.begin_frame(&state.gpu.device,&state.gpu.queue,state.gpu.surface_config.format,&mut state.im_renderer); }
+    if let Some(b) = state.browser.as_mut() {
+        b.begin_frame(
+            &state.gpu.device,
+            &state.gpu.queue,
+            state.gpu.surface_config.format,
+            &mut state.im_renderer,
+        );
+    }
 
     let dt = state.time.tick();
-    let owns_input=state.is_playing&&!state.is_paused&&!state.prefs_open&&!state.im_ctx.io.want_text_input;
-    let (mapped_input,pause_action)=state.controls.sample(&state.pressed_keys,state.right_mouse_down,state.mouse_delta,owns_input,dt);
-    if pause_action && state.is_playing {state.is_paused=true;}
+    let owns_input = state.is_playing
+        && !state.is_paused
+        && !state.prefs_open
+        && !state.im_ctx.io.want_text_input;
+    let (mapped_input, pause_action) = state.controls.sample(
+        &state.pressed_keys,
+        state.right_mouse_down,
+        state.mouse_delta,
+        owns_input,
+        dt,
+    );
+    if pause_action && state.is_playing {
+        state.is_paused = true;
+    }
 
     let frame_ms = (dt * 1000.0).clamp(0.0, 250.0);
     if state.frame_times.len() >= 96 {
@@ -1939,7 +2048,9 @@ fn render_frame(state: &mut EditorState) {
                 state.script_build_status = status;
                 state.is_compiling_script = false;
                 state.script_build_rx = None;
-                if level==LogLevel::Ok {state.script_workbench.build_succeeded();}
+                if level == LogLevel::Ok {
+                    state.script_workbench.build_succeeded();
+                }
                 state.log(level, message);
             }
             Err(mpsc::TryRecvError::Disconnected) => {
@@ -1969,8 +2080,8 @@ fn render_frame(state: &mut EditorState) {
 
     if mapped_input.is_some() && state.is_playing && !state.is_paused {
         state.play_elapsed += dt;
-        script_workbench::tick(state,dt);
-        let input=mapped_input.expect("gameplay frame when simulation owns input");
+        script_workbench::tick(state, dt);
+        let input = mapped_input.expect("gameplay frame when simulation owns input");
         if state.play_session.is_none() {
             state.play_session = Some(PlaySession::begin(&state.scene));
         }
@@ -2084,8 +2195,16 @@ fn render_frame(state: &mut EditorState) {
         state.physics.step(&mut state.scene, dt);
         state.profiler.record("Physics", phys_start.elapsed());
     }
-    if !state.is_playing {state.animation.advance(state.scene.play_timeline.as_ref(),dt);}
-    let view_scene=if !state.is_playing {state.animation.preview_scene(&state.scene)} else {std::borrow::Cow::Borrowed(&state.scene)};
+    if !state.is_playing {
+        state
+            .animation
+            .advance(state.scene.play_timeline.as_ref(), dt);
+    }
+    let view_scene = if !state.is_playing {
+        state.animation.preview_scene(&state.scene)
+    } else {
+        std::borrow::Cow::Borrowed(&state.scene)
+    };
     if let Some(project) = &state.project {
         state
             .model_previews
@@ -2137,11 +2256,28 @@ fn render_frame(state: &mut EditorState) {
         state.shading_mode,
     );
     use next_46_debug_overlay::Category as Cat;
-    if (state.center_tab==CenterTab::Scene || (state.is_playing && state.center_tab==CenterTab::Game)) && [Cat::Collider,Cat::Trigger].into_iter().any(|c|state.overlay_layers.enabled(c)) {
-        state.overlay.begin_frame(state.overlay_layers); state.overlay.colliders(&view_scene);
-        if let Err(e)=state.overlay.record(&state.gpu.device,&state.gpu.queue,&mut encoder,&state.offscreen,&state.camera) {
-            if state.overlay_error.as_deref()!=Some(e){log::warn!("Viewport overlay: {e}"); state.overlay_error=Some(e.into());}
-        } else {state.overlay_error=None;}
+    if (state.center_tab == CenterTab::Scene
+        || (state.is_playing && state.center_tab == CenterTab::Game))
+        && [Cat::Collider, Cat::Trigger]
+            .into_iter()
+            .any(|c| state.overlay_layers.enabled(c))
+    {
+        state.overlay.begin_frame(state.overlay_layers);
+        state.overlay.colliders(&view_scene);
+        if let Err(e) = state.overlay.record(
+            &state.gpu.device,
+            &state.gpu.queue,
+            &mut encoder,
+            &state.offscreen,
+            &state.camera,
+        ) {
+            if state.overlay_error.as_deref() != Some(e) {
+                log::warn!("Viewport overlay: {e}");
+                state.overlay_error = Some(e.into());
+            }
+        } else {
+            state.overlay_error = None;
+        }
     }
     drop(view_scene);
     state
@@ -2288,10 +2424,10 @@ fn build_editor_ui(state: &mut EditorState) {
     let ctx = &mut state.im_ctx;
 
     let mut action_save = false;
-    let mut author_action=authoring::Action::default();
-    let mut anim_action=next_44_animation_editor::Action::default();
-    let mut timeline_open=false;
-    let mut export_pak=false;
+    let mut author_action = authoring::Action::default();
+    let mut anim_action = next_44_animation_editor::Action::default();
+    let mut timeline_open = false;
+    let mut export_pak = false;
     let mut open_scene: Option<(String, bool)> = None;
     let mut save_then_open: Option<String> = None;
     let mut save_then_close = false;
@@ -2361,7 +2497,9 @@ fn build_editor_ui(state: &mut EditorState) {
                             Some((project.entry_scene.to_string_lossy().into_owned(), false));
                     }
                 }
-                if menu_item(ctx,"Export saved project (.pak)",false){export_pak=true;}
+                if menu_item(ctx, "Export saved project (.pak)", false) {
+                    export_pak = true;
+                }
                 if menu_item(ctx, "Export Game (.cepak + .carin)", false) {
                     action_export_game = true;
                 }
@@ -2434,11 +2572,24 @@ fn build_editor_ui(state: &mut EditorState) {
                     action_frame_scene = true;
                 }
                 separator(ctx);
-                for (cat,label) in [(next_46_debug_overlay::Category::Collider,"Collider wireframes"),(next_46_debug_overlay::Category::Trigger,"Trigger volumes")] {
-                    let on=state.overlay_layers.enabled(cat);if menu_item(ctx,label,on){state.overlay_layers.set(cat,!on);}
+                for (cat, label) in [
+                    (
+                        next_46_debug_overlay::Category::Collider,
+                        "Collider wireframes",
+                    ),
+                    (next_46_debug_overlay::Category::Trigger, "Trigger volumes"),
+                ] {
+                    let on = state.overlay_layers.enabled(cat);
+                    if menu_item(ctx, label, on) {
+                        state.overlay_layers.set(cat, !on);
+                    }
                 }
-                if let Some(e)=&state.overlay_error {text_disabled(ctx,e);}
-                if menu_item(ctx,"Snap transform increments",state.grid_snap){state.grid_snap=!state.grid_snap;}
+                if let Some(e) = &state.overlay_error {
+                    text_disabled(ctx, e);
+                }
+                if menu_item(ctx, "Snap transform increments", state.grid_snap) {
+                    state.grid_snap = !state.grid_snap;
+                }
                 if menu_item(ctx, "Reset Layout", false) {
                     state.reset_layout = true;
                 }
@@ -2829,8 +2980,17 @@ fn build_editor_ui(state: &mut EditorState) {
     state.viewport_hovered = false;
     if ctx.begin_ex("Viewport", None, panel_flags | WindowFlags::NO_SCROLLBAR) {
         if begin_tab_bar(ctx, "##center_tabs") {
-            if let Some(label)=state.initial_workspace.as_deref().and_then(|w|match w{ "code"=>Some("Code"),"prefabs"=>Some("Prefabs"),"materials"=>Some("Materials"),"visual"=>Some("Visual"),_=>None}) {
-                if let Some(&bar)=ctx.current_tab_bar_stack.last(){let id=ctx.current_window().get_id_str(label);ctx.tab_bars[bar].selected_tab_id=id;}
+            if let Some(label) = state.initial_workspace.as_deref().and_then(|w| match w {
+                "code" => Some("Code"),
+                "prefabs" => Some("Prefabs"),
+                "materials" => Some("Materials"),
+                "visual" => Some("Visual"),
+                _ => None,
+            }) {
+                if let Some(&bar) = ctx.current_tab_bar_stack.last() {
+                    let id = ctx.current_window().get_id_str(label);
+                    ctx.tab_bars[bar].selected_tab_id = id;
+                }
             }
             if begin_tab_item(ctx, "Scene") {
                 if !state.is_playing {
@@ -2846,77 +3006,100 @@ fn build_editor_ui(state: &mut EditorState) {
                 state.center_tab = CenterTab::Code;
                 end_tab_item(ctx);
             }
-            if !state.is_playing {for (label,tab) in [("Prefabs",CenterTab::Prefabs),("Materials",CenterTab::Materials),("Visual",CenterTab::VisualScript)]{
-                if begin_tab_item(ctx,label){state.center_tab=tab;end_tab_item(ctx);}
-            }}
+            if !state.is_playing {
+                for (label, tab) in [
+                    ("Prefabs", CenterTab::Prefabs),
+                    ("Materials", CenterTab::Materials),
+                    ("Visual", CenterTab::VisualScript),
+                ] {
+                    if begin_tab_item(ctx, label) {
+                        state.center_tab = tab;
+                        end_tab_item(ctx);
+                    }
+                }
+            }
             end_tab_bar(ctx);
         }
 
-        if let Some(tab)=state.center_tab.authoring() {
-            if ctx.begin_child("##authoring_canvas",Vec2::new(0.0,0.0)){
-                author_action=state.authoring.show(ctx,tab,&state.scene,state.selected_entity_id,state.project.as_ref().map(|p|p.root_dir.as_path()),state.document.active.as_deref(),!state.is_playing&&state.document.active.is_some());
+        if let Some(tab) = state.center_tab.authoring() {
+            if ctx.begin_child("##authoring_canvas", Vec2::new(0.0, 0.0)) {
+                author_action = state.authoring.show(
+                    ctx,
+                    tab,
+                    &state.scene,
+                    state.selected_entity_id,
+                    state.project.as_ref().map(|p| p.root_dir.as_path()),
+                    state.document.active.as_deref(),
+                    !state.is_playing && state.document.active.is_some(),
+                );
             }
             ctx.end_child();
         } else if state.center_tab == CenterTab::Code {
-            let debugging=state.script_workbench.show(ctx,state.project.as_ref().map(|p|p.root_dir.as_path()),state.document.active.as_deref(),state.is_playing,state.prefs_scripting.hot_reload_enabled);
+            let debugging = state.script_workbench.show(
+                ctx,
+                state.project.as_ref().map(|p| p.root_dir.as_path()),
+                state.document.active.as_deref(),
+                state.is_playing,
+                state.prefs_scripting.hot_reload_enabled,
+            );
             if !debugging {
-            if button(ctx, "New Script") {
-                action_new_script = true;
-            }
-            ctx.same_line_ex(0.0, 6.0);
-            if button(ctx, "Save") {
-                action_save_script = true;
-            }
-            ctx.same_line_ex(0.0, 6.0);
-            let build_label = if state.is_compiling_script {
-                "Building..."
-            } else {
-                "Build .dll"
-            };
-            if button(ctx, build_label) && !state.is_compiling_script {
-                action_compile_script = true;
-            }
-            ctx.same_line_ex(0.0, 10.0);
-            let export_label = if state.is_exporting_game {
-                "Exporting..."
-            } else {
-                "Export .cepak+.carin"
-            };
-            if button(ctx, export_label) && !state.is_exporting_game {
-                action_export_game = true;
-            }
-            ctx.same_line_ex(0.0, 10.0);
-            text_disabled(ctx, &state.script_build_status);
+                if button(ctx, "New Script") {
+                    action_new_script = true;
+                }
+                ctx.same_line_ex(0.0, 6.0);
+                if button(ctx, "Save") {
+                    action_save_script = true;
+                }
+                ctx.same_line_ex(0.0, 6.0);
+                let build_label = if state.is_compiling_script {
+                    "Building..."
+                } else {
+                    "Build .dll"
+                };
+                if button(ctx, build_label) && !state.is_compiling_script {
+                    action_compile_script = true;
+                }
+                ctx.same_line_ex(0.0, 10.0);
+                let export_label = if state.is_exporting_game {
+                    "Exporting..."
+                } else {
+                    "Export .cepak+.carin"
+                };
+                if button(ctx, export_label) && !state.is_exporting_game {
+                    action_export_game = true;
+                }
+                ctx.same_line_ex(0.0, 10.0);
+                text_disabled(ctx, &state.script_build_status);
 
-            ctx.set_next_item_width(260.0);
-            input_text_hint(
-                ctx,
-                "##script_path",
-                "scripts/MyScript.rs",
-                &mut state.script_editor_path,
-                160,
-            );
-            ctx.same_line_ex(0.0, 12.0);
-            text_disabled(ctx, "Key:");
-            ctx.same_line_ex(0.0, 4.0);
-            ctx.set_next_item_width(180.0);
-            input_text_hint(
-                ctx,
-                "##export_key",
-                "Encryption passphrase",
-                &mut state.export_passphrase,
-                128,
-            );
+                ctx.set_next_item_width(260.0);
+                input_text_hint(
+                    ctx,
+                    "##script_path",
+                    "scripts/MyScript.rs",
+                    &mut state.script_editor_path,
+                    160,
+                );
+                ctx.same_line_ex(0.0, 12.0);
+                text_disabled(ctx, "Key:");
+                ctx.same_line_ex(0.0, 4.0);
+                ctx.set_next_item_width(180.0);
+                input_text_hint(
+                    ctx,
+                    "##export_key",
+                    "Encryption passphrase",
+                    &mut state.export_passphrase,
+                    128,
+                );
 
-            let avail = ctx.get_content_region_avail();
-            input_text_multiline(
-                ctx,
-                "##rust_code_editor",
-                &mut state.script_editor_buffer,
-                Vec2::new(avail.x.max(200.0), (avail.y - 4.0).max(120.0)),
-                65536,
-                InputTextFlags::NONE,
-            );
+                let avail = ctx.get_content_region_avail();
+                input_text_multiline(
+                    ctx,
+                    "##rust_code_editor",
+                    &mut state.script_editor_buffer,
+                    Vec2::new(avail.x.max(200.0), (avail.y - 4.0).max(120.0)),
+                    65536,
+                    InputTextFlags::NONE,
+                );
             }
         } else {
             let tool = match state.active_tool {
@@ -3244,8 +3427,21 @@ fn build_editor_ui(state: &mut EditorState) {
                         }
                     }
 
-                    let allow_press = state.viewport_hovered && !gizmo_consumed_click && state.dragging_asset.is_none() && state.navigation_drag.is_none() && !state.right_mouse_down;
-                    gizmo_consumed_click |= state.precision_gizmo.draw(ctx, &mut state.scene, &state.camera, sel_id, state.active_tool, vp_rect, allow_press, state.grid_snap);
+                    let allow_press = state.viewport_hovered
+                        && !gizmo_consumed_click
+                        && state.dragging_asset.is_none()
+                        && state.navigation_drag.is_none()
+                        && !state.right_mouse_down;
+                    gizmo_consumed_click |= state.precision_gizmo.draw(
+                        ctx,
+                        &mut state.scene,
+                        &state.camera,
+                        sel_id,
+                        state.active_tool,
+                        vp_rect,
+                        allow_press,
+                        state.grid_snap,
+                    );
                 }
 
                 // Corner Unity-style Orientation Triad (top-right of Viewport)
@@ -4281,7 +4477,12 @@ fn build_editor_ui(state: &mut EditorState) {
     );
     state.reset_layout = false;
     if ctx.begin_ex("Project", None, panel_flags) && begin_tab_bar(ctx, "##bottom_tabs") {
-        if state.initial_workspace.as_deref()==Some("timeline") && let Some(&bar)=ctx.current_tab_bar_stack.last(){let id=ctx.current_window().get_id_str("Timeline");ctx.tab_bars[bar].selected_tab_id=id;}
+        if state.initial_workspace.as_deref() == Some("timeline")
+            && let Some(&bar) = ctx.current_tab_bar_stack.last()
+        {
+            let id = ctx.current_window().get_id_str("Timeline");
+            ctx.tab_bars[bar].selected_tab_id = id;
+        }
         if reveal_asset && let Some(&bar) = ctx.current_tab_bar_stack.last() {
             let id = ctx.current_window().get_id_str("Project");
             ctx.tab_bars[bar].selected_tab_id = id;
@@ -4295,7 +4496,13 @@ fn build_editor_ui(state: &mut EditorState) {
             } else {
                 available.max(1.0)
             });
-            input_text_hint(ctx,"##afilter","Search  name, type:model, #tag, in:project",&mut state.asset_filter,192);
+            input_text_hint(
+                ctx,
+                "##afilter",
+                "Search  name, type:model, #tag, in:project",
+                &mut state.asset_filter,
+                192,
+            );
             if has_project {
                 if single_row {
                     ctx.same_line_ex(0.0, 8.0);
@@ -4369,32 +4576,62 @@ fn build_editor_ui(state: &mut EditorState) {
                     },
                 );
                 separator(ctx);
-                let (entries,scan_error)=if let Some(b)=state.browser.as_mut(){
-                    match b.entries(&state.asset_folder,&state.asset_filter){Ok(entries)=>(entries,None),Err(e)=>(Arc::from([]),Some(format!("{e:#}")))}
-                }else{(Arc::from([]),None)};
-                if let Some(e)=scan_error.as_ref(){text_colored(ctx,C_WARN,&format!("Cannot read folder: {e}"));}
-                if let Some(e)=state.browser.as_ref().and_then(|b|b.tag_error()){text_colored(ctx,C_WARN,&format!("Tags unavailable: {e}"));}
-                let scanning=state.browser.as_ref().is_some_and(|b|b.loading());
-                if !scanning && scan_error.is_none() && !entries.is_empty(){
-                    let count=format!("{} {}",entries.len(),if entries.len()==1{"asset"}else{"assets"});
-                    let at=ctx.get_cursor_pos();let width=ctx.get_content_region_avail().x;
-                    if width>260.0 {
-                        let top=Vec2::new(at.x+(width-ctx.calc_text_size(&count,false).x-8.0).max(0.0),at.y-27.0);
-                        ctx.set_cursor_pos(top);text_disabled(ctx,&count);ctx.set_cursor_pos(at);
+                let (entries, scan_error) = if let Some(b) = state.browser.as_mut() {
+                    match b.entries(&state.asset_folder, &state.asset_filter) {
+                        Ok(entries) => (entries, None),
+                        Err(e) => (Arc::from([]), Some(format!("{e:#}"))),
                     }
-                    drawn += 1;
+                } else {
+                    (Arc::from([]), None)
+                };
+                if let Some(e) = scan_error.as_ref() {
+                    text_colored(ctx, C_WARN, &format!("Cannot read folder: {e}"));
+                }
+                if let Some(e) = state.browser.as_ref().and_then(|b| b.tag_error()) {
+                    text_colored(ctx, C_WARN, &format!("Tags unavailable: {e}"));
+                }
+                let scanning = state.browser.as_ref().is_some_and(|b| b.loading());
+                if !scanning && scan_error.is_none() && !entries.is_empty() {
+                    let count = format!(
+                        "{} {}",
+                        entries.len(),
+                        if entries.len() == 1 {
+                            "asset"
+                        } else {
+                            "assets"
+                        }
+                    );
+                    let at = ctx.get_cursor_pos();
+                    let width = ctx.get_content_region_avail().x;
+                    if width > 260.0 {
+                        let top = Vec2::new(
+                            at.x + (width - ctx.calc_text_size(&count, false).x - 8.0).max(0.0),
+                            at.y - 27.0,
+                        );
+                        ctx.set_cursor_pos(top);
+                        text_disabled(ctx, &count);
+                        ctx.set_cursor_pos(at);
+                    }
                 }
                 // Fixed grid origins keep every column aligned even after a popup or wrapped label.
-                let origin=ctx.get_cursor_pos();
-                let row_width=ctx.get_content_region_avail().x.max(1.0);let spacing=8.0;
-                let cols=((row_width+spacing)/134.0).floor().max(1.0)as usize;
-                let card_width=((row_width-spacing*(cols-1)as f32)/cols as f32).floor().clamp(1.0,170.0);
-                let card_height=(ctx.get_content_region_avail().y-3.0).clamp(69.0,107.0);
-                let mut drawn=0usize;
-                for asset in entries.iter(){
-                    let kind=asset.kind;let name=asset.path.clone();
-                    let col=drawn%cols;let row=drawn/cols;
-                    ctx.set_cursor_pos(Vec2::new(origin.x+col as f32*(card_width+spacing),origin.y+row as f32*(card_height+spacing)));
+                let origin = ctx.get_cursor_pos();
+                let row_width = ctx.get_content_region_avail().x.max(1.0);
+                let spacing = 8.0;
+                let cols = ((row_width + spacing) / 134.0).floor().max(1.0) as usize;
+                let card_width = ((row_width - spacing * (cols - 1) as f32) / cols as f32)
+                    .floor()
+                    .clamp(1.0, 170.0);
+                let card_height = (ctx.get_content_region_avail().y - 3.0).clamp(69.0, 107.0);
+                let mut drawn = 0usize;
+                for asset in entries.iter() {
+                    let kind = asset.kind;
+                    let name = asset.path.clone();
+                    let col = drawn % cols;
+                    let row = drawn / cols;
+                    ctx.set_cursor_pos(Vec2::new(
+                        origin.x + col as f32 * (card_width + spacing),
+                        origin.y + row as f32 * (card_height + spacing),
+                    ));
                     let selected = state.selected_model_asset.as_deref() == Some(&name);
                     let dragging = state
                         .dragging_asset
@@ -4408,7 +4645,11 @@ fn build_editor_ui(state: &mut EditorState) {
                         && name.to_ascii_lowercase().ends_with(".glb")
                     {
                         state.model_previews.request(&name)
-                    } else if ctx.is_rect_visible(size) {state.browser.as_mut().and_then(|b|b.thumbnail(asset))}else{None};
+                    } else if ctx.is_rect_visible(size) {
+                        state.browser.as_mut().and_then(|b| b.thumbnail(asset))
+                    } else {
+                        None
+                    };
                     let clicked = rimgui::invisible_button(
                         ctx,
                         &format!("##asset_{kind}_{name}"),
@@ -4430,7 +4671,9 @@ fn build_editor_ui(state: &mut EditorState) {
                         }
                         state.selected_model_asset = (kind == 5).then(|| name.clone());
                     }
-                    if let Some(b)=state.browser.as_mut(){b.tag_popup(ctx,asset);}
+                    if let Some(b) = state.browser.as_mut() {
+                        b.tag_popup(ctx, asset);
+                    }
                     draw_asset_card(
                         ctx,
                         pos,
@@ -4464,13 +4707,24 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
                     drawn += 1;
                 }
-                if drawn>0 {let rows=drawn.div_ceil(cols);ctx.set_cursor_pos(Vec2::new(origin.x,origin.y+(rows as f32)* (card_height+spacing)-spacing));ctx.dummy(Vec2::new(1.0,1.0));}
+                if drawn > 0 {
+                    let rows = drawn.div_ceil(cols);
+                    ctx.set_cursor_pos(Vec2::new(
+                        origin.x,
+                        origin.y + (rows as f32) * (card_height + spacing) - spacing,
+                    ));
+                    ctx.dummy(Vec2::new(1.0, 1.0));
+                }
                 if drawn == 0 {
                     text_disabled(
                         ctx,
                         if !has_project {
                             "Open a project to browse its files."
-                        } else if scanning {"Reading asset library..."} else if scan_error.is_some() {"Folder unavailable."} else if state.asset_filter.trim().is_empty() {
+                        } else if scanning {
+                            "Reading asset library..."
+                        } else if scan_error.is_some() {
+                            "Folder unavailable."
+                        } else if state.asset_filter.trim().is_empty() {
                             "Empty folder. Drop a GLB or glTF model to import."
                         } else {
                             "No files match your search."
@@ -4514,8 +4768,14 @@ fn build_editor_ui(state: &mut EditorState) {
             end_tab_item(ctx);
         }
         if begin_tab_item(ctx, "Timeline") {
-            if state.is_playing {text_disabled(ctx,"Stop Play to edit animation.");} else {
-                timeline_open=true; anim_action=state.animation.show(ctx,&state.scene,state.selected_entity_id,None);
+            if state.is_playing {
+                text_disabled(ctx, "Stop Play to edit animation.");
+            } else {
+                timeline_open = true;
+                anim_action =
+                    state
+                        .animation
+                        .show(ctx, &state.scene, state.selected_entity_id, None);
             }
             end_tab_item(ctx);
         }
@@ -4950,7 +5210,8 @@ fn build_editor_ui(state: &mut EditorState) {
                     );
                 }
                 prefs_store::PrefsCategory::Input => {
-                    state.controls.show(ctx);separator(ctx);
+                    state.controls.show(ctx);
+                    separator(ctx);
                     slider_float(
                         ctx,
                         "Fly Speed",
@@ -5121,11 +5382,18 @@ fn build_editor_ui(state: &mut EditorState) {
 
     // Apply deferred actions
     precision_view::commit_pending(state);
-    if state.screenshot_path.is_none() || state.screenshot_frames>3 {state.initial_workspace=None;}
-    if !timeline_open && state.timeline_open {state.animation.close();}
-    state.timeline_open=timeline_open;
-    author_action.apply(state);anim_action.apply(state);
-    if export_pak {pipeline::export_saved(state);}
+    if state.screenshot_path.is_none() || state.screenshot_frames > 3 {
+        state.initial_workspace = None;
+    }
+    if !timeline_open && state.timeline_open {
+        state.animation.close();
+    }
+    state.timeline_open = timeline_open;
+    author_action.apply(state);
+    anim_action.apply(state);
+    if export_pak {
+        pipeline::export_saved(state);
+    }
 
     if let Some((child, parent)) = action_reparent {
         let mut updated = state.scene.clone();
@@ -5142,7 +5410,9 @@ fn build_editor_ui(state: &mut EditorState) {
         state.add_project_model(&path, Vec3::ZERO, true);
     }
     if action_reload_models {
-        if let Some(b)=state.browser.as_mut(){b.reload();}
+        if let Some(b) = state.browser.as_mut() {
+            b.reload();
+        }
         state.scene_renderer.reload_project_models();
         state.model_previews.clear();
         state.log(
@@ -5250,7 +5520,8 @@ fn build_editor_ui(state: &mut EditorState) {
     }
     if action_reset_scene {
         state.push_undo();
-        state.authoring.on_scene_changed(); state.animation=Default::default();
+        state.authoring.on_scene_changed();
+        state.animation = Default::default();
         state.scene = Scene::default_demo();
         state.selected_entity_id = state
             .scene

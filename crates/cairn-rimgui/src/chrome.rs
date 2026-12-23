@@ -188,6 +188,11 @@ pub fn status(ctx: &mut Context, w: f32, path: &str, objects: usize, projection:
             "FPS pending".into()
         };
         let s = format!("{objects} {unit}   /   {projection}   /   {perf}");
-        dl.add_text_with_atlas(&atlas, Vec2::new(w - atlas.calc_text_size(&s).x - 12.0, p.y), QUIET, &s);
+        dl.add_text_with_atlas(
+            &atlas,
+            Vec2::new(w - atlas.calc_text_size(&s).x - 12.0, p.y),
+            QUIET,
+            &s,
+        );
     }
 }

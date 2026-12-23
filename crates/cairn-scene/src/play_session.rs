@@ -67,7 +67,8 @@ pub struct PlaySession {
     velocity_y: f32,
     grounded: bool,
     runtime_timeline: Option<crate::timeline::Timeline>,
-    pub(crate) runtime_actors: std::collections::BTreeMap<u64,crate::actor_animation::PlayingActor>,
+    pub(crate) runtime_actors:
+        std::collections::BTreeMap<u64, crate::actor_animation::PlayingActor>,
     respawn: RespawnState,
 }
 
@@ -144,7 +145,9 @@ impl PlaySession {
             clip.apply_to_entities(&mut scene.entities);
         }
         if dt > 0. {
-            for actor in self.runtime_actors.values_mut(){actor.tick(dt,&mut scene.entities);}
+            for actor in self.runtime_actors.values_mut() {
+                actor.tick(dt, &mut scene.entities);
+            }
         }
         let mut events = Vec::new();
 

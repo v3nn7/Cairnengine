@@ -101,7 +101,9 @@ fn validate(scene: &Scene, next_id: u64) -> Result<()> {
     graph
         .validate_hierarchy()
         .context("invalid scene hierarchy")?;
-    scene.validate_animators().context("invalid play_animators")?;
+    scene
+        .validate_animators()
+        .context("invalid play_animators")?;
     if let Some(timeline) = &scene.play_timeline {
         timeline
             .validate()

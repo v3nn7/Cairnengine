@@ -1,6 +1,6 @@
 mod net_server;
-mod sim_audio;
 mod sim_articulation;
+mod sim_audio;
 mod sim_world;
 mod sim_world_snapshot;
 
@@ -131,9 +131,14 @@ fn run_headless_simulation(
         if let Some(i) = controlled {
             scene.entities[i].rigidbody.as_mut().unwrap().is_kinematic = true;
         }
-        if let Some(rig)=articulation.as_mut() {rig.step(scene)?;rig.guard(scene,true);}
+        if let Some(rig) = articulation.as_mut() {
+            rig.step(scene)?;
+            rig.guard(scene, true);
+        }
         physics.step(scene, step.dt);
-        if let Some(rig)=articulation.as_mut() {rig.guard(scene,false);}
+        if let Some(rig) = articulation.as_mut() {
+            rig.guard(scene, false);
+        }
         if let Some(i) = controlled {
             scene.entities[i].rigidbody.as_mut().unwrap().is_kinematic = false;
         }
@@ -166,7 +171,9 @@ fn run_headless_simulation(
             serde_json::json!({"id":e.id, "position":scene.world_position(e.id).to_array(), "velocity": articulation.as_ref().and_then(|r|r.velocity(e.id)).unwrap_or_else(||physics.velocity(e.id)).to_array()})
         ).collect::<Vec<_>>().into();
     }
-    if let Some(rig)=articulation.as_ref() {report["articulation"]=rig.report(scene);}
+    if let Some(rig) = articulation.as_ref() {
+        report["articulation"] = rig.report(scene);
+    }
     println!("{report}");
     Ok(())
 }
@@ -199,7 +206,12 @@ fn load_scene_from_args(args: &CliArgs) -> (String, Scene) {
                     bundle.scripts.len()
                 );
                 if let Some((scene_name, scene_json)) = bundle.scenes.iter().next() {
-                    match cairn_scene::next_38_save_migrations::decode(scene_json.as_bytes(), cairn_scene::next_38_save_migrations::ReadPolicy::AllowLegacy).map(|file| file.scene) {
+                    match cairn_scene::next_38_save_migrations::decode(
+                        scene_json.as_bytes(),
+                        cairn_scene::next_38_save_migrations::ReadPolicy::AllowLegacy,
+                    )
+                    .map(|file| file.scene)
+                    {
                         Ok(scene) => {
                             return (
                                 format!("Cairn Player — {} ({scene_name})", bundle.project_name),
@@ -472,13 +484,18 @@ impl ApplicationHandler for CairnApp {
 
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    if std::env::args().nth(1).as_deref()==Some("--serve"){
+    if std::env::args().nth(1).as_deref() == Some("--serve") {
         return net_server::run(std::env::args().skip(2));
     }
     let cli = parse_cli_args_from(std::env::args().skip(1));
     if let Some(path) = &cli.world_sim {
-        let frames = cli.simulate.ok_or_else(|| anyhow::anyhow!("--world-sim requires --simulate N"))?;
-        anyhow::ensure!(cli.audio_out.is_none(), "audio output requires an authored --scene");
+        let frames = cli
+            .simulate
+            .ok_or_else(|| anyhow::anyhow!("--world-sim requires --simulate N"))?;
+        anyhow::ensure!(
+            cli.audio_out.is_none(),
+            "audio output requires an authored --scene"
+        );
         return sim_world::run(path, frames, cli.report_bodies, cli.screenshot.as_deref());
     }
     let (title, mut scene) = load_scene_from_args(&cli);
@@ -512,7 +529,7 @@ fn main() -> Result<()> {
             .as_deref()
             .map(|path| sim_audio::SimAudio::new(&scene, root, path, frames))
             .transpose()?;
-        let articulation=sim_articulation::SimArticulation::load(&scene,root)?;
+        let articulation = sim_articulation::SimArticulation::load(&scene, root)?;
         run_headless_simulation(&mut scene, frames, cli.report_bodies, audio, articulation)?;
     }
 
@@ -533,10 +550,19 @@ fn main() -> Result<()> {
             &shot_path,
         )?;
         if let Some(s) = renderer.material_streaming_stats() {
-            log::info!("Capture material residency: {} GPU bytes, {} queued, {} in flight", s.resident_bytes, s.queued, s.in_flight);
+            log::info!(
+                "Capture material residency: {} GPU bytes, {} queued, {} in flight",
+                s.resident_bytes,
+                s.queued,
+                s.in_flight
+            );
         }
-        if let Some(p) = renderer.probe_stream_progress().filter(|p|p.published>0) {
-            log::info!("Capture diffuse irradiance: {} pages, {} published probes",p.active_pages,p.published);
+        if let Some(p) = renderer.probe_stream_progress().filter(|p| p.published > 0) {
+            log::info!(
+                "Capture diffuse irradiance: {} pages, {} published probes",
+                p.active_pages,
+                p.published
+            );
         }
         log::info!(
             "Saved headless runtime screenshot to {}",

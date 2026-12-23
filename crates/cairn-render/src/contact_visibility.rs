@@ -207,7 +207,9 @@ impl ContactPass {
             self.targets = Targets::new(device, size, &self.inputs, &self.output);
         }
     }
-    pub(super) fn signal(&self)->&wgpu::TextureView{&self.targets.signal}
+    pub(super) fn signal(&self) -> &wgpu::TextureView {
+        &self.targets.signal
+    }
     pub(super) fn binding(&self) -> &wgpu::BindGroup {
         &self.targets.output
     }
@@ -226,11 +228,24 @@ impl ContactPass {
             ),
         >,
     ) {
-        self.record_with(encoder,camera,instances,draws,|_|{});
+        self.record_with(encoder, camera, instances, draws, |_| {});
     }
-    pub(super) fn record_with<'a>(&self,encoder:&mut wgpu::CommandEncoder,camera:&wgpu::BindGroup,instances:&wgpu::Buffer,
-        draws:impl Iterator<Item=(&'a wgpu::Buffer,&'a wgpu::Buffer,wgpu::IndexFormat,Range<u32>,Range<u32>)>,
-        extra:impl FnOnce(&mut wgpu::RenderPass<'_>)){
+    pub(super) fn record_with<'a>(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: &wgpu::BindGroup,
+        instances: &wgpu::Buffer,
+        draws: impl Iterator<
+            Item = (
+                &'a wgpu::Buffer,
+                &'a wgpu::Buffer,
+                wgpu::IndexFormat,
+                Range<u32>,
+                Range<u32>,
+            ),
+        >,
+        extra: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) {
         let t = &self.targets;
         {
             let mut p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

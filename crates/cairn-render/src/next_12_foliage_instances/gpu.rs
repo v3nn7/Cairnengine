@@ -19,7 +19,10 @@ pub struct FoliageMesh<'a> {
 pub enum FoliagePass<'a> {
     Shadow,
     SunTile(&'a wgpu::BindGroup),
-    Mrt{shadows:&'a wgpu::BindGroup,contacts:&'a wgpu::BindGroup},
+    Mrt {
+        shadows: &'a wgpu::BindGroup,
+        contacts: &'a wgpu::BindGroup,
+    },
     Contact,
     Scene {
         shadows: &'a wgpu::BindGroup,
@@ -54,7 +57,16 @@ impl FoliageRenderer {
         contacts: &wgpu::BindGroupLayout,
         scene_format: wgpu::TextureFormat,
     ) -> Self {
-        Self::new_with_mrt(device,shader,camera,shadows,materials,contacts,scene_format,None)
+        Self::new_with_mrt(
+            device,
+            shader,
+            camera,
+            shadows,
+            materials,
+            contacts,
+            scene_format,
+            None,
+        )
     }
     pub fn new_with_mrt(
         device: &wgpu::Device,
@@ -64,7 +76,7 @@ impl FoliageRenderer {
         materials: &wgpu::BindGroupLayout,
         contacts: &wgpu::BindGroupLayout,
         scene_format: wgpu::TextureFormat,
-        mrt:Option<(&wgpu::ShaderModule,&[Option<wgpu::ColorTargetState>])>,
+        mrt: Option<(&wgpu::ShaderModule, &[Option<wgpu::ColorTargetState>])>,
     ) -> Self {
         let uniform = |binding, visibility| wgpu::BindGroupLayoutEntry {
             binding,
@@ -132,74 +144,84 @@ impl FoliageRenderer {
                 attributes: &wgpu::vertex_attr_array![8 => Float32x2, 9 => Float32x4],
             }),
         ];
-        let make =
-            |vs,
-             layout: &wgpu::PipelineLayout,
-             buffers: &[Option<wgpu::VertexBufferLayout>],
-             fragment: Option<(&wgpu::ShaderModule, &str, wgpu::TextureFormat)>, multi:bool| {
-                let shadow = fragment.is_none();
-                let targets = [fragment.map(|(_, _, format)| wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })];
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(vs),
-                    layout: Some(layout),
-                    vertex: wgpu::VertexState {
-                        module: shader,
-                        entry_point: Some(vs),
-                        compilation_options: Default::default(),
-                        buffers,
-                    },
-                    fragment: fragment.map(|(module, fs, _)| wgpu::FragmentState {
-                        module,
-                        entry_point: Some(fs),
-                        compilation_options: Default::default(),
-                        targets: if multi{mrt.unwrap().1}else{&targets},
+        let make = |vs,
+                    layout: &wgpu::PipelineLayout,
+                    buffers: &[Option<wgpu::VertexBufferLayout>],
+                    fragment: Option<(&wgpu::ShaderModule, &str, wgpu::TextureFormat)>,
+                    multi: bool| {
+            let shadow = fragment.is_none();
+            let targets = [fragment.map(|(_, _, format)| wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })];
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(vs),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some(vs),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                fragment: fragment.map(|(module, fs, _)| wgpu::FragmentState {
+                    module,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: if multi { mrt.unwrap().1 } else { &targets },
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DepthTexture::FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(if shadow {
+                        wgpu::CompareFunction::LessEqual
+                    } else {
+                        wgpu::CompareFunction::Less
                     }),
-                    primitive: wgpu::PrimitiveState {
-                        cull_mode: None,
-                        ..Default::default()
+                    stencil: Default::default(),
+                    bias: if shadow {
+                        wgpu::DepthBiasState {
+                            constant: 2,
+                            slope_scale: 2.0,
+                            clamp: 0.0,
+                        }
+                    } else {
+                        Default::default()
                     },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: DepthTexture::FORMAT,
-                        depth_write_enabled: Some(true),
-                        depth_compare: Some(if shadow {
-                            wgpu::CompareFunction::LessEqual
-                        } else {
-                            wgpu::CompareFunction::Less
-                        }),
-                        stencil: Default::default(),
-                        bias: if shadow {
-                            wgpu::DepthBiasState {
-                                constant: 2,
-                                slope_scale: 2.0,
-                                clamp: 0.0,
-                            }
-                        } else {
-                            Default::default()
-                        },
-                    }),
-                    multisample: Default::default(),
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         Self {
             scene: make(
                 "vs_foliage",
                 &scene_layout,
                 &slots,
-                Some((shader, "fs_main", scene_format)),false,
+                Some((shader, "fs_main", scene_format)),
+                false,
             ),
-            mrt:mrt.map(|(s,_)|make("vs_foliage",&scene_layout,&slots,Some((s,"fs_main",scene_format)),true)),
-            shadow: make("vs_foliage_shadow", &depth_layout, &slots[..2], None,false),
+            mrt: mrt.map(|(s, _)| {
+                make(
+                    "vs_foliage",
+                    &scene_layout,
+                    &slots,
+                    Some((s, "fs_main", scene_format)),
+                    true,
+                )
+            }),
+            shadow: make("vs_foliage_shadow", &depth_layout, &slots[..2], None, false),
             contact: make(
                 "vs_foliage_contact",
                 &depth_layout,
                 &slots[..2],
-                Some((&contact_shader, "geom_fs", wgpu::TextureFormat::Rgba8Unorm)),false,
+                Some((&contact_shader, "geom_fs", wgpu::TextureFormat::Rgba8Unorm)),
+                false,
             ),
             globals,
             wind,
@@ -207,9 +229,21 @@ impl FoliageRenderer {
         }
     }
 
-    pub fn camera_binding(&self,device:&wgpu::Device,camera:&wgpu::Buffer)->wgpu::BindGroup{
-        device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Cairn wind caster camera"),layout:&self.shadow.get_bind_group_layout(0),entries:&[
-           wgpu::BindGroupEntry{binding:0,resource:camera.as_entire_binding()},wgpu::BindGroupEntry{binding:1,resource:self.wind.as_entire_binding()}]})
+    pub fn camera_binding(&self, device: &wgpu::Device, camera: &wgpu::Buffer) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Cairn wind caster camera"),
+            layout: &self.shadow.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.wind.as_entire_binding(),
+                },
+            ],
+        })
     }
     /// Call once before recording passes for a frame. Never overwrite between passes.
     pub fn update(&mut self, queue: &wgpu::Queue, config: &FoliageWindConfig, time: f32) {
@@ -228,11 +262,22 @@ impl FoliageRenderer {
         chunks: impl IntoIterator<Item = &'c FoliageChunk>,
         mut resolve: impl FnMut(BatchKey) -> Option<FoliageMesh<'m>>,
     ) -> usize {
-        let scene = matches!(kind, FoliagePass::Scene { .. }|FoliagePass::Mrt{..});
-        let camera=if let FoliagePass::SunTile(g)=kind{g}else{&self.globals};
+        let scene = matches!(kind, FoliagePass::Scene { .. } | FoliagePass::Mrt { .. });
+        let camera = if let FoliagePass::SunTile(g) = kind {
+            g
+        } else {
+            &self.globals
+        };
         match kind {
-            FoliagePass::Shadow|FoliagePass::SunTile(_) => pass.set_pipeline(&self.shadow),
-            FoliagePass::Mrt{shadows,contacts}=>{let Some(p)=&self.mrt else{return 0;};pass.set_pipeline(p);pass.set_bind_group(1,shadows,&[]);pass.set_bind_group(3,contacts,&[]);},
+            FoliagePass::Shadow | FoliagePass::SunTile(_) => pass.set_pipeline(&self.shadow),
+            FoliagePass::Mrt { shadows, contacts } => {
+                let Some(p) = &self.mrt else {
+                    return 0;
+                };
+                pass.set_pipeline(p);
+                pass.set_bind_group(1, shadows, &[]);
+                pass.set_bind_group(3, contacts, &[]);
+            }
             FoliagePass::Contact => pass.set_pipeline(&self.contact),
             FoliagePass::Scene { shadows, contacts } => {
                 pass.set_pipeline(&self.scene);

@@ -199,31 +199,49 @@ impl OffscreenTarget {
     }
 }
 
+#[path = "scene_stands.rs"]
+mod scene_stands;
 /// Forward 3D scene renderer capable of targeting either a swapchain surface or an offscreen texture.
-#[path="scene_streams.rs"] mod scene_streams;
-#[path="scene_stands.rs"] mod scene_stands;
+#[path = "scene_streams.rs"]
+mod scene_streams;
 pub struct SceneRenderer {
-    texture_streams:Option<scene_streams::Streams>,stands:Option<scene_stands::Stands>,
+    texture_streams: Option<scene_streams::Streams>,
+    stands: Option<scene_stands::Stands>,
     sky_pipeline: wgpu::RenderPipeline,
-    sky_reload:crate::next_49_shader_reload::ShaderReload<(wgpu::RenderPipeline,Option<wgpu::RenderPipeline>)>,
-    sky_layout:wgpu::PipelineLayout,sky_revision:u64,
+    sky_reload: crate::next_49_shader_reload::ShaderReload<(
+        wgpu::RenderPipeline,
+        Option<wgpu::RenderPipeline>,
+    )>,
+    sky_layout: wgpu::PipelineLayout,
+    sky_revision: u64,
     shadow_pipeline: wgpu::RenderPipeline,
     pipeline: wgpu::RenderPipeline,
     grid_pipeline: wgpu::RenderPipeline,
     post_fx: crate::experimental_postfx::PostFx,
     exposure_ev: f32,
     spatial_aa: f32,
-    water: Option<(wgpu::Texture, wgpu::TextureView, crate::experimental_water::WaterPass)>,
+    water: Option<(
+        wgpu::Texture,
+        wgpu::TextureView,
+        crate::experimental_water::WaterPass,
+    )>,
     water_started: std::time::Instant,
     water_time_override: Option<f64>,
     contact: contact_visibility::ContactPass,
     contact_enabled: bool,
-    lod_worker:Option<crate::scene_lods::Cook>,lod_view:crate::next_02_mesh_lod::LodView,lod_clock:std::time::Instant,
-    adapter:Option<wgpu::Adapter>,gpu_cull:Option<crate::next_01_gpu_cull::GpuCull>,
-    particles:Option<crate::next_10_gpu_particles::GpuParticles>,particle_ids:Vec<u64>,particle_time:Option<f64>,
-    profiler:Option<crate::next_47_gpu_timestamps::GpuPassProfiler>,profile_index:u64,
-    capture_pool:Option<crate::next_56_transient_resources::TransientResources>,
-    decals:Option<SceneDecals>,terrain_material:Option<crate::scene_terrain_material::Surface>,
+    lod_worker: Option<crate::scene_lods::Cook>,
+    lod_view: crate::next_02_mesh_lod::LodView,
+    lod_clock: std::time::Instant,
+    adapter: Option<wgpu::Adapter>,
+    gpu_cull: Option<crate::next_01_gpu_cull::GpuCull>,
+    particles: Option<crate::next_10_gpu_particles::GpuParticles>,
+    particle_ids: Vec<u64>,
+    particle_time: Option<f64>,
+    profiler: Option<crate::next_47_gpu_timestamps::GpuPassProfiler>,
+    profile_index: u64,
+    capture_pool: Option<crate::next_56_transient_resources::TransientResources>,
+    decals: Option<SceneDecals>,
+    terrain_material: Option<crate::scene_terrain_material::Surface>,
     show_grid: bool,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
@@ -240,69 +258,127 @@ pub struct SceneRenderer {
     project_root: std::path::PathBuf,
     mesh_cache: HashMap<String, Option<GpuMesh>>,
     transport: Option<crate::scene_transport_runtime::SceneTransportRuntime>,
-    paged:Option<crate::scene_paged_transport::Paged>,snapshot_enabled: bool,
+    paged: Option<crate::scene_paged_transport::Paged>,
+    snapshot_enabled: bool,
     asset_epoch: u64,
     offline_probes: bool,
     sun_angular_radius: f32,
     transport_strength: f32,
-    skins: HashMap<String,Option<crate::scene_skin::SceneSkin>>,
+    skins: HashMap<String, Option<crate::scene_skin::SceneSkin>>,
     skin_pipeline: Option<crate::next_23_gpu_skin::SkinPipeline>,
     pose_time: Option<f64>,
     local_shadows: Option<crate::next_51_local_light_shadow::LocalShadows>,
     local_shadow_maps_enabled: bool,
     temporal: Option<crate::next_08_temporal_aa::TemporalAa>,
     temporal_enabled: bool,
-    meter:Option<crate::next_09_auto_exposure::AutoExposure>,meter_enabled:bool,
-    meter_key:Option<(String,glam::Vec3,glam::Vec3)>,meter_clock:std::time::Instant,
-    bloom:Option<crate::next_55_hdr_bloom::HdrBloom>,bloom_settings:Option<crate::next_55_hdr_bloom::Settings>,
-    volume_lights:Option<crate::next_53_volumetric_lights::VolumePass>,volume_enabled:bool,
-    probe_group:Option<(u64,wgpu::BindGroup)>,
-    probe_supported:bool,probes_enabled:bool,planar_enabled:bool,
-    capture_mesh:wgpu::RenderPipeline,capture_layout:wgpu::BindGroupLayout,
-    world_layout:wgpu::BindGroupLayout,shadow_sampler:wgpu::Sampler,
-    planar_surface:Option<crate::scene_reflections::Surface>,
-    plane_mirror:Option<crate::scene_mirror::Mirror>,
-    previous_eye: Option<(glam::Vec3,glam::Vec3)>,
+    meter: Option<crate::next_09_auto_exposure::AutoExposure>,
+    meter_enabled: bool,
+    meter_key: Option<(String, glam::Vec3, glam::Vec3)>,
+    meter_clock: std::time::Instant,
+    bloom: Option<crate::next_55_hdr_bloom::HdrBloom>,
+    bloom_settings: Option<crate::next_55_hdr_bloom::Settings>,
+    volume_lights: Option<crate::next_53_volumetric_lights::VolumePass>,
+    volume_enabled: bool,
+    probe_group: Option<(u64, wgpu::BindGroup)>,
+    probe_supported: bool,
+    probes_enabled: bool,
+    planar_enabled: bool,
+    capture_mesh: wgpu::RenderPipeline,
+    capture_layout: wgpu::BindGroupLayout,
+    world_layout: wgpu::BindGroupLayout,
+    shadow_sampler: wgpu::Sampler,
+    planar_surface: Option<crate::scene_reflections::Surface>,
+    plane_mirror: Option<crate::scene_mirror::Mirror>,
+    previous_eye: Option<(glam::Vec3, glam::Vec3)>,
     previous_scene: String,
     cascades: crate::scene_cascades::SceneCascades,
     clouds: Option<crate::next_04_cloud_volume::CloudVolumePass>,
     cloud_quality: crate::next_04_cloud_volume::CloudQuality,
-    ssr: Option<(crate::next_07_screen_reflect::ScreenReflectPass, wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    ssr: Option<(
+        crate::next_07_screen_reflect::ScreenReflectPass,
+        wgpu::RenderPipeline,
+        wgpu::RenderPipeline,
+    )>,
     ssr_settings: crate::ssr::SsrSettings,
 }
 
 struct SceneDecals {
- layout:wgpu::BindGroupLayout,
- color:wgpu::RenderPipeline,
- mrt:Option<wgpu::RenderPipeline>,
- maps:Option<crate::next_54_pbr_decals::DecalMaps>,
- binding:Option<(wgpu::TextureView,Vec<crate::next_54_pbr_decals::PbrDecal>,crate::next_54_pbr_decals::DecalBinding)>,
+    layout: wgpu::BindGroupLayout,
+    color: wgpu::RenderPipeline,
+    mrt: Option<wgpu::RenderPipeline>,
+    maps: Option<crate::next_54_pbr_decals::DecalMaps>,
+    binding: Option<(
+        wgpu::TextureView,
+        Vec<crate::next_54_pbr_decals::PbrDecal>,
+        crate::next_54_pbr_decals::DecalBinding,
+    )>,
 }
-impl SceneDecals{
- fn prepare(&mut self,device:&wgpu::Device,queue:&wgpu::Queue,signal:&wgpu::TextureView,scene:&Scene)->bool{
-    use crate::next_54_pbr_decals::{DecalBinding,DecalMaps,MAX_DECALS,Stamp};
-    let mut stamps=Vec::new();
-    for e in &scene.entities{
-        if e.has_mesh_renderer{continue;}
-        let (kind,right)=match e.tag.as_str(){ "Decal.BootLeft"=>(Stamp::BootPrint,false),"Decal.BootRight"=>(Stamp::BootPrint,true),"Decal.Mud"=>(Stamp::Mud,false),"Decal.Wear"=>(Stamp::Wear,false),_=>continue};
-        if !scene.is_effectively_visible(e.id){continue;}
-        let world=scene.world_matrix(e.id);
-        if !world.is_finite() || world.determinant().abs()<1e-8{continue;}
-        let (scale,rotation,position)=world.to_scale_rotation_translation();
-        let mut stamp=kind.project(crate::decal_system::DecalTransform{half_extents:scale.abs()*0.5,rotation:rotation.normalize(),position});
-        stamp.mirror_u=right;stamps.push(stamp);if stamps.len()>=MAX_DECALS{break;}
+impl SceneDecals {
+    fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        signal: &wgpu::TextureView,
+        scene: &Scene,
+    ) -> bool {
+        use crate::next_54_pbr_decals::{DecalBinding, DecalMaps, MAX_DECALS, Stamp};
+        let mut stamps = Vec::new();
+        for e in &scene.entities {
+            if e.has_mesh_renderer {
+                continue;
+            }
+            let (kind, right) = match e.tag.as_str() {
+                "Decal.BootLeft" => (Stamp::BootPrint, false),
+                "Decal.BootRight" => (Stamp::BootPrint, true),
+                "Decal.Mud" => (Stamp::Mud, false),
+                "Decal.Wear" => (Stamp::Wear, false),
+                _ => continue,
+            };
+            if !scene.is_effectively_visible(e.id) {
+                continue;
+            }
+            let world = scene.world_matrix(e.id);
+            if !world.is_finite() || world.determinant().abs() < 1e-8 {
+                continue;
+            }
+            let (scale, rotation, position) = world.to_scale_rotation_translation();
+            let mut stamp = kind.project(crate::decal_system::DecalTransform {
+                half_extents: scale.abs() * 0.5,
+                rotation: rotation.normalize(),
+                position,
+            });
+            stamp.mirror_u = right;
+            stamps.push(stamp);
+            if stamps.len() >= MAX_DECALS {
+                break;
+            }
+        }
+        if stamps.is_empty() {
+            return false;
+        }
+        if let Some((old, prev, binding)) = &mut self.binding
+            && old == signal
+        {
+            if *prev == stamps {
+                return true;
+            }
+            if binding.update(queue, &stamps).is_ok() {
+                *prev = stamps;
+                return true;
+            }
+            return false;
+        }
+        let maps = self
+            .maps
+            .get_or_insert_with(|| DecalMaps::built_in(device, queue));
+        self.binding = DecalBinding::new(device, &self.layout, signal, maps, &stamps)
+            .ok()
+            .map(|b| (signal.clone(), stamps, b));
+        self.binding.is_some()
     }
-    if stamps.is_empty(){return false;}
-    if let Some((old,prev,binding))=&mut self.binding && old==signal{
-        if *prev==stamps{return true;}
-        if binding.update(queue,&stamps).is_ok(){*prev=stamps;return true;}return false;
-    }
-    let maps=self.maps.get_or_insert_with(||DecalMaps::built_in(device,queue));
-    self.binding=DecalBinding::new(device,&self.layout,signal,maps,&stamps).ok().map(|b|(signal.clone(),stamps,b));self.binding.is_some()
- }
 }
 struct GpuMesh {
-    lod:Option<crate::next_02_mesh_lod::LodRanges>,
+    lod: Option<crate::next_02_mesh_lod::LodRanges>,
     snapshot: Option<crate::scene_transport_bridge::ModelSnapshot>,
     bounds: Option<(glam::Vec3, glam::Vec3)>,
     uv: wgpu::Buffer,
@@ -312,36 +388,43 @@ struct GpuMesh {
     parts: Vec<crate::gltf_import::MeshPart>,
 }
 
-fn scene_sky_pipeline(device:&wgpu::Device,layout:&wgpu::PipelineLayout,module:&wgpu::ShaderModule,targets:&[Option<wgpu::ColorTargetState>])->wgpu::RenderPipeline{device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Cairn Sky Pipeline"),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module,
-                entry_point: Some("vs_sky"),
-                buffers: &[],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module,
-                entry_point: Some("fs_sky"),
-                targets,
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DepthTexture::FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        })}
+fn scene_sky_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    targets: &[Option<wgpu::ColorTargetState>],
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("Cairn Sky Pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_sky"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_sky"),
+            targets,
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DepthTexture::FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
 
 impl SceneRenderer {
     /// Creates a `SceneRenderer` configured for `Rgba8UnormSrgb` headless offscreen rendering.
@@ -365,53 +448,119 @@ impl SceneRenderer {
     /// Blend measured static indirect light into the artist's original ambient
     /// lighting. Zero disables the bake. A small default keeps clean daylight.
     pub fn set_local_diffuse_strength(&mut self, value: f32) {
-        if value.is_finite() { self.transport_strength = value.clamp(0.0, 1.0); }
+        if value.is_finite() {
+            self.transport_strength = value.clamp(0.0, 1.0);
+        }
     }
 
     /// Enable temporally accumulated opaque samples in continuous, grid-free
     /// views. Screenshots, debug modes and transparent water keep spatial AA.
     pub fn set_temporal_aa(&mut self, enabled: bool) {
-        self.temporal_enabled=enabled;
-        if !enabled { self.temporal=None; self.previous_eye=None; }
+        self.temporal_enabled = enabled;
+        if !enabled {
+            self.temporal = None;
+            self.previous_eye = None;
+        }
     }
 
-    pub fn set_volumetric_lights(&mut self,on:bool){self.volume_enabled=on;if !on {self.volume_lights=None;}}
-    pub fn set_auto_exposure(&mut self,on:bool){self.meter_enabled=on;if !on{self.meter=None;self.meter_key=None;}}
-    pub fn set_hdr_bloom(&mut self,s:Option<crate::next_55_hdr_bloom::Settings>){self.bloom_settings=s;if s.is_none(){self.bloom=None;}}
-    pub fn set_reflection_probes(&mut self,enabled:bool){self.probes_enabled=enabled;if !enabled {self.probe_group=None;}}
-    pub fn set_water_planar_reflection(&mut self,enabled:bool){self.planar_enabled=enabled;if !enabled{self.planar_surface=None;self.water=None;}}
-    pub fn set_local_light_shadows(&mut self, enabled:bool) { self.local_shadow_maps_enabled=enabled; }
+    pub fn set_volumetric_lights(&mut self, on: bool) {
+        self.volume_enabled = on;
+        if !on {
+            self.volume_lights = None;
+        }
+    }
+    pub fn set_auto_exposure(&mut self, on: bool) {
+        self.meter_enabled = on;
+        if !on {
+            self.meter = None;
+            self.meter_key = None;
+        }
+    }
+    pub fn set_hdr_bloom(&mut self, s: Option<crate::next_55_hdr_bloom::Settings>) {
+        self.bloom_settings = s;
+        if s.is_none() {
+            self.bloom = None;
+        }
+    }
+    pub fn set_reflection_probes(&mut self, enabled: bool) {
+        self.probes_enabled = enabled;
+        if !enabled {
+            self.probe_group = None;
+        }
+    }
+    pub fn set_water_planar_reflection(&mut self, enabled: bool) {
+        self.planar_enabled = enabled;
+        if !enabled {
+            self.planar_surface = None;
+            self.water = None;
+        }
+    }
+    pub fn set_local_light_shadows(&mut self, enabled: bool) {
+        self.local_shadow_maps_enabled = enabled;
+    }
     /// Set authored clip time for scrubbing or a reproducible still. None uses the live clock.
     /// Times the main opaque pass, not the complete GPU frame. A backend without timestamps reports CPU encoding instead.
-    pub fn opaque_pass_timing(&mut self)->Option<crate::next_47_gpu_timestamps::ProfileSnapshot>{self.profiler.as_mut().map(|p|{p.poll();p.snapshot()})}
-    pub fn capture_pool_stats(&self)->Option<crate::next_56_transient_resources::Snapshot>{self.capture_pool.as_ref().map(|p|p.snapshot())}
+    pub fn opaque_pass_timing(&mut self) -> Option<crate::next_47_gpu_timestamps::ProfileSnapshot> {
+        self.profiler.as_mut().map(|p| {
+            p.poll();
+            p.snapshot()
+        })
+    }
+    pub fn capture_pool_stats(&self) -> Option<crate::next_56_transient_resources::Snapshot> {
+        self.capture_pool.as_ref().map(|p| p.snapshot())
+    }
     /// Enables optional native paths only when this is the adapter used to request the current device.
-    pub fn probe_stream_progress(&self)->Option<crate::next_06_probe_stream::Progress>{self.paged.as_ref().map(|p|p.progress())}
-    pub fn material_streaming_stats(&self)->Option<crate::next_03_texture_budget::Stats>{self.texture_streams.as_ref().map(|s|s.stats())}
-    pub fn configure_adapter(&mut self,adapter:&wgpu::Adapter){self.adapter=Some(adapter.clone());self.gpu_cull=None;self.particles=None;self.particle_time=None;}
-    pub fn set_pose_time(&mut self,time:Option<f64>){self.pose_time=time.filter(|x|x.is_finite());}
-    pub fn set_cascade_shadows(&mut self, enabled: bool) { self.cascades.enabled = enabled; }
+    pub fn probe_stream_progress(&self) -> Option<crate::next_06_probe_stream::Progress> {
+        self.paged.as_ref().map(|p| p.progress())
+    }
+    pub fn material_streaming_stats(&self) -> Option<crate::next_03_texture_budget::Stats> {
+        self.texture_streams.as_ref().map(|s| s.stats())
+    }
+    pub fn configure_adapter(&mut self, adapter: &wgpu::Adapter) {
+        self.adapter = Some(adapter.clone());
+        self.gpu_cull = None;
+        self.particles = None;
+        self.particle_time = None;
+    }
+    pub fn set_pose_time(&mut self, time: Option<f64>) {
+        self.pose_time = time.filter(|x| x.is_finite());
+    }
+    pub fn set_cascade_shadows(&mut self, enabled: bool) {
+        self.cascades.enabled = enabled;
+    }
     pub fn set_cloud_quality(&mut self, quality: crate::next_04_cloud_volume::CloudQuality) {
         self.cloud_quality = quality;
-        if quality == crate::next_04_cloud_volume::CloudQuality::Off { self.clouds = None; }
+        if quality == crate::next_04_cloud_volume::CloudQuality::Off {
+            self.clouds = None;
+        }
     }
 
     /// Set screen-space rough reflections; misses keep the
     /// environment solution. Unlit, wireframe and normal views always bypass it.
     pub fn set_screen_reflections(&mut self, settings: crate::ssr::SsrSettings) -> bool {
-        if settings.validate().is_err() { return false; }
+        if settings.validate().is_err() {
+            return false;
+        }
         self.ssr_settings = settings;
         true
     }
 
     /// Sets manual exposure in photographic stops. Zero is neutral; debug colors are unchanged.
     pub fn set_exposure_ev(&mut self, ev: f32) {
-        self.exposure_ev = if ev.is_finite() { ev.clamp(-16.0, 16.0) } else { 0.0 };
+        self.exposure_ev = if ev.is_finite() {
+            ev.clamp(-16.0, 16.0)
+        } else {
+            0.0
+        };
     }
 
     /// Sets final spatial anti-aliasing strength. Zero is useful for raw shader comparisons.
     pub fn set_spatial_aa(&mut self, strength: f32) {
-        self.spatial_aa = if strength.is_finite() { strength.clamp(0.0, 1.0) } else { 0.0 };
+        self.spatial_aa = if strength.is_finite() {
+            strength.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
     }
 
     /// Enables half-resolution geometry contact shadows on indirect lighting.
@@ -422,13 +571,32 @@ impl SceneRenderer {
 
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let transport = crate::scene_transport_runtime::SceneTransportRuntime::new(device);
-        let paged=transport.as_ref().and_then(|_|crate::scene_paged_transport::Paged::new(device));
-        let local_shadows=(device.limits().max_texture_dimension_2d>=2048).then(||
-            crate::next_51_local_light_shadow::LocalShadows::new(device,crate::next_51_local_light_shadow::atlas_config()).ok()).flatten();
-        let dummy_probe=crate::scene_reflections::dummy(device);
-        let source=crate::forward_source::runtime_source(transport.is_some(),local_shadows.is_some());
-        let source=if let Some(p)=&paged{p.shader(source)}else{source};
-        let source=if dummy_probe.is_some() {crate::next_52_reflection_probes::forward_variant(&source).expect("forward reflection probe ABI")} else {source};
+        let paged = transport
+            .as_ref()
+            .and_then(|_| crate::scene_paged_transport::Paged::new(device));
+        let local_shadows = (device.limits().max_texture_dimension_2d >= 2048)
+            .then(|| {
+                crate::next_51_local_light_shadow::LocalShadows::new(
+                    device,
+                    crate::next_51_local_light_shadow::atlas_config(),
+                )
+                .ok()
+            })
+            .flatten();
+        let dummy_probe = crate::scene_reflections::dummy(device);
+        let source =
+            crate::forward_source::runtime_source(transport.is_some(), local_shadows.is_some());
+        let source = if let Some(p) = &paged {
+            p.shader(source)
+        } else {
+            source
+        };
+        let source = if dummy_probe.is_some() {
+            crate::next_52_reflection_probes::forward_variant(&source)
+                .expect("forward reflection probe ABI")
+        } else {
+            source
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Cairn 3D Scene Shader"),
             source: wgpu::ShaderSource::Wgsl(source.clone().into()),
@@ -508,53 +676,73 @@ impl SceneRenderer {
 
         let cascades = crate::scene_cascades::SceneCascades::new(device, &camera_bind_group_layout);
         let mut shadow_layout = vec![
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Depth,
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                        count: None,
-                    },
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                count: None,
+            },
         ];
         shadow_layout.push(wgpu::BindGroupLayoutEntry {
-            binding: crate::next_05_cascade_shadow::BINDING, visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset:false,
-                min_binding_size: None }, count:None,
+            binding: crate::next_05_cascade_shadow::BINDING,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
         });
-        if let Some(p)=&paged{shadow_layout.push(p.layout());}
-        if dummy_probe.is_some() {shadow_layout.extend(crate::next_52_reflection_probes::layout_entries());}
-        if local_shadows.is_some() { shadow_layout.extend(crate::next_51_local_light_shadow::layout_entries()); }
+        if let Some(p) = &paged {
+            shadow_layout.push(p.layout());
+        }
+        if dummy_probe.is_some() {
+            shadow_layout.extend(crate::next_52_reflection_probes::layout_entries());
+        }
+        if local_shadows.is_some() {
+            shadow_layout.extend(crate::next_51_local_light_shadow::layout_entries());
+        }
         if transport.is_some() {
             shadow_layout.push(crate::experimental_transport::layout_entry());
         }
-        let shadow_bind_group_layout = device.create_bind_group_layout(
-            &wgpu::BindGroupLayoutDescriptor {
+        let shadow_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Cairn Shadow and transport Bind Group Layout"),
                 entries: &shadow_layout,
             });
         let mut shadow_entries = vec![
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&shadow_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
-                },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&shadow_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+            },
         ];
-        shadow_entries.push(wgpu::BindGroupEntry {binding: crate::next_05_cascade_shadow::BINDING, resource: cascades.receiver.as_entire_binding()});
-        if let Some(p)=&paged{shadow_entries.push(p.entry());}
-        if let Some(atlas)=&dummy_probe {shadow_entries.extend(atlas.entries());}
-        if let Some(local)=&local_shadows { shadow_entries.extend(local.entries()); }
+        shadow_entries.push(wgpu::BindGroupEntry {
+            binding: crate::next_05_cascade_shadow::BINDING,
+            resource: cascades.receiver.as_entire_binding(),
+        });
+        if let Some(p) = &paged {
+            shadow_entries.push(p.entry());
+        }
+        if let Some(atlas) = &dummy_probe {
+            shadow_entries.extend(atlas.entries());
+        }
+        if let Some(local) = &local_shadows {
+            shadow_entries.extend(local.entries());
+        }
         if let Some(runtime) = &transport {
             shadow_entries.push(runtime.binding());
         }
@@ -576,7 +764,9 @@ impl SceneRenderer {
             immediate_size: 0,
         });
 
-        let make_sky=|t:&[Option<wgpu::ColorTargetState>]| scene_sky_pipeline(device,&sky_pipeline_layout,&sky_shader,t);
+        let make_sky = |t: &[Option<wgpu::ColorTargetState>]| {
+            scene_sky_pipeline(device, &sky_pipeline_layout, &sky_shader, t)
+        };
 
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Cairn Sun Shadow Pipeline"),
@@ -613,90 +803,185 @@ impl SceneRenderer {
             cache: None,
         });
 
-        let make_mesh = |layout:&wgpu::PipelineLayout,module: &wgpu::ShaderModule,front_face:wgpu::FrontFace,targets: &[Option<wgpu::ColorTargetState>]| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Cairn 3D Render Pipeline"),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module,
-                entry_point: Some("vs_main"),
-                buffers: &[
-                    Some(Vertex::layout()),
-                    Some(InstanceRaw::layout()),
-                    Some(wgpu::VertexBufferLayout {
-                        array_stride: 24,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &wgpu::vertex_attr_array![8=>Float32x2,9=>Float32x4],
-                    }),
-                ],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module,
-                entry_point: Some("fs_main"),
-                targets,
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face,
-                cull_mode: Some(wgpu::Face::Back),
-                polygon_mode: wgpu::PolygonMode::Fill,
-                unclipped_depth: false,
-                conservative: false,
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DepthTexture::FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let make_mesh = |layout: &wgpu::PipelineLayout,
+                         module: &wgpu::ShaderModule,
+                         front_face: wgpu::FrontFace,
+                         targets: &[Option<wgpu::ColorTargetState>]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Cairn 3D Render Pipeline"),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module,
+                    entry_point: Some("vs_main"),
+                    buffers: &[
+                        Some(Vertex::layout()),
+                        Some(InstanceRaw::layout()),
+                        Some(wgpu::VertexBufferLayout {
+                            array_stride: 24,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &wgpu::vertex_attr_array![8=>Float32x2,9=>Float32x4],
+                        }),
+                    ],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module,
+                    entry_point: Some("fs_main"),
+                    targets,
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face,
+                    cull_mode: Some(wgpu::Face::Back),
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DepthTexture::FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
 
-        let simple = [Some(wgpu::ColorTargetState {format: crate::experimental_postfx::SCENE_FORMAT, blend: Some(wgpu::BlendState::REPLACE), write_mask: wgpu::ColorWrites::ALL})];
+        let simple = [Some(wgpu::ColorTargetState {
+            format: crate::experimental_postfx::SCENE_FORMAT,
+            blend: Some(wgpu::BlendState::REPLACE),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
         let sky_pipeline = make_sky(&simple);
-        let pipeline = make_mesh(&pipeline_layout,&shader,wgpu::FrontFace::Ccw, &simple);
+        let pipeline = make_mesh(&pipeline_layout, &shader, wgpu::FrontFace::Ccw, &simple);
         // Secondary views reverse winding. Clip only after shading derivatives.
-        let decals=(||->anyhow::Result<SceneDecals>{
-            anyhow::ensure!(device.limits().max_sampled_textures_per_shader_stage>=14,"not enough sampled textures for decals");
-            let src=crate::next_54_pbr_decals::forward_variant(&source)?;
-            let layout=crate::next_54_pbr_decals::layout(device);
-            let pl=device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("Cairn decal receivers"),bind_group_layouts:&[Some(&camera_bind_group_layout),Some(&shadow_bind_group_layout),Some(&materials.layout),Some(&layout)],immediate_size:0});
-            let mk=|s:String|device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Cairn projected PBR receivers"),source:wgpu::ShaderSource::Wgsl(s.into())});
-            let mrt=if crate::next_07_screen_reflect::ScreenReflectPass::supported(device){Some(make_mesh(&pl,&mk(crate::next_07_screen_reflect::opaque_variant(&src)?),wgpu::FrontFace::Ccw,&crate::next_07_screen_reflect::color_targets(false)))}else{None};
-            Ok(SceneDecals{color:make_mesh(&pl,&mk(src),wgpu::FrontFace::Ccw,&simple),layout,mrt,maps:None,binding:None})
-        })().inspect_err(|e|log::debug!("PBR decal receivers not available: {e}")).ok();
-        let terrain_material=(||->anyhow::Result<crate::scene_terrain_material::Surface>{
-            let src=crate::scene_terrain_material::shader(&source)?;
-            let layout=crate::next_11_terrain_layers::layout(device);
-            let pl=device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("Cairn terrain receivers"),bind_group_layouts:&[Some(&camera_bind_group_layout),Some(&shadow_bind_group_layout),Some(&layout),Some(&contact.output)],immediate_size:0});
-            let mk=|s:String|device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Cairn layered terrain lighting"),source:wgpu::ShaderSource::Wgsl(s.into())});
-            let mrt=if crate::next_07_screen_reflect::ScreenReflectPass::supported(device){Some(make_mesh(&pl,&mk(crate::next_07_screen_reflect::opaque_variant(&src)?),wgpu::FrontFace::Ccw,&crate::next_07_screen_reflect::color_targets(false)))}else{None};
-            Ok(crate::scene_terrain_material::Surface{single:make_mesh(&pl,&mk(src),wgpu::FrontFace::Ccw,&simple),layout,mrt,attempted:false,group:None})
-        })().inspect_err(|e|log::warn!("Terrain layers unavailable: {e:#}")).ok();
+        let decals = (|| -> anyhow::Result<SceneDecals> {
+            anyhow::ensure!(
+                device.limits().max_sampled_textures_per_shader_stage >= 14,
+                "not enough sampled textures for decals"
+            );
+            let src = crate::next_54_pbr_decals::forward_variant(&source)?;
+            let layout = crate::next_54_pbr_decals::layout(device);
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Cairn decal receivers"),
+                bind_group_layouts: &[
+                    Some(&camera_bind_group_layout),
+                    Some(&shadow_bind_group_layout),
+                    Some(&materials.layout),
+                    Some(&layout),
+                ],
+                immediate_size: 0,
+            });
+            let mk = |s: String| {
+                device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Cairn projected PBR receivers"),
+                    source: wgpu::ShaderSource::Wgsl(s.into()),
+                })
+            };
+            let mrt = if crate::next_07_screen_reflect::ScreenReflectPass::supported(device) {
+                Some(make_mesh(
+                    &pl,
+                    &mk(crate::next_07_screen_reflect::opaque_variant(&src)?),
+                    wgpu::FrontFace::Ccw,
+                    &crate::next_07_screen_reflect::color_targets(false),
+                ))
+            } else {
+                None
+            };
+            Ok(SceneDecals {
+                color: make_mesh(&pl, &mk(src), wgpu::FrontFace::Ccw, &simple),
+                layout,
+                mrt,
+                maps: None,
+                binding: None,
+            })
+        })()
+        .inspect_err(|e| log::debug!("PBR decal receivers not available: {e}"))
+        .ok();
+        let terrain_material = (|| -> anyhow::Result<crate::scene_terrain_material::Surface> {
+            let src = crate::scene_terrain_material::shader(&source)?;
+            let layout = crate::next_11_terrain_layers::layout(device);
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Cairn terrain receivers"),
+                bind_group_layouts: &[
+                    Some(&camera_bind_group_layout),
+                    Some(&shadow_bind_group_layout),
+                    Some(&layout),
+                    Some(&contact.output),
+                ],
+                immediate_size: 0,
+            });
+            let mk = |s: String| {
+                device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Cairn layered terrain lighting"),
+                    source: wgpu::ShaderSource::Wgsl(s.into()),
+                })
+            };
+            let mrt = if crate::next_07_screen_reflect::ScreenReflectPass::supported(device) {
+                Some(make_mesh(
+                    &pl,
+                    &mk(crate::next_07_screen_reflect::opaque_variant(&src)?),
+                    wgpu::FrontFace::Ccw,
+                    &crate::next_07_screen_reflect::color_targets(false),
+                ))
+            } else {
+                None
+            };
+            Ok(crate::scene_terrain_material::Surface {
+                single: make_mesh(&pl, &mk(src), wgpu::FrontFace::Ccw, &simple),
+                layout,
+                mrt,
+                attempted: false,
+                group: None,
+            })
+        })()
+        .inspect_err(|e| log::warn!("Terrain layers unavailable: {e:#}"))
+        .ok();
         let capture_wgsl=source.replacen("if mode < 0.5 { return vec4<f32>(final_rgb, 1.0); }",
             "if in.world_pos.y < camera.camera_pos.w { discard; } if mode < 0.5 { return vec4<f32>(final_rgb, 1.0); }",1);
-        assert_ne!(capture_wgsl,source,"capture clipping anchor");
-        let capture_shader=device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Cairn secondary opaque camera"),source:wgpu::ShaderSource::Wgsl(capture_wgsl.into())});
-        let capture_mesh=make_mesh(&pipeline_layout,&capture_shader,wgpu::FrontFace::Cw,&simple);
+        assert_ne!(capture_wgsl, source, "capture clipping anchor");
+        let capture_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Cairn secondary opaque camera"),
+            source: wgpu::ShaderSource::Wgsl(capture_wgsl.into()),
+        });
+        let capture_mesh = make_mesh(
+            &pipeline_layout,
+            &capture_shader,
+            wgpu::FrontFace::Cw,
+            &simple,
+        );
         let ssr = if crate::next_07_screen_reflect::ScreenReflectPass::supported(device) {
             match crate::next_07_screen_reflect::opaque_variant(&source) {
                 Ok(src) => {
-                    let reflective_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                        label: Some("Cairn opaque SSR surface capture"),
-                        source: wgpu::ShaderSource::Wgsl(src.into()),
-                    });
-                    Some((crate::next_07_screen_reflect::ScreenReflectPass::new(device),
+                    let reflective_shader =
+                        device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                            label: Some("Cairn opaque SSR surface capture"),
+                            source: wgpu::ShaderSource::Wgsl(src.into()),
+                        });
+                    Some((
+                        crate::next_07_screen_reflect::ScreenReflectPass::new(device),
                         make_sky(&crate::next_07_screen_reflect::color_targets(true)),
-                        make_mesh(&pipeline_layout,&reflective_shader,wgpu::FrontFace::Ccw, &crate::next_07_screen_reflect::color_targets(false))))
+                        make_mesh(
+                            &pipeline_layout,
+                            &reflective_shader,
+                            wgpu::FrontFace::Ccw,
+                            &crate::next_07_screen_reflect::color_targets(false),
+                        ),
+                    ))
                 }
-                Err(err) => { log::warn!("SSR unavailable; keeping environment reflections: {err}"); None }
+                Err(err) => {
+                    log::warn!("SSR unavailable; keeping environment reflections: {err}");
+                    None
+                }
             }
-        } else { None };
+        } else {
+            None
+        };
         let grid_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Cairn Infinite Editor Grid Pipeline"),
             layout: Some(&sky_pipeline_layout),
@@ -749,31 +1034,55 @@ impl SceneRenderer {
             usage: wgpu::BufferUsages::INDEX,
         });
 
-        let mut sky_reload=crate::next_49_shader_reload::ShaderReload::new(device,2);
-        sky_reload.register("sky",&crate::forward_source::sky_source(),(sky_pipeline.clone(),ssr.as_ref().map(|s|s.1.clone()))).expect("working native sky shader");
+        let mut sky_reload = crate::next_49_shader_reload::ShaderReload::new(device, 2);
+        sky_reload
+            .register(
+                "sky",
+                &crate::forward_source::sky_source(),
+                (sky_pipeline.clone(), ssr.as_ref().map(|s| s.1.clone())),
+            )
+            .expect("working native sky shader");
         let initial_capacity = 64;
         let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Cairn Instance Buffer"),
             size: (initial_capacity * std::mem::size_of::<InstanceRaw>()) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
 
         Self {
-            texture_streams:None,stands:None,post_fx: crate::experimental_postfx::PostFx::new(device, target_format),
+            texture_streams: None,
+            stands: None,
+            post_fx: crate::experimental_postfx::PostFx::new(device, target_format),
             exposure_ev: 0.0,
             spatial_aa: 1.0,
             water: None,
             water_started: std::time::Instant::now(),
             water_time_override: None,
-            sky_pipeline,sky_reload,sky_layout:sky_pipeline_layout,sky_revision:0,
+            sky_pipeline,
+            sky_reload,
+            sky_layout: sky_pipeline_layout,
+            sky_revision: 0,
             shadow_pipeline,
             pipeline,
             grid_pipeline,
             contact,
-            adapter:None,gpu_cull:None,particles:None,particle_ids:Vec::new(),particle_time:None,
-            lod_worker:None,lod_view:Default::default(),lod_clock:std::time::Instant::now(),
-            contact_enabled: true, decals, terrain_material, profiler:None,profile_index:0,capture_pool:None,
+            adapter: None,
+            gpu_cull: None,
+            particles: None,
+            particle_ids: Vec::new(),
+            particle_time: None,
+            lod_worker: None,
+            lod_view: Default::default(),
+            lod_clock: std::time::Instant::now(),
+            contact_enabled: true,
+            decals,
+            terrain_material,
+            profiler: None,
+            profile_index: 0,
+            capture_pool: None,
             show_grid: true,
             camera_buffer,
             camera_bind_group,
@@ -790,22 +1099,44 @@ impl SceneRenderer {
             project_root: Default::default(),
             mesh_cache: HashMap::new(),
             transport,
-            paged,snapshot_enabled: false,
+            paged,
+            snapshot_enabled: false,
             asset_epoch: 0,
             offline_probes: false,
             sun_angular_radius: 0.00465,
             transport_strength: 0.28,
-            skins:HashMap::new(),skin_pipeline:None,pose_time:None,
-            meter:None,meter_enabled:false,meter_key:None,meter_clock:std::time::Instant::now(),bloom:None,bloom_settings:None,volume_lights:None,volume_enabled:false,
-            temporal: None, temporal_enabled: true, previous_eye:None, previous_scene:String::new(),
+            skins: HashMap::new(),
+            skin_pipeline: None,
+            pose_time: None,
+            meter: None,
+            meter_enabled: false,
+            meter_key: None,
+            meter_clock: std::time::Instant::now(),
+            bloom: None,
+            bloom_settings: None,
+            volume_lights: None,
+            volume_enabled: false,
+            temporal: None,
+            temporal_enabled: true,
+            previous_eye: None,
+            previous_scene: String::new(),
             cascades,
-            local_shadows,local_shadow_maps_enabled:true,
-            probe_group:None,probe_supported:dummy_probe.is_some(),probes_enabled:true,planar_enabled:true,
-            capture_mesh,capture_layout:camera_bind_group_layout,
-            world_layout:shadow_bind_group_layout,shadow_sampler,planar_surface:None,plane_mirror:None,
+            local_shadows,
+            local_shadow_maps_enabled: true,
+            probe_group: None,
+            probe_supported: dummy_probe.is_some(),
+            probes_enabled: true,
+            planar_enabled: true,
+            capture_mesh,
+            capture_layout: camera_bind_group_layout,
+            world_layout: shadow_bind_group_layout,
+            shadow_sampler,
+            planar_surface: None,
+            plane_mirror: None,
             clouds: None,
             cloud_quality: crate::next_04_cloud_volume::CloudQuality::Medium,
-            ssr, ssr_settings: crate::ssr::SsrSettings::default(),
+            ssr,
+            ssr_settings: crate::ssr::SsrSettings::default(),
         }
     }
 
@@ -819,37 +1150,89 @@ impl SceneRenderer {
 
     /// Discard uploaded models and failed loads so the next frame reads current assets.
     /// Atomically updates both ordinary HDR and SSR MRT sky variants or leaves them both untouched.
-    pub fn reload_sky_wgsl(&mut self,text:anyhow::Result<String>)->anyhow::Result<crate::next_49_shader_reload::Change>{
-        self.sky_revision=self.sky_revision.saturating_add(1);
-        self.sky_reload.enqueue("sky",self.sky_revision,text)?;
-        let layout=&self.sky_layout;let mrt=self.ssr.is_some();
-        let result=pollster::block_on(self.sky_reload.process_next(|dev,_,module|{
-            let simple=[Some(wgpu::ColorTargetState{format:crate::experimental_postfx::SCENE_FORMAT,blend:Some(wgpu::BlendState::REPLACE),write_mask:wgpu::ColorWrites::ALL})];
-            Ok((scene_sky_pipeline(dev,layout,module,&simple),mrt.then(||scene_sky_pipeline(dev,layout,module,&crate::next_07_screen_reflect::color_targets(true)))))
-        })).expect("submitted shader revision").outcome?;
-        let (single,ssr)=self.sky_reload.active("sky").expect("registered sky");
-        self.sky_pipeline=single.clone();if let (Some(dst),Some(p))=(&mut self.ssr,ssr){dst.1=p.clone();}
-        if result!=crate::next_49_shader_reload::Change::Unchanged{self.probe_group=None;if let Some(t)=&mut self.temporal{t.reset();}}
+    pub fn reload_sky_wgsl(
+        &mut self,
+        text: anyhow::Result<String>,
+    ) -> anyhow::Result<crate::next_49_shader_reload::Change> {
+        self.sky_revision = self.sky_revision.saturating_add(1);
+        self.sky_reload.enqueue("sky", self.sky_revision, text)?;
+        let layout = &self.sky_layout;
+        let mrt = self.ssr.is_some();
+        let result = pollster::block_on(self.sky_reload.process_next(|dev, _, module| {
+            let simple = [Some(wgpu::ColorTargetState {
+                format: crate::experimental_postfx::SCENE_FORMAT,
+                blend: Some(wgpu::BlendState::REPLACE),
+                write_mask: wgpu::ColorWrites::ALL,
+            })];
+            Ok((
+                scene_sky_pipeline(dev, layout, module, &simple),
+                mrt.then(|| {
+                    scene_sky_pipeline(
+                        dev,
+                        layout,
+                        module,
+                        &crate::next_07_screen_reflect::color_targets(true),
+                    )
+                }),
+            ))
+        }))
+        .expect("submitted shader revision")
+        .outcome?;
+        let (single, ssr) = self.sky_reload.active("sky").expect("registered sky");
+        self.sky_pipeline = single.clone();
+        if let (Some(dst), Some(p)) = (&mut self.ssr, ssr) {
+            dst.1 = p.clone();
+        }
+        if result != crate::next_49_shader_reload::Change::Unchanged {
+            self.probe_group = None;
+            if let Some(t) = &mut self.temporal {
+                t.reset();
+            }
+        }
         Ok(result)
     }
-    fn apply_project_sky(&mut self){
+    fn apply_project_sky(&mut self) {
         use std::io::Read;
-        let path=self.project_root.join("shaders").join("sky.wgsl");
-        let load=(||->anyhow::Result<String>{let file=match std::fs::File::open(&path){Ok(f)=>f,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(crate::forward_source::sky_source()),Err(e)=>return Err(e.into())};
-            anyhow::ensure!(path.canonicalize()?.starts_with(self.project_root.canonicalize()?),"sky source must stay inside the project");
-            let mut text=String::new();file.take(crate::next_49_shader_reload::MAX_SOURCE_BYTES as u64+1).read_to_string(&mut text)?;Ok(text)
+        let path = self.project_root.join("shaders").join("sky.wgsl");
+        let load = (|| -> anyhow::Result<String> {
+            let file = match std::fs::File::open(&path) {
+                Ok(f) => f,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(crate::forward_source::sky_source());
+                }
+                Err(e) => return Err(e.into()),
+            };
+            anyhow::ensure!(
+                path.canonicalize()?
+                    .starts_with(self.project_root.canonicalize()?),
+                "sky source must stay inside the project"
+            );
+            let mut text = String::new();
+            file.take(crate::next_49_shader_reload::MAX_SOURCE_BYTES as u64 + 1)
+                .read_to_string(&mut text)?;
+            Ok(text)
         })();
-        if let Err(e)=self.reload_sky_wgsl(load){log::warn!("Cairn sky edit rejected; retained working shader: {e:#}");}
+        if let Err(e) = self.reload_sky_wgsl(load) {
+            log::warn!("Cairn sky edit rejected; retained working shader: {e:#}");
+        }
     }
     pub fn reload_project_models(&mut self) {
         self.apply_project_sky();
-        self.mesh_cache.clear();self.lod_view.reset();
-        if let Some(st)=&mut self.texture_streams{*st=Default::default();}
-        if let Some(t)=&mut self.terrain_material{t.group=None;t.attempted=false;}
+        self.mesh_cache.clear();
+        self.lod_view.reset();
+        if let Some(st) = &mut self.texture_streams {
+            *st = Default::default();
+        }
+        if let Some(t) = &mut self.terrain_material {
+            t.group = None;
+            t.attempted = false;
+        }
         self.skins.clear();
         self.asset_epoch = self.asset_epoch.wrapping_add(1);
-        if let Some(taa)=&mut self.temporal { taa.reset(); }
-        self.previous_eye=None;
+        if let Some(taa) = &mut self.temporal {
+            taa.reset();
+        }
+        self.previous_eye = None;
     }
 
     /// Returns the model-space bounds of an uploaded project model.
@@ -910,19 +1293,32 @@ impl SceneRenderer {
                     contents: bytemuck::cast_slice(&data),
                     usage: wgpu::BufferUsages::VERTEX,
                 });
-                let loaded=GpuMesh {lod:None,
-                    snapshot: self.snapshot_enabled.then(|| crate::scene_transport_bridge::ModelSnapshot::from_import(&mesh)),
+                let loaded = GpuMesh {
+                    lod: None,
+                    snapshot: self
+                        .snapshot_enabled
+                        .then(|| crate::scene_transport_bridge::ModelSnapshot::from_import(&mesh)),
                     bounds: mesh.bounds(),
-                    bindings: if let Some(s)=&mut self.texture_streams && s.register(device,path,&mesh){s.groups(device,&self.materials,path,&mesh.parts)}else{self.materials.upload(device,queue,&mesh)},
+                    bindings: if let Some(s) = &mut self.texture_streams
+                        && s.register(device, path, &mesh)
+                    {
+                        s.groups(device, &self.materials, path, &mesh.parts)
+                    } else {
+                        self.materials.upload(device, queue, &mesh)
+                    },
                     uv,
                     vertex_buffer,
                     index_buffer,
                     parts: mesh.parts.clone(),
                 };
                 // An oversized import or a full queue keeps full detail, never blocks rendering.
-                if (900..=500_000).contains(&mesh.indices.len()){
-                    if self.lod_worker.is_none(){self.lod_worker=crate::scene_lods::Cook::new();}
-                    if let Some(w)=&self.lod_worker{w.submit(path,self.asset_epoch,mesh);}
+                if (900..=500_000).contains(&mesh.indices.len()) {
+                    if self.lod_worker.is_none() {
+                        self.lod_worker = crate::scene_lods::Cook::new();
+                    }
+                    if let Some(w) = &self.lod_worker {
+                        w.submit(path, self.asset_epoch, mesh);
+                    }
                 }
                 Some(loaded)
             }
@@ -991,7 +1387,8 @@ impl SceneRenderer {
         shading_mode: ShadingMode,
     ) {
         let aspect = width.max(1) as f32 / height.max(1) as f32;
-        let contacts = self.contact_enabled && !matches!(shading_mode, ShadingMode::Unlit | ShadingMode::Normals);
+        let contacts = self.contact_enabled
+            && !matches!(shading_mode, ShadingMode::Unlit | ShadingMode::Normals);
         let mut cam_uniform = CameraUniform::from_camera_and_scene_with_options(
             camera,
             scene,
@@ -1002,41 +1399,85 @@ impl SceneRenderer {
         // Unused alpha of the ambient radiance uniform; never change its RGB radiance.
         cam_uniform.ambient_color[3] = if contacts { 1.0 } else { 0.0 };
         cam_uniform.sun_dir[3] = self.sun_angular_radius;
-        let has_volume = self.transport_strength > 0.0 && self.transport.is_some() && scene.entities.iter().any(|e|
-            e.tag.eq_ignore_ascii_case("IrradianceVolume") && scene.is_effectively_visible(e.id));
-        let has_pages=!has_volume && self.transport_strength>0.0 && self.paged.is_some() && scene.entities.iter().any(|e|!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("StreamedIrradiance")&&scene.is_effectively_visible(e.id));
-        if (has_volume||has_pages) && !self.snapshot_enabled {
+        let has_volume = self.transport_strength > 0.0
+            && self.transport.is_some()
+            && scene.entities.iter().any(|e| {
+                e.tag.eq_ignore_ascii_case("IrradianceVolume") && scene.is_effectively_visible(e.id)
+            });
+        let has_pages = !has_volume
+            && self.transport_strength > 0.0
+            && self.paged.is_some()
+            && scene.entities.iter().any(|e| {
+                !e.has_mesh_renderer
+                    && e.tag.eq_ignore_ascii_case("StreamedIrradiance")
+                    && scene.is_effectively_visible(e.id)
+            });
+        if (has_volume || has_pages) && !self.snapshot_enabled {
             // Models may have been prepared to frame the camera before a scene was rendered.
             // Reimport once so their CPU triangle snapshots agree with what the GPU draws.
             self.reload_project_models();
         }
-        self.snapshot_enabled = has_volume||has_pages;
+        self.snapshot_enabled = has_volume || has_pages;
 
         // An explicitly tagged marker owns a finite, horizontal optical surface.
         // Old scenes without one stay dry. Keep this pass to one body per view.
-        let water_marker = scene.entities.iter()
+        let water_marker = scene
+            .entities
+            .iter()
             .find(|e| e.tag.eq_ignore_ascii_case("water") && scene.is_effectively_visible(e.id))
             .map(|e| scene.world_matrix(e.id))
             .filter(|m| m.is_finite());
-        let streaming=scene.entities.iter().any(|e|!e.has_mesh_renderer&&e.tag.eq_ignore_ascii_case("TextureStreaming")&&scene.is_effectively_visible(e.id));
-        if streaming!=self.texture_streams.is_some(){self.reload_project_models();self.texture_streams=streaming.then(Default::default);}
-        let fol_ids:std::collections::HashSet<_>=scene.entities.iter().filter(|e|e.has_mesh_renderer&&e.tag.eq_ignore_ascii_case("Foliage")&&scene.is_effectively_visible(e.id)).map(|e|e.id).collect();
-        let mut skin_ids=std::collections::HashSet::new();
-        let terr_ids:std::collections::HashSet<_>=scene.entities.iter().filter(|e|e.has_mesh_renderer&&e.tag.eq_ignore_ascii_case("TerrainLayers")&&scene.is_effectively_visible(e.id)).map(|e|e.id).collect();
-        if !terr_ids.is_empty() && let Some(t)=&mut self.terrain_material{t.prepare(device,queue,&self.project_root);}
-        let mut grouped: Vec<(Option<String>, Vec<(u64, InstanceRaw)>)> = Vec::new();
-        for entity in scene
+        let streaming = scene.entities.iter().any(|e| {
+            !e.has_mesh_renderer
+                && e.tag.eq_ignore_ascii_case("TextureStreaming")
+                && scene.is_effectively_visible(e.id)
+        });
+        if streaming != self.texture_streams.is_some() {
+            self.reload_project_models();
+            self.texture_streams = streaming.then(Default::default);
+        }
+        let fol_ids: std::collections::HashSet<_> = scene
             .entities
             .iter()
-            .filter(|e| e.has_mesh_renderer && !e.tag.eq_ignore_ascii_case("water") && !e.tag.eq_ignore_ascii_case("IrradianceVolume") && scene.is_effectively_visible(e.id))
+            .filter(|e| {
+                e.has_mesh_renderer
+                    && e.tag.eq_ignore_ascii_case("Foliage")
+                    && scene.is_effectively_visible(e.id)
+            })
+            .map(|e| e.id)
+            .collect();
+        let mut skin_ids = std::collections::HashSet::new();
+        let terr_ids: std::collections::HashSet<_> = scene
+            .entities
+            .iter()
+            .filter(|e| {
+                e.has_mesh_renderer
+                    && e.tag.eq_ignore_ascii_case("TerrainLayers")
+                    && scene.is_effectively_visible(e.id)
+            })
+            .map(|e| e.id)
+            .collect();
+        if !terr_ids.is_empty()
+            && let Some(t) = &mut self.terrain_material
         {
+            t.prepare(device, queue, &self.project_root);
+        }
+        let mut grouped: Vec<(Option<String>, Vec<(u64, InstanceRaw)>)> = Vec::new();
+        for entity in scene.entities.iter().filter(|e| {
+            e.has_mesh_renderer
+                && !e.tag.eq_ignore_ascii_case("water")
+                && !e.tag.eq_ignore_ascii_case("IrradianceVolume")
+                && scene.is_effectively_visible(e.id)
+        }) {
             let key = entity
                 .mesh_path
                 .as_ref()
                 .map(|p| p.trim())
                 .filter(|p| !p.is_empty())
                 .map(|p| p.to_string());
-            if entity.tag.eq_ignore_ascii_case("Skinned") && key.is_some() {skin_ids.insert(entity.id);}
+            if entity.tag.eq_ignore_ascii_case("Skinned") && key.is_some() {
+                skin_ids.insert(entity.id);
+            }
             let instance = InstanceRaw {
                 model: scene.world_matrix(entity.id).to_cols_array_2d(),
                 color: [entity.color[0], entity.color[1], entity.color[2], 1.0],
@@ -1044,13 +1485,23 @@ impl SceneRenderer {
                     entity.roughness.clamp(0.04, 1.0),
                     entity.metallic.clamp(0.0, 1.0),
                     entity.ao.clamp(0.0, 1.0),
-                    crate::natural_route::instance_flags(&entity.tag, entity.normal_map, key.is_some()),
+                    crate::natural_route::instance_flags(
+                        &entity.tag,
+                        entity.normal_map,
+                        key.is_some(),
+                    ),
                 ],
             };
-            if let Some((_, bucket)) = grouped.iter_mut().find(|(k, b)| k == &key && b.first().is_some_and(|(id,_)|terr_ids.contains(id)==terr_ids.contains(&entity.id)&&fol_ids.contains(id)==fol_ids.contains(&entity.id))) {
-                bucket.push((entity.id,instance));
+            if let Some((_, bucket)) = grouped.iter_mut().find(|(k, b)| {
+                k == &key
+                    && b.first().is_some_and(|(id, _)| {
+                        terr_ids.contains(id) == terr_ids.contains(&entity.id)
+                            && fol_ids.contains(id) == fol_ids.contains(&entity.id)
+                    })
+            }) {
+                bucket.push((entity.id, instance));
             } else {
-                grouped.push((key, vec![(entity.id,instance)]));
+                grouped.push((key, vec![(entity.id, instance)]));
             }
         }
 
@@ -1060,39 +1511,101 @@ impl SceneRenderer {
             }
         }
 
-        if let Some(s)=&mut self.texture_streams{
-            let mut demand=HashMap::<String,f32>::new();
-            let frustum=crate::gpu_culling::Frustum::from_view_proj(glam::Mat4::from_cols_array_2d(&cam_uniform.view_proj));
-            for (key,bucket) in &grouped{let Some(path)=key else{continue};let Some(Some(mesh))=self.mesh_cache.get(path)else{continue};
-              let Some((lo,hi))=mesh.bounds else{continue};let local=crate::gpu_culling::Aabb::from_min_max(lo,hi);
-              for (_,raw) in bucket{let model=glam::Mat4::from_cols_array_2d(&raw.model);
-                let bounds=crate::gpu_culling::Aabb::new(model.transform_point3(local.center),model.x_axis.truncate().abs()*local.extents.x+model.y_axis.truncate().abs()*local.extents.y+model.z_axis.truncate().abs()*local.extents.z);if !frustum.intersects_aabb(&bounds){continue;}
-                let radius=bounds.extents.length().max(0.001);let dist=(camera.position.distance(bounds.center)-radius).max(0.01);
-                let px=(height as f32*radius/(dist*(camera.fov_y_radians*0.5).tan().max(0.15))).clamp(1.,8192.);
-                demand.entry(path.clone()).and_modify(|p|*p=p.max(px)).or_insert(px);
-              }}
+        if let Some(s) = &mut self.texture_streams {
+            let mut demand = HashMap::<String, f32>::new();
+            let frustum = crate::gpu_culling::Frustum::from_view_proj(
+                glam::Mat4::from_cols_array_2d(&cam_uniform.view_proj),
+            );
+            for (key, bucket) in &grouped {
+                let Some(path) = key else { continue };
+                let Some(Some(mesh)) = self.mesh_cache.get(path) else {
+                    continue;
+                };
+                let Some((lo, hi)) = mesh.bounds else {
+                    continue;
+                };
+                let local = crate::gpu_culling::Aabb::from_min_max(lo, hi);
+                for (_, raw) in bucket {
+                    let model = glam::Mat4::from_cols_array_2d(&raw.model);
+                    let bounds = crate::gpu_culling::Aabb::new(
+                        model.transform_point3(local.center),
+                        model.x_axis.truncate().abs() * local.extents.x
+                            + model.y_axis.truncate().abs() * local.extents.y
+                            + model.z_axis.truncate().abs() * local.extents.z,
+                    );
+                    if !frustum.intersects_aabb(&bounds) {
+                        continue;
+                    }
+                    let radius = bounds.extents.length().max(0.001);
+                    let dist = (camera.position.distance(bounds.center) - radius).max(0.01);
+                    let px = (height as f32 * radius
+                        / (dist * (camera.fov_y_radians * 0.5).tan().max(0.15)))
+                    .clamp(1., 8192.);
+                    demand
+                        .entry(path.clone())
+                        .and_modify(|p| *p = p.max(px))
+                        .or_insert(px);
+                }
+            }
             // A requested still has no subsequent interactive frames to retire transfers.
             // Let its visible mip tails converge under the same byte/overlap budget.
             // The ordinary Player and editor always execute exactly one nonblocking step.
-            for _ in 0..if self.offline_probes {32}else{1}{
-                s.frame(device,queue,&self.materials,&mut self.mesh_cache,&demand);
-                let stats=s.stats();
-                if !self.offline_probes || stats.in_flight==0 {break;}
-                if device.poll(wgpu::PollType::wait_indefinitely()).is_err(){break;}
+            for _ in 0..if self.offline_probes { 32 } else { 1 } {
+                s.frame(
+                    device,
+                    queue,
+                    &self.materials,
+                    &mut self.mesh_cache,
+                    &demand,
+                );
+                let stats = s.stats();
+                if !self.offline_probes || stats.in_flight == 0 {
+                    break;
+                }
+                if device.poll(wgpu::PollType::wait_indefinitely()).is_err() {
+                    break;
+                }
             }
         }
-        for (path,bucket) in &grouped {
-            let Some(path)=path else {continue};
-            if !bucket.iter().any(|(id,_)|skin_ids.contains(id)) || self.skins.contains_key(path){continue}
-            let Some(Some(mesh))=self.mesh_cache.get(path) else{continue};
-            if self.skin_pipeline.is_none(){self.skin_pipeline=crate::next_23_gpu_skin::SkinPipeline::new(device).ok();}
-            let asset=self.skin_pipeline.as_ref().and_then(|gpu|match crate::scene_skin::SceneSkin::load(device,gpu,&self.project_root.join(path),mesh.parts.len()){
-                Ok(a)=>Some(a),Err(e)=>{log::warn!("Skin {path}: {e:#}; displaying static asset");None}
-            });
-            self.skins.insert(path.clone(),asset);
+        for (path, bucket) in &grouped {
+            let Some(path) = path else { continue };
+            if !bucket.iter().any(|(id, _)| skin_ids.contains(id)) || self.skins.contains_key(path)
+            {
+                continue;
+            }
+            let Some(Some(mesh)) = self.mesh_cache.get(path) else {
+                continue;
+            };
+            if self.skin_pipeline.is_none() {
+                self.skin_pipeline = crate::next_23_gpu_skin::SkinPipeline::new(device).ok();
+            }
+            let asset =
+                self.skin_pipeline.as_ref().and_then(
+                    |gpu| match crate::scene_skin::SceneSkin::load(
+                        device,
+                        gpu,
+                        &self.project_root.join(path),
+                        mesh.parts.len(),
+                    ) {
+                        Ok(a) => Some(a),
+                        Err(e) => {
+                            log::warn!("Skin {path}: {e:#}; displaying static asset");
+                            None
+                        }
+                    },
+                );
+            self.skins.insert(path.clone(), asset);
         }
-        for skin in self.skins.values_mut().flatten(){skin.remove_stale(&skin_ids);}
-        let pose_time=self.pose_time.unwrap_or_else(|| if self.offline_probes {0.0}else{self.water_started.elapsed().as_secs_f64()});
+        for skin in self.skins.values_mut().flatten() {
+            skin.remove_stale(&skin_ids);
+        }
+        let pose_time = self.pose_time.unwrap_or_else(|| {
+            if self.offline_probes {
+                0.0
+            } else {
+                self.water_started.elapsed().as_secs_f64()
+            }
+        });
         cam_uniform.sky_color[3] = 0.0;
         if let Some(runtime) = self.transport.as_mut().filter(|_| has_volume) {
             let mode = if self.offline_probes {
@@ -1101,52 +1614,135 @@ impl SceneRenderer {
                 crate::scene_transport_runtime::TransportBakeMode::Incremental
             };
             let cache = &self.mesh_cache;
-            let update = runtime.update(device, queue, scene, self.asset_epoch, self.sun_angular_radius,
-                |path| cache.get(path)?.as_ref()?.snapshot.as_ref(), mode);
+            let update = runtime.update(
+                device,
+                queue,
+                scene,
+                self.asset_epoch,
+                self.sun_angular_radius,
+                |path| cache.get(path)?.as_ref()?.snapshot.as_ref(),
+                mode,
+            );
             if update.active {
                 cam_uniform.sky_color[3] = self.transport_strength;
             }
         }
-        if has_pages&&let Some(p)=&mut self.paged{
-            let cache=&self.mesh_cache;
-            if p.update(queue,scene,camera.position,self.asset_epoch,self.sun_angular_radius,|path|cache.get(path)?.as_ref()?.snapshot.as_ref(),self.offline_probes){cam_uniform.sky_color[3]=-self.transport_strength;}
+        if has_pages && let Some(p) = &mut self.paged {
+            let cache = &self.mesh_cache;
+            if p.update(
+                queue,
+                scene,
+                camera.position,
+                self.asset_epoch,
+                self.sun_angular_radius,
+                |path| cache.get(path)?.as_ref()?.snapshot.as_ref(),
+                self.offline_probes,
+            ) {
+                cam_uniform.sky_color[3] = -self.transport_strength;
+            }
         }
-        if !fol_ids.is_empty() && self.stands.is_none(){
-            let src=crate::forward_source::runtime_source(self.transport.is_some(),self.local_shadows.is_some());
-            let src=if let Some(p)=&self.paged{p.shader(src)}else{src};
-            let src=if self.probe_supported{crate::next_52_reflection_probes::forward_variant(&src).expect("foliage optical ABI")}else{src};
-            let src=format!("{}\n{}",src,crate::next_12_foliage_instances::WGSL);
-            let module=|s:String|device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Cairn native foliage geometry"),source:wgpu::ShaderSource::Wgsl(s.into())});
-            let mrt=if self.ssr.is_some(){crate::next_07_screen_reflect::opaque_variant(&src).ok().map(module)}else{None};
-            let targets=crate::next_07_screen_reflect::color_targets(false);let single=module(src);
-            let pipe=crate::next_12_foliage_instances::FoliageRenderer::new_with_mrt(device,&single,&self.camera_buffer,&self.world_layout,&self.materials.layout,&self.contact.output,crate::experimental_postfx::SCENE_FORMAT,mrt.as_ref().map(|m|(m,&targets[..])));
-            self.stands=Some(scene_stands::Stands::new(device,pipe,&self.cascades));
+        if !fol_ids.is_empty() && self.stands.is_none() {
+            let src = crate::forward_source::runtime_source(
+                self.transport.is_some(),
+                self.local_shadows.is_some(),
+            );
+            let src = if let Some(p) = &self.paged {
+                p.shader(src)
+            } else {
+                src
+            };
+            let src = if self.probe_supported {
+                crate::next_52_reflection_probes::forward_variant(&src)
+                    .expect("foliage optical ABI")
+            } else {
+                src
+            };
+            let src = format!("{}\n{}", src, crate::next_12_foliage_instances::WGSL);
+            let module = |s: String| {
+                device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Cairn native foliage geometry"),
+                    source: wgpu::ShaderSource::Wgsl(s.into()),
+                })
+            };
+            let mrt = if self.ssr.is_some() {
+                crate::next_07_screen_reflect::opaque_variant(&src)
+                    .ok()
+                    .map(module)
+            } else {
+                None
+            };
+            let targets = crate::next_07_screen_reflect::color_targets(false);
+            let single = module(src);
+            let pipe = crate::next_12_foliage_instances::FoliageRenderer::new_with_mrt(
+                device,
+                &single,
+                &self.camera_buffer,
+                &self.world_layout,
+                &self.materials.layout,
+                &self.contact.output,
+                crate::experimental_postfx::SCENE_FORMAT,
+                mrt.as_ref().map(|m| (m, &targets[..])),
+            );
+            self.stands = Some(scene_stands::Stands::new(device, pipe, &self.cascades));
         }
-        if let Some(f)=&mut self.stands{f.refresh(device,scene,&self.mesh_cache,self.asset_epoch);if !f.authored.is_empty(){f.pipe.update(queue,&Default::default(),pose_time as f32);}}
+        if let Some(f) = &mut self.stands {
+            f.refresh(device, scene, &self.mesh_cache, self.asset_epoch);
+            if !f.authored.is_empty() {
+                f.pipe.update(queue, &Default::default(), pose_time as f32);
+            }
+        }
         let draw_clouds = shading_mode == ShadingMode::Shaded
             && self.cloud_quality != crate::next_04_cloud_volume::CloudQuality::Off
-            && scene.entities.iter().any(|e| !e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("CloudLayer")
-                && scene.is_effectively_visible(e.id));
-        let use_temporal = self.temporal_enabled && shading_mode==ShadingMode::Shaded && !self.show_grid
-            && !self.offline_probes && fol_ids.is_empty() && skin_ids.is_empty() && water_marker.is_none() && !draw_clouds && self.spatial_aa>0.0;
-        let temporal_frame=if use_temporal {
-            let temporal=self.temporal.get_or_insert_with(|| crate::next_08_temporal_aa::TemporalAa::new(device,Default::default()));
-            let eye=(camera.position,camera.forward());
-            let cut=self.previous_eye.is_some_and(|(pos,fwd)|pos.distance_squared(eye.0)>9.0 || fwd.dot(eye.1)<0.866)
-                || self.previous_scene!=scene.name;
-            if cut { temporal.reset(); self.previous_scene.clone_from(&scene.name); }
-            self.previous_eye=Some(eye);
-            temporal.begin(device,width,height,camera.view_matrix(),camera.projection_matrix(aspect))
+            && scene.entities.iter().any(|e| {
+                !e.has_mesh_renderer
+                    && e.tag.eq_ignore_ascii_case("CloudLayer")
+                    && scene.is_effectively_visible(e.id)
+            });
+        let use_temporal = self.temporal_enabled
+            && shading_mode == ShadingMode::Shaded
+            && !self.show_grid
+            && !self.offline_probes
+            && fol_ids.is_empty()
+            && skin_ids.is_empty()
+            && water_marker.is_none()
+            && !draw_clouds
+            && self.spatial_aa > 0.0;
+        let temporal_frame = if use_temporal {
+            let temporal = self.temporal.get_or_insert_with(|| {
+                crate::next_08_temporal_aa::TemporalAa::new(device, Default::default())
+            });
+            let eye = (camera.position, camera.forward());
+            let cut = self.previous_eye.is_some_and(|(pos, fwd)| {
+                pos.distance_squared(eye.0) > 9.0 || fwd.dot(eye.1) < 0.866
+            }) || self.previous_scene != scene.name;
+            if cut {
+                temporal.reset();
+                self.previous_scene.clone_from(&scene.name);
+            }
+            self.previous_eye = Some(eye);
+            temporal.begin(
+                device,
+                width,
+                height,
+                camera.view_matrix(),
+                camera.projection_matrix(aspect),
+            )
         } else {
-            if let Some(t)=&mut self.temporal {t.reset();}
-            self.previous_eye=None;
+            if let Some(t) = &mut self.temporal {
+                t.reset();
+            }
+            self.previous_eye = None;
             None
         };
-        if let Some(f)=&temporal_frame { f.apply_camera(&mut cam_uniform); }
+        if let Some(f) = &temporal_frame {
+            f.apply_camera(&mut cam_uniform);
+        }
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&cam_uniform));
 
         struct PreparedDraw {
-            foliage:bool,terrain:bool,local_bounds:Option<crate::gpu_culling::Aabb>,
+            foliage: bool,
+            terrain: bool,
+            local_bounds: Option<crate::gpu_culling::Aabb>,
             uv: wgpu::Buffer,
             bindings: wgpu::BindGroup,
             vertices: wgpu::Buffer,
@@ -1159,74 +1755,149 @@ impl SceneRenderer {
         let mut instances = Vec::new();
         let mut packed_ids = Vec::new();
         // One accepted upload per frame. Original index ranges are an exact prefix.
-        if let Some((path,rev,cooked))=self.lod_worker.as_ref().and_then(|w|w.pop()) && rev==self.asset_epoch &&
-             let Some(Some(mesh))=self.mesh_cache.get_mut(&path) && let Ok((buf,ranges))=cooked.upload(device){mesh.index_buffer=buf;mesh.lod=Some(ranges);}
-        let stable_objects:std::collections::BTreeSet<_>=scene.entities.iter().filter(|e|e.is_static && e.has_mesh_renderer).map(|e|e.id).collect();
-        let now=std::time::Instant::now();let dt=now.duration_since(self.lod_clock).as_secs_f32().clamp(0.,0.1);self.lod_clock=now;
-        let mut lod_frame=self.lod_view.begin_frame(self.asset_epoch,camera,[width,height],dt);
+        if let Some((path, rev, cooked)) = self.lod_worker.as_ref().and_then(|w| w.pop())
+            && rev == self.asset_epoch
+            && let Some(Some(mesh)) = self.mesh_cache.get_mut(&path)
+            && let Ok((buf, ranges)) = cooked.upload(device)
+        {
+            mesh.index_buffer = buf;
+            mesh.lod = Some(ranges);
+        }
+        let stable_objects: std::collections::BTreeSet<_> = scene
+            .entities
+            .iter()
+            .filter(|e| e.is_static && e.has_mesh_renderer)
+            .map(|e| e.id)
+            .collect();
+        let now = std::time::Instant::now();
+        let dt = now
+            .duration_since(self.lod_clock)
+            .as_secs_f32()
+            .clamp(0., 0.1);
+        self.lod_clock = now;
+        let mut lod_frame =
+            self.lod_view
+                .begin_frame(self.asset_epoch, camera, [width, height], dt);
         let mut prepared = Vec::new();
         for (path, bucket) in grouped {
-            let foliage=bucket.first().is_some_and(|(id,_)|self.stands.as_ref().is_some_and(|f|f.authored.contains(id)));
-            let terrain=bucket.first().is_some_and(|(id,_)|terr_ids.contains(id));
+            let foliage = bucket.first().is_some_and(|(id, _)| {
+                self.stands
+                    .as_ref()
+                    .is_some_and(|f| f.authored.contains(id))
+            });
+            let terrain = bucket.first().is_some_and(|(id, _)| terr_ids.contains(id));
             let count = bucket.len() as u32;
             if let Some(path) = path {
-                let mut bucket=bucket;
+                let mut bucket = bucket;
                 let Some(Some(mesh)) = self.mesh_cache.get(&path) else {
                     continue;
                 };
-                if let Some(Some(skin))=self.skins.get_mut(&path){
-                    bucket.retain(|(id,raw)|{
-                        if !skin_ids.contains(id){return true}
-                        let Ok((vertices,uv,mesh_world))=skin.sample(queue,encoder,*id,pose_time) else{return true};
-                        let mut raw=*raw;
-                        raw.model=(glam::Mat4::from_cols_array_2d(&raw.model)*mesh_world).to_cols_array_2d();
-                        for ((part,binding),range) in mesh.parts.iter().zip(&mesh.bindings).zip(&skin.ranges){
-                            raw.color=part.material.base_color_factor;
-                            raw.pbr[0]=part.material.roughness_factor;raw.pbr[1]=part.material.metallic_factor;
-                            let start=instances.len() as u32;
-                            packed_ids.push(*id);instances.push(raw);
-                            prepared.push(PreparedDraw{foliage:false,terrain:false,local_bounds:None,uv:uv.clone(),bindings:binding.clone(),vertices:vertices.clone(),
-                                indices:skin.indices.clone(),range:range.clone(),format:wgpu::IndexFormat::Uint32,start,count:1});
+                if let Some(Some(skin)) = self.skins.get_mut(&path) {
+                    bucket.retain(|(id, raw)| {
+                        if !skin_ids.contains(id) {
+                            return true;
+                        }
+                        let Ok((vertices, uv, mesh_world)) =
+                            skin.sample(queue, encoder, *id, pose_time)
+                        else {
+                            return true;
+                        };
+                        let mut raw = *raw;
+                        raw.model = (glam::Mat4::from_cols_array_2d(&raw.model) * mesh_world)
+                            .to_cols_array_2d();
+                        for ((part, binding), range) in
+                            mesh.parts.iter().zip(&mesh.bindings).zip(&skin.ranges)
+                        {
+                            raw.color = part.material.base_color_factor;
+                            raw.pbr[0] = part.material.roughness_factor;
+                            raw.pbr[1] = part.material.metallic_factor;
+                            let start = instances.len() as u32;
+                            packed_ids.push(*id);
+                            instances.push(raw);
+                            prepared.push(PreparedDraw {
+                                foliage: false,
+                                terrain: false,
+                                local_bounds: None,
+                                uv: uv.clone(),
+                                bindings: binding.clone(),
+                                vertices: vertices.clone(),
+                                indices: skin.indices.clone(),
+                                range: range.clone(),
+                                format: wgpu::IndexFormat::Uint32,
+                                start,
+                                count: 1,
+                            });
                         }
                         false
                     });
                 }
-                let count=bucket.len() as u32;
-                if count==0 {continue}
-                let mut levels:[Vec<(u64,InstanceRaw)>;3]=Default::default();
-                for (id,raw) in bucket {
-                    let level=if stable_objects.contains(&id) && !self.offline_probes && let (Some(b),Some(r))=(mesh.bounds,&mesh.lod){
-                        lod_frame.select(id,self.asset_epoch,r,glam::Mat4::from_cols_array_2d(&raw.model),b).dominant() as usize
-                    }else{0};levels[level.min(2)].push((id,raw));
+                let count = bucket.len() as u32;
+                if count == 0 {
+                    continue;
                 }
-                for (pi,(part, binding)) in mesh.parts.iter().zip(&mesh.bindings).enumerate() {
-                 for (level,bucket) in levels.iter().enumerate(){
-                    if bucket.is_empty(){continue;}
-                    let count=bucket.len() as u32;
-                    let start = instances.len() as u32;
-                    packed_ids.extend(bucket.iter().map(|(id,_)|*id));
-                    instances.extend(bucket.iter().copied().map(|(_,mut instance)| {
-                        instance.color = part.material.base_color_factor;
-                        instance.pbr[0] = part.material.roughness_factor;
-                        instance.pbr[1] = part.material.metallic_factor;
-                        instance
-                    }));
-                    prepared.push(PreparedDraw {
-                        foliage,terrain,local_bounds:mesh.bounds.map(|(a,b)|crate::gpu_culling::Aabb::from_min_max(a,b)),
-                        uv: mesh.uv.clone(),
-                        bindings: binding.clone(),
-                        vertices: mesh.vertex_buffer.clone(),
-                        indices: mesh.index_buffer.clone(),
-                        range: mesh.lod.as_ref().and_then(|r|r.range(pi,level as u8)).unwrap_or_else(||part.indices.clone()),
-                        format: wgpu::IndexFormat::Uint32,
-                        start,
-                        count,
-                    });
+                let mut levels: [Vec<(u64, InstanceRaw)>; 3] = Default::default();
+                for (id, raw) in bucket {
+                    let level = if stable_objects.contains(&id)
+                        && !self.offline_probes
+                        && let (Some(b), Some(r)) = (mesh.bounds, &mesh.lod)
+                    {
+                        lod_frame
+                            .select(
+                                id,
+                                self.asset_epoch,
+                                r,
+                                glam::Mat4::from_cols_array_2d(&raw.model),
+                                b,
+                            )
+                            .dominant() as usize
+                    } else {
+                        0
+                    };
+                    levels[level.min(2)].push((id, raw));
                 }
+                for (pi, (part, binding)) in mesh.parts.iter().zip(&mesh.bindings).enumerate() {
+                    for (level, bucket) in levels.iter().enumerate() {
+                        if bucket.is_empty() {
+                            continue;
+                        }
+                        let count = bucket.len() as u32;
+                        let start = instances.len() as u32;
+                        packed_ids.extend(bucket.iter().map(|(id, _)| *id));
+                        instances.extend(bucket.iter().copied().map(|(_, mut instance)| {
+                            instance.color = part.material.base_color_factor;
+                            instance.pbr[0] = part.material.roughness_factor;
+                            instance.pbr[1] = part.material.metallic_factor;
+                            instance
+                        }));
+                        prepared.push(PreparedDraw {
+                            foliage,
+                            terrain,
+                            local_bounds: mesh
+                                .bounds
+                                .map(|(a, b)| crate::gpu_culling::Aabb::from_min_max(a, b)),
+                            uv: mesh.uv.clone(),
+                            bindings: binding.clone(),
+                            vertices: mesh.vertex_buffer.clone(),
+                            indices: mesh.index_buffer.clone(),
+                            range: mesh
+                                .lod
+                                .as_ref()
+                                .and_then(|r| r.range(pi, level as u8))
+                                .unwrap_or_else(|| part.indices.clone()),
+                            format: wgpu::IndexFormat::Uint32,
+                            start,
+                            count,
+                        });
+                    }
                 }
             } else {
                 prepared.push(PreparedDraw {
-                    foliage,terrain,local_bounds:Some(crate::gpu_culling::Aabb::new(glam::Vec3::ZERO,glam::Vec3::splat(0.5))),
+                    foliage,
+                    terrain,
+                    local_bounds: Some(crate::gpu_culling::Aabb::new(
+                        glam::Vec3::ZERO,
+                        glam::Vec3::splat(0.5),
+                    )),
                     uv: self.cube_uv.clone(),
                     bindings: self.materials.plain.clone(),
                     vertices: self.vertex_buffer.clone(),
@@ -1236,8 +1907,8 @@ impl SceneRenderer {
                     start: instances.len() as u32,
                     count,
                 });
-                packed_ids.extend(bucket.iter().map(|(id,_)|*id));
-                instances.extend(bucket.into_iter().map(|(_,instance)|instance));
+                packed_ids.extend(bucket.iter().map(|(id, _)| *id));
+                instances.extend(bucket.into_iter().map(|(_, instance)| instance));
             }
         }
 
@@ -1246,10 +1917,13 @@ impl SceneRenderer {
             self.instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Cairn Instance Buffer"),
                 size: (new_capacity * std::mem::size_of::<InstanceRaw>()) as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::STORAGE,
+                usage: wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::STORAGE,
                 mapped_at_creation: false,
             });
-            self.instance_capacity = new_capacity;self.gpu_cull=None;
+            self.instance_capacity = new_capacity;
+            self.gpu_cull = None;
         }
 
         if !instances.is_empty() {
@@ -1260,30 +1934,85 @@ impl SceneRenderer {
 
         if contacts && !prepared.is_empty() {
             self.contact.resize(device, width, height);
-            self.contact.record_with(encoder, &self.camera_bind_group, &instance_buffer, prepared.iter().filter(|d|!d.foliage).map(|d|
-                (&d.vertices, &d.indices, d.format, d.range.clone(), d.start..d.start + d.count)
-            ),|p|{if let Some(f)=&self.stands && !f.authored.is_empty(){f.draw(p,crate::next_12_foliage_instances::FoliagePass::Contact,glam::Mat4::from_cols_array_2d(&cam_uniform.view_proj),&self.mesh_cache);}});
+            self.contact.record_with(
+                encoder,
+                &self.camera_bind_group,
+                &instance_buffer,
+                prepared.iter().filter(|d| !d.foliage).map(|d| {
+                    (
+                        &d.vertices,
+                        &d.indices,
+                        d.format,
+                        d.range.clone(),
+                        d.start..d.start + d.count,
+                    )
+                }),
+                |p| {
+                    if let Some(f) = &self.stands
+                        && !f.authored.is_empty()
+                    {
+                        f.draw(
+                            p,
+                            crate::next_12_foliage_instances::FoliagePass::Contact,
+                            glam::Mat4::from_cols_array_2d(&cam_uniform.view_proj),
+                            &self.mesh_cache,
+                        );
+                    }
+                },
+            );
         }
 
-        if let Some(local)=self.local_shadows.as_mut() {
+        if let Some(local) = self.local_shadows.as_mut() {
             use crate::next_51_local_light_shadow as ls;
-            let mut lights=ls::scene_lights(scene,0);
+            let mut lights = ls::scene_lights(scene, 0);
             if !lights.is_empty() {
-                let revision=ls::caster_revision(&instances,prepared.iter().map(|d|
-                    (&d.vertices,&d.indices,d.format,d.range.clone(),d.start,d.count)),self.asset_epoch ^ if skin_ids.is_empty() {0}else{pose_time.to_bits()});
-                for l in &mut lights {l.caster_revisions=[revision;6];if !self.local_shadow_maps_enabled {l.resolution=0;}}
+                let revision = ls::caster_revision(
+                    &instances,
+                    prepared.iter().map(|d| {
+                        (
+                            &d.vertices,
+                            &d.indices,
+                            d.format,
+                            d.range.clone(),
+                            d.start,
+                            d.count,
+                        )
+                    }),
+                    self.asset_epoch
+                        ^ if skin_ids.is_empty() {
+                            0
+                        } else {
+                            pose_time.to_bits()
+                        },
+                );
+                for l in &mut lights {
+                    l.caster_revisions = [revision; 6];
+                    if !self.local_shadow_maps_enabled {
+                        l.resolution = 0;
+                    }
+                }
             }
             // Still exports are a complete snapshot of the optical state. Live views amortize work.
-            let budget=if self.offline_probes {ls::Budget{max_tiles:24,max_texels:2048*2048}}else{Default::default()};
-            local.record(queue,encoder,&lights,budget,|pass,_key,_clip|{
-                pass.set_vertex_buffer(1,instance_buffer.slice(..));
+            let budget = if self.offline_probes {
+                ls::Budget {
+                    max_tiles: 24,
+                    max_texels: 2048 * 2048,
+                }
+            } else {
+                Default::default()
+            };
+            local.record(queue, encoder, &lights, budget, |pass, _key, _clip| {
+                pass.set_vertex_buffer(1, instance_buffer.slice(..));
                 for d in &prepared {
-                    pass.set_vertex_buffer(0,d.vertices.slice(..));pass.set_index_buffer(d.indices.slice(..),d.format);
-                    pass.draw_indexed(d.range.clone(),0,d.start..d.start+d.count);
+                    pass.set_vertex_buffer(0, d.vertices.slice(..));
+                    pass.set_index_buffer(d.indices.slice(..), d.format);
+                    pass.draw_indexed(d.range.clone(), 0, d.start..d.start + d.count);
                 }
             });
         }
-        let cascade_count = self.cascades.update(queue,camera,aspect,scene.sun_direction,&cam_uniform);
+        let cascade_count =
+            self.cascades
+                .update(queue, camera, aspect, scene.sun_direction, &cam_uniform);
         // 1. Directional Sun Shadow Pass
         {
             let mut shadow_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1305,98 +2034,290 @@ impl SceneRenderer {
                 shadow_pass.set_pipeline(&self.shadow_pipeline);
                 shadow_pass.set_vertex_buffer(1, instance_buffer.slice(..));
                 for tile in 0..cascade_count.max(1) {
-                    shadow_pass.set_pipeline(&self.shadow_pipeline);shadow_pass.set_vertex_buffer(1,instance_buffer.slice(..));
+                    shadow_pass.set_pipeline(&self.shadow_pipeline);
+                    shadow_pass.set_vertex_buffer(1, instance_buffer.slice(..));
                     if cascade_count > 0 {
-                        let (rect, group)=self.cascades.tile(tile);
-                        shadow_pass.set_viewport(rect.x as f32,rect.y as f32,rect.size as f32,rect.size as f32,0.0,1.0);
-                        shadow_pass.set_scissor_rect(rect.x,rect.y,rect.size,rect.size);
-                        shadow_pass.set_bind_group(0,group,&[]);
-                    } else { shadow_pass.set_bind_group(0,&self.camera_bind_group,&[]); }
-                    for draw in prepared.iter().filter(|d|!d.foliage) {
-                        shadow_pass.set_vertex_buffer(0, draw.vertices.slice(..));
-                        shadow_pass.set_index_buffer(draw.indices.slice(..),draw.format);
-                        shadow_pass.draw_indexed(draw.range.clone(),0,draw.start..draw.start+draw.count);
+                        let (rect, group) = self.cascades.tile(tile);
+                        shadow_pass.set_viewport(
+                            rect.x as f32,
+                            rect.y as f32,
+                            rect.size as f32,
+                            rect.size as f32,
+                            0.0,
+                            1.0,
+                        );
+                        shadow_pass.set_scissor_rect(rect.x, rect.y, rect.size, rect.size);
+                        shadow_pass.set_bind_group(0, group, &[]);
+                    } else {
+                        shadow_pass.set_bind_group(0, &self.camera_bind_group, &[]);
                     }
-                    if let Some(f)=&self.stands&& !f.authored.is_empty(){
-                        let (kind,vp)=if cascade_count>0{(crate::next_12_foliage_instances::FoliagePass::SunTile(&f.tile_groups[tile]),self.cascades.view_proj(tile))}
-                          else{(crate::next_12_foliage_instances::FoliagePass::Shadow,glam::Mat4::from_cols_array_2d(&cam_uniform.light_view_proj))};
-                        f.draw(&mut shadow_pass,kind,vp,&self.mesh_cache);
+                    for draw in prepared.iter().filter(|d| !d.foliage) {
+                        shadow_pass.set_vertex_buffer(0, draw.vertices.slice(..));
+                        shadow_pass.set_index_buffer(draw.indices.slice(..), draw.format);
+                        shadow_pass.draw_indexed(
+                            draw.range.clone(),
+                            0,
+                            draw.start..draw.start + draw.count,
+                        );
+                    }
+                    if let Some(f) = &self.stands
+                        && !f.authored.is_empty()
+                    {
+                        let (kind, vp) = if cascade_count > 0 {
+                            (
+                                crate::next_12_foliage_instances::FoliagePass::SunTile(
+                                    &f.tile_groups[tile],
+                                ),
+                                self.cascades.view_proj(tile),
+                            )
+                        } else {
+                            (
+                                crate::next_12_foliage_instances::FoliagePass::Shadow,
+                                glam::Mat4::from_cols_array_2d(&cam_uniform.light_view_proj),
+                            )
+                        };
+                        f.draw(&mut shadow_pass, kind, vp, &self.mesh_cache);
                     }
                 }
             }
         }
 
-        let mut mirrored_vp=None;
-        let reflection_marked=shading_mode==ShadingMode::Shaded && self.probes_enabled && self.probe_supported &&
-            scene.entities.iter().any(|e| !e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("ReflectionProbe") && scene.is_effectively_visible(e.id));
-        let authored=if reflection_marked {crate::scene_reflections::authored(scene,self.asset_epoch)}else{None};
-        let water_y=water_marker.filter(|_|self.planar_enabled && shading_mode==ShadingMode::Shaded).map(|w|w.w_axis.y).filter(|y|camera.position.y>*y+0.02);
-        let mirror=if self.planar_enabled && shading_mode==ShadingMode::Shaded{crate::scene_mirror::authored(scene,camera.position).filter(|m|water_y.is_none_or(|y|(m.y-y).abs()<0.01))}else{None};
-        let optical_y=water_y.or_else(||mirror.as_ref().map(|m|m.y));
-        if authored.is_none(){self.probe_group=None;}
-        let recapture=authored.as_ref().is_some_and(|a|!self.probe_group.as_ref().is_some_and(|(k,_)|*k==a.revision));
-        if optical_y.is_none() && self.planar_surface.take().is_some(){self.water=None;}
-        if recapture || optical_y.is_some(){
-            use crate::scene_reflections::{MirroredDraw,View};
-            let orbit=View{device,layout:&self.capture_layout,sky:&self.sky_pipeline,mesh:&self.capture_mesh,
-                world:&self.shadow_bind_group,contact:self.contact.binding(),instance_buffer:&instance_buffer,main:&cam_uniform};
-            if recapture {if let Some(a)=&authored{
-                let mut draws=Vec::new();
-                for d in &prepared {for i in d.start..d.start+d.count{
-                    if a.static_ids.contains(&packed_ids[i as usize]){
-                        draws.push(MirroredDraw{vertices:&d.vertices,indices:&d.indices,uv:&d.uv,format:d.format,range:d.range.clone(),instances:i..i+1,material:&d.bindings});
+        let mut mirrored_vp = None;
+        let reflection_marked = shading_mode == ShadingMode::Shaded
+            && self.probes_enabled
+            && self.probe_supported
+            && scene.entities.iter().any(|e| {
+                !e.has_mesh_renderer
+                    && e.tag.eq_ignore_ascii_case("ReflectionProbe")
+                    && scene.is_effectively_visible(e.id)
+            });
+        let authored = if reflection_marked {
+            crate::scene_reflections::authored(scene, self.asset_epoch)
+        } else {
+            None
+        };
+        let water_y = water_marker
+            .filter(|_| self.planar_enabled && shading_mode == ShadingMode::Shaded)
+            .map(|w| w.w_axis.y)
+            .filter(|y| camera.position.y > *y + 0.02);
+        let mirror = if self.planar_enabled && shading_mode == ShadingMode::Shaded {
+            crate::scene_mirror::authored(scene, camera.position)
+                .filter(|m| water_y.is_none_or(|y| (m.y - y).abs() < 0.01))
+        } else {
+            None
+        };
+        let optical_y = water_y.or_else(|| mirror.as_ref().map(|m| m.y));
+        if authored.is_none() {
+            self.probe_group = None;
+        }
+        let recapture = authored.as_ref().is_some_and(|a| {
+            !self
+                .probe_group
+                .as_ref()
+                .is_some_and(|(k, _)| *k == a.revision)
+        });
+        if optical_y.is_none() && self.planar_surface.take().is_some() {
+            self.water = None;
+        }
+        if recapture || optical_y.is_some() {
+            use crate::scene_reflections::{MirroredDraw, View};
+            let orbit = View {
+                device,
+                layout: &self.capture_layout,
+                sky: &self.sky_pipeline,
+                mesh: &self.capture_mesh,
+                world: &self.shadow_bind_group,
+                contact: self.contact.binding(),
+                instance_buffer: &instance_buffer,
+                main: &cam_uniform,
+            };
+            if recapture {
+                if let Some(a) = &authored {
+                    let mut draws = Vec::new();
+                    for d in &prepared {
+                        for i in d.start..d.start + d.count {
+                            if a.static_ids.contains(&packed_ids[i as usize]) {
+                                draws.push(MirroredDraw {
+                                    vertices: &d.vertices,
+                                    indices: &d.indices,
+                                    uv: &d.uv,
+                                    format: d.format,
+                                    range: d.range.clone(),
+                                    instances: i..i + 1,
+                                    material: &d.bindings,
+                                });
+                            }
+                        }
                     }
-                }}
-                self.probe_group=None;
-                if let Some(atlas)=orbit.bake(encoder,&a.set,&draws){
-                    let mut e=vec![wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(&self.shadow_view)},
-                        wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::Sampler(&self.shadow_sampler)},
-                        wgpu::BindGroupEntry{binding:crate::next_05_cascade_shadow::BINDING,resource:self.cascades.receiver.as_entire_binding()}];
-                    if let Some(runtime)=&self.transport{e.push(runtime.binding());}if let Some(p)=&self.paged{e.push(p.entry());}
-                    if let Some(local)=&self.local_shadows{e.extend(local.entries());}
-                    e.extend(atlas.entries());
-                    let group=device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Cairn captured reflection world"),layout:&self.world_layout,entries:&e});
-                    self.probe_group=Some((a.revision,group));
+                    self.probe_group = None;
+                    if let Some(atlas) = orbit.bake(encoder, &a.set, &draws) {
+                        let mut e = vec![
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(&self.shadow_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: crate::next_05_cascade_shadow::BINDING,
+                                resource: self.cascades.receiver.as_entire_binding(),
+                            },
+                        ];
+                        if let Some(runtime) = &self.transport {
+                            e.push(runtime.binding());
+                        }
+                        if let Some(p) = &self.paged {
+                            e.push(p.entry());
+                        }
+                        if let Some(local) = &self.local_shadows {
+                            e.extend(local.entries());
+                        }
+                        e.extend(atlas.entries());
+                        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("Cairn captured reflection world"),
+                            layout: &self.world_layout,
+                            entries: &e,
+                        });
+                        self.probe_group = Some((a.revision, group));
+                    }
                 }
-            }}
-            if let Some(y)=optical_y{
-                let scale=if mirror.is_some(){1.0f32.min(1280./width.max(height).max(1) as f32)}else{(0.5f32).min(768./width.max(height).max(1) as f32)};
-                let dim=((width as f32*scale).round().max(1.) as u32,(height as f32*scale).round().max(1.) as u32);
-                if self.planar_surface.as_ref().is_none_or(|s|s.size!=dim){self.water=None;self.planar_surface=Some(crate::scene_reflections::Surface::new(device,dim.0,dim.1));}
-                let draws:Vec<_>=prepared.iter().map(|d|MirroredDraw{vertices:&d.vertices,indices:&d.indices,uv:&d.uv,format:d.format,range:d.range.clone(),instances:d.start..d.start+d.count,material:&d.bindings}).collect();
-                mirrored_vp=Some(orbit.planar(encoder,self.planar_surface.as_ref().unwrap(),y,&draws));
+            }
+            if let Some(y) = optical_y {
+                let scale = if mirror.is_some() {
+                    1.0f32.min(1280. / width.max(height).max(1) as f32)
+                } else {
+                    (0.5f32).min(768. / width.max(height).max(1) as f32)
+                };
+                let dim = (
+                    (width as f32 * scale).round().max(1.) as u32,
+                    (height as f32 * scale).round().max(1.) as u32,
+                );
+                if self.planar_surface.as_ref().is_none_or(|s| s.size != dim) {
+                    self.water = None;
+                    self.planar_surface =
+                        Some(crate::scene_reflections::Surface::new(device, dim.0, dim.1));
+                }
+                let draws: Vec<_> = prepared
+                    .iter()
+                    .map(|d| MirroredDraw {
+                        vertices: &d.vertices,
+                        indices: &d.indices,
+                        uv: &d.uv,
+                        format: d.format,
+                        range: d.range.clone(),
+                        instances: d.start..d.start + d.count,
+                        material: &d.bindings,
+                    })
+                    .collect();
+                mirrored_vp =
+                    Some(orbit.planar(encoder, self.planar_surface.as_ref().unwrap(), y, &draws));
             }
         }
         let settings = if shading_mode == ShadingMode::Shaded {
-            crate::experimental_postfx::Settings { aa: if temporal_frame.is_some() {0.0} else {self.spatial_aa}, ..crate::experimental_postfx::Settings::filmic(self.exposure_ev) }
+            crate::experimental_postfx::Settings {
+                aa: if temporal_frame.is_some() {
+                    0.0
+                } else {
+                    self.spatial_aa
+                },
+                ..crate::experimental_postfx::Settings::filmic(self.exposure_ev)
+            }
         } else {
             crate::experimental_postfx::Settings::BYPASS
         };
-        let culled=if instances.len()>=128 && prepared.len()<=crate::next_01_gpu_cull::MAX_DRAWS as usize && self.instance_capacity<=crate::next_01_gpu_cull::MAX_INSTANCES as usize {
-            if self.gpu_cull.is_none() && let Some(a)=&self.adapter {
-                self.gpu_cull=crate::next_01_gpu_cull::GpuCull::new(device,a.get_downlevel_capabilities().flags,&instance_buffer,crate::next_01_gpu_cull::MAX_DRAWS.min(self.instance_capacity as u32)).ok();
+        let culled = if instances.len() >= 128
+            && prepared.len() <= crate::next_01_gpu_cull::MAX_DRAWS as usize
+            && self.instance_capacity <= crate::next_01_gpu_cull::MAX_INSTANCES as usize
+        {
+            if self.gpu_cull.is_none()
+                && let Some(a) = &self.adapter
+            {
+                self.gpu_cull = crate::next_01_gpu_cull::GpuCull::new(
+                    device,
+                    a.get_downlevel_capabilities().flags,
+                    &instance_buffer,
+                    crate::next_01_gpu_cull::MAX_DRAWS.min(self.instance_capacity as u32),
+                )
+                .ok();
             }
-            let f=crate::gpu_culling::Frustum::from_view_proj(glam::Mat4::from_cols_array_2d(&cam_uniform.view_proj));
-            self.gpu_cull.as_mut().and_then(|c|c.record(queue,encoder,&f,instances.len(),prepared.iter().map(|d|crate::next_01_gpu_cull::Draw{instances:d.start..d.start+d.count,indices:d.range.clone(),base_vertex:0,local_bounds:d.local_bounds})).ok())
-        }else{None};
-        let use_decals=shading_mode==ShadingMode::Shaded && self.decals.as_mut().is_some_and(|d|d.prepare(device,queue,self.contact.signal(),scene));
+            let f = crate::gpu_culling::Frustum::from_view_proj(glam::Mat4::from_cols_array_2d(
+                &cam_uniform.view_proj,
+            ));
+            self.gpu_cull.as_mut().and_then(|c| {
+                c.record(
+                    queue,
+                    encoder,
+                    &f,
+                    instances.len(),
+                    prepared.iter().map(|d| crate::next_01_gpu_cull::Draw {
+                        instances: d.start..d.start + d.count,
+                        indices: d.range.clone(),
+                        base_vertex: 0,
+                        local_bounds: d.local_bounds,
+                    }),
+                )
+                .ok()
+            })
+        } else {
+            None
+        };
+        let use_decals = shading_mode == ShadingMode::Shaded
+            && self
+                .decals
+                .as_mut()
+                .is_some_and(|d| d.prepare(device, queue, self.contact.signal(), scene));
         let scene_view = self.post_fx.prepare(device, width, height, settings);
-        let opaque_view=temporal_frame.as_ref().map_or(scene_view,|f|f.scene_view());
-        let clear = wgpu::Color {r: scene.sky_color[0] as f64, g: scene.sky_color[1] as f64, b: scene.sky_color[2] as f64, a: 1.0};
-        let (reflection_frame, sky_pipeline, mesh_pipeline) =
-            if let Some((ssr, sky, mesh)) = self.ssr.as_mut().filter(|_| shading_mode == ShadingMode::Shaded && self.ssr_settings.enabled) {
-                let frame = ssr.prepare(device, &self.camera_buffer, depth_view, opaque_view, &self.ssr_settings);
-                if frame.is_some() { (frame, &*sky, &*mesh) }
-                else { (None, &self.sky_pipeline, &self.pipeline) }
-            } else { (None, &self.sky_pipeline, &self.pipeline) };
+        let opaque_view = temporal_frame
+            .as_ref()
+            .map_or(scene_view, |f| f.scene_view());
+        let clear = wgpu::Color {
+            r: scene.sky_color[0] as f64,
+            g: scene.sky_color[1] as f64,
+            b: scene.sky_color[2] as f64,
+            a: 1.0,
+        };
+        let (reflection_frame, sky_pipeline, mesh_pipeline) = if let Some((ssr, sky, mesh)) = self
+            .ssr
+            .as_mut()
+            .filter(|_| shading_mode == ShadingMode::Shaded && self.ssr_settings.enabled)
+        {
+            let frame = ssr.prepare(
+                device,
+                &self.camera_buffer,
+                depth_view,
+                opaque_view,
+                &self.ssr_settings,
+            );
+            if frame.is_some() {
+                (frame, &*sky, &*mesh)
+            } else {
+                (None, &self.sky_pipeline, &self.pipeline)
+            }
+        } else {
+            (None, &self.sky_pipeline, &self.pipeline)
+        };
         let single = [Some(wgpu::RenderPassColorAttachment {
-            view: opaque_view, depth_slice: None, resolve_target: None,
-            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store },
+            view: opaque_view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(clear),
+                store: wgpu::StoreOp::Store,
+            },
         })];
-        let mrt = reflection_frame.as_ref().map(|frame| frame.color_attachments(clear));
+        let mrt = reflection_frame
+            .as_ref()
+            .map(|frame| frame.color_attachments(clear));
         let color_attachments: &[_] = mrt.as_ref().map_or(&single[..], |v| &v[..]);
-        let mut profile=self.profiler.get_or_insert_with(||crate::next_47_gpu_timestamps::GpuPassProfiler::new(device,queue)).begin_frame(self.profile_index,encoder);
-        self.profile_index=self.profile_index.wrapping_add(1);
+        let mut profile = self
+            .profiler
+            .get_or_insert_with(|| {
+                crate::next_47_gpu_timestamps::GpuPassProfiler::new(device, queue)
+            })
+            .begin_frame(self.profile_index, encoder);
+        self.profile_index = self.profile_index.wrapping_add(1);
         let mut pass = profile.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Cairn 3D Scene Pass"),
             color_attachments,
@@ -1418,77 +2339,205 @@ impl SceneRenderer {
         pass.draw(0..3, 0..1);
 
         if !prepared.is_empty() {
-            let stamp=self.decals.as_ref().filter(|_|use_decals).and_then(|d|{
-                let p=if reflection_frame.is_some(){d.mrt.as_ref()?}else{&d.color};Some((p,&d.binding.as_ref()?.2.group))
+            let stamp = self.decals.as_ref().filter(|_| use_decals).and_then(|d| {
+                let p = if reflection_frame.is_some() {
+                    d.mrt.as_ref()?
+                } else {
+                    &d.color
+                };
+                Some((p, &d.binding.as_ref()?.2.group))
             });
-            pass.set_pipeline(stamp.map_or(mesh_pipeline,|x|x.0));
+            pass.set_pipeline(stamp.map_or(mesh_pipeline, |x| x.0));
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
-            pass.set_bind_group(1,self.probe_group.as_ref().map_or(&self.shadow_bind_group,|(_,g)|g),&[]);
-            pass.set_bind_group(3,stamp.map_or(self.contact.binding(),|x|x.1),&[]);
+            pass.set_bind_group(
+                1,
+                self.probe_group
+                    .as_ref()
+                    .map_or(&self.shadow_bind_group, |(_, g)| g),
+                &[],
+            );
+            pass.set_bind_group(3, stamp.map_or(self.contact.binding(), |x| x.1), &[]);
             pass.set_vertex_buffer(1, instance_buffer.slice(..));
-            let terrain=self.terrain_material.as_ref().and_then(|t|Some((if reflection_frame.is_some(){t.mrt.as_ref()?}else{&t.single},t.group.as_ref()?)));
-            let mut was_terrain=false;
-            for (ordinal,draw) in prepared.iter().enumerate(){
-                if draw.foliage{continue;}
-                let use_terrain=draw.terrain && terrain.is_some();
-                if was_terrain!=use_terrain{
-                    let p=if use_terrain{terrain.unwrap().0}else{stamp.map_or(mesh_pipeline,|x|x.0)};
-                    pass.set_pipeline(p);
-                    pass.set_bind_group(3,if use_terrain{self.contact.binding()}else{stamp.map_or(self.contact.binding(),|x|x.1)},&[]);
-                    was_terrain=use_terrain;
+            let terrain = self.terrain_material.as_ref().and_then(|t| {
+                Some((
+                    if reflection_frame.is_some() {
+                        t.mrt.as_ref()?
+                    } else {
+                        &t.single
+                    },
+                    t.group.as_ref()?,
+                ))
+            });
+            let mut was_terrain = false;
+            for (ordinal, draw) in prepared.iter().enumerate() {
+                if draw.foliage {
+                    continue;
                 }
-                pass.set_bind_group(2, if use_terrain{terrain.unwrap().1}else{&draw.bindings}, &[]);
+                let use_terrain = draw.terrain && terrain.is_some();
+                if was_terrain != use_terrain {
+                    let p = if use_terrain {
+                        terrain.unwrap().0
+                    } else {
+                        stamp.map_or(mesh_pipeline, |x| x.0)
+                    };
+                    pass.set_pipeline(p);
+                    pass.set_bind_group(
+                        3,
+                        if use_terrain {
+                            self.contact.binding()
+                        } else {
+                            stamp.map_or(self.contact.binding(), |x| x.1)
+                        },
+                        &[],
+                    );
+                    was_terrain = use_terrain;
+                }
+                pass.set_bind_group(
+                    2,
+                    if use_terrain {
+                        terrain.unwrap().1
+                    } else {
+                        &draw.bindings
+                    },
+                    &[],
+                );
                 pass.set_vertex_buffer(2, draw.uv.slice(..));
                 pass.set_vertex_buffer(0, draw.vertices.slice(..));
                 pass.set_index_buffer(draw.indices.slice(..), draw.format);
-                if let Some(c)=&culled{c.draw_indexed(&mut pass,ordinal)}else{pass.draw_indexed(draw.range.clone(),0,draw.start..draw.start+draw.count);}
+                if let Some(c) = &culled {
+                    c.draw_indexed(&mut pass, ordinal)
+                } else {
+                    pass.draw_indexed(draw.range.clone(), 0, draw.start..draw.start + draw.count);
+                }
             }
         }
 
-        if let Some(f)=&self.stands&& !f.authored.is_empty(){
-            let shadows=self.probe_group.as_ref().map_or(&self.shadow_bind_group,|(_,g)|g);let contacts=self.contact.binding();
-            let kind=if reflection_frame.is_some(){crate::next_12_foliage_instances::FoliagePass::Mrt{shadows,contacts}}else{crate::next_12_foliage_instances::FoliagePass::Scene{shadows,contacts}};
-            f.draw(&mut pass,kind,glam::Mat4::from_cols_array_2d(&cam_uniform.view_proj),&self.mesh_cache);
+        if let Some(f) = &self.stands
+            && !f.authored.is_empty()
+        {
+            let shadows = self
+                .probe_group
+                .as_ref()
+                .map_or(&self.shadow_bind_group, |(_, g)| g);
+            let contacts = self.contact.binding();
+            let kind = if reflection_frame.is_some() {
+                crate::next_12_foliage_instances::FoliagePass::Mrt { shadows, contacts }
+            } else {
+                crate::next_12_foliage_instances::FoliagePass::Scene { shadows, contacts }
+            };
+            f.draw(
+                &mut pass,
+                kind,
+                glam::Mat4::from_cols_array_2d(&cam_uniform.view_proj),
+                &self.mesh_cache,
+            );
         }
-        drop(pass);profile.finish();
-        if let Some(frame) = reflection_frame { frame.encode(encoder); }
-        if let Some(f)=temporal_frame {
-            let draws:Vec<_>=prepared.iter().map(|d|crate::next_08_temporal_aa::MotionDraw{
-                vertices:&d.vertices,indices:&d.indices,format:d.format,range:d.range.clone(),
-                instances:d.start..d.start+d.count,
-            }).collect();
-            f.resolve(encoder,scene_view,depth_view,Some(crate::next_08_temporal_aa::RigidScene{
-                instance_buffer:&instance_buffer,instances:&instances,ids:&packed_ids,draws:&draws,
-            }));
+        drop(pass);
+        profile.finish();
+        if let Some(frame) = reflection_frame {
+            frame.encode(encoder);
+        }
+        if let Some(f) = temporal_frame {
+            let draws: Vec<_> = prepared
+                .iter()
+                .map(|d| crate::next_08_temporal_aa::MotionDraw {
+                    vertices: &d.vertices,
+                    indices: &d.indices,
+                    format: d.format,
+                    range: d.range.clone(),
+                    instances: d.start..d.start + d.count,
+                })
+                .collect();
+            f.resolve(
+                encoder,
+                scene_view,
+                depth_view,
+                Some(crate::next_08_temporal_aa::RigidScene {
+                    instance_buffer: &instance_buffer,
+                    instances: &instances,
+                    ids: &packed_ids,
+                    draws: &draws,
+                }),
+            );
         }
         if draw_clouds {
-            let time = self.water_time_override.unwrap_or_else(||self.water_started.elapsed().as_secs_f64());
+            let time = self
+                .water_time_override
+                .unwrap_or_else(|| self.water_started.elapsed().as_secs_f64());
             let layer = crate::cloud_layer::CloudLayerParams::scattered_cumulus();
-            if let Some(frame)=crate::next_04_cloud_volume::CloudFrame::new(&layer,self.cloud_quality,time) {
-                let pass=self.clouds.get_or_insert_with(|| crate::next_04_cloud_volume::CloudVolumePass::new(device,encoder,&self.camera_buffer));
-                pass.record(device,queue,encoder,scene_view,depth_view,&frame);
+            if let Some(frame) =
+                crate::next_04_cloud_volume::CloudFrame::new(&layer, self.cloud_quality, time)
+            {
+                let pass = self.clouds.get_or_insert_with(|| {
+                    crate::next_04_cloud_volume::CloudVolumePass::new(
+                        device,
+                        encoder,
+                        &self.camera_buffer,
+                    )
+                });
+                pass.record(device, queue, encoder, scene_view, depth_view, &frame);
             }
-        } else { self.clouds=None; }
-        let local_mist=self.volume_enabled || scene.entities.iter().any(|e| !e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("VolumetricLights") && scene.is_effectively_visible(e.id));
-        if local_mist && shading_mode==ShadingMode::Shaded{
+        } else {
+            self.clouds = None;
+        }
+        let local_mist = self.volume_enabled
+            || scene.entities.iter().any(|e| {
+                !e.has_mesh_renderer
+                    && e.tag.eq_ignore_ascii_case("VolumetricLights")
+                    && scene.is_effectively_visible(e.id)
+            });
+        if local_mist && shading_mode == ShadingMode::Shaded {
             use crate::next_53_volumetric_lights as vl;
-            let budget=vl::Budget{max_steps:8,max_samples:6_000_000,..Default::default()};
-            if let Some(frame)=vl::Frame::plan(&cam_uniform,vl::scene_shapes(scene),[width,height],budget){
-                if self.volume_lights.is_none(){
-                    self.volume_lights=if let Some(local)=&self.local_shadows{
-                        let mut e=local.entries().to_vec();e.push(wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::Sampler(&self.shadow_sampler)});
-                        vl::VolumePass::new_with_visibility(device,None,Some((crate::next_51_local_light_shadow::RECEIVER_WGSL,&e)))
-                    }else{vl::VolumePass::new(device,None)};
+            let budget = vl::Budget {
+                max_steps: 8,
+                max_samples: 6_000_000,
+                ..Default::default()
+            };
+            if let Some(frame) = vl::Frame::plan(
+                &cam_uniform,
+                vl::scene_shapes(scene),
+                [width, height],
+                budget,
+            ) {
+                if self.volume_lights.is_none() {
+                    self.volume_lights = if let Some(local) = &self.local_shadows {
+                        let mut e = local.entries().to_vec();
+                        e.push(wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
+                        });
+                        vl::VolumePass::new_with_visibility(
+                            device,
+                            None,
+                            Some((crate::next_51_local_light_shadow::RECEIVER_WGSL, &e)),
+                        )
+                    } else {
+                        vl::VolumePass::new(device, None)
+                    };
                 }
-                if let Some(v)=&mut self.volume_lights{let _=v.record(device,queue,encoder,scene_view,depth_view,&frame);}
+                if let Some(v) = &mut self.volume_lights {
+                    let _ = v.record(device, queue, encoder, scene_view, depth_view, &frame);
+                }
             }
-        }else{self.volume_lights=None;}
+        } else {
+            self.volume_lights = None;
+        }
         if let Some(marker) = water_marker.filter(|_| shading_mode == ShadingMode::Shaded) {
             let hdr = scene_view.texture();
-            if !self.water.as_ref().is_some_and(|(source, depth, _)| source == hdr && depth == depth_view) {
+            if !self
+                .water
+                .as_ref()
+                .is_some_and(|(source, depth, _)| source == hdr && depth == depth_view)
+            {
                 let water = crate::experimental_water::WaterPass::new(
-                    device, &self.camera_buffer, depth_view,
-                    crate::experimental_water::WaterInput::Scene { color: hdr, planar: self.planar_surface.as_ref().map(|s|&s.color) });
+                    device,
+                    &self.camera_buffer,
+                    depth_view,
+                    crate::experimental_water::WaterInput::Scene {
+                        color: hdr,
+                        planar: self.planar_surface.as_ref().map(|s| &s.color),
+                    },
+                );
                 self.water = Some((hdr.clone(), depth_view.clone(), water));
             }
             // Axis-aligned authored footprint in world space. Parent scale/translation are respected.
@@ -1497,56 +2546,209 @@ impl SceneRenderer {
                 marker.x_axis.z.abs() + marker.z_axis.z.abs(),
             ];
             let (surface, mut settings) = crate::experimental_water::authored_patch(
-                marker.w_axis.y, [marker.w_axis.x, marker.w_axis.z], extent,
+                marker.w_axis.y,
+                [marker.w_axis.x, marker.w_axis.z],
+                extent,
             );
-            let time=self.water_time_override.unwrap_or_else(||self.water_started.elapsed().as_secs_f64());
-            if let Some(vp)=mirrored_vp {settings.reflection_view_proj=vp.to_cols_array_2d();}
-            let pass=&self.water.as_ref().expect("water pass initialized").2;
-            pass.update(queue,&crate::experimental_water::WaterUniform::new(&surface,&settings,time));
-            pass.record(encoder,scene_view);
+            let time = self
+                .water_time_override
+                .unwrap_or_else(|| self.water_started.elapsed().as_secs_f64());
+            if let Some(vp) = mirrored_vp {
+                settings.reflection_view_proj = vp.to_cols_array_2d();
+            }
+            let pass = &self.water.as_ref().expect("water pass initialized").2;
+            pass.update(
+                queue,
+                &crate::experimental_water::WaterUniform::new(&surface, &settings, time),
+            );
+            pass.record(encoder, scene_view);
         } else {
             // Release snapshot and old depth view outside authored water scenes.
-            self.water=None;
+            self.water = None;
         }
         // Effects are authored rather than injecting spray/motes in every scene. Sim once per view-frame.
-        let mut emit:Vec<_>=scene.entities.iter().filter(|e|!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("SeaSpray") && scene.is_effectively_visible(e.id)).take(8).collect();
-        emit.sort_by_key(|e|e.id);
-        if let Some(adapter)=self.adapter.as_ref().filter(|_|shading_mode==ShadingMode::Shaded && !emit.is_empty()){
-            use crate::next_10_gpu_particles::{GpuParticles,Budget,Emitter,Gradient};
-            let ids=emit.iter().map(|e|e.id).collect::<Vec<_>>();
-            let reset=self.particle_ids!=ids || self.particles.is_none();
-            if reset{self.particles=GpuParticles::new(adapter,device,&self.camera_buffer,emit.len(),Budget{capacity:4096,max_spawns_per_step:256}).ok();self.particle_ids=ids;self.particle_time=None;}
-            if let Some(p)=&mut self.particles{
-                let now=self.water_time_override.unwrap_or_else(||self.water_started.elapsed().as_secs_f64());
-                let dt=self.particle_time.map_or(1./60.,|x|(now-x).clamp(0.,0.06) as f32);self.particle_time=Some(now);
-                let mut emitters:Vec<_>=emit.iter().map(|e|{
-                    let col=glam::Vec3::from_array(e.color);
-                    Emitter{origin:scene.world_position(e.id),emission_rate:30.,max_particles:192,min_lifetime:0.3,max_lifetime:0.9,min_speed:0.35,max_speed:1.5,direction:glam::Vec3::Y,spread_radians:0.8,gravity:glam::Vec3::new(0.,-2.8,0.),drag:0.22,start_size:0.012,end_size:0.050,fade_out:true,gradient:Gradient::new([(0.,col.extend(0.44)),(1.,col.extend(0.0))]).unwrap_or_default(),seed:e.id,emitting:true,spawn_half_extents:glam::Vec3::new(0.25,0.025,0.12),burst:if reset{12}else{0},..Default::default()}
-                }).collect();
-                if dt>0.{let _=p.step(encoder,dt,&mut emitters);}
-                let mut fx=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Cairn GPU sea spray"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:scene_view,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Load,store:wgpu::StoreOp::Store}})],depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:depth_view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Load,store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});p.draw(&mut fx);
+        let mut emit: Vec<_> = scene
+            .entities
+            .iter()
+            .filter(|e| {
+                !e.has_mesh_renderer
+                    && e.tag.eq_ignore_ascii_case("SeaSpray")
+                    && scene.is_effectively_visible(e.id)
+            })
+            .take(8)
+            .collect();
+        emit.sort_by_key(|e| e.id);
+        if let Some(adapter) = self
+            .adapter
+            .as_ref()
+            .filter(|_| shading_mode == ShadingMode::Shaded && !emit.is_empty())
+        {
+            use crate::next_10_gpu_particles::{Budget, Emitter, GpuParticles, Gradient};
+            let ids = emit.iter().map(|e| e.id).collect::<Vec<_>>();
+            let reset = self.particle_ids != ids || self.particles.is_none();
+            if reset {
+                self.particles = GpuParticles::new(
+                    adapter,
+                    device,
+                    &self.camera_buffer,
+                    emit.len(),
+                    Budget {
+                        capacity: 4096,
+                        max_spawns_per_step: 256,
+                    },
+                )
+                .ok();
+                self.particle_ids = ids;
+                self.particle_time = None;
             }
-        }else{self.particles=None;self.particle_ids.clear();self.particle_time=None;}
-        if let (Some(m),Some(vp),Some(s))=(&mirror,mirrored_vp,&self.planar_surface){
-            self.plane_mirror.get_or_insert_with(||crate::scene_mirror::Mirror::new(device)).record(device,queue,encoder,scene_view,depth_view,&s.color,&cam_uniform,vp,m);
-        }else{self.plane_mirror=None;}
-        let optical_hdr=scene_view.texture().clone();
-        let on=shading_mode==ShadingMode::Shaded && device.limits().max_storage_buffers_per_shader_stage>=3 &&
-            (self.meter_enabled || scene.entities.iter().any(|e|!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("AutoExposure") && scene.is_effectively_visible(e.id)));
-        let now=std::time::Instant::now();let dt=(now-self.meter_clock).as_secs_f32();self.meter_clock=now;
-        let metered=if on {
-            let cut=self.offline_probes || self.meter_key.as_ref().is_none_or(|(name,pos,fw)|name!=&scene.name || pos.distance_squared(camera.position)>9. || fw.dot(camera.forward())<0.866);
-            let meter=self.meter.get_or_insert_with(||crate::next_09_auto_exposure::AutoExposure::new(device,self.post_fx.resolve_pipeline()));
-            if cut{meter.reset(encoder);}
-            self.meter_key=Some((scene.name.clone(),camera.position,camera.forward()));
-            self.post_fx.meter_input().and_then(|(v,p)|meter.record(device,queue,encoder,v,p,dt.min(0.25)).cloned())
-        }else{self.meter_key=None;None};
-        let bloom=self.bloom_settings.or_else(||scene.entities.iter().any(|e|!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("Bloom") && scene.is_effectively_visible(e.id)).then(Default::default));
-        if let Some(b)=bloom.filter(|b|b.intensity>0. && shading_mode==ShadingMode::Shaded){
-            if self.bloom.is_none(){self.bloom=crate::next_55_hdr_bloom::HdrBloom::new(device).ok();}
-            if let Some(pass)=&mut self.bloom{let _=pass.record(encoder,&optical_hdr,settings,b,Default::default());}
-        }else{self.bloom=None;}
-        self.post_fx.resolve(encoder,color_view,metered.as_ref());
+            if let Some(p) = &mut self.particles {
+                let now = self
+                    .water_time_override
+                    .unwrap_or_else(|| self.water_started.elapsed().as_secs_f64());
+                let dt = self
+                    .particle_time
+                    .map_or(1. / 60., |x| (now - x).clamp(0., 0.06) as f32);
+                self.particle_time = Some(now);
+                let mut emitters: Vec<_> = emit
+                    .iter()
+                    .map(|e| {
+                        let col = glam::Vec3::from_array(e.color);
+                        Emitter {
+                            origin: scene.world_position(e.id),
+                            emission_rate: 30.,
+                            max_particles: 192,
+                            min_lifetime: 0.3,
+                            max_lifetime: 0.9,
+                            min_speed: 0.35,
+                            max_speed: 1.5,
+                            direction: glam::Vec3::Y,
+                            spread_radians: 0.8,
+                            gravity: glam::Vec3::new(0., -2.8, 0.),
+                            drag: 0.22,
+                            start_size: 0.012,
+                            end_size: 0.050,
+                            fade_out: true,
+                            gradient: Gradient::new([
+                                (0., col.extend(0.44)),
+                                (1., col.extend(0.0)),
+                            ])
+                            .unwrap_or_default(),
+                            seed: e.id,
+                            emitting: true,
+                            spawn_half_extents: glam::Vec3::new(0.25, 0.025, 0.12),
+                            burst: if reset { 12 } else { 0 },
+                            ..Default::default()
+                        }
+                    })
+                    .collect();
+                if dt > 0. {
+                    let _ = p.step(encoder, dt, &mut emitters);
+                }
+                let mut fx = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Cairn GPU sea spray"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: scene_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                p.draw(&mut fx);
+            }
+        } else {
+            self.particles = None;
+            self.particle_ids.clear();
+            self.particle_time = None;
+        }
+        if let (Some(m), Some(vp), Some(s)) = (&mirror, mirrored_vp, &self.planar_surface) {
+            self.plane_mirror
+                .get_or_insert_with(|| crate::scene_mirror::Mirror::new(device))
+                .record(
+                    device,
+                    queue,
+                    encoder,
+                    scene_view,
+                    depth_view,
+                    &s.color,
+                    &cam_uniform,
+                    vp,
+                    m,
+                );
+        } else {
+            self.plane_mirror = None;
+        }
+        let optical_hdr = scene_view.texture().clone();
+        let on = shading_mode == ShadingMode::Shaded
+            && device.limits().max_storage_buffers_per_shader_stage >= 3
+            && (self.meter_enabled
+                || scene.entities.iter().any(|e| {
+                    !e.has_mesh_renderer
+                        && e.tag.eq_ignore_ascii_case("AutoExposure")
+                        && scene.is_effectively_visible(e.id)
+                }));
+        let now = std::time::Instant::now();
+        let dt = (now - self.meter_clock).as_secs_f32();
+        self.meter_clock = now;
+        let metered = if on {
+            let cut = self.offline_probes
+                || self.meter_key.as_ref().is_none_or(|(name, pos, fw)| {
+                    name != &scene.name
+                        || pos.distance_squared(camera.position) > 9.
+                        || fw.dot(camera.forward()) < 0.866
+                });
+            let meter = self.meter.get_or_insert_with(|| {
+                crate::next_09_auto_exposure::AutoExposure::new(
+                    device,
+                    self.post_fx.resolve_pipeline(),
+                )
+            });
+            if cut {
+                meter.reset(encoder);
+            }
+            self.meter_key = Some((scene.name.clone(), camera.position, camera.forward()));
+            self.post_fx.meter_input().and_then(|(v, p)| {
+                meter
+                    .record(device, queue, encoder, v, p, dt.min(0.25))
+                    .cloned()
+            })
+        } else {
+            self.meter_key = None;
+            None
+        };
+        let bloom = self.bloom_settings.or_else(|| {
+            scene
+                .entities
+                .iter()
+                .any(|e| {
+                    !e.has_mesh_renderer
+                        && e.tag.eq_ignore_ascii_case("Bloom")
+                        && scene.is_effectively_visible(e.id)
+                })
+                .then(Default::default)
+        });
+        if let Some(b) = bloom.filter(|b| b.intensity > 0. && shading_mode == ShadingMode::Shaded) {
+            if self.bloom.is_none() {
+                self.bloom = crate::next_55_hdr_bloom::HdrBloom::new(device).ok();
+            }
+            if let Some(pass) = &mut self.bloom {
+                let _ = pass.record(encoder, &optical_hdr, settings, b, Default::default());
+            }
+        } else {
+            self.bloom = None;
+        }
+        self.post_fx.resolve(encoder, color_view, metered.as_ref());
 
         if self.show_grid {
             // The editor overlay is already authored in display-linear color space. Do not
@@ -1554,12 +2756,20 @@ impl SceneRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Cairn Display Grid"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: color_view, depth_slice: None, resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    view: color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: depth_view,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
@@ -1585,15 +2795,35 @@ impl SceneRenderer {
     ) -> Result<()> {
         let w = width.max(1);
         let h = height.max(1);
-        use crate::next_56_transient_resources::{Viewport,Scope,Budget,TransientResources};
-        let extent=Viewport{width:w,height:h};
+        use crate::next_56_transient_resources::{Budget, Scope, TransientResources, Viewport};
+        let extent = Viewport {
+            width: w,
+            height: h,
+        };
         // At least one full capture fits; the pool never exceeds its explicit byte budget.
-        let cap=(w as u64*h as u64*4).max(64<<20);
-        let mut pool=match self.capture_pool.take(){Some(mut p)=>{p.resize(extent)?;p.set_budget(Budget::shared(cap))?;p},None=>TransientResources::new(device,queue,extent,Budget::shared(cap))?};
-        let mut frame=pool.begin_frame()?;
-        let key=frame.acquire_texture(crate::transient_pool::TransientImageDesc{width:w,height:h,format:wgpu::TextureFormat::Rgba8UnormSrgb,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_SRC}.into(),Scope::Viewport,"Cairn pooled capture")?;
-        let view=frame.view(&key)?;
-        let depth=DepthTexture::new(device,w,h,"Cairn capture depth");
+        let cap = (w as u64 * h as u64 * 4).max(64 << 20);
+        let mut pool = match self.capture_pool.take() {
+            Some(mut p) => {
+                p.resize(extent)?;
+                p.set_budget(Budget::shared(cap))?;
+                p
+            }
+            None => TransientResources::new(device, queue, extent, Budget::shared(cap))?,
+        };
+        let mut frame = pool.begin_frame()?;
+        let key = frame.acquire_texture(
+            crate::transient_pool::TransientImageDesc {
+                width: w,
+                height: h,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            }
+            .into(),
+            Scope::Viewport,
+            "Cairn pooled capture",
+        )?;
+        let view = frame.view(&key)?;
+        let depth = DepthTexture::new(device, w, h, "Cairn capture depth");
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Cairn Headless Render Encoder"),
         });
@@ -1616,9 +2846,10 @@ impl SceneRenderer {
         );
         self.water_time_override = live_phase;
         self.offline_probes = live_probes;
-        let copy=crate::capture_readback::Copy::encode(device,&mut encoder,view.texture());
-        frame.submit([encoder.finish()]);self.capture_pool=Some(pool);
-        let rgba=copy.finish(device)?;
+        let copy = crate::capture_readback::Copy::encode(device, &mut encoder, view.texture());
+        frame.submit([encoder.finish()]);
+        self.capture_pool = Some(pool);
+        let rgba = copy.finish(device)?;
         if let Some(parent) = output_path.parent()
             && !parent.as_os_str().is_empty()
         {
