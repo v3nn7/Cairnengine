@@ -3,15 +3,18 @@
 //! Copies each compiled `.dll` to a unique temp sibling before loading so
 //! Windows never locks the output file in `scripts/out/` when recompiling.
 
-use cairn_script_core::scripting::{
-    CAIRN_SCRIPT_ABI_VERSION, ScriptTickContext, ScriptTransformDelta,
-};
+#[cfg(windows)]
+use cairn_script_core::scripting::CAIRN_SCRIPT_ABI_VERSION;
+use cairn_script_core::scripting::{ScriptTickContext, ScriptTransformDelta};
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(windows)]
 static DLL_LOAD_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Function signatures resolved from a compiled `cairn-sdk` script DLL.
+#[cfg(windows)]
 type AbiVersionFn = unsafe extern "C" fn() -> u32;
 type OnStartFn = unsafe extern "C" fn(entity_id: u64);
 type OnUpdateFn = unsafe extern "C" fn(ctx: ScriptTickContext) -> ScriptTransformDelta;

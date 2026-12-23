@@ -1,0 +1,81 @@
+name: Publish Cairn Engine 0.1.1
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.1.1.yml']
+
+concurrency:
+  group: cairn-v0.1.1
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'v3nn7/Cairnengine'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v0.1.1
+      VERIFIED_SHA: c2ab861eaf97b2672470aa8b7dc4ffb8e3b153d9
+      LINUX_RUN: '50717969488'
+      WINDOWS_RUN: '50717969533'
+      WINDOWS_ARTIFACT: '17403358232'
+    steps:
+      - name: Confirm checks and absence of an existing release or tag
+        run: |
+          set -euo pipefail
+          for run in "$LINUX_RUN" "$WINDOWS_RUN"; do
+            gh run view "$run" --json conclusion,headSha,headBranch,event |
+              jq -e --arg sha "$VERIFIED_SHA" \
+                '.conclusion == "success" and .headSha == $sha and .headBranch == "main" and .event == "push"' >/dev/null
+          done
+          gh api "repos/$GH_REPO/actions/artifacts/$WINDOWS_ARTIFACT" |
+            jq -e --arg sha "$VERIFIED_SHA" --argjson run "$WINDOWS_RUN" \
+              '.name == "verified-windows-distribution" and .expired == false and .workflow_run.id == $run and .workflow_run.head_sha == $sha' >/dev/null
+          for endpoint in "releases/tags/$TAG" "git/ref/tags/$TAG"; do
+            if result=$(gh api "repos/$GH_REPO/$endpoint" 2>&1); then
+              echo "Refusing to overwrite an existing release or tag: $endpoint" >&2
+              exit 1
+            elif [[ "$result" != *"HTTP 404"* ]]; then
+              echo "Could not verify absence of $endpoint" >&2
+              exit 1
+            fi
+          done
+
+      - name: Publish the verified Windows files
+        run: |
+          set -euo pipefail
+          gh run download "$WINDOWS_RUN" -n verified-windows-distribution -D verified
+          setup='CairnEngine-Setup-0.1.1.exe'
+          zip='cairn-windows-x86_64.zip'
+          test -s "verified/$setup"
+          test -s "verified/$zip"
+          unzip -tq "verified/$zip"
+          cat > notes.md <<'NOTES'
+          ## What's new
+
+          - Textured glTF/GLB import and the Stone Arch example.
+          - Editor usability improvements and asset thumbnails.
+          - A per-user Windows installer; a portable ZIP is also available.
+
+          ## Windows x86_64
+
+          Download the installer for a standard installation or extract the ZIP and open Cairn Hub. The release files were built from the same commit that passed Linux CI. The Windows ZIP, silent install and uninstall were checked on a clean runner.
+          NOTES
+          gh release create "$TAG" --draft --target "$VERIFIED_SHA" \
+            --title "Cairn Engine $TAG" --notes-file notes.md "verified/$setup" "verified/$zip"
+          gh release view "$TAG" --json isDraft,assets |
+            jq -e --arg setup "$setup" --arg zip "$zip" \
+              --argjson setup_size "$(stat -c %s "verified/$setup")" \
+              --argjson zip_size "$(stat -c %s "verified/$zip")" \
+              '.isDraft and (.assets | length == 2) and
+              (.assets | any(.name == $setup and .state == "uploaded" and .size == $setup_size)) and
+              (.assets | any(.name == $zip and .state == "uploaded" and .size == $zip_size))' >/dev/null
+          gh release edit "$TAG" --draft=false
+          gh release view "$TAG" --json tagName,isDraft,url,assets

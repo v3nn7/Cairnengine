@@ -402,6 +402,7 @@ fn box_corners(min: Vec3, max: Vec3) -> [Vec3; 8] {
     ]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_asset_card(
     ctx: &mut Context,
     position: Vec2,
@@ -2085,6 +2086,12 @@ fn render_frame(state: &mut EditorState) {
     }
     if !state.is_playing {state.animation.advance(state.scene.play_timeline.as_ref(),dt);}
     let view_scene=if !state.is_playing {state.animation.preview_scene(&state.scene)} else {std::borrow::Cow::Borrowed(&state.scene)};
+    if let Some(project) = &state.project {
+        state
+            .model_previews
+            .update(&project.root_dir, &state.gpu, &mut state.im_renderer);
+    }
+
     if let Some(project) = &state.project {
         state
             .model_previews
@@ -4375,6 +4382,7 @@ fn build_editor_ui(state: &mut EditorState) {
                         let top=Vec2::new(at.x+(width-ctx.calc_text_size(&count,false).x-8.0).max(0.0),at.y-27.0);
                         ctx.set_cursor_pos(top);text_disabled(ctx,&count);ctx.set_cursor_pos(at);
                     }
+                    drawn += 1;
                 }
                 // Fixed grid origins keep every column aligned even after a popup or wrapped label.
                 let origin=ctx.get_cursor_pos();

@@ -4,10 +4,10 @@
   !define DIST_DIR "..\dist\CairnEditor-StoneArch-Windows-x64"
 !endif
 !ifndef OUT_FILE
-  !define OUT_FILE "..\dist\CairnEditor-Preview-Setup-Windows-x64.exe"
+  !define OUT_FILE "..\dist\CairnEditor-Setup-0.1.1-Windows-x64.exe"
 !endif
 !ifndef VERSION
-  !define VERSION "0.1.0-preview"
+  !define VERSION "0.1.1"
 !endif
 
 !define PRODUCT_NAME "Cairn Editor Preview"
