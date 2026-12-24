@@ -203,8 +203,14 @@ impl ScriptWorkbench {
         ctx.same_line();
         let canonical = trusted_root(root);
         let mut trust = canonical.is_some() && self.trusted == canonical;
-        ctx.begin_disabled(playing || canonical.is_none() || !cfg!(any(windows, target_os = "linux")));
-        if checkbox(ctx, "Trust Rust and C# project scripts this session", &mut trust) {
+        ctx.begin_disabled(
+            playing || canonical.is_none() || !cfg!(any(windows, target_os = "linux")),
+        );
+        if checkbox(
+            ctx,
+            "Trust Rust and C# project scripts this session",
+            &mut trust,
+        ) {
             self.trusted = if trust { canonical } else { None };
         }
         ctx.end_disabled();
@@ -370,7 +376,9 @@ impl ScriptWorkbench {
     ) -> Vec<(LogLevel, String)> {
         #[cfg(not(any(windows, target_os = "linux")))]
         {
-            let _ = (root, scene, dt, elapsed, compiling, hot_reload, poll_ms, input);
+            let _ = (
+                root, scene, dt, elapsed, compiling, hot_reload, poll_ms, input,
+            );
             Vec::new()
         }
         #[cfg(target_os = "linux")]
@@ -379,7 +387,9 @@ impl ScriptWorkbench {
             let Some(root) = trusted_root(root).filter(|r| self.trusted.as_ref() == Some(r)) else {
                 return Vec::new();
             };
-            let logs = self.managed.tick(&root, scene, dt, elapsed,input,hot_reload,poll_ms);
+            let logs = self
+                .managed
+                .tick(&root, scene, dt, elapsed, input, hot_reload, poll_ms);
             self.reload_status = self.managed.status();
             logs
         }
@@ -409,7 +419,9 @@ impl ScriptWorkbench {
                 }
             }
             self.groups.retain(|name, _| frames.contains_key(name));
-            let mut logs = self.managed.tick(&root, scene, dt, elapsed,input,hot_reload,poll_ms);
+            let mut logs = self
+                .managed
+                .tick(&root, scene, dt, elapsed, input, hot_reload, poll_ms);
             let mut deltas = Vec::<(u64, ScriptTransformDelta)>::new();
             for (name, frame) in frames {
                 let path = root.join("scripts").join("out").join(format!("{name}.dll"));
@@ -513,7 +525,8 @@ impl ScriptWorkbench {
                 .count();
             self.reload_status = format!(
                 "{active}/{} Rust groups active; compatible state preserved. {}",
-                self.groups.len(), self.managed.status()
+                self.groups.len(),
+                self.managed.status()
             );
             logs
         }
@@ -574,52 +587,102 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(windows, target_os="linux"))]
-    #[ignore="requires local .NET SDK and built engine bridge"]
-    fn generated_csharp_behaviour_plays_reloads_and_preserves_legacy_sources() -> anyhow::Result<()> {
+    #[cfg(any(windows, target_os = "linux"))]
+    #[ignore = "requires local .NET SDK and built engine bridge"]
+    fn generated_csharp_behaviour_plays_reloads_and_preserves_legacy_sources() -> anyhow::Result<()>
+    {
         use cairn_tools::{ProjectManifest, ProjectTemplate, ScriptLanguage, managed_authoring};
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
-        let root = std::env::temp_dir().join(format!("cairn_workbench_{}_{stamp}",std::process::id()));
-        ProjectManifest::create_project_dir_with_template(&root,"CSharp Proof",ProjectTemplate::Empty3DWorld)?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("cairn_workbench_{}_{stamp}", std::process::id()));
+        ProjectManifest::create_project_dir_with_template(
+            &root,
+            "CSharp Proof",
+            ProjectTemplate::Empty3DWorld,
+        )?;
         struct Scratch(PathBuf);
         impl Drop for Scratch {
-            fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
         }
-        let _scratch=Scratch(root.clone());
+        let _scratch = Scratch(root.clone());
         let manifest = ProjectManifest::load(&root)?;
         assert_eq!(manifest.script_language, ScriptLanguage::CSharp);
-        let (source, original) = managed_authoring::create_source(&root, manifest.script_language, "MoveProbe")?;
+        let (source, original) =
+            managed_authoring::create_source(&root, manifest.script_language, "MoveProbe")?;
         let build = managed_authoring::compile(&root, &source)?;
         let mut scene = Scene::load(&root.join(&manifest.entry_scene))?;
-        let id = scene.add_cube("Managed Marker",glam::Vec3::new(0.,2.,0.));
-        scene.entities.iter_mut().find(|e|e.id==id).unwrap().script = Some(cairn_scene::scene::ScriptComponent { name:"cs:MoveProbe".into(), enabled:true });
+        let id = scene.add_cube("Managed Marker", glam::Vec3::new(0., 2., 0.));
+        scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .unwrap()
+            .script = Some(cairn_scene::scene::ScriptComponent {
+            name: "cs:MoveProbe".into(),
+            enabled: true,
+        });
         let mut bench = ScriptWorkbench::default();
-        bench.trusted=root.canonicalize().ok();
+        bench.trusted = root.canonicalize().ok();
         bench.begin(Some(&root));
-        let logs=bench.tick(Some(&root), &mut scene, 0.5, 0.5, false, false, 200, 0);
-        assert!(logs.iter().any(|(_,m)|m.contains("generation 1 committed")),"{logs:?}");
-        let x=|scene:&Scene|scene.entities.iter().find(|e|e.id==id).unwrap().position.x;
-        assert!((x(&scene)-0.5).abs()<0.001);
-        let updated=original.replace("= frame.DeltaTime;","= frame.DeltaTime * 2;");
-        std::fs::write(root.join(&source),&updated)?;
-        managed_authoring::compile(&root,&source)?;
+        let logs = bench.tick(Some(&root), &mut scene, 0.5, 0.5, false, false, 200, 0);
+        assert!(
+            logs.iter()
+                .any(|(_, m)| m.contains("generation 1 committed")),
+            "{logs:?}"
+        );
+        let x = |scene: &Scene| {
+            scene
+                .entities
+                .iter()
+                .find(|e| e.id == id)
+                .unwrap()
+                .position
+                .x
+        };
+        assert!((x(&scene) - 0.5).abs() < 0.001);
+        let updated = original.replace("= frame.DeltaTime;", "= frame.DeltaTime * 2;");
+        std::fs::write(root.join(&source), &updated)?;
+        managed_authoring::compile(&root, &source)?;
         bench.build_succeeded();
-        let logs=bench.tick(Some(&root), &mut scene, 0.5, 1., false, false, 200, 0);
-        assert!(logs.iter().any(|(_,m)|m.contains("generation 2 committed")),"{logs:?}");
-        assert!((x(&scene)-1.5).abs()<0.001);
+        let logs = bench.tick(Some(&root), &mut scene, 0.5, 1., false, false, 200, 0);
+        assert!(
+            logs.iter()
+                .any(|(_, m)| m.contains("generation 2 committed")),
+            "{logs:?}"
+        );
+        assert!((x(&scene) - 1.5).abs() < 0.001);
         let bytes = std::fs::read(&build.artifact)?;
-        std::fs::write(root.join(&source),"invalid C#")?;
-        assert!(managed_authoring::compile(&root,&source).is_err());
-        assert_eq!(std::fs::read(&build.artifact)?,bytes);
-        std::fs::write(root.join(&source),&updated)?;
+        std::fs::write(root.join(&source), "invalid C#")?;
+        assert!(managed_authoring::compile(&root, &source).is_err());
+        assert_eq!(std::fs::read(&build.artifact)?, bytes);
+        std::fs::write(root.join(&source), &updated)?;
         bench.tick(Some(&root), &mut scene, 0.5, 1.5, false, false, 200, 0);
-        assert!((x(&scene)-2.5).abs()<0.001);
-        ProjectManifest::set_script_language(&root,ScriptLanguage::Rust)?;
-        let (rust,_)=managed_authoring::create_source(&root,ProjectManifest::load(&root)?.script_language,"MoveProbe")?;
+        assert!((x(&scene) - 2.5).abs() < 0.001);
+        ProjectManifest::set_script_language(&root, ScriptLanguage::Rust)?;
+        let (rust, _) = managed_authoring::create_source(
+            &root,
+            ProjectManifest::load(&root)?.script_language,
+            "MoveProbe",
+        )?;
         assert!(rust.ends_with(".rs"));
-        assert_eq!(std::fs::read_to_string(root.join(&source))?,updated);
-        assert_eq!(std::fs::read(&build.artifact)?,bytes);
-        assert_eq!(scene.entities.iter().find(|e|e.id==id).unwrap().script.as_ref().unwrap().name,"cs:MoveProbe");
+        assert_eq!(std::fs::read_to_string(root.join(&source))?, updated);
+        assert_eq!(std::fs::read(&build.artifact)?, bytes);
+        assert_eq!(
+            scene
+                .entities
+                .iter()
+                .find(|e| e.id == id)
+                .unwrap()
+                .script
+                .as_ref()
+                .unwrap()
+                .name,
+            "cs:MoveProbe"
+        );
         bench.stop();
         Ok(())
     }

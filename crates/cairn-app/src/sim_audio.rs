@@ -140,7 +140,14 @@ pub(super) struct SimAudio {
 impl SimAudio {
     pub fn set_project_mix(&mut self, a: &cairn_tools::project_settings::Audio) {
         use cairn_sound::audio_mixer::AudioBus::*;
-        for (bus, gain) in [(Master, a.master), (Music, a.music), (Sfx, a.sfx), (Ui, a.ui)] { self.mixer.set_bus_gain(bus, gain); }
+        for (bus, gain) in [
+            (Master, a.master),
+            (Music, a.music),
+            (Sfx, a.sfx),
+            (Ui, a.ui),
+        ] {
+            self.mixer.set_bus_gain(bus, gain);
+        }
     }
 
     pub fn new(scene: &Scene, root: &Path, path: &Path, frames: u32) -> Result<Self> {

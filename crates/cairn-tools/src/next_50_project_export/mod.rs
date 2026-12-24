@@ -66,7 +66,9 @@ pub fn build_pak(project: &Path, options: ExportOptions<'_>) -> Result<Vec<u8>> 
     let entry = project.entry_scene;
     let mut roots = BTreeSet::from([entry.clone()]);
     let settings = crate::project_settings::FILENAME;
-    if root.join(settings).try_exists()? { roots.insert(settings.to_owned()); }
+    if root.join(settings).try_exists()? {
+        roots.insert(settings.to_owned());
+    }
     for raw in options.extra_roots {
         roots.insert(source::relative(raw)?);
     }
@@ -271,8 +273,13 @@ impl ProjectPackage {
     }
 
     pub fn entry_scene(&self) -> Result<Scene> {
-        use cairn_scene::next_38_save_migrations::{self as f,ReadPolicy};
-        Ok(f::decode(self.archive.read_entry_verified(&self.manifest.entry_scene)?,ReadPolicy::AllowLegacy)?.scene)
+        use cairn_scene::next_38_save_migrations::{self as f, ReadPolicy};
+        Ok(f::decode(
+            self.archive
+                .read_entry_verified(&self.manifest.entry_scene)?,
+            ReadPolicy::AllowLegacy,
+        )?
+        .scene)
     }
 
     /// Bridge for the existing filesystem renderer and cairn-app --project.

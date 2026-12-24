@@ -74,10 +74,7 @@ pub(super) struct Capture {
 mod tests {
     use super::*;
     use cairn_components::comp_post_process::PostProcessVolumeComponent;
-    use cairn_scene::{
-        AudioSourceComponent, CameraComponent, RigidbodyComponent,
-        ScriptComponent,
-    };
+    use cairn_scene::{AudioSourceComponent, CameraComponent, RigidbodyComponent, ScriptComponent};
     fn undo_redo_roundtrip(mutate: impl FnOnce(&mut Entity)) {
         let mut scene = Scene::default_demo();
         let before = scene.entities[0].clone();

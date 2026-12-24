@@ -1,7 +1,8 @@
 //! Thin binding to the official installed hostfxr ABI. No third-party loader dependency.
 use super::{Delta, Frame, Result, err};
-use std::ffi::{CString,c_void};
-#[cfg(not(windows))] use std::ffi::c_char;
+#[cfg(not(windows))]
+use std::ffi::c_char;
+use std::ffi::{CString, c_void};
 use std::path::{Path, PathBuf};
 use std::ptr;
 

@@ -523,7 +523,9 @@ impl Scene {
         let mut to_delete = HashSet::new();
         let mut stack = vec![root_id];
         while let Some(id) = stack.pop() {
-            if to_delete.insert(id) && let Some(kids) = children.get(&id) {
+            if to_delete.insert(id)
+                && let Some(kids) = children.get(&id)
+            {
                 stack.extend(kids);
             }
         }
@@ -538,11 +540,15 @@ impl Scene {
         // remaining actors may still have tracks targeting deleted descendants.
         // Keep their state machines and clip names so the remaining graph is valid.
         let prune = |clip: &mut crate::timeline::Timeline| {
-            clip.position_tracks.retain(|t| !to_delete.contains(&t.entity_id));
-            clip.rotation_tracks.retain(|t| !to_delete.contains(&t.entity_id));
-            clip.scale_tracks.retain(|t| !to_delete.contains(&t.entity_id));
+            clip.position_tracks
+                .retain(|t| !to_delete.contains(&t.entity_id));
+            clip.rotation_tracks
+                .retain(|t| !to_delete.contains(&t.entity_id));
+            clip.scale_tracks
+                .retain(|t| !to_delete.contains(&t.entity_id));
         };
-        self.play_animators.retain(|animator| !to_delete.contains(&animator.actor));
+        self.play_animators
+            .retain(|animator| !to_delete.contains(&animator.actor));
         for animator in &mut self.play_animators {
             for clip in animator.clips.values_mut() {
                 prune(clip);

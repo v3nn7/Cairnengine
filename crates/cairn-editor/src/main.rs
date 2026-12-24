@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_presence;
 mod audio_out;
 mod authoring;
+mod desktop_build;
 mod documents;
 mod editor_history;
 mod lookdev;
@@ -13,13 +15,12 @@ mod next_43_material_graph;
 mod next_44_animation_editor;
 mod next_45_visual_graph;
 mod next_46_debug_overlay;
-mod desktop_build;
+mod personal_preferences;
 mod pipeline;
 mod play_controls;
-mod personal_preferences;
+mod play_lifecycle;
 mod post_volume_panel;
 mod precision_view;
-mod render_debugger;
 #[allow(dead_code)]
 mod prefs_audio;
 #[allow(dead_code)]
@@ -34,11 +35,10 @@ mod prefs_physics;
 mod prefs_scripting;
 #[allow(dead_code)]
 mod prefs_store;
+mod project_settings_panel;
+mod render_debugger;
 mod script_runtime;
 mod script_workbench;
-mod project_settings_panel;
-mod agent_presence;
-mod play_lifecycle;
 
 const CAIRN_SDK_SRC: &str = include_str!("../../cairn-sdk/src/lib.rs");
 
@@ -55,14 +55,14 @@ use cairn_scene::{
 };
 use cairn_sound::audio_mixer::{AttenuationParams, AudioBus, MixerListener, VoiceParams};
 use cairn_sound::{decode_wav, resample_mono};
-use cairn_tools::{CarinProjectBundle, CepakArchive, Profiler, ProjectManifest, ScriptLanguage, managed_authoring};
+use cairn_tools::{
+    CarinProjectBundle, CepakArchive, Profiler, ProjectManifest, ScriptLanguage, managed_authoring,
+};
 
 use cairn_render::{
     GpuContext, OffscreenTarget, SceneRenderer, ShadingMode, readback_texture_rgba,
 };
-use cairn_rimgui::{
-    TransportAction, component_header, transform_row, workspace_bar,
-};
+use cairn_rimgui::{TransportAction, component_header, transform_row, workspace_bar};
 use glam::{Vec2 as GVec2, Vec3};
 use rimgui::engine::image_widgets::image;
 use rimgui::{
@@ -709,8 +709,14 @@ fn asset_stem_name(name: &str) -> String {
 }
 
 fn script_binding_name(path: &str) -> String {
-    let name = Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path);
-    if let Some(stem) = name.strip_suffix(".cs.dll").or_else(|| name.strip_suffix(".cs")) {
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(path);
+    if let Some(stem) = name
+        .strip_suffix(".cs.dll")
+        .or_else(|| name.strip_suffix(".cs"))
+    {
         format!("cs:{stem}")
     } else {
         asset_stem_name(path)
@@ -915,16 +921,20 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
             return;
         }
         let root = self.project_root();
-        let language = self.project.as_ref().map(|p| p.script_language).unwrap_or_default();
+        let language = self
+            .project
+            .as_ref()
+            .map(|p| p.script_language)
+            .unwrap_or_default();
         let mut idx = 1usize;
         let (rel, template) = loop {
             let name = format!("Script{idx}");
-            let candidate = root.join(format!("scripts/{name}.{}",language.extension()));
+            let candidate = root.join(format!("scripts/{name}.{}", language.extension()));
             if candidate.exists() {
                 idx += 1;
                 continue;
             }
-            match managed_authoring::create_source(&root,language,&name) {
+            match managed_authoring::create_source(&root, language, &name) {
                 Ok(created) => break created,
                 Err(err) => {
                     self.log(LogLevel::Warn, format!("Failed to create {name}: {err:#}"));
@@ -935,40 +945,64 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
         self.script_editor_path = rel.clone();
         self.script_editor_buffer = template;
         self.script_build_status = "Created".to_string();
-        self.log(LogLevel::Ok, format!("Created {} script '{rel}'.",language.label()));
+        self.log(
+            LogLevel::Ok,
+            format!("Created {} script '{rel}'.", language.label()),
+        );
     }
 
     fn set_script_language(&mut self, language: ScriptLanguage) {
-        let Some(project) = self.project.as_mut() else { return; };
+        let Some(project) = self.project.as_mut() else {
+            return;
+        };
         match ProjectManifest::set_script_language(&project.root_dir, language) {
             Ok(()) => {
                 project.script_language = language;
-                self.log(LogLevel::Ok, format!("New scripts: {}; existing sources and bindings unchanged.",language.label()));
+                self.log(
+                    LogLevel::Ok,
+                    format!(
+                        "New scripts: {}; existing sources and bindings unchanged.",
+                        language.label()
+                    ),
+                );
             }
-            Err(err) => self.log(LogLevel::Warn,format!("Script language not changed: {err:#}")),
+            Err(err) => self.log(
+                LogLevel::Warn,
+                format!("Script language not changed: {err:#}"),
+            ),
         }
     }
 
     fn load_rust_script(&mut self, name_or_rel: &str) {
-        if !self.script_workspace_available() { return; }
+        if !self.script_workspace_available() {
+            return;
+        }
         let root = self.project_root();
-        let rel = name_or_rel.replace('\\',"/");
-        let rel = if let Some(stem) = Path::new(&rel).file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".cs.dll")) {
+        let rel = name_or_rel.replace('\\', "/");
+        let rel = if let Some(stem) = Path::new(&rel)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".cs.dll"))
+        {
             format!("scripts/{stem}.cs")
         } else if !rel.contains('/') && !root.join(&rel).is_file() {
             format!("scripts/{rel}")
         } else {
             rel
         };
-        match managed_authoring::script_path(&root,&rel,false)
-            .and_then(|full| Ok(std::fs::read_to_string(full)?)) {
+        match managed_authoring::script_path(&root, &rel, false)
+            .and_then(|full| Ok(std::fs::read_to_string(full)?))
+        {
             Ok(content) => {
                 self.script_editor_path = rel.clone();
                 self.script_editor_buffer = content;
                 self.script_build_status = "Loaded".to_string();
-                self.log(LogLevel::Info,format!("Loaded script '{rel}' into Code tab."));
+                self.log(
+                    LogLevel::Info,
+                    format!("Loaded script '{rel}' into Code tab."),
+                );
             }
-            Err(err) => self.log(LogLevel::Warn,format!("Source not opened: {err:#}")),
+            Err(err) => self.log(LogLevel::Warn, format!("Source not opened: {err:#}")),
         }
     }
 
@@ -977,11 +1011,20 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
             return false;
         }
         if self.script_editor_path.trim().is_empty() {
-            let lang = self.project.as_ref().map(|p|p.script_language).unwrap_or_default();
-            self.script_editor_path = format!("scripts/PlayerController.{}",lang.extension());
+            let lang = self
+                .project
+                .as_ref()
+                .map(|p| p.script_language)
+                .unwrap_or_default();
+            self.script_editor_path = format!("scripts/PlayerController.{}", lang.extension());
         }
-        match managed_authoring::script_path(&self.project_root(),&self.script_editor_path,true)
-            .and_then(|full| Ok(cairn_base::atomic_write(&full,self.script_editor_buffer.as_bytes())?)) {
+        match managed_authoring::script_path(&self.project_root(), &self.script_editor_path, true)
+            .and_then(|full| {
+                Ok(cairn_base::atomic_write(
+                    &full,
+                    self.script_editor_buffer.as_bytes(),
+                )?)
+            }) {
             Ok(()) => {
                 self.script_build_status = "Saved".to_string();
                 let p = self.script_editor_path.clone();
@@ -1003,22 +1046,47 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
         if self.is_compiling_script {
             return;
         }
-        if !self.save_rust_script() { return; }
+        if !self.save_rust_script() {
+            return;
+        }
         let root = self.project_root();
         let src = root.join(&self.script_editor_path);
-        if src.extension().is_some_and(|e|e=="cs") {
+        if src.extension().is_some_and(|e| e == "cs") {
             let relative = self.script_editor_path.clone();
-            let (tx,rx)=mpsc::channel();
-            self.script_build_rx=Some(rx);
-            self.is_compiling_script=true;
-            self.script_build_status="Building C#...".into();
-            self.log(LogLevel::Info,format!("Compiling '{relative}' with dotnet build..."));
+            let (tx, rx) = mpsc::channel();
+            self.script_build_rx = Some(rx);
+            self.is_compiling_script = true;
+            self.script_build_status = "Building C#...".into();
+            self.log(
+                LogLevel::Info,
+                format!("Compiling '{relative}' with dotnet build..."),
+            );
             self.job_system.submit(move || {
-                let report=match managed_authoring::compile(&root,&relative) {
-                    Ok(result)=>(LogLevel::Ok,format!("OK -> {}",result.artifact.file_name().unwrap_or_default().to_string_lossy()),format!("Compiled C# -> {}\n{}\n{}",result.artifact.display(),result.stdout.trim(),result.stderr.trim())),
-                    Err(err)=>(LogLevel::Warn,"C# compile error".into(),format!("{err:#}")),
+                let report = match managed_authoring::compile(&root, &relative) {
+                    Ok(result) => (
+                        LogLevel::Ok,
+                        format!(
+                            "OK -> {}",
+                            result
+                                .artifact
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                        ),
+                        format!(
+                            "Compiled C# -> {}\n{}\n{}",
+                            result.artifact.display(),
+                            result.stdout.trim(),
+                            result.stderr.trim()
+                        ),
+                    ),
+                    Err(err) => (
+                        LogLevel::Warn,
+                        "C# compile error".into(),
+                        format!("{err:#}"),
+                    ),
                 };
-                let _=tx.send(report);
+                let _ = tx.send(report);
             });
             return;
         }
@@ -1220,8 +1288,11 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
     fn record_scene_undo(&mut self, before: Scene) {
         self.inspector_history.clear();
         editor_history::record(
-            &mut self.authoring, &mut self.undo_stack, &mut self.redo_stack,
-            before, self.prefs_general.undo_history_limit,
+            &mut self.authoring,
+            &mut self.undo_stack,
+            &mut self.redo_stack,
+            before,
+            self.prefs_general.undo_history_limit,
         );
         self.dirty = true;
     }
@@ -1454,7 +1525,10 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
                     pending_open: None,
                 };
                 self.scene = scene;
-                play_lifecycle::reset_physics(&mut self.physics, &mut self.project_settings.remainder);
+                play_lifecycle::reset_physics(
+                    &mut self.physics,
+                    &mut self.project_settings.remainder,
+                );
                 self.dirty = false;
                 self.authoring.reset();
                 self.animation = Default::default();
@@ -1679,9 +1753,27 @@ impl ApplicationHandler for CairnEditorApp {
         let mut project_settings =
             project_settings_panel::Panel::load(project.as_ref().map(|p| p.root_dir.as_path()));
         project_settings.open = self.workspace.as_deref() == Some("project-settings");
-        let initial_script_language = project.as_ref().map(|p|p.script_language).unwrap_or_default();
-        let initial_script_path = format!("scripts/PlayerController.{}",initial_script_language.extension());
-        let initial_script_buffer = project.as_ref().and_then(|p|managed_authoring::script_path(&p.root_dir,&initial_script_path,false).ok()).and_then(|p|std::fs::read_to_string(p).ok()).unwrap_or_else(|| if initial_script_language == ScriptLanguage::CSharp {managed_authoring::template("PlayerController").expect("valid built-in type")} else {EditorState::default_rust_script_template()});
+        let initial_script_language = project
+            .as_ref()
+            .map(|p| p.script_language)
+            .unwrap_or_default();
+        let initial_script_path = format!(
+            "scripts/PlayerController.{}",
+            initial_script_language.extension()
+        );
+        let initial_script_buffer = project
+            .as_ref()
+            .and_then(|p| {
+                managed_authoring::script_path(&p.root_dir, &initial_script_path, false).ok()
+            })
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .unwrap_or_else(|| {
+                if initial_script_language == ScriptLanguage::CSharp {
+                    managed_authoring::template("PlayerController").expect("valid built-in type")
+                } else {
+                    EditorState::default_rust_script_template()
+                }
+            });
         self.state = Some(EditorState {
             project_settings,
             gpu,
@@ -1795,7 +1887,10 @@ impl ApplicationHandler for CairnEditorApp {
             personal_problem,
             prefs_category: prefs_store::PrefsCategory::General,
             prefs_general: personal.general,
-            prefs_graphics: prefs_graphics::GraphicsPrefs {show_infinite_grid:personal.show_grid,..Default::default()},
+            prefs_graphics: prefs_graphics::GraphicsPrefs {
+                show_infinite_grid: personal.show_grid,
+                ..Default::default()
+            },
             prefs_input: personal.input,
             prefs_scripting: prefs_scripting::ScriptingPrefs::default(),
         });
@@ -1805,11 +1900,21 @@ impl ApplicationHandler for CairnEditorApp {
             // MCP process + marker/Follow path without touching any running editor.
             #[cfg(debug_assertions)]
             if state.screenshot_path.is_some()
-                && matches!(self.workspace.as_deref(),Some("agent-presence-proof"|"agent-presence-follow-proof"))
+                && matches!(
+                    self.workspace.as_deref(),
+                    Some("agent-presence-proof" | "agent-presence-follow-proof")
+                )
             {
-                let path=state.document.active.as_deref().expect("Presence proof needs a saved fixture scene");
-                let follow=self.workspace.as_deref()==Some("agent-presence-follow-proof");
-                state.agent_presence.proof(path,&state.camera,follow).expect("Real MCP camera proof failed");
+                let path = state
+                    .document
+                    .active
+                    .as_deref()
+                    .expect("Presence proof needs a saved fixture scene");
+                let follow = self.workspace.as_deref() == Some("agent-presence-follow-proof");
+                state
+                    .agent_presence
+                    .proof(path, &state.camera, follow)
+                    .expect("Real MCP camera proof failed");
                 log::info!("MCP camera proof acknowledged; follow={follow}");
             }
         }
@@ -1949,7 +2054,9 @@ impl ApplicationHandler for CairnEditorApp {
                 {
                     state.right_mouse_down = true;
                     if state.is_playing || state.prefs_input.lock_cursor_on_rmb {
-                        let _ = state.window.set_cursor_grab(CursorGrabMode::Locked)
+                        let _ = state
+                            .window
+                            .set_cursor_grab(CursorGrabMode::Locked)
                             .or_else(|_| state.window.set_cursor_grab(CursorGrabMode::Confined));
                         state.window.set_cursor_visible(false);
                     }
@@ -1982,7 +2089,10 @@ impl ApplicationHandler for CairnEditorApp {
                             let shift = state.modifiers.shift_key()
                                 || state.pressed_keys.contains(&KeyCode::ShiftLeft)
                                 || state.pressed_keys.contains(&KeyCode::ShiftRight);
-                            if state.prefs_open && (personal_preferences::capture_key(state, code, ctrl, shift) || state.controls.bind_key(code)) {
+                            if state.prefs_open
+                                && (personal_preferences::capture_key(state, code, ctrl, shift)
+                                    || state.controls.bind_key(code))
+                            {
                                 return;
                             }
                             if code == KeyCode::Escape && state.precision_gizmo.is_active() {
@@ -1995,19 +2105,41 @@ impl ApplicationHandler for CairnEditorApp {
                                 && state.center_tab == CenterTab::Scene
                                 && !state.is_playing
                                 && !state.timeline_open;
-                            let shortcut = if scene_keys && !event.repeat && !state.modifiers.alt_key() && !state.modifiers.super_key() && !state.right_mouse_down {
-                                personal_preferences::chord(code,ctrl,shift).and_then(|key| personal_preferences::action(&state.prefs_input,&key))
-                            } else {None};
+                            let shortcut = if scene_keys
+                                && !event.repeat
+                                && !state.modifiers.alt_key()
+                                && !state.modifiers.super_key()
+                                && !state.right_mouse_down
+                            {
+                                personal_preferences::chord(code, ctrl, shift).and_then(|key| {
+                                    personal_preferences::action(&state.prefs_input, &key)
+                                })
+                            } else {
+                                None
+                            };
                             if let Some(act) = shortcut {
                                 match act {
-                                    "Undo"=>state.undo(), "Redo"=>state.redo(), "Save"=>{state.save_scene();},
-                                    "Duplicate"=>state.duplicate_selected(), "Focus"=>state.focus_selected(),
-                                    "Move"=>state.active_tool=TransformTool::Move, "Rotate"=>state.active_tool=TransformTool::Rotate,
-                                    "Scale"=>state.active_tool=TransformTool::Scale, "Play"=>state.enter_play_mode(), _=>{}
+                                    "Undo" => state.undo(),
+                                    "Redo" => state.redo(),
+                                    "Save" => {
+                                        state.save_scene();
+                                    }
+                                    "Duplicate" => state.duplicate_selected(),
+                                    "Focus" => state.focus_selected(),
+                                    "Move" => state.active_tool = TransformTool::Move,
+                                    "Rotate" => state.active_tool = TransformTool::Rotate,
+                                    "Scale" => state.active_tool = TransformTool::Scale,
+                                    "Play" => state.enter_play_mode(),
+                                    _ => {}
                                 }
                             } else if state.is_playing && code == KeyCode::Escape {
                                 state.exit_play_mode();
-                            } else if scene_keys && !ctrl && !shift && !state.right_mouse_down && !event.repeat {
+                            } else if scene_keys
+                                && !ctrl
+                                && !shift
+                                && !state.right_mouse_down
+                                && !event.repeat
+                            {
                                 match code {
                                     KeyCode::Home => state.frame_scene(),
                                     KeyCode::KeyQ => state.active_tool = TransformTool::View,
@@ -2038,8 +2170,13 @@ impl ApplicationHandler for CairnEditorApp {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let size=state.window.inner_size();
-                if !play_lifecycle::can_render(size.width,size.height,state.window.is_minimized().unwrap_or(false),state.screenshot_path.is_some()) {
+                let size = state.window.inner_size();
+                if !play_lifecycle::can_render(
+                    size.width,
+                    size.height,
+                    state.window.is_minimized().unwrap_or(false),
+                    state.screenshot_path.is_some(),
+                ) {
                     state.time.tick();
                     return;
                 }
@@ -2068,12 +2205,19 @@ impl ApplicationHandler for CairnEditorApp {
                 let id = state.window.id();
                 self.window_event(event_loop, id, WindowEvent::RedrawRequested);
             } else {
-                let size=state.window.inner_size();
-                if play_lifecycle::can_render(size.width,size.height,state.window.is_minimized().unwrap_or(false),false) {
+                let size = state.window.inner_size();
+                if play_lifecycle::can_render(
+                    size.width,
+                    size.height,
+                    state.window.is_minimized().unwrap_or(false),
+                    false,
+                ) {
                     event_loop.set_control_flow(ControlFlow::Poll);
                     state.window.request_redraw();
                 } else {
-                    event_loop.set_control_flow(ControlFlow::WaitUntil(std::time::Instant::now()+std::time::Duration::from_millis(250)));
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(
+                        std::time::Instant::now() + std::time::Duration::from_millis(250),
+                    ));
                 }
             }
         }
@@ -2085,8 +2229,13 @@ impl ApplicationHandler for CairnEditorApp {
 }
 
 fn render_frame(state: &mut EditorState) {
-    state.agent_presence.poll(state.document.active.as_deref(), !state.is_playing && state.center_tab == CenterTab::Scene);
-    if state.agent_presence.previewing {state.navigation_drag = None;}
+    state.agent_presence.poll(
+        state.document.active.as_deref(),
+        !state.is_playing && state.center_tab == CenterTab::Scene,
+    );
+    if state.agent_presence.previewing {
+        state.navigation_drag = None;
+    }
     for (level, msg, imported) in state.pipeline.poll() {
         if let Some(path) = imported {
             if let Some(b) = state.browser.as_mut() {
@@ -2165,15 +2314,25 @@ fn render_frame(state: &mut EditorState) {
         }
     }
 
-    if let Some(input) = mapped_input && state.is_playing && !state.is_paused {
-        play_lifecycle::tick(state,input,false);
+    if let Some(input) = mapped_input
+        && state.is_playing
+        && !state.is_paused
+    {
+        play_lifecycle::tick(state, input, false);
     }
 
     if !state.is_playing {
         state.camera.speed = state.prefs_input.fly_speed;
         state.camera.sensitivity = 0.003 * state.prefs_input.mouse_sensitivity;
     }
-    let look_delta = GVec2::new(state.mouse_delta.x, if state.prefs_input.invert_y { -state.mouse_delta.y } else { state.mouse_delta.y });
+    let look_delta = GVec2::new(
+        state.mouse_delta.x,
+        if state.prefs_input.invert_y {
+            -state.mouse_delta.y
+        } else {
+            state.mouse_delta.y
+        },
+    );
     if state.is_playing {
         // Play Mode follows the player camera entity after PlaySession moves it.
         let main_cam = state
@@ -2216,9 +2375,13 @@ fn render_frame(state: &mut EditorState) {
             boost: false, // Apply the configured editor-only multiplier below.
             mouse_delta: look_delta,
         };
-        let boost = if state.pressed_keys.contains(&KeyCode::ShiftLeft) || state.pressed_keys.contains(&KeyCode::ShiftRight) {
+        let boost = if state.pressed_keys.contains(&KeyCode::ShiftLeft)
+            || state.pressed_keys.contains(&KeyCode::ShiftRight)
+        {
             state.prefs_input.boost_multiplier
-        } else { 1.0 };
+        } else {
+            1.0
+        };
         state.camera.update(&cam_input, dt * boost);
         state.camera.position.y = state.camera.position.y.max(0.25);
     }
@@ -2408,7 +2571,9 @@ fn render_frame(state: &mut EditorState) {
             );
         }
         state.gpu.queue.submit(std::iter::once(encoder.finish()));
-        state.scene_renderer.confirm_sun_shadow_submission(sun_shadow_ticket);
+        state
+            .scene_renderer
+            .confirm_sun_shadow_submission(sun_shadow_ticket);
         let mut bytes = readback_texture_rgba(&state.gpu.device, &state.gpu.queue, &shot_tex, w, h);
         if matches!(
             state.gpu.surface_config.format,
@@ -2430,7 +2595,9 @@ fn render_frame(state: &mut EditorState) {
 
     if state.screenshot_path.is_some() {
         state.gpu.queue.submit(std::iter::once(encoder.finish()));
-        state.scene_renderer.confirm_sun_shadow_submission(sun_shadow_ticket);
+        state
+            .scene_renderer
+            .confirm_sun_shadow_submission(sun_shadow_ticket);
         return;
     }
     let Some(surface) = state.gpu.surface.as_ref() else {
@@ -2440,9 +2607,9 @@ fn render_frame(state: &mut EditorState) {
         wgpu::CurrentSurfaceTexture::Success(tex)
         | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
         wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-            let size=state.window.inner_size();
-            if size.width>0 && size.height>0 {
-                state.gpu.resize(size.width,size.height);
+            let size = state.window.inner_size();
+            if size.width > 0 && size.height > 0 {
+                state.gpu.resize(size.width, size.height);
             }
             return;
         }
@@ -2485,7 +2652,9 @@ fn render_frame(state: &mut EditorState) {
     }
 
     state.gpu.queue.submit(std::iter::once(encoder.finish()));
-    state.scene_renderer.confirm_sun_shadow_submission(sun_shadow_ticket);
+    state
+        .scene_renderer
+        .confirm_sun_shadow_submission(sun_shadow_ticket);
     state.gpu.queue.present(output);
 }
 
@@ -2561,7 +2730,14 @@ fn build_editor_ui(state: &mut EditorState) {
     if ctx.begin_ex("##cairn_topbar", None, bar_flags) {
         if begin_menu_bar(ctx) {
             if begin_menu(ctx, "File") {
-                if menu_item(ctx, &format!("Save Scene ({})", state.prefs_input.find_binding("Save").unwrap_or("unbound")), false) {
+                if menu_item(
+                    ctx,
+                    &format!(
+                        "Save Scene ({})",
+                        state.prefs_input.find_binding("Save").unwrap_or("unbound")
+                    ),
+                    false,
+                ) {
                     action_save = true;
                 }
                 if let Some(project) = &state.project
@@ -2569,7 +2745,9 @@ fn build_editor_ui(state: &mut EditorState) {
                 {
                     open_scene = Some((project.entry_scene.to_string_lossy().into_owned(), false));
                 }
-                build_desktop |= state.build_profiles_menu.show(ctx, state.project.as_ref().map(|p| p.root_dir.as_path()));
+                build_desktop |= state
+                    .build_profiles_menu
+                    .show(ctx, state.project.as_ref().map(|p| p.root_dir.as_path()));
                 if menu_item(ctx, "Export saved project (.pak)", false) {
                     export_pak = true;
                 }
@@ -2582,14 +2760,38 @@ fn build_editor_ui(state: &mut EditorState) {
                 end_menu(ctx);
             }
             if begin_menu(ctx, "Edit") {
-                if menu_item(ctx, &format!("Undo ({})", state.prefs_input.find_binding("Undo").unwrap_or("unbound")), false) {
+                if menu_item(
+                    ctx,
+                    &format!(
+                        "Undo ({})",
+                        state.prefs_input.find_binding("Undo").unwrap_or("unbound")
+                    ),
+                    false,
+                ) {
                     action_undo = true;
                 }
-                if menu_item(ctx, &format!("Redo ({})", state.prefs_input.find_binding("Redo").unwrap_or("unbound")), false) {
+                if menu_item(
+                    ctx,
+                    &format!(
+                        "Redo ({})",
+                        state.prefs_input.find_binding("Redo").unwrap_or("unbound")
+                    ),
+                    false,
+                ) {
                     action_redo = true;
                 }
                 separator(ctx);
-                if menu_item(ctx, &format!("Duplicate ({})", state.prefs_input.find_binding("Duplicate").unwrap_or("unbound")), false) {
+                if menu_item(
+                    ctx,
+                    &format!(
+                        "Duplicate ({})",
+                        state
+                            .prefs_input
+                            .find_binding("Duplicate")
+                            .unwrap_or("unbound")
+                    ),
+                    false,
+                ) {
                     action_duplicate = true;
                 }
                 separator(ctx);
@@ -2638,11 +2840,20 @@ fn build_editor_ui(state: &mut EditorState) {
                 end_menu(ctx);
             }
             if begin_menu(ctx, "View") {
-                if menu_item(ctx, "Agent Presence", state.agent_presence.open) {state.agent_presence.open = !state.agent_presence.open;}
+                if menu_item(ctx, "Agent Presence", state.agent_presence.open) {
+                    state.agent_presence.open = !state.agent_presence.open;
+                }
                 if menu_item(ctx, "Render Debugger", state.render_debugger.open) {
                     state.render_debugger.open = !state.render_debugger.open;
                 }
-                if menu_item(ctx, &format!("Focus Selected ({})", state.prefs_input.find_binding("Focus").unwrap_or("unbound")), false) {
+                if menu_item(
+                    ctx,
+                    &format!(
+                        "Focus Selected ({})",
+                        state.prefs_input.find_binding("Focus").unwrap_or("unbound")
+                    ),
+                    false,
+                ) {
                     action_focus_selected = true;
                 }
                 if menu_item(ctx, "Frame Scene (Home)", false) {
@@ -2684,8 +2895,12 @@ fn build_editor_ui(state: &mut EditorState) {
             state.dirty,
         ) {
             Some(TransportAction::TogglePlay) => action_toggle_play = true,
-            Some(TransportAction::TogglePause) if state.is_playing => state.is_paused = !state.is_paused,
-            Some(TransportAction::Step) if state.is_playing && state.is_paused => action_step = true,
+            Some(TransportAction::TogglePause) if state.is_playing => {
+                state.is_paused = !state.is_paused
+            }
+            Some(TransportAction::Step) if state.is_playing && state.is_paused => {
+                action_step = true
+            }
             _ => (),
         }
         if state.close_requested
@@ -3032,10 +3247,27 @@ fn build_editor_ui(state: &mut EditorState) {
             }
             if state.selected_entity_id.is_some() {
                 separator(ctx);
-                if menu_item(ctx, &format!("Duplicate ({})", state.prefs_input.find_binding("Duplicate").unwrap_or("unbound")), false) {
+                if menu_item(
+                    ctx,
+                    &format!(
+                        "Duplicate ({})",
+                        state
+                            .prefs_input
+                            .find_binding("Duplicate")
+                            .unwrap_or("unbound")
+                    ),
+                    false,
+                ) {
                     action_duplicate = true;
                 }
-                if menu_item(ctx, &format!("Focus ({})", state.prefs_input.find_binding("Focus").unwrap_or("unbound")), false) {
+                if menu_item(
+                    ctx,
+                    &format!(
+                        "Focus ({})",
+                        state.prefs_input.find_binding("Focus").unwrap_or("unbound")
+                    ),
+                    false,
+                ) {
                     action_focus_selected = true;
                 }
                 if menu_item(ctx, "Delete (Del)", false) {
@@ -3121,14 +3353,18 @@ fn build_editor_ui(state: &mut EditorState) {
                 state.prefs_scripting.hot_reload_enabled,
             );
             if !debugging {
-                let language = state.project.as_ref().map(|p|p.script_language).unwrap_or_default();
+                let language = state
+                    .project
+                    .as_ref()
+                    .map(|p| p.script_language)
+                    .unwrap_or_default();
                 ctx.begin_disabled(state.project.is_none());
-                if button(ctx, &format!("New scripts: {} (switch)",language.label())) {
-                    action_script_language=Some(language.other());
+                if button(ctx, &format!("New scripts: {} (switch)", language.label())) {
+                    action_script_language = Some(language.other());
                 }
                 ctx.end_disabled();
-                ctx.same_line_ex(0.0,6.0);
-                if button(ctx, &format!("New {} Script",language.label())) {
+                ctx.same_line_ex(0.0, 6.0);
+                if button(ctx, &format!("New {} Script", language.label())) {
                     action_new_script = true;
                 }
                 ctx.same_line_ex(0.0, 6.0);
@@ -3162,7 +3398,11 @@ fn build_editor_ui(state: &mut EditorState) {
                 input_text_hint(
                     ctx,
                     "##script_path",
-                    if language == ScriptLanguage::CSharp {"scripts/MyScript.cs"} else {"scripts/MyScript.rs"},
+                    if language == ScriptLanguage::CSharp {
+                        "scripts/MyScript.cs"
+                    } else {
+                        "scripts/MyScript.rs"
+                    },
                     &mut state.script_editor_path,
                     160,
                 );
@@ -3232,9 +3472,15 @@ fn build_editor_ui(state: &mut EditorState) {
             separator(ctx);
 
             if state.agent_presence.previewing {
-                text_colored(ctx, im_col32(107, 211, 255, 255), "Following MCP camera - read-only");
+                text_colored(
+                    ctx,
+                    im_col32(107, 211, 255, 255),
+                    "Following MCP camera - read-only",
+                );
                 ctx.same_line();
-                if button(ctx, "Return to my camera"){state.agent_presence.stop_follow();}
+                if button(ctx, "Return to my camera") {
+                    state.agent_presence.stop_follow();
+                }
             }
             let avail = ctx.get_content_region_avail();
             let vw = avail.x.max(64.0);
@@ -3280,7 +3526,10 @@ fn build_editor_ui(state: &mut EditorState) {
             let mut gizmo_consumed_click = false;
 
             // 3D Transform Gizmo + Unity-style Orientation Triad (Scene View, clipped to 3D viewport)
-            if !state.is_playing && state.center_tab == CenterTab::Scene && !state.agent_presence.previewing {
+            if !state.is_playing
+                && state.center_tab == CenterTab::Scene
+                && !state.agent_presence.previewing
+            {
                 ctx.current_draw_list_mut().push_clip_rect(
                     vp_pos,
                     Vec2::new(vp_pos.x + vw, vp_pos.y + vh),
@@ -3300,7 +3549,9 @@ fn build_editor_ui(state: &mut EditorState) {
                 // 1. 2D billboard icons in 3D Scene View for non-mesh entities (Camera, Light, Audio)
                 let mut hovered_icon_id: Option<u64> = None;
                 for ent in &state.scene.entities {
-                    if !state.prefs_general.show_gizmo_icons || !state.scene.is_effectively_visible(ent.id) {
+                    if !state.prefs_general.show_gizmo_icons
+                        || !state.scene.is_effectively_visible(ent.id)
+                    {
                         continue;
                     }
                     let is_cam = ent.camera_component.is_some();
@@ -3359,7 +3610,9 @@ fn build_editor_ui(state: &mut EditorState) {
 
                 // 2. Remote Collab collaborators rendered as colored 2D camera icons + view direction
                 for peer in &state.collab_peers {
-                    if !state.prefs_general.show_collab_cameras { break; }
+                    if !state.prefs_general.show_collab_cameras {
+                        break;
+                    }
                     if let Some(sp) = project(peer.position) {
                         let col = im_col32(peer.color[0], peer.color[1], peer.color[2], 255);
                         let fwd = Vec3::new(
@@ -3633,7 +3886,12 @@ fn build_editor_ui(state: &mut EditorState) {
         }
         if !state.lighting {
             if let Some(sel_id) = state.selected_entity_id {
-                let inspector_before = state.scene.entities.iter().find(|e| e.id == sel_id).cloned();
+                let inspector_before = state
+                    .scene
+                    .entities
+                    .iter()
+                    .find(|e| e.id == sel_id)
+                    .cloned();
                 let post_volume_center = state.scene.world_position(sel_id);
                 let post_volume_visible = state.scene.is_effectively_visible(sel_id);
                 let post_volume_eye = state.agent_presence.camera(&state.camera).position;
@@ -3916,8 +4174,10 @@ fn build_editor_ui(state: &mut EditorState) {
                         separator(ctx);
                         let mut keep = true;
                         if component_header(ctx, "Health", &mut keep) {
-                            let hp_changed = drag_float(ctx, "HP", &mut health.hp, 1.0, 0.0, 10000.0);
-                            let max_changed = drag_float(ctx, "Max HP", &mut health.max_hp, 1.0, 1.0, 10000.0);
+                            let hp_changed =
+                                drag_float(ctx, "HP", &mut health.hp, 1.0, 0.0, 10000.0);
+                            let max_changed =
+                                drag_float(ctx, "Max HP", &mut health.max_hp, 1.0, 1.0, 10000.0);
                             if hp_changed || max_changed {
                                 health.hp = health.hp.clamp(0.0, health.max_hp.max(1.0));
                             }
@@ -4008,14 +4268,24 @@ fn build_editor_ui(state: &mut EditorState) {
                                 spawner.max_active = max_active.max(1.0) as u32;
                             }
                             if spawner.waves.is_empty() && small_button(ctx, "Add initial wave") {
-                                spawner.add_wave(SpawnWave::new("Wave", vec![SpawnEntry::new("Cube", 1)]));
+                                spawner.add_wave(SpawnWave::new(
+                                    "Wave",
+                                    vec![SpawnEntry::new("Cube", 1)],
+                                ));
                             }
                             if let Some(wave) = spawner.waves.first_mut() {
-                                if wave.entries.is_empty() && small_button(ctx, "Add initial entry") {
+                                if wave.entries.is_empty() && small_button(ctx, "Add initial entry")
+                                {
                                     wave.entries.push(SpawnEntry::new("Cube", 1));
                                 }
                                 if let Some(entry) = wave.entries.first_mut() {
-                                    input_text_hint(ctx, "##prefab", "Prefab name", &mut entry.prefab_id, 64);
+                                    input_text_hint(
+                                        ctx,
+                                        "##prefab",
+                                        "Prefab name",
+                                        &mut entry.prefab_id,
+                                        64,
+                                    );
                                     let mut count = entry.count as f32;
                                     if drag_float(ctx, "Count", &mut count, 1.0, 1.0, 100.0) {
                                         entry.count = count.max(1.0) as u32;
@@ -4029,7 +4299,14 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     if let Some(volume) = &ent.post_process_volume
-                        && let Some(change) = post_volume_panel::inspect(ctx, volume, post_volume_eye, post_volume_center, post_volume_visible, state.is_playing)
+                        && let Some(change) = post_volume_panel::inspect(
+                            ctx,
+                            volume,
+                            post_volume_eye,
+                            post_volume_center,
+                            post_volume_visible,
+                            state.is_playing,
+                        )
                     {
                         ent.post_process_volume = change;
                     }
@@ -4145,7 +4422,9 @@ fn build_editor_ui(state: &mut EditorState) {
                 {
                     inspector_drawn = true;
                     // Current active widget (or its release frame) scopes drag/text history.
-                    let active = if ctx.active_id.is_valid() && ctx.active_id_window_idx == ctx.current_window_idx {
+                    let active = if ctx.active_id.is_valid()
+                        && ctx.active_id_window_idx == ctx.current_window_idx
+                    {
                         Some(ctx.active_id.0)
                     } else if !ctx.active_id.is_valid()
                         && ctx.active_id_previous_frame.is_valid()
@@ -4153,14 +4432,25 @@ fn build_editor_ui(state: &mut EditorState) {
                         && !ctx.io.mouse_clicked.iter().any(|clicked| *clicked)
                     {
                         Some(ctx.active_id_previous_frame.0)
-                    } else { None };
-                    if ctx.active_id_is_just_activated && active.is_some() { state.inspector_history.clear(); }
-                    let edit = state.inspector_history.capture(&state.scene, &before, active);
-                    if edit.changed { state.dirty = true; }
+                    } else {
+                        None
+                    };
+                    if ctx.active_id_is_just_activated && active.is_some() {
+                        state.inspector_history.clear();
+                    }
+                    let edit = state
+                        .inspector_history
+                        .capture(&state.scene, &before, active);
+                    if edit.changed {
+                        state.dirty = true;
+                    }
                     if let Some(previous) = edit.prior {
                         editor_history::record(
-                            &mut state.authoring, &mut state.undo_stack, &mut state.redo_stack,
-                            previous, state.prefs_general.undo_history_limit,
+                            &mut state.authoring,
+                            &mut state.undo_stack,
+                            &mut state.redo_stack,
+                            previous,
+                            state.prefs_general.undo_history_limit,
                         );
                     }
                 }
@@ -4180,7 +4470,17 @@ fn build_editor_ui(state: &mut EditorState) {
                     if menu_item(ctx, "Snap to Ground", false) {
                         action_snap_ground = true;
                     }
-                    if menu_item(ctx, &format!("Duplicate ({})", state.prefs_input.find_binding("Duplicate").unwrap_or("unbound")), false) {
+                    if menu_item(
+                        ctx,
+                        &format!(
+                            "Duplicate ({})",
+                            state
+                                .prefs_input
+                                .find_binding("Duplicate")
+                                .unwrap_or("unbound")
+                        ),
+                        false,
+                    ) {
                         action_duplicate = true;
                     }
                     separator(ctx);
@@ -4902,7 +5202,9 @@ fn build_editor_ui(state: &mut EditorState) {
     }
     ctx.end();
 
-    state.render_debugger.show(ctx, &mut state.shading_mode, &mut state.scene_renderer);
+    state
+        .render_debugger
+        .show(ctx, &mut state.shading_mode, &mut state.scene_renderer);
 
     ctx.set_next_window_pos(Vec2::new(0.0, bar_h + content_h), Cond::ALWAYS);
     ctx.set_next_window_size(Vec2::new(display.x, footer_h), Cond::ALWAYS);
@@ -5143,7 +5445,9 @@ fn build_editor_ui(state: &mut EditorState) {
         }
     }
 
-    if !inspector_drawn { state.inspector_history.clear(); }
+    if !inspector_drawn {
+        state.inspector_history.clear();
+    }
     if let Some(previous) = asset_drop_before {
         state.record_scene_undo(previous);
     }
@@ -5163,7 +5467,9 @@ fn build_editor_ui(state: &mut EditorState) {
     state.timeline_open = timeline_open;
     author_action.apply(state);
     anim_action.apply(state);
-    if build_desktop { desktop_build::run(state); }
+    if build_desktop {
+        desktop_build::run(state);
+    }
     if export_pak {
         pipeline::export_saved(state);
     }
@@ -5258,7 +5564,12 @@ fn build_editor_ui(state: &mut EditorState) {
     if action_reset_transform
         && !state.is_playing
         && let Some(sel_id) = state.selected_entity_id
-        && state.scene.entities.iter().any(|e| e.id == sel_id && (e.position != Vec3::ZERO || e.rotation_deg != Vec3::ZERO || e.scale != Vec3::ONE))
+        && state.scene.entities.iter().any(|e| {
+            e.id == sel_id
+                && (e.position != Vec3::ZERO
+                    || e.rotation_deg != Vec3::ZERO
+                    || e.scale != Vec3::ONE)
+        })
     {
         state.push_undo();
         if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id) {
@@ -5270,7 +5581,11 @@ fn build_editor_ui(state: &mut EditorState) {
     if action_snap_ground
         && !state.is_playing
         && let Some(sel_id) = state.selected_entity_id
-        && state.scene.entities.iter().any(|e| e.id == sel_id && e.position.y != e.scale.y * 0.5)
+        && state
+            .scene
+            .entities
+            .iter()
+            .any(|e| e.id == sel_id && e.position.y != e.scale.y * 0.5)
     {
         state.push_undo();
         if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == sel_id) {
@@ -5297,7 +5612,7 @@ fn build_editor_ui(state: &mut EditorState) {
         play_lifecycle::step_paused(state);
     }
     if action_reset_scene && state.is_playing {
-        state.log(LogLevel::Warn,"Stop Play before replacing the scene.");
+        state.log(LogLevel::Warn, "Stop Play before replacing the scene.");
     }
     if action_reset_scene && !state.is_playing {
         state.push_undo();
@@ -5404,7 +5719,8 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
                     "Post Process Volume" => {
                         ent.post_process_volume.get_or_insert_with(Default::default);
-                        ent.extra_components.retain(|name|name!="Post Process Volume");
+                        ent.extra_components
+                            .retain(|name| name != "Post Process Volume");
                     }
                     "Spawner" => {
                         let origin = ent.position;
@@ -5514,9 +5830,18 @@ mod tests {
         assert_eq!(classify_asset_kind("shader.wgsl", false), 3);
         assert_eq!(classify_asset_kind("PlayerController.rs", false), 4);
         assert_eq!(classify_asset_kind("PlayerController.cs", false), 4);
-        assert_eq!(script_binding_name("scripts/PlayerController.cs"),"cs:PlayerController");
-        assert_eq!(script_binding_name("scripts/out/PlayerController.cs.dll"),"cs:PlayerController");
-        assert_eq!(script_binding_name("scripts/PlayerController.rs"),"PlayerController");
+        assert_eq!(
+            script_binding_name("scripts/PlayerController.cs"),
+            "cs:PlayerController"
+        );
+        assert_eq!(
+            script_binding_name("scripts/out/PlayerController.cs.dll"),
+            "cs:PlayerController"
+        );
+        assert_eq!(
+            script_binding_name("scripts/PlayerController.rs"),
+            "PlayerController"
+        );
         assert_eq!(classify_asset_kind("hero.glb", false), 5);
         assert_eq!(classify_asset_kind("scene.gltf", false), 5);
         assert_eq!(classify_asset_kind("step.wav", false), 6);

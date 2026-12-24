@@ -27,13 +27,22 @@ pub enum ScriptLanguage {
 impl ScriptLanguage {
     pub const NEW_PROJECT: Self = Self::CSharp;
     pub const fn label(self) -> &'static str {
-        match self { Self::Rust => "Rust", Self::CSharp => "C#" }
+        match self {
+            Self::Rust => "Rust",
+            Self::CSharp => "C#",
+        }
     }
     pub const fn extension(self) -> &'static str {
-        match self { Self::Rust => "rs", Self::CSharp => "cs" }
+        match self {
+            Self::Rust => "rs",
+            Self::CSharp => "cs",
+        }
     }
     pub const fn other(self) -> Self {
-        match self { Self::Rust => Self::CSharp, Self::CSharp => Self::Rust }
+        match self {
+            Self::Rust => Self::CSharp,
+            Self::CSharp => Self::Rust,
+        }
     }
 }
 
@@ -118,7 +127,12 @@ impl ProjectManifest {
         name: &str,
         template: ProjectTemplate,
     ) -> Result<PathBuf> {
-        Self::create_project_dir_with_language(root_dir, name, template, ScriptLanguage::NEW_PROJECT)
+        Self::create_project_dir_with_language(
+            root_dir,
+            name,
+            template,
+            ScriptLanguage::NEW_PROJECT,
+        )
     }
 
     pub fn create_project_dir_with_language(
@@ -167,7 +181,11 @@ impl ProjectManifest {
         remote_url: Option<&str>,
     ) -> Result<PathBuf> {
         Self::create_project_dir_with_git_and_language(
-            root_dir, name, template, remote_url, ScriptLanguage::NEW_PROJECT,
+            root_dir,
+            name,
+            template,
+            remote_url,
+            ScriptLanguage::NEW_PROJECT,
         )
     }
 
@@ -178,7 +196,8 @@ impl ProjectManifest {
         remote_url: Option<&str>,
         language: ScriptLanguage,
     ) -> Result<PathBuf> {
-        let manifest_path = Self::create_project_dir_with_language(root_dir, name, template, language)?;
+        let manifest_path =
+            Self::create_project_dir_with_language(root_dir, name, template, language)?;
         if let Some(url) = remote_url.map(str::trim).filter(|u| !u.is_empty()) {
             set_project_git_remote(root_dir, url);
         }

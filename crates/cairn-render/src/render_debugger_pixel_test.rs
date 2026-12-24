@@ -92,7 +92,10 @@ fn debugger_surface_pixels() -> anyhow::Result<()> {
     let mut blocked = scene.clone();
     blocked.add_cube("Shadow caster", Vec3::new(1.5, 2.5, 1.25));
     let dark = sample(ShadingMode::SunVisibility, &cam, &blocked, "sun-occluded")?;
-    assert!(u16::from(dark[0]) + 80 < u16::from(shadow[0]), "occluder must darken the receiver: {dark:?}");
+    assert!(
+        u16::from(dark[0]) + 80 < u16::from(shadow[0]),
+        "occluder must darken the receiver: {dark:?}"
+    );
     cam.is_2d = true;
     cam.position.z = 8.0;
     let far = sample(ShadingMode::ViewDepth, &cam, &scene, "ortho-depth")?;

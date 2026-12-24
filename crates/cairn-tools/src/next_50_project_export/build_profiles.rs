@@ -330,7 +330,9 @@ pub struct BuildResult {
 
 fn has_enabled_managed(scene: &cairn_scene::Scene) -> bool {
     scene.entities.iter().any(|e| {
-        e.script.as_ref().is_some_and(|s| s.enabled && s.name.starts_with("cs:"))
+        e.script
+            .as_ref()
+            .is_some_and(|s| s.enabled && s.name.starts_with("cs:"))
     })
 }
 
@@ -367,8 +369,10 @@ fn build_with_runtime(root: &Path, p: &BuildProfile, bin: &Path) -> Result<Build
         let (project, _) = source::project(&descriptor)?;
         let bytes = source::read(&root, &project.entry_scene)?;
         let scene = cairn_scene::next_38_save_migrations::decode(
-            &bytes, cairn_scene::next_38_save_migrations::ReadPolicy::AllowLegacy,
-        )?.scene;
+            &bytes,
+            cairn_scene::next_38_save_migrations::ReadPolicy::AllowLegacy,
+        )?
+        .scene;
         validate_dedicated_scene(&scene)?;
     }
     let export = root.join("export");

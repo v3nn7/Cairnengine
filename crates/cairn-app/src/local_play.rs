@@ -11,7 +11,7 @@ pub(super) struct LocalPlay {
     session: PlaySession,
     physics: PhysicsWorld,
     remainder: f64,
-    articulated_remainder:f64,
+    articulated_remainder: f64,
     articulation: Option<SimArticulation>,
     managed: Option<ManagedPlay>,
     elapsed: f32,
@@ -33,7 +33,7 @@ impl LocalPlay {
             session: PlaySession::begin(scene),
             physics,
             remainder: 0.,
-            articulated_remainder:0.,
+            articulated_remainder: 0.,
             articulation,
             managed,
             elapsed: 0.,
@@ -74,9 +74,12 @@ impl LocalPlay {
         if let Some(rig) = &mut self.articulation {
             // Its PhysicsRuntime is authored at 60 Hz. Do not accelerate it
             // when the game renders above 60 FPS or change its established dt.
-            let phase=self.articulated_remainder+f64::from(input.dt)*60.;
-            let steps=phase.floor().min(8.) as u8;self.articulated_remainder=phase.fract();
-            for _ in 0..steps{rig.step(scene)?;}
+            let phase = self.articulated_remainder + f64::from(input.dt) * 60.;
+            let steps = phase.floor().min(8.) as u8;
+            self.articulated_remainder = phase.fract();
+            for _ in 0..steps {
+                rig.step(scene)?;
+            }
             rig.guard(scene, true);
         }
         for _ in 0..self.settings.physics.steps(&mut self.remainder, input.dt) {

@@ -16,8 +16,11 @@ fn shader_and_uniform_layout() {
         let naga::TypeInner::Struct { members, .. } = &module.types[result.ty].inner else {
             panic!("expected a vertex output structure");
         };
-        assert!(members.iter().any(|m| matches!(m.binding,
-            Some(naga::Binding::BuiltIn(naga::BuiltIn::Position { invariant: true }))
+        assert!(members.iter().any(|m| matches!(
+            m.binding,
+            Some(naga::Binding::BuiltIn(naga::BuiltIn::Position {
+                invariant: true
+            }))
         )));
     }
     assert_eq!(std::mem::size_of::<Params>(), 320);

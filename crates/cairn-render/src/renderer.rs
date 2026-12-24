@@ -553,7 +553,10 @@ impl SceneRenderer {
     /// Compatibility query: main opaque pass only, including its legacy aggregate.
     pub fn opaque_pass_timing(&mut self) -> Option<crate::next_47_gpu_timestamps::ProfileSnapshot> {
         let mut snapshot = self.render_pass_timing()?;
-        snapshot.timings.passes.retain(|p| p.name == "Cairn 3D Scene Pass");
+        snapshot
+            .timings
+            .passes
+            .retain(|p| p.name == "Cairn 3D Scene Pass");
         snapshot.timings.total_last_ms = snapshot.timings.passes.iter().map(|p| p.last_ms).sum();
         snapshot.timings.total_ema_ms = snapshot.timings.passes.iter().map(|p| p.ema_ms).sum();
         for p in &mut snapshot.timings.passes {
@@ -602,10 +605,7 @@ impl SceneRenderer {
         self.cascades.pending_ticket()
     }
 
-    pub fn confirm_sun_shadow_submission(
-        &mut self,
-        ticket: Option<SunShadowSubmission>,
-    ) {
+    pub fn confirm_sun_shadow_submission(&mut self, ticket: Option<SunShadowSubmission>) {
         self.cascades.confirm_submission(ticket);
     }
 
@@ -661,7 +661,13 @@ impl SceneRenderer {
     /// A finite 0–1 CAS-like strength overrides authored Contrast Sharpen
     /// markers for this renderer. None returns control to scene authors.
     pub fn set_contrast_sharpen(&mut self, strength: Option<f32>) {
-        self.contrast_sharpen_override = strength.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 });
+        self.contrast_sharpen_override = strength.map(|v| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        });
     }
 
     pub fn contrast_sharpen_override(&self) -> Option<f32> {
@@ -1533,12 +1539,20 @@ impl SceneRenderer {
         let aspect = width.max(1) as f32 / height.max(1) as f32;
         let contacts = self.contact_enabled
             && !matches!(shading_mode, ShadingMode::Unlit | ShadingMode::Normals);
-        let direct_contacts = matches!(shading_mode, ShadingMode::Shaded | ShadingMode::ShadedWire | ShadingMode::SunVisibility)
-            && device.limits().max_color_attachment_bytes_per_sample >= 8
-            && self.direct_contact_override.unwrap_or_else(|| scene.entities.iter().any(|e| {
-                frame_visible(e.id) && ((!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("SunContactShadows"))
-                    || e.extra_components.iter().any(|c| c.eq_ignore_ascii_case("Sun Contact Shadows")))
-            }));
+        let direct_contacts = matches!(
+            shading_mode,
+            ShadingMode::Shaded | ShadingMode::ShadedWire | ShadingMode::SunVisibility
+        ) && device.limits().max_color_attachment_bytes_per_sample >= 8
+            && self.direct_contact_override.unwrap_or_else(|| {
+                scene.entities.iter().any(|e| {
+                    frame_visible(e.id)
+                        && ((!e.has_mesh_renderer
+                            && e.tag.eq_ignore_ascii_case("SunContactShadows"))
+                            || e.extra_components
+                                .iter()
+                                .any(|c| c.eq_ignore_ascii_case("Sun Contact Shadows")))
+                })
+            });
         let mut cam_uniform = CameraUniform::from_camera_and_scene_with_options(
             camera,
             scene,
@@ -1554,9 +1568,10 @@ impl SceneRenderer {
         cam_uniform.sun_dir[3] = self.sun_angular_radius;
         let has_volume = self.transport_strength > 0.0
             && self.transport.is_some()
-            && scene.entities.iter().any(|e| {
-                e.tag.eq_ignore_ascii_case("IrradianceVolume") && frame_visible(e.id)
-            });
+            && scene
+                .entities
+                .iter()
+                .any(|e| e.tag.eq_ignore_ascii_case("IrradianceVolume") && frame_visible(e.id));
         let has_pages = !has_volume
             && self.transport_strength > 0.0
             && self.paged.is_some()
@@ -1593,9 +1608,7 @@ impl SceneRenderer {
             .entities
             .iter()
             .filter(|e| {
-                e.has_mesh_renderer
-                    && e.tag.eq_ignore_ascii_case("Foliage")
-                    && frame_visible(e.id)
+                e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("Foliage") && frame_visible(e.id)
             })
             .map(|e| e.id)
             .collect();
@@ -2034,17 +2047,22 @@ impl SceneRenderer {
                             && cluster_queries_left > 0
                             && shading_mode == ShadingMode::Shaded
                             && !self.offline_probes
-                            && !foliage && !terrain
+                            && !foliage
+                            && !terrain
                             && stable_objects.contains(&bucket[0].0)
                             && let Some(lods) = mesh.lod.as_ref()
                             && lods.has_clusters()
                         {
                             cluster_queries_left -= 1;
                             lods.visible_cluster_ranges(
-                                pi, level as u8, cluster_view_proj,
+                                pi,
+                                level as u8,
+                                cluster_view_proj,
                                 glam::Mat4::from_cols_array_2d(&bucket[0].1.model),
                             )
-                        } else { None };
+                        } else {
+                            None
+                        };
                         prepared.push(PreparedDraw {
                             foliage,
                             terrain,
@@ -2205,17 +2223,33 @@ impl SceneRenderer {
             && terr_ids.is_empty()
             && self.stands.as_ref().is_none_or(|f| f.authored.is_empty())
             && packed_ids.iter().all(|id| stable_objects.contains(id))
-            && prepared.iter().all(|d| !d.foliage && !d.terrain
-                && d.vertices.usage() == wgpu::BufferUsages::VERTEX
-                && d.indices.usage() == wgpu::BufferUsages::INDEX);
+            && prepared.iter().all(|d| {
+                !d.foliage
+                    && !d.terrain
+                    && d.vertices.usage() == wgpu::BufferUsages::VERTEX
+                    && d.indices.usage() == wgpu::BufferUsages::INDEX
+            });
         let reuse_csm = if cacheable_csm {
             self.cascades.reuse_static_atlas(
-                camera, aspect, scene.sun_direction, self.asset_epoch, &instances,
-                prepared.iter().map(|d| crate::scene_cascades::StaticDrawStamp {
-                    vertex: d.vertices.clone(), index: d.indices.clone(),
-                    index_width: if d.format == wgpu::IndexFormat::Uint16 { 16 } else { 32 },
-                    range: d.range.clone(), start: d.start, count: d.count,
-                }),
+                camera,
+                aspect,
+                scene.sun_direction,
+                self.asset_epoch,
+                &instances,
+                prepared
+                    .iter()
+                    .map(|d| crate::scene_cascades::StaticDrawStamp {
+                        vertex: d.vertices.clone(),
+                        index: d.indices.clone(),
+                        index_width: if d.format == wgpu::IndexFormat::Uint16 {
+                            16
+                        } else {
+                            32
+                        },
+                        range: d.range.clone(),
+                        start: d.start,
+                        count: d.count,
+                    }),
             )
         } else {
             self.cascades.invalidate_cache();
@@ -2424,8 +2458,12 @@ impl SceneRenderer {
                         material: &d.bindings,
                     })
                     .collect();
-                mirrored_vp =
-                    Some(orbit.planar(profile.encoder(), self.planar_surface.as_ref().unwrap(), y, &draws));
+                mirrored_vp = Some(orbit.planar(
+                    profile.encoder(),
+                    self.planar_surface.as_ref().unwrap(),
+                    y,
+                    &draws,
+                ));
             }
         }
         let legacy_bloom = self.bloom_settings.or_else(|| {
@@ -2440,13 +2478,18 @@ impl SceneRenderer {
                 .then(Default::default)
         });
         let post_volume = if shading_mode == ShadingMode::Shaded {
-            scene.camera_post_process(camera.position, cairn_components::comp_post_process::PostProcessSettings {
-                exposure: self.exposure_ev,
-                bloom_intensity: legacy_bloom.map_or(0.0, |b| b.intensity),
-                bloom_threshold: legacy_bloom.map_or(1.0, |b| b.threshold),
-                ..Default::default()
-            })
-        } else { None };
+            scene.camera_post_process(
+                camera.position,
+                cairn_components::comp_post_process::PostProcessSettings {
+                    exposure: self.exposure_ev,
+                    bloom_intensity: legacy_bloom.map_or(0.0, |b| b.intensity),
+                    bloom_threshold: legacy_bloom.map_or(1.0, |b| b.threshold),
+                    ..Default::default()
+                },
+            )
+        } else {
+            None
+        };
         let settings = if shading_mode == ShadingMode::Shaded {
             crate::experimental_postfx::Settings {
                 aa: if temporal_frame.is_some() {
@@ -2454,7 +2497,9 @@ impl SceneRenderer {
                 } else {
                     self.spatial_aa
                 },
-                ..crate::experimental_postfx::Settings::filmic(post_volume.map_or(self.exposure_ev, |v| v.exposure))
+                ..crate::experimental_postfx::Settings::filmic(
+                    post_volume.map_or(self.exposure_ev, |v| v.exposure),
+                )
             }
         } else {
             crate::experimental_postfx::Settings::BYPASS
@@ -2502,21 +2547,35 @@ impl SceneRenderer {
                 .is_some_and(|d| d.prepare(device, queue, self.contact.signal(), scene));
         let sharpen = if shading_mode == ShadingMode::Shaded {
             self.contrast_sharpen_override.unwrap_or_else(|| {
-                if scene.entities.iter().any(|e| frame_visible(e.id)
-                    && ((!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("ContrastSharpen"))
-                        || e.extra_components.iter().any(|c| c.eq_ignore_ascii_case("Contrast Sharpen")))) {
+                if scene.entities.iter().any(|e| {
+                    frame_visible(e.id)
+                        && ((!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("ContrastSharpen"))
+                            || e.extra_components
+                                .iter()
+                                .any(|c| c.eq_ignore_ascii_case("Contrast Sharpen")))
+                }) {
                     0.35
-                } else { 0.0 }
+                } else {
+                    0.0
+                }
             })
-        } else { 0.0 };
+        } else {
+            0.0
+        };
         self.post_fx.set_contrast_sharpen(sharpen);
         use crate::experimental_postfx::SpatialAaMode;
         let spatial_mode = self.spatial_aa_mode_override.unwrap_or_else(|| {
-            if scene.entities.iter().any(|e| frame_visible(e.id)
-                && ((!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("FastApproximateAA"))
-                    || e.extra_components.iter().any(|c| c.eq_ignore_ascii_case("Fast Approximate AA")))) {
+            if scene.entities.iter().any(|e| {
+                frame_visible(e.id)
+                    && ((!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("FastApproximateAA"))
+                        || e.extra_components
+                            .iter()
+                            .any(|c| c.eq_ignore_ascii_case("Fast Approximate AA")))
+            }) {
                 SpatialAaMode::FastApproximate
-            } else { SpatialAaMode::Tangent }
+            } else {
+                SpatialAaMode::Tangent
+            }
         });
         self.post_fx.set_spatial_aa_mode(spatial_mode);
         let scene_view = self.post_fx.prepare(device, width, height, settings);
@@ -2660,7 +2719,11 @@ impl SceneRenderer {
                     if !ranges.is_empty() {
                         pass.set_vertex_buffer(1, instance_buffer.slice(..));
                         for range in ranges {
-                            pass.draw_indexed(range.clone(), 0, draw.start..draw.start + draw.count);
+                            pass.draw_indexed(
+                                range.clone(),
+                                0,
+                                draw.start..draw.start + draw.count,
+                            );
                         }
                     }
                 } else if let Some(c) = &culled {
@@ -2987,26 +3050,46 @@ impl SceneRenderer {
         // Observe the actual directional source before bloom alters its radiance.
         // Metering deliberately precedes this optical artifact to avoid feedback.
         let lens = if shading_mode == ShadingMode::Shaded {
-            self.lens_flare_settings.or_else(|| {
-                scene.entities.iter().any(|e| {
-                    frame_visible(e.id)
-                        && ((!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("LensFlare"))
-                            || e.extra_components.iter().any(|c| c.eq_ignore_ascii_case("Lens Flare")))
-                }).then(Default::default)
-            }).and_then(|s| crate::lens_flare::Frame::plan(camera, &cam_uniform, [width, height], s))
-        } else { None };
+            self.lens_flare_settings
+                .or_else(|| {
+                    scene
+                        .entities
+                        .iter()
+                        .any(|e| {
+                            frame_visible(e.id)
+                                && ((!e.has_mesh_renderer
+                                    && e.tag.eq_ignore_ascii_case("LensFlare"))
+                                    || e.extra_components
+                                        .iter()
+                                        .any(|c| c.eq_ignore_ascii_case("Lens Flare")))
+                        })
+                        .then(Default::default)
+                })
+                .and_then(|s| {
+                    crate::lens_flare::Frame::plan(camera, &cam_uniform, [width, height], s)
+                })
+        } else {
+            None
+        };
         let lens = if let Some(frame) = lens {
             if self.lens_flare.is_none() {
                 self.lens_flare = crate::lens_flare::LensFlarePass::new(device);
             }
-            self.lens_flare.as_ref().and_then(|pass| pass.measure(device, encoder, &lens_scene_view, depth_view, frame))
-        } else { None };
+            self.lens_flare
+                .as_ref()
+                .and_then(|pass| pass.measure(device, encoder, &lens_scene_view, depth_view, frame))
+        } else {
+            None
+        };
         let bloom = if let Some(v) = post_volume {
-            Some(crate::next_55_hdr_bloom::Settings {
-                intensity: v.bloom_intensity,
-                threshold: v.bloom_threshold,
-                ..legacy_bloom.unwrap_or_default()
-            }.sanitized())
+            Some(
+                crate::next_55_hdr_bloom::Settings {
+                    intensity: v.bloom_intensity,
+                    threshold: v.bloom_threshold,
+                    ..legacy_bloom.unwrap_or_default()
+                }
+                .sanitized(),
+            )
         } else {
             legacy_bloom
         };
@@ -3029,11 +3112,22 @@ impl SceneRenderer {
         if let Some(v) = post_volume.filter(|v| v.vignette_intensity > 0.0) {
             let format = color_view.texture().format();
             if crate::volume_vignette::VignettePass::supported(format) {
-                if self.volume_vignette.as_ref().is_none_or(|pass| pass.format() != format) {
-                    self.volume_vignette = Some(crate::volume_vignette::VignettePass::new(device, format));
+                if self
+                    .volume_vignette
+                    .as_ref()
+                    .is_none_or(|pass| pass.format() != format)
+                {
+                    self.volume_vignette =
+                        Some(crate::volume_vignette::VignettePass::new(device, format));
                 }
                 if let Some(pass) = &mut self.volume_vignette {
-                    pass.record(device, encoder, color_view, v.vignette_intensity, v.vignette_smoothness);
+                    pass.record(
+                        device,
+                        encoder,
+                        color_view,
+                        v.vignette_intensity,
+                        v.vignette_smoothness,
+                    );
                 }
             }
         }

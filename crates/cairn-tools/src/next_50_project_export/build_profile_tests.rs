@@ -150,15 +150,32 @@ fn dedicated_export_rejects_enabled_csharp_before_reading_missing_dll() -> Resul
     let mut scene = Scene::load(&entry)?;
     validate_dedicated_scene(&scene)?;
     for (name, enabled) in [("NativeController", true), ("cs:MoveProbe", false)] {
-        scene.entities[0].script=Some(ScriptComponent {name:name.into(),enabled});
+        scene.entities[0].script = Some(ScriptComponent {
+            name: name.into(),
+            enabled,
+        });
         scene.save(&entry)?;
-        assert!(build_with_runtime(&t.0, &p, &bin)?.directory.join(MANIFEST).is_file());
+        assert!(
+            build_with_runtime(&t.0, &p, &bin)?
+                .directory
+                .join(MANIFEST)
+                .is_file()
+        );
     }
-    scene.entities[0].script.as_mut().unwrap().enabled=true;
+    scene.entities[0].script.as_mut().unwrap().enabled = true;
     scene.save(&entry)?;
-    let err=build_with_runtime(&t.0,&p,&bin).err().expect("C# must be rejected");
-    assert!(err.to_string().contains("C# gameplay is not implemented for the dedicated server"));
-    assert_eq!(fs::read_dir(t.0.join("export"))?.count(),2,"rejection must not reserve a partial export");
+    let err = build_with_runtime(&t.0, &p, &bin)
+        .err()
+        .expect("C# must be rejected");
+    assert!(
+        err.to_string()
+            .contains("C# gameplay is not implemented for the dedicated server")
+    );
+    assert_eq!(
+        fs::read_dir(t.0.join("export"))?.count(),
+        2,
+        "rejection must not reserve a partial export"
+    );
     Ok(())
 }
 

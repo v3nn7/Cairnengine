@@ -83,7 +83,7 @@ fn run(a: Vec<OsString>) -> Result<ExitCode> {
                     } else {
                         ProjectManifest::load(&root)?.script_language
                     };
-                    println!("New scripts: {}",language.label());
+                    println!("New scripts: {}", language.label());
                 }
                 Some("new") if a.len() == 4 => {
                     let name = named(&a[3])?;
@@ -92,7 +92,9 @@ fn run(a: Vec<OsString>) -> Result<ExitCode> {
                     println!("Created {relative}");
                 }
                 Some("build") if a.len() == 4 => {
-                    let path = a[3].to_str().context("expected UTF-8 project-relative path")?;
+                    let path = a[3]
+                        .to_str()
+                        .context("expected UTF-8 project-relative path")?;
                     let built = managed_authoring::compile(&root, path)?;
                     print!("{}", built.stdout);
                     eprint!("{}", built.stderr);
