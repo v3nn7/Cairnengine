@@ -429,10 +429,12 @@ mod tests {
     }
     #[test]
     fn input_audio_and_layer_validation() {
-        let mut p = ProjectSettings::default();
-        p.input = Input {
-            look_scale: 2.,
-            invert_y: true,
+        let mut p = ProjectSettings {
+            input: Input {
+                look_scale: 2.,
+                invert_y: true,
+            },
+            ..Default::default()
         };
         assert_eq!(p.input.scaled([2., 3.]), [4., -6.]);
         p.layers.push("default".into());

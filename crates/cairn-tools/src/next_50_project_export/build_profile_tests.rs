@@ -49,8 +49,10 @@ fn legacy_project_is_untouched_until_selected_and_saved() -> Result<()> {
 }
 #[test]
 fn rejects_future_schemas_unknown_selections_and_unsafe_names_and_inputs() {
-    let mut c = BuildProfiles::default();
-    c.version = 100;
+    let mut c = BuildProfiles {
+        version: 100,
+        ..Default::default()
+    };
     assert!(c.validate().is_err());
     c.version = 1;
     c.selected = "missing".into();
@@ -194,13 +196,15 @@ fn wrong_runtime_and_broken_dependencies_cannot_publish_manifest() -> Result<()>
 fn staged_native_player_reads_packaged_project_headlessly() -> Result<()> {
     let t = Temp::new()?;
     fixture(&t.0)?;
-    let mut c = BuildProfiles::default();
-    c.selected = if cfg!(target_os = "windows") {
-        "windows-release"
-    } else {
-        "linux-release"
-    }
-    .into();
+    let c = BuildProfiles {
+        selected: if cfg!(target_os = "windows") {
+            "windows-release"
+        } else {
+            "linux-release"
+        }
+        .into(),
+        ..Default::default()
+    };
     let b = build_selected(&t.0, &c)?;
     let exe = b.directory.join(c.selected_profile()?.target.binary());
     let child = std::process::Command::new(exe)
@@ -245,13 +249,15 @@ fn exported_managed_player_runs_actual_csharp_and_requires_trust() -> Result<()>
         dir.join("v1/MoveCube.cs.dll"),
         t.0.join("scripts/out/MoveCube.cs.dll"),
     )?;
-    let mut cfg = BuildProfiles::default();
-    cfg.selected = if cfg!(target_os = "windows") {
-        "windows-release"
-    } else {
-        "linux-release"
-    }
-    .into();
+    let cfg = BuildProfiles {
+        selected: if cfg!(target_os = "windows") {
+            "windows-release"
+        } else {
+            "linux-release"
+        }
+        .into(),
+        ..Default::default()
+    };
     let b = build_selected(&t.0, &cfg)?;
     let manifest: Manifest = serde_json::from_slice(&fs::read(b.directory.join(MANIFEST))?)?;
     assert!(manifest.managed_scripts);
