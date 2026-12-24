@@ -2243,7 +2243,20 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 40);
+        let tools = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 43);
+        let names = tools
+            .iter()
+            .map(|tool| tool["name"].as_str().expect("tool name"))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(names.len(), tools.len(), "tool names must be unique");
+        for name in [
+            "agent_presence_connect",
+            "agent_presence_disconnect",
+            "agent_presence_status",
+        ] {
+            assert!(names.contains(name), "missing presence tool {name}");
+        }
     }
 
     #[test]
