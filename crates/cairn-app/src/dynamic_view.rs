@@ -506,7 +506,9 @@ mod tests {
         assert_eq!(bytes.len(), 320 * 180 * 4);
         assert!(
             bytes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|p| p[0] != bytes[0] || p[1] != bytes[1] || p[2] != bytes[2])
         );
         println!(

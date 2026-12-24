@@ -40,21 +40,18 @@ fn hit(
     origin: Vec3,
     ray: Vec3,
     blocker: Vec3,
-    n: Vec3,
-    l: Vec3,
-    fw: Vec3,
-    bias: f32,
-    thickness: f32,
-    foot: f32,
+    directions: [Vec3; 3],
+    limits: [f32; 3],
 ) -> f32 {
+    let [n, l, fw] = directions;
+    let [bias, thickness, foot] = limits;
     let height = (blocker - receiver).dot(n);
     let along = (blocker - origin).dot(l);
     let gap = (ray - blocker).dot(fw);
     let lateral = (blocker - ray + fw * gap).length();
     let side = (blocker - (origin + l * along)).length();
     if !(height > bias * 1.35
-        && along >= START * 0.65
-        && along <= REACH
+        && (START * 0.65..=REACH).contains(&along)
         && gap >= -0.003
         && gap < thickness
         && lateral <= foot
@@ -112,12 +109,8 @@ fn visibility(cam: Cam, ij: IVec2, size: IVec2, n: Vec3, depth: impl Fn(IVec2) -
             origin,
             ray,
             reconstruct(cam, q, dims, qd),
-            normal,
-            l,
-            fw,
-            bias,
-            thickness,
-            foot,
+            [normal, l, fw],
+            [bias, thickness, foot],
         ));
     }
     (1. - best * (1. - smooth(NEAR, FAR, eye_dist))).clamp(0., 1.)

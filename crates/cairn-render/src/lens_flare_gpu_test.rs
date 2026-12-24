@@ -69,8 +69,10 @@ fn lens_flare_depth_and_hdr_gpu() -> anyhow::Result<()> {
     let base = render(&clear, None, ShadingMode::Shaded, "lens-before")?;
     let active = render(&clear, high, ShadingMode::Shaded, "lens-after")?;
     let visible_pixels = active
-        .chunks_exact(4)
-        .zip(base.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(base.as_chunks::<4>().0.iter())
         .filter(|(a, b)| {
             u16::from(a[0]) > u16::from(b[0]) + 1
                 || u16::from(a[1]) > u16::from(b[1]) + 1
@@ -84,8 +86,10 @@ fn lens_flare_depth_and_hdr_gpu() -> anyhow::Result<()> {
     );
     assert!(
         active
-            .chunks_exact(4)
-            .zip(base.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(base.as_chunks::<4>().0.iter())
             .all(|(a, b)| a[3] == b[3]),
         "alpha must be preserved"
     );

@@ -331,10 +331,11 @@ pub(super) fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
 }
 
 pub(super) fn camera_for_playground() -> FlyCamera {
-    let mut c = FlyCamera::default();
-    c.position = Vec3::new(0., 13., 20.);
-    c.pitch = -0.52;
-    c
+    FlyCamera {
+        position: Vec3::new(0., 13., 20.),
+        pitch: -0.52,
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]

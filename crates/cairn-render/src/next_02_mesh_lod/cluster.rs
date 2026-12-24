@@ -301,7 +301,9 @@ mod tests {
         // Every visible triangle (and no outside triangle) survived on the
         // synthetic split scene. Original ordering was deliberately interleaved.
         let expected: Vec<_> = indices
-            .chunks_exact(6)
+            .as_chunks::<6>()
+            .0
+            .iter()
             .flat_map(|t| t[..3].iter().copied())
             .collect();
         assert_eq!(multiset(&visible_idx), multiset(&expected));

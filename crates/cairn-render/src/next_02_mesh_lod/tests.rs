@@ -477,7 +477,7 @@ fn clusters_preserve_material_and_u32_indices_in_worker_cooker() {
     let mut seen = 0;
     for r in slices {
         for &v in &cooked.indices[r.start as usize..r.end as usize] {
-            assert!(v >= 65536 && v < 65536 + 2048 * 3);
+            assert!((65536..65536 + 2048 * 3).contains(&v));
             assert!(mesh.vertices[v as usize].position[0] < 1.);
             seen += 1;
         }

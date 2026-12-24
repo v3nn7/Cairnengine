@@ -54,10 +54,10 @@ impl Default for McpEngineState {
 
 impl McpEngineState {
     fn detach_presence(&mut self) {
-        if let Some((publisher, key)) = self.presence.take() {
-            if let Err(e) = publisher.send(key, None) {
-                log::debug!("Presence disconnect: {e}");
-            }
+        if let Some((publisher, key)) = self.presence.take()
+            && let Err(e) = publisher.send(key, None)
+        {
+            log::debug!("Presence disconnect: {e}");
         }
     }
 

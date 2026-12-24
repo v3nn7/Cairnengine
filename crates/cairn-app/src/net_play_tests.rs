@@ -24,8 +24,10 @@ fn scene_replication_never_mutates_authored_entities() {
     let mut scene = playground();
     let ground = scene.entities[0].clone();
     let mut p = Presentation::default();
-    let mut actor = EntityState::default();
-    actor.position = [2., 0.5, 4.];
+    let mut actor = EntityState {
+        position: [2., 0.5, 4.],
+        ..Default::default()
+    };
     p.sync(&mut scene, 1, [(1, actor), (2, actor)]);
     let id = p.local[&1];
     assert_ne!(id, ground.id);
