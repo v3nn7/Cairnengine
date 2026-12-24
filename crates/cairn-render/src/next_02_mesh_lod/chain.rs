@@ -124,10 +124,9 @@ impl IndexLods {
                     }
                     if let std::collections::btree_map::Entry::Vacant(slot) =
                         clusters.entry((r.start, r.end))
+                        && let Some(tree) = Tree::append(&mesh.vertices, r.clone(), &mut indices)?
                     {
-                        if let Some(tree) = Tree::append(&mesh.vertices, r.clone(), &mut indices)? {
-                            slot.insert(tree);
-                        }
+                        slot.insert(tree);
                     }
                 }
             }

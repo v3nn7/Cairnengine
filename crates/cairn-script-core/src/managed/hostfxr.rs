@@ -242,10 +242,10 @@ impl Host {
             return Err(err("managed bridge ABI mismatch"));
         }
         Ok(Self {
-            open: unsafe { std::mem::transmute(resolve("Open")?) },
-            tick: unsafe { std::mem::transmute(resolve("Tick")?) },
-            close: unsafe { std::mem::transmute(resolve("Close")?) },
-            error: unsafe { std::mem::transmute(resolve("LastError")?) },
+            open: unsafe { std::mem::transmute::<*mut c_void, Open>(resolve("Open")?) },
+            tick: unsafe { std::mem::transmute::<*mut c_void, Tick>(resolve("Tick")?) },
+            close: unsafe { std::mem::transmute::<*mut c_void, DropInstance>(resolve("Close")?) },
+            error: unsafe { std::mem::transmute::<*mut c_void, ErrorText>(resolve("LastError")?) },
             _library: library,
         })
     }
