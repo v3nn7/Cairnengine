@@ -68,11 +68,10 @@ impl ProfileMenu {
                         ctx,
                         "Retain asset PAK alongside loose files",
                         current.keep_pak,
-                    ) {
-                        if let Some(v) = cfg.profiles.iter_mut().find(|x| x.name == current.name) {
-                            v.keep_pak = !v.keep_pak;
-                            changed = true;
-                        }
+                    ) && let Some(v) = cfg.profiles.iter_mut().find(|x| x.name == current.name)
+                    {
+                        v.keep_pak = !v.keep_pak;
+                        changed = true;
                     }
                     if begin_menu(ctx, "Duplicate selected profile") {
                         rimgui::input_text_hint(

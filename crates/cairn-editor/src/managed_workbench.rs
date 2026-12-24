@@ -49,9 +49,9 @@ impl ManagedWorkbench {
         dt: f32,
         elapsed: f32,
         input: u32,
-        hot_reload: bool,
-        poll_ms: u32,
+        reload: (bool, u32),
     ) -> Vec<(LogLevel, String)> {
+        let (hot_reload, poll_ms) = reload;
         let mut frames = BTreeMap::<String, Vec<Frame>>::new();
         for e in &scene.entities {
             let Some(name) = e

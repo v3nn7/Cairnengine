@@ -1019,12 +1019,8 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
             self.script_editor_path = format!("scripts/PlayerController.{}", lang.extension());
         }
         match managed_authoring::script_path(&self.project_root(), &self.script_editor_path, true)
-            .and_then(|full| {
-                Ok(cairn_base::atomic_write(
-                    &full,
-                    self.script_editor_buffer.as_bytes(),
-                )?)
-            }) {
+            .and_then(|full| cairn_base::atomic_write(&full, self.script_editor_buffer.as_bytes()))
+        {
             Ok(()) => {
                 self.script_build_status = "Saved".to_string();
                 let p = self.script_editor_path.clone();

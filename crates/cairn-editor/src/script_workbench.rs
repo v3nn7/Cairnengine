@@ -389,7 +389,7 @@ impl ScriptWorkbench {
             };
             let logs = self
                 .managed
-                .tick(&root, scene, dt, elapsed, input, hot_reload, poll_ms);
+                .tick(&root, scene, dt, elapsed, input, (hot_reload, poll_ms));
             self.reload_status = self.managed.status();
             logs
         }
@@ -419,9 +419,9 @@ impl ScriptWorkbench {
                 }
             }
             self.groups.retain(|name, _| frames.contains_key(name));
-            let mut logs = self
-                .managed
-                .tick(&root, scene, dt, elapsed, input, hot_reload, poll_ms);
+            let mut logs =
+                self.managed
+                    .tick(&root, scene, dt, elapsed, input, (hot_reload, poll_ms));
             let mut deltas = Vec::<(u64, ScriptTransformDelta)>::new();
             for (name, frame) in frames {
                 let path = root.join("scripts").join("out").join(format!("{name}.dll"));
@@ -625,8 +625,10 @@ mod tests {
             name: "cs:MoveProbe".into(),
             enabled: true,
         });
-        let mut bench = ScriptWorkbench::default();
-        bench.trusted = root.canonicalize().ok();
+        let mut bench = ScriptWorkbench {
+            trusted: root.canonicalize().ok(),
+            ..Default::default()
+        };
         bench.begin(Some(&root));
         let logs = bench.tick(Some(&root), &mut scene, 0.5, 0.5, false, false, 200, 0);
         assert!(
