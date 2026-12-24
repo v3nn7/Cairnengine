@@ -3,6 +3,43 @@ use super::*;
 use cairn_collab::next_39_inventory_replication::InventoryReplica;
 
 #[test]
+fn direct_server_admission_accepts_native_and_disabled_but_rejects_enabled_csharp() -> Result<()> {
+    use cairn_scene::scene::ScriptComponent;
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let root = std::env::temp_dir().join(format!("cairn_server_admission_{}_{stamp}",std::process::id()));
+    std::fs::create_dir(&root)?;
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) { let _=std::fs::remove_dir_all(&self.0); }
+    }
+    let _scratch=Scratch(root.clone());
+    let meta=cairn_tools::ProjectManifest::new("Server admission");
+    meta.save(&root)?;
+    let entry=root.join(&meta.entry_scene);
+    std::fs::create_dir_all(entry.parent().unwrap())?;
+    let mut scene=Scene::default_demo();
+    let launch=|flag:&str,path:&Path| {
+        super::run([flag.to_owned(),path.to_string_lossy().into_owned(),
+            "--port".into(),"0".into(),"--ticks".into(),"1".into()])
+    };
+    scene.save(&entry)?;
+    launch("--project", &root)?;
+    scene.entities[0].script=Some(ScriptComponent{name:"NativeController".into(),enabled:true});
+    scene.save(&entry)?;
+    launch("--scene",&entry)?;
+    scene.entities[0].script=Some(ScriptComponent{name:"cs:MoveProbe".into(),enabled:false});
+    scene.save(&entry)?;
+    launch("--project",&root)?;
+    scene.entities[0].script.as_mut().unwrap().enabled=true;
+    scene.save(&entry)?;
+    for (flag,path) in [("--project",root.as_path()),("--scene",entry.as_path())] {
+        let err=launch(flag,path).expect_err("enabled C# must not start a dedicated host");
+        assert!(err.to_string().contains("C# gameplay is not implemented for the dedicated server"));
+    }
+    Ok(())
+}
+
+#[test]
 fn headless_two_tcp_clients_receive_scoped_inventories_voxel_edits_and_interpolated_snapshots()
 -> Result<()> {
     let mut h = MultiplayerHost::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), "integration")?;

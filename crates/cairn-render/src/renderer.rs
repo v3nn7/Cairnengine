@@ -12,6 +12,7 @@ use crate::camera_uniform::{CameraUniform, ShadingMode};
 use crate::depth::DepthTexture;
 use crate::gltf_import::import_gltf_file;
 use crate::mesh::{InstanceRaw, Vertex, unit_cube_geometry};
+pub use crate::scene_cascades::SunShadowSubmission;
 
 /// Reads back a 2D `COPY_SRC` texture into tightly packed `width * height * 4` bytes.
 pub fn readback_texture_rgba(
@@ -220,6 +221,8 @@ pub struct SceneRenderer {
     post_fx: crate::experimental_postfx::PostFx,
     exposure_ev: f32,
     spatial_aa: f32,
+    spatial_aa_mode_override: Option<crate::experimental_postfx::SpatialAaMode>,
+    contrast_sharpen_override: Option<f32>,
     water: Option<(
         wgpu::Texture,
         wgpu::TextureView,
@@ -229,8 +232,10 @@ pub struct SceneRenderer {
     water_time_override: Option<f64>,
     contact: contact_visibility::ContactPass,
     contact_enabled: bool,
+    direct_contact_override: Option<bool>,
     lod_worker: Option<crate::scene_lods::Cook>,
     lod_view: crate::next_02_mesh_lod::LodView,
+    scene_frame_cache: cairn_scene::scene_graph_eval::SceneFrameCache,
     lod_clock: std::time::Instant,
     adapter: Option<wgpu::Adapter>,
     gpu_cull: Option<crate::next_01_gpu_cull::GpuCull>,
@@ -239,6 +244,7 @@ pub struct SceneRenderer {
     particle_time: Option<f64>,
     profiler: Option<crate::next_47_gpu_timestamps::GpuPassProfiler>,
     profile_index: u64,
+    last_irradiance_weight: f32,
     capture_pool: Option<crate::next_56_transient_resources::TransientResources>,
     decals: Option<SceneDecals>,
     terrain_material: Option<crate::scene_terrain_material::Surface>,
@@ -277,6 +283,9 @@ pub struct SceneRenderer {
     meter_clock: std::time::Instant,
     bloom: Option<crate::next_55_hdr_bloom::HdrBloom>,
     bloom_settings: Option<crate::next_55_hdr_bloom::Settings>,
+    volume_vignette: Option<crate::volume_vignette::VignettePass>,
+    lens_flare: Option<crate::lens_flare::LensFlarePass>,
+    lens_flare_settings: Option<crate::lens_flare::Settings>,
     volume_lights: Option<crate::next_53_volumetric_lights::VolumePass>,
     volume_enabled: bool,
     probe_group: Option<(u64, wgpu::BindGroup)>,
@@ -453,6 +462,32 @@ impl SceneRenderer {
         }
     }
 
+    /// Preferred spacing in metres for the opt-in fixed IrradianceVolume.
+    /// The default is 2 m. An explicit 1 m preference gives small volumes more
+    /// detail within the same GPU allocation, but requires more frames to bake.
+    /// Oversized volumes automatically coarsen; streamed pages are unchanged.
+    pub fn set_local_diffuse_spacing(&mut self, metres: f32) -> bool {
+        if let Some(runtime) = &mut self.transport {
+            runtime.set_probe_spacing(metres);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Optional first-hit reflection of the sky on diffuse surfaces in the
+    /// fixed IrradianceVolume. Disabled by default; budgeted CPU probes use
+    /// at most one extra visibility query per diffuse primary hit.
+    /// Streamed pages and direct lighting are unchanged.
+    pub fn set_local_diffuse_sky_bounce(&mut self, enabled: bool) -> bool {
+        if let Some(runtime) = &mut self.transport {
+            runtime.set_sky_diffuse_bounce(enabled);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Enable temporally accumulated opaque samples in continuous, grid-free
     /// views. Screenshots, debug modes and transparent water keep spatial AA.
     pub fn set_temporal_aa(&mut self, enabled: bool) {
@@ -476,6 +511,12 @@ impl SceneRenderer {
             self.meter_key = None;
         }
     }
+    /// Optionally enable directional lens optics; visible LensFlare scene markers also opt in.
+    /// A zero-intensity override explicitly disables the effect for this view.
+    pub fn set_lens_flare(&mut self, settings: Option<crate::lens_flare::Settings>) {
+        self.lens_flare_settings = settings;
+    }
+
     pub fn set_hdr_bloom(&mut self, s: Option<crate::next_55_hdr_bloom::Settings>) {
         self.bloom_settings = s;
         if s.is_none() {
@@ -498,9 +539,31 @@ impl SceneRenderer {
     pub fn set_local_light_shadows(&mut self, enabled: bool) {
         self.local_shadow_maps_enabled = enabled;
     }
-    /// Set authored clip time for scrubbing or a reproducible still. None uses the live clock.
-    /// Times the main opaque pass, not the complete GPU frame. A backend without timestamps reports CPU encoding instead.
+    /// Diffuse source used by the last rendered view, not an estimate from scene tags.
+    pub fn last_irradiance_source(&self) -> &'static str {
+        if self.last_irradiance_weight > 0.0 {
+            "Irradiance volume + ambient fallback"
+        } else if self.last_irradiance_weight < 0.0 {
+            "Streamed irradiance + ambient fallback"
+        } else {
+            "Ambient fallback (no active probe solution)"
+        }
+    }
+
+    /// Compatibility query: main opaque pass only, including its legacy aggregate.
     pub fn opaque_pass_timing(&mut self) -> Option<crate::next_47_gpu_timestamps::ProfileSnapshot> {
+        let mut snapshot = self.render_pass_timing()?;
+        snapshot.timings.passes.retain(|p| p.name == "Cairn 3D Scene Pass");
+        snapshot.timings.total_last_ms = snapshot.timings.passes.iter().map(|p| p.last_ms).sum();
+        snapshot.timings.total_ema_ms = snapshot.timings.passes.iter().map(|p| p.ema_ms).sum();
+        for p in &mut snapshot.timings.passes {
+            p.share_of_frame = if p.ema_ms > 0.0 { 1.0 } else { 0.0 };
+        }
+        Some(snapshot)
+    }
+
+    /// Non-blocking timing of instrumented passes. Sum is not the whole GPU frame.
+    pub fn render_pass_timing(&mut self) -> Option<crate::next_47_gpu_timestamps::ProfileSnapshot> {
         self.profiler.as_mut().map(|p| {
             p.poll();
             p.snapshot()
@@ -526,7 +589,29 @@ impl SceneRenderer {
         self.pose_time = time.filter(|x| x.is_finite());
     }
     pub fn set_cascade_shadows(&mut self, enabled: bool) {
+        if self.cascades.enabled != enabled {
+            self.cascades.invalidate_cache();
+        }
         self.cascades.enabled = enabled;
+    }
+
+    /// The caller must take this ticket after recording the view and confirm
+    /// it only after submitting that encoder, in order, on the owning queue.
+    /// Callers that do not acknowledge submissions retain full CSM redraws.
+    pub fn sun_shadow_submission_ticket(&self) -> Option<SunShadowSubmission> {
+        self.cascades.pending_ticket()
+    }
+
+    pub fn confirm_sun_shadow_submission(
+        &mut self,
+        ticket: Option<SunShadowSubmission>,
+    ) {
+        self.cascades.confirm_submission(ticket);
+    }
+
+    /// Whether the last view reused the previously submitted sun depth atlas.
+    pub fn last_sun_shadow_reused(&self) -> bool {
+        self.cascades.reused()
     }
     pub fn set_cloud_quality(&mut self, quality: crate::next_04_cloud_volume::CloudQuality) {
         self.cloud_quality = quality;
@@ -563,10 +648,41 @@ impl SceneRenderer {
         };
     }
 
+    /// Choose a spatial AA alternative independently of temporal AA. None
+    /// returns control to authored Fast Approximate AA markers (default Tangent).
+    pub fn set_spatial_aa_mode(&mut self, mode: Option<crate::experimental_postfx::SpatialAaMode>) {
+        self.spatial_aa_mode_override = mode;
+    }
+
+    pub fn spatial_aa_mode_override(&self) -> Option<crate::experimental_postfx::SpatialAaMode> {
+        self.spatial_aa_mode_override
+    }
+
+    /// A finite 0–1 CAS-like strength overrides authored Contrast Sharpen
+    /// markers for this renderer. None returns control to scene authors.
+    pub fn set_contrast_sharpen(&mut self, strength: Option<f32>) {
+        self.contrast_sharpen_override = strength.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 });
+    }
+
+    pub fn contrast_sharpen_override(&self) -> Option<f32> {
+        self.contrast_sharpen_override
+    }
+
     /// Enables half-resolution geometry contact shadows on indirect lighting.
     /// Disable on constrained GPUs to skip both the geometry and visibility passes.
     pub fn set_contact_occlusion(&mut self, enabled: bool) {
         self.contact_enabled = enabled;
+    }
+
+    /// Optional direct-sun screen-space contact shadows; None respects authored
+    /// Sun Contact Shadows markers and is OFF when no marker is present.
+    /// Some(false) explicitly disables the direct layer, independently of AO.
+    pub fn set_direct_contact_shadows(&mut self, enabled: Option<bool>) {
+        self.direct_contact_override = enabled;
+    }
+
+    pub fn direct_contact_shadows_override(&self) -> Option<bool> {
+        self.direct_contact_override
     }
 
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
@@ -1058,6 +1174,8 @@ impl SceneRenderer {
             post_fx: crate::experimental_postfx::PostFx::new(device, target_format),
             exposure_ev: 0.0,
             spatial_aa: 1.0,
+            spatial_aa_mode_override: None,
+            contrast_sharpen_override: None,
             water: None,
             water_started: std::time::Instant::now(),
             water_time_override: None,
@@ -1076,12 +1194,15 @@ impl SceneRenderer {
             particle_time: None,
             lod_worker: None,
             lod_view: Default::default(),
+            scene_frame_cache: Default::default(),
             lod_clock: std::time::Instant::now(),
             contact_enabled: true,
+            direct_contact_override: None,
             decals,
             terrain_material,
             profiler: None,
             profile_index: 0,
+            last_irradiance_weight: 0.0,
             capture_pool: None,
             show_grid: true,
             camera_buffer,
@@ -1114,6 +1235,9 @@ impl SceneRenderer {
             meter_clock: std::time::Instant::now(),
             bloom: None,
             bloom_settings: None,
+            volume_vignette: None,
+            lens_flare: None,
+            lens_flare_settings: None,
             volume_lights: None,
             volume_enabled: false,
             temporal: None,
@@ -1217,6 +1341,7 @@ impl SceneRenderer {
         }
     }
     pub fn reload_project_models(&mut self) {
+        self.cascades.invalidate_cache();
         self.apply_project_sky();
         self.mesh_cache.clear();
         self.lod_view.reset();
@@ -1386,9 +1511,34 @@ impl SceneRenderer {
         scene: &Scene,
         shading_mode: ShadingMode,
     ) {
+        // Acquire the persistent scene cache before doing any view work. A
+        // full comparison against public entity fields catches script edits,
+        // reparenting, scene reload, Play/Stop and Undo without an epoch API.
+        let mut frame_cache = std::mem::take(&mut self.scene_frame_cache);
+        let frame_valid = frame_cache.refresh(scene).is_ok();
+        let frame_visible = |id| {
+            if frame_valid {
+                frame_cache.is_visible(id).unwrap_or(false)
+            } else {
+                scene.is_effectively_visible(id)
+            }
+        };
+        let frame_world = |id| {
+            if frame_valid {
+                frame_cache.world_matrix(id).unwrap_or(glam::Mat4::IDENTITY)
+            } else {
+                scene.world_matrix(id)
+            }
+        };
         let aspect = width.max(1) as f32 / height.max(1) as f32;
         let contacts = self.contact_enabled
             && !matches!(shading_mode, ShadingMode::Unlit | ShadingMode::Normals);
+        let direct_contacts = matches!(shading_mode, ShadingMode::Shaded | ShadingMode::ShadedWire | ShadingMode::SunVisibility)
+            && device.limits().max_color_attachment_bytes_per_sample >= 8
+            && self.direct_contact_override.unwrap_or_else(|| scene.entities.iter().any(|e| {
+                frame_visible(e.id) && ((!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("SunContactShadows"))
+                    || e.extra_components.iter().any(|c| c.eq_ignore_ascii_case("Sun Contact Shadows")))
+            }));
         let mut cam_uniform = CameraUniform::from_camera_and_scene_with_options(
             camera,
             scene,
@@ -1398,11 +1548,14 @@ impl SceneRenderer {
         );
         // Unused alpha of the ambient radiance uniform; never change its RGB radiance.
         cam_uniform.ambient_color[3] = if contacts { 1.0 } else { 0.0 };
+        // Negative unused sun alpha explicitly opts into B-channel SSCS. Ordinary
+        // cameras use positive alpha, and auxiliary captures reset it separately.
+        cam_uniform.sun_color[3] = if direct_contacts { -1.0 } else { 1.0 };
         cam_uniform.sun_dir[3] = self.sun_angular_radius;
         let has_volume = self.transport_strength > 0.0
             && self.transport.is_some()
             && scene.entities.iter().any(|e| {
-                e.tag.eq_ignore_ascii_case("IrradianceVolume") && scene.is_effectively_visible(e.id)
+                e.tag.eq_ignore_ascii_case("IrradianceVolume") && frame_visible(e.id)
             });
         let has_pages = !has_volume
             && self.transport_strength > 0.0
@@ -1410,7 +1563,7 @@ impl SceneRenderer {
             && scene.entities.iter().any(|e| {
                 !e.has_mesh_renderer
                     && e.tag.eq_ignore_ascii_case("StreamedIrradiance")
-                    && scene.is_effectively_visible(e.id)
+                    && frame_visible(e.id)
             });
         if (has_volume || has_pages) && !self.snapshot_enabled {
             // Models may have been prepared to frame the camera before a scene was rendered.
@@ -1424,13 +1577,13 @@ impl SceneRenderer {
         let water_marker = scene
             .entities
             .iter()
-            .find(|e| e.tag.eq_ignore_ascii_case("water") && scene.is_effectively_visible(e.id))
-            .map(|e| scene.world_matrix(e.id))
+            .find(|e| e.tag.eq_ignore_ascii_case("water") && frame_visible(e.id))
+            .map(|e| frame_world(e.id))
             .filter(|m| m.is_finite());
         let streaming = scene.entities.iter().any(|e| {
             !e.has_mesh_renderer
                 && e.tag.eq_ignore_ascii_case("TextureStreaming")
-                && scene.is_effectively_visible(e.id)
+                && frame_visible(e.id)
         });
         if streaming != self.texture_streams.is_some() {
             self.reload_project_models();
@@ -1442,7 +1595,7 @@ impl SceneRenderer {
             .filter(|e| {
                 e.has_mesh_renderer
                     && e.tag.eq_ignore_ascii_case("Foliage")
-                    && scene.is_effectively_visible(e.id)
+                    && frame_visible(e.id)
             })
             .map(|e| e.id)
             .collect();
@@ -1453,7 +1606,7 @@ impl SceneRenderer {
             .filter(|e| {
                 e.has_mesh_renderer
                     && e.tag.eq_ignore_ascii_case("TerrainLayers")
-                    && scene.is_effectively_visible(e.id)
+                    && frame_visible(e.id)
             })
             .map(|e| e.id)
             .collect();
@@ -1468,7 +1621,7 @@ impl SceneRenderer {
             e.has_mesh_renderer
                 && !e.tag.eq_ignore_ascii_case("water")
                 && !e.tag.eq_ignore_ascii_case("IrradianceVolume")
-                && scene.is_effectively_visible(e.id)
+                && frame_visible(e.id)
         }) {
             let key = entity
                 .mesh_path
@@ -1480,7 +1633,7 @@ impl SceneRenderer {
                 skin_ids.insert(entity.id);
             }
             let instance = InstanceRaw {
-                model: scene.world_matrix(entity.id).to_cols_array_2d(),
+                model: frame_world(entity.id).to_cols_array_2d(),
                 color: [entity.color[0], entity.color[1], entity.color[2], 1.0],
                 pbr: [
                     entity.roughness.clamp(0.04, 1.0),
@@ -1640,6 +1793,7 @@ impl SceneRenderer {
                 cam_uniform.sky_color[3] = -self.transport_strength;
             }
         }
+        self.last_irradiance_weight = cam_uniform.sky_color[3];
         if !fol_ids.is_empty() && self.stands.is_none() {
             let src = crate::forward_source::runtime_source(
                 self.transport.is_some(),
@@ -1697,7 +1851,7 @@ impl SceneRenderer {
             && scene.entities.iter().any(|e| {
                 !e.has_mesh_renderer
                     && e.tag.eq_ignore_ascii_case("CloudLayer")
-                    && scene.is_effectively_visible(e.id)
+                    && frame_visible(e.id)
             });
         let use_temporal = self.temporal_enabled
             && shading_mode == ShadingMode::Shaded
@@ -1749,6 +1903,8 @@ impl SceneRenderer {
             vertices: wgpu::Buffer,
             indices: wgpu::Buffer,
             range: std::ops::Range<u32>,
+            // Optional cluster subset applies only to the camera's opaque pass.
+            visible_clusters: Option<Vec<std::ops::Range<u32>>>,
             format: wgpu::IndexFormat,
             start: u32,
             count: u32,
@@ -1780,6 +1936,9 @@ impl SceneRenderer {
             self.lod_view
                 .begin_frame(self.asset_epoch, camera, [width, height], dt);
         let mut prepared = Vec::new();
+        // Bounded per-frame CPU cost independently of the scene's entity count.
+        let mut cluster_queries_left = 32;
+        let cluster_view_proj = glam::Mat4::from_cols_array_2d(&cam_uniform.view_proj);
         for (path, bucket) in grouped {
             let foliage = bucket.first().is_some_and(|(id, _)| {
                 self.stands
@@ -1824,6 +1983,7 @@ impl SceneRenderer {
                                 vertices: vertices.clone(),
                                 indices: skin.indices.clone(),
                                 range: range.clone(),
+                                visible_clusters: None,
                                 format: wgpu::IndexFormat::Uint32,
                                 start,
                                 count: 1,
@@ -1870,6 +2030,21 @@ impl SceneRenderer {
                             instance.pbr[1] = part.material.metallic_factor;
                             instance
                         }));
+                        let visible_clusters = if count == 1
+                            && cluster_queries_left > 0
+                            && shading_mode == ShadingMode::Shaded
+                            && !self.offline_probes
+                            && !foliage && !terrain
+                            && stable_objects.contains(&bucket[0].0)
+                            && let Some(lods) = mesh.lod.as_ref()
+                            && lods.has_clusters()
+                        {
+                            cluster_queries_left -= 1;
+                            lods.visible_cluster_ranges(
+                                pi, level as u8, cluster_view_proj,
+                                glam::Mat4::from_cols_array_2d(&bucket[0].1.model),
+                            )
+                        } else { None };
                         prepared.push(PreparedDraw {
                             foliage,
                             terrain,
@@ -1885,6 +2060,7 @@ impl SceneRenderer {
                                 .as_ref()
                                 .and_then(|r| r.range(pi, level as u8))
                                 .unwrap_or_else(|| part.indices.clone()),
+                            visible_clusters,
                             format: wgpu::IndexFormat::Uint32,
                             start,
                             count,
@@ -1904,6 +2080,7 @@ impl SceneRenderer {
                     vertices: self.vertex_buffer.clone(),
                     indices: self.index_buffer.clone(),
                     range: 0..self.index_count,
+                    visible_clusters: None,
                     format: wgpu::IndexFormat::Uint16,
                     start: instances.len() as u32,
                     count,
@@ -1933,8 +2110,8 @@ impl SceneRenderer {
 
         let instance_buffer = self.instance_buffer.clone();
 
-        if contacts && !prepared.is_empty() {
-            self.contact.resize(device, width, height);
+        if direct_contacts || (contacts && !prepared.is_empty()) {
+            self.contact.resize(device, width, height, direct_contacts);
             self.contact.record_with(
                 encoder,
                 &self.camera_bind_group,
@@ -1961,6 +2138,8 @@ impl SceneRenderer {
                     }
                 },
             );
+        } else {
+            self.contact.release_direct(device);
         }
 
         if let Some(local) = self.local_shadows.as_mut() {
@@ -2014,9 +2193,44 @@ impl SceneRenderer {
         let cascade_count =
             self.cascades
                 .update(queue, camera, aspect, scene.sun_direction, &cam_uniform);
-        // 1. Directional Sun Shadow Pass
-        {
-            let mut shadow_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        // Only immutable vertex/index streams belonging to static, rigid
+        // casters can reuse the atlas. Any uncertainty fails open to a fresh
+        // CSM draw. Keep the receiver uniform update above even on a hit.
+        let cacheable_csm = cascade_count > 0
+            && frame_valid
+            && shading_mode == ShadingMode::Shaded
+            && !self.offline_probes
+            && skin_ids.is_empty()
+            && fol_ids.is_empty()
+            && terr_ids.is_empty()
+            && self.stands.as_ref().is_none_or(|f| f.authored.is_empty())
+            && packed_ids.iter().all(|id| stable_objects.contains(id))
+            && prepared.iter().all(|d| !d.foliage && !d.terrain
+                && d.vertices.usage() == wgpu::BufferUsages::VERTEX
+                && d.indices.usage() == wgpu::BufferUsages::INDEX);
+        let reuse_csm = if cacheable_csm {
+            self.cascades.reuse_static_atlas(
+                camera, aspect, scene.sun_direction, self.asset_epoch, &instances,
+                prepared.iter().map(|d| crate::scene_cascades::StaticDrawStamp {
+                    vertex: d.vertices.clone(), index: d.indices.clone(),
+                    index_width: if d.format == wgpu::IndexFormat::Uint16 { 16 } else { 32 },
+                    range: d.range.clone(), start: d.start, count: d.count,
+                }),
+            )
+        } else {
+            self.cascades.invalidate_cache();
+            false
+        };
+        let mut profile = self
+            .profiler
+            .get_or_insert_with(|| {
+                crate::next_47_gpu_timestamps::GpuPassProfiler::new(device, queue)
+            })
+            .begin_frame(self.profile_index, encoder);
+        self.profile_index = self.profile_index.wrapping_add(1);
+        // 1. Directional Sun Shadow Pass (unless an acknowledged static atlas is identical).
+        if !reuse_csm {
+            let mut shadow_pass = profile.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Cairn Sun Shadow Pass"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -2090,7 +2304,7 @@ impl SceneRenderer {
             && scene.entities.iter().any(|e| {
                 !e.has_mesh_renderer
                     && e.tag.eq_ignore_ascii_case("ReflectionProbe")
-                    && scene.is_effectively_visible(e.id)
+                    && frame_visible(e.id)
             });
         let authored = if reflection_marked {
             crate::scene_reflections::authored(scene, self.asset_epoch)
@@ -2150,7 +2364,7 @@ impl SceneRenderer {
                     }
                 }
                 self.probe_group = None;
-                if let Some(atlas) = orbit.bake(encoder, &a.set, &draws) {
+                if let Some(atlas) = orbit.bake(profile.encoder(), &a.set, &draws) {
                     let mut e = vec![
                         wgpu::BindGroupEntry {
                             binding: 0,
@@ -2211,9 +2425,28 @@ impl SceneRenderer {
                     })
                     .collect();
                 mirrored_vp =
-                    Some(orbit.planar(encoder, self.planar_surface.as_ref().unwrap(), y, &draws));
+                    Some(orbit.planar(profile.encoder(), self.planar_surface.as_ref().unwrap(), y, &draws));
             }
         }
+        let legacy_bloom = self.bloom_settings.or_else(|| {
+            scene
+                .entities
+                .iter()
+                .any(|e| {
+                    !e.has_mesh_renderer
+                        && e.tag.eq_ignore_ascii_case("Bloom")
+                        && frame_visible(e.id)
+                })
+                .then(Default::default)
+        });
+        let post_volume = if shading_mode == ShadingMode::Shaded {
+            scene.camera_post_process(camera.position, cairn_components::comp_post_process::PostProcessSettings {
+                exposure: self.exposure_ev,
+                bloom_intensity: legacy_bloom.map_or(0.0, |b| b.intensity),
+                bloom_threshold: legacy_bloom.map_or(1.0, |b| b.threshold),
+                ..Default::default()
+            })
+        } else { None };
         let settings = if shading_mode == ShadingMode::Shaded {
             crate::experimental_postfx::Settings {
                 aa: if temporal_frame.is_some() {
@@ -2221,7 +2454,7 @@ impl SceneRenderer {
                 } else {
                     self.spatial_aa
                 },
-                ..crate::experimental_postfx::Settings::filmic(self.exposure_ev)
+                ..crate::experimental_postfx::Settings::filmic(post_volume.map_or(self.exposure_ev, |v| v.exposure))
             }
         } else {
             crate::experimental_postfx::Settings::BYPASS
@@ -2247,7 +2480,7 @@ impl SceneRenderer {
             self.gpu_cull.as_mut().and_then(|c| {
                 c.record(
                     queue,
-                    encoder,
+                    profile.encoder(),
                     &f,
                     instances.len(),
                     prepared.iter().map(|d| crate::next_01_gpu_cull::Draw {
@@ -2267,15 +2500,38 @@ impl SceneRenderer {
                 .decals
                 .as_mut()
                 .is_some_and(|d| d.prepare(device, queue, self.contact.signal(), scene));
+        let sharpen = if shading_mode == ShadingMode::Shaded {
+            self.contrast_sharpen_override.unwrap_or_else(|| {
+                if scene.entities.iter().any(|e| frame_visible(e.id)
+                    && ((!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("ContrastSharpen"))
+                        || e.extra_components.iter().any(|c| c.eq_ignore_ascii_case("Contrast Sharpen")))) {
+                    0.35
+                } else { 0.0 }
+            })
+        } else { 0.0 };
+        self.post_fx.set_contrast_sharpen(sharpen);
+        use crate::experimental_postfx::SpatialAaMode;
+        let spatial_mode = self.spatial_aa_mode_override.unwrap_or_else(|| {
+            if scene.entities.iter().any(|e| frame_visible(e.id)
+                && ((!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("FastApproximateAA"))
+                    || e.extra_components.iter().any(|c| c.eq_ignore_ascii_case("Fast Approximate AA")))) {
+                SpatialAaMode::FastApproximate
+            } else { SpatialAaMode::Tangent }
+        });
+        self.post_fx.set_spatial_aa_mode(spatial_mode);
         let scene_view = self.post_fx.prepare(device, width, height, settings);
         let opaque_view = temporal_frame
             .as_ref()
             .map_or(scene_view, |f| f.scene_view());
-        let clear = wgpu::Color {
-            r: scene.sky_color[0] as f64,
-            g: scene.sky_color[1] as f64,
-            b: scene.sky_color[2] as f64,
-            a: 1.0,
+        let clear = if shading_mode.is_surface_debug() {
+            wgpu::Color::BLACK
+        } else {
+            wgpu::Color {
+                r: scene.sky_color[0] as f64,
+                g: scene.sky_color[1] as f64,
+                b: scene.sky_color[2] as f64,
+                a: 1.0,
+            }
         };
         let (reflection_frame, sky_pipeline, mesh_pipeline) = if let Some((ssr, sky, mesh)) = self
             .ssr
@@ -2310,13 +2566,6 @@ impl SceneRenderer {
             .as_ref()
             .map(|frame| frame.color_attachments(clear));
         let color_attachments: &[_] = mrt.as_ref().map_or(&single[..], |v| &v[..]);
-        let mut profile = self
-            .profiler
-            .get_or_insert_with(|| {
-                crate::next_47_gpu_timestamps::GpuPassProfiler::new(device, queue)
-            })
-            .begin_frame(self.profile_index, encoder);
-        self.profile_index = self.profile_index.wrapping_add(1);
         let mut pass = profile.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Cairn 3D Scene Pass"),
             color_attachments,
@@ -2333,9 +2582,11 @@ impl SceneRenderer {
             multiview_mask: None,
         });
 
-        pass.set_pipeline(sky_pipeline);
-        pass.set_bind_group(0, &self.camera_bind_group, &[]);
-        pass.draw(0..3, 0..1);
+        if !shading_mode.is_surface_debug() {
+            pass.set_pipeline(sky_pipeline);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
 
         if !prepared.is_empty() {
             let stamp = self.decals.as_ref().filter(|_| use_decals).and_then(|d| {
@@ -2403,7 +2654,16 @@ impl SceneRenderer {
                 pass.set_vertex_buffer(2, draw.uv.slice(..));
                 pass.set_vertex_buffer(0, draw.vertices.slice(..));
                 pass.set_index_buffer(draw.indices.slice(..), draw.format);
-                if let Some(c) = &culled {
+                if let Some(ranges) = &draw.visible_clusters {
+                    // CPU-tested single-instance subset. Existing indirect draws bind
+                    // a compacted instance slice, so restore the full source stream.
+                    if !ranges.is_empty() {
+                        pass.set_vertex_buffer(1, instance_buffer.slice(..));
+                        for range in ranges {
+                            pass.draw_indexed(range.clone(), 0, draw.start..draw.start + draw.count);
+                        }
+                    }
+                } else if let Some(c) = &culled {
                     c.draw_indexed(&mut pass, ordinal)
                 } else {
                     pass.draw_indexed(draw.range.clone(), 0, draw.start..draw.start + draw.count);
@@ -2483,7 +2743,7 @@ impl SceneRenderer {
             || scene.entities.iter().any(|e| {
                 !e.has_mesh_renderer
                     && e.tag.eq_ignore_ascii_case("VolumetricLights")
-                    && scene.is_effectively_visible(e.id)
+                    && frame_visible(e.id)
             });
         if local_mist && shading_mode == ShadingMode::Shaded {
             use crate::next_53_volumetric_lights as vl;
@@ -2572,7 +2832,7 @@ impl SceneRenderer {
             .filter(|e| {
                 !e.has_mesh_renderer
                     && e.tag.eq_ignore_ascii_case("SeaSpray")
-                    && scene.is_effectively_visible(e.id)
+                    && frame_visible(e.id)
             })
             .take(8)
             .collect();
@@ -2613,7 +2873,7 @@ impl SceneRenderer {
                     .map(|e| {
                         let col = glam::Vec3::from_array(e.color);
                         Emitter {
-                            origin: scene.world_position(e.id),
+                            origin: frame_world(e.id).transform_point3(glam::Vec3::ZERO),
                             emission_rate: 30.,
                             max_particles: 192,
                             min_lifetime: 0.3,
@@ -2685,6 +2945,7 @@ impl SceneRenderer {
         } else {
             self.plane_mirror = None;
         }
+        let lens_scene_view = scene_view.clone();
         let optical_hdr = scene_view.texture().clone();
         let on = shading_mode == ShadingMode::Shaded
             && device.limits().max_storage_buffers_per_shader_stage >= 3
@@ -2692,7 +2953,7 @@ impl SceneRenderer {
                 || scene.entities.iter().any(|e| {
                     !e.has_mesh_renderer
                         && e.tag.eq_ignore_ascii_case("AutoExposure")
-                        && scene.is_effectively_visible(e.id)
+                        && frame_visible(e.id)
                 }));
         let now = std::time::Instant::now();
         let dt = (now - self.meter_clock).as_secs_f32();
@@ -2723,17 +2984,32 @@ impl SceneRenderer {
             self.meter_key = None;
             None
         };
-        let bloom = self.bloom_settings.or_else(|| {
-            scene
-                .entities
-                .iter()
-                .any(|e| {
-                    !e.has_mesh_renderer
-                        && e.tag.eq_ignore_ascii_case("Bloom")
-                        && scene.is_effectively_visible(e.id)
-                })
-                .then(Default::default)
-        });
+        // Observe the actual directional source before bloom alters its radiance.
+        // Metering deliberately precedes this optical artifact to avoid feedback.
+        let lens = if shading_mode == ShadingMode::Shaded {
+            self.lens_flare_settings.or_else(|| {
+                scene.entities.iter().any(|e| {
+                    frame_visible(e.id)
+                        && ((!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("LensFlare"))
+                            || e.extra_components.iter().any(|c| c.eq_ignore_ascii_case("Lens Flare")))
+                }).then(Default::default)
+            }).and_then(|s| crate::lens_flare::Frame::plan(camera, &cam_uniform, [width, height], s))
+        } else { None };
+        let lens = if let Some(frame) = lens {
+            if self.lens_flare.is_none() {
+                self.lens_flare = crate::lens_flare::LensFlarePass::new(device);
+            }
+            self.lens_flare.as_ref().and_then(|pass| pass.measure(device, encoder, &lens_scene_view, depth_view, frame))
+        } else { None };
+        let bloom = if let Some(v) = post_volume {
+            Some(crate::next_55_hdr_bloom::Settings {
+                intensity: v.bloom_intensity,
+                threshold: v.bloom_threshold,
+                ..legacy_bloom.unwrap_or_default()
+            }.sanitized())
+        } else {
+            legacy_bloom
+        };
         if let Some(b) = bloom.filter(|b| b.intensity > 0. && shading_mode == ShadingMode::Shaded) {
             if self.bloom.is_none() {
                 self.bloom = crate::next_55_hdr_bloom::HdrBloom::new(device).ok();
@@ -2744,9 +3020,25 @@ impl SceneRenderer {
         } else {
             self.bloom = None;
         }
+        if let (Some(pass), Some(frame)) = (&self.lens_flare, lens) {
+            pass.composite(encoder, &lens_scene_view, frame);
+        }
         self.post_fx.resolve(encoder, color_view, metered.as_ref());
+        // Already resolved display color: only an active authored vignette adds this pass.
+        // post_volume exists only for Shaded mode, so diagnostic views remain untouched.
+        if let Some(v) = post_volume.filter(|v| v.vignette_intensity > 0.0) {
+            let format = color_view.texture().format();
+            if crate::volume_vignette::VignettePass::supported(format) {
+                if self.volume_vignette.as_ref().is_none_or(|pass| pass.format() != format) {
+                    self.volume_vignette = Some(crate::volume_vignette::VignettePass::new(device, format));
+                }
+                if let Some(pass) = &mut self.volume_vignette {
+                    pass.record(device, encoder, color_view, v.vignette_intensity, v.vignette_smoothness);
+                }
+            }
+        }
 
-        if self.show_grid {
+        if self.show_grid && !shading_mode.is_surface_debug() {
             // The editor overlay is already authored in display-linear color space. Do not
             // expose/antialias it as world lighting; retain scene depth for proper occlusion.
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2774,6 +3066,7 @@ impl SceneRenderer {
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
+        self.scene_frame_cache = frame_cache;
     }
 
     /// Renders a single frame to an offscreen `Rgba8UnormSrgb` texture, reads it back to CPU, and saves PNG.

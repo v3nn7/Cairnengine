@@ -1,5 +1,6 @@
 //! Editor tooling: projects, pak archives, crypto containers, profilers, savestates, updates.
 
+pub mod agent_presence;
 pub mod asset_db;
 pub mod benchmark_runner;
 pub mod cepak_crypto;
@@ -8,11 +9,13 @@ pub mod diagnostic_dump;
 pub mod glb;
 pub mod mod_loader;
 pub mod next_48_async_asset_import;
+pub mod managed_authoring;
 pub mod next_50_project_export;
 pub mod pak;
 pub mod pak_builder;
 pub mod profiler;
 pub mod project;
+pub mod project_settings;
 pub mod replay;
 pub mod save_system;
 pub mod stat_block;
@@ -30,7 +33,7 @@ pub use cepak_crypto::{
 pub use pak::PakArchive;
 pub use profiler::{Profiler, ScopeSample};
 pub use project::{
-    PROJECT_MANIFEST_FILENAME, ProjectManifest, ProjectTemplate, init_project_git_repo,
+    PROJECT_MANIFEST_FILENAME, ProjectManifest, ProjectTemplate, ScriptLanguage, init_project_git_repo,
     set_project_git_remote,
 };
 pub use updater::{DEFAULT_UPDATE_MANIFEST_URL, UpdateManifest, UpdateStatus, check_for_updates};

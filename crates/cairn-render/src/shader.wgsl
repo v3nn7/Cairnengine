@@ -48,7 +48,7 @@ struct InstanceInput {
 };
 
 struct VertexOutput {
-    @builtin(position) clip_position: vec4<f32>,
+    @builtin(position) @invariant clip_position: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
     @location(1) world_normal: vec3<f32>,
     @location(2) local_pos: vec3<f32>,
@@ -336,6 +336,32 @@ fn surface_contact_visibility(p:vec3<f32>, dx:vec3<f32>, dy:vec3<f32>) -> f32 {
     }
     // A subpixel sliver has no matching sample: don't invent a dark halo.
     return (sum+0.001)/(weights+0.001);
+}
+
+// Depth-aware reconstruction of the independent direct contact channel.
+// The unmodified AO path reads R+G; direct SSCS uses B+G only when enabled.
+fn surface_direct_contact_visibility(p:vec3f, dx:vec3f, dy:vec3f)->f32 {
+    if !(camera.sun_color.w < 0.0) {return 1.0;}
+    let clip=camera.view_proj*vec4f(p,1.0);
+    if !(clip.w>0.00001) {return 1.0;}
+    let uv=clip.xy/clip.w*vec2f(0.5,-0.5)+0.5;
+    if !(all(uv>=vec2f(0.0)) && all(uv<vec2f(1.0))) {return 1.0;}
+    let dims=vec2i(textureDimensions(contact_visibility));
+    let xy=uv*vec2f(dims)-0.5;
+    let ij=vec2i(floor(xy));let f=fract(xy);
+    let eye=p-camera.camera_pos.xyz;let dist=max(length(eye),0.0001);
+    let dir=eye/dist;
+    let tolerance=max(0.028,dist*0.003+1.8*(abs(dot(dir,dx))+abs(dot(dir,dy))));
+    var sum=0.0;var weights=0.0;
+    for (var y=0;y<2;y++) { for(var x=0;x<2;x++) {
+        let c=clamp(ij+vec2i(x,y),vec2i(0),dims-1);
+        let sample=textureLoad(contact_visibility,c,0).rgb;
+        let tent=select(1.0-f.x,f.x,x==1)*select(1.0-f.y,f.y,y==1);
+        let error=abs(sample.y-dist)/tolerance;
+        let w=tent*exp2(-error*error);
+        sum+=sample.z*w;weights+=w;
+    }}
+    return clamp((sum+0.001)/(weights+0.001),0.0,1.0);
 }
 
 // Analytic ground/box and box/box contact ambient occlusion in approximate reflections only
@@ -756,7 +782,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         box_shadow = trace_box_shadow_soft(in.world_pos + geo_n * 0.035, l, -1, 12);
     }
     let shadow = min(map_shadow, box_shadow);
-    let sunlight = direct_ggx(n, v, l, base_color, metallic, roughness) * camera.sun_color.rgb * shadow;
+    let direct_shadow = min(shadow, surface_direct_contact_visibility(in.world_pos, dx, dy));
+    let sunlight = direct_ggx(n, v, l, base_color, metallic, roughness) * camera.sun_color.rgb * direct_shadow;
     let ambient = compute_shadow_ambient(
         camera.ambient_color.rgb,
         sky_fill,
@@ -771,7 +798,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let mirror_fresnel = mix(fresnel_v, mix(fresnel_v, vec3<f32>(1.0), 0.25 + 0.55 * pow(1.0 - ndotv, 3.0)), mirror_clear);
     let ibl_ao = mat_ao * mix(1.0, contact_ao, mix(0.85, 0.35, metallic));
     let ibl_spec = env_radiance * mirror_fresnel * ibl_strength * ibl_ao;
-    var lit = sunlight + base_color * ambient * (1.0 - metallic) + ibl_spec;
+    let diffuse_indirect = base_color * ambient * (1.0 - metallic);
+    var lit = sunlight + diffuse_indirect + ibl_spec;
 
     // Real-time local Point / Spot lights (up to 4)
     let pl_count = i32(camera.debug_flags.y + 0.5);
@@ -803,7 +831,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var final_rgb = mix(lit, horizon_col, fog);
 
     let mode = camera.debug_flags.x;
-    if (mode > 3.5) {
+    if (mode > 6.5) {
+        // The visibility applied to direct sun above, not N dot L or local lights.
+        return vec4f(vec3f(direct_shadow), 1.0);
+    } else if (mode > 5.5) {
+        // Includes the actual ambient fallback when no probe solution is active.
+        let energy = max(diffuse_indirect, vec3f(0.0));
+        return vec4f(energy / (vec3f(1.0) + energy), 1.0);
+    } else if (mode > 4.5) {
+        // Inverse VP's X/Y directions span the camera plane for both projections.
+        // No far-plane unprojection or subtraction of large world positions.
+        let forward = -normalize(cross(camera.inv_view_proj[0].xyz, camera.inv_view_proj[1].xyz));
+        let z = max(dot(in.world_pos - camera.camera_pos.xyz, forward), 0.0);
+        return vec4f(vec3f(z / (z + 10.0)), 1.0);
+    } else if (mode > 3.5) {
         // World-space normal visualization
         return vec4<f32>(n * 0.5 + 0.5, 1.0);
     } else if (mode > 2.5) {

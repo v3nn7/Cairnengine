@@ -38,6 +38,7 @@ VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_LICENSEPAGE_RADIOBUTTONS
 !insertmacro MUI_PAGE_LICENSE "${LICENSE_FILE}"
+!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -60,9 +61,11 @@ FunctionEnd
 
 ; Only owned root files are installed/removed; never delete arbitrary DLLs.
 !macro RootFiles command dir
+  ${command} "${dir}\cairn.exe"
   ${command} "${dir}\cairn-hub.exe"
   ${command} "${dir}\cairn-editor.exe"
   ${command} "${dir}\cairn-app.exe"
+  ${command} "${dir}\cairn-server.exe"
   ${command} "${dir}\cairn-mcp.exe"
   ${command} "${dir}\cairn-assets.exe"
   ${command} "${dir}\cairn_base.dll"
@@ -91,6 +94,12 @@ Section "Cairn Engine (required)" SecMain
   SetShellVarContext current
   SetOutPath "$INSTDIR"
   !insertmacro RootFiles File "${DIST_DIR}"
+!ifdef INCLUDE_MANAGED
+  SetOutPath "$INSTDIR\managed"
+  File "${DIST_DIR}\managed\Cairn.Managed.Host.dll"
+  File "${DIST_DIR}\managed\Cairn.Managed.Host.runtimeconfig.json"
+  File "${DIST_DIR}\managed\Cairn.Managed.Host.deps.json"
+!endif
   SetOutPath "$INSTDIR\examples\salt-upland"
   SetOverwrite off
   File /r "${DIST_DIR}\examples\salt-upland\*"
@@ -116,7 +125,31 @@ Section "Cairn Engine (required)" SecMain
   ${EndIf}
 SectionEnd
 
+!macro UpdateCliPath Action
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File /oname=cli-user-path.ps1 "${__FILEDIR__}\cli-user-path.ps1"
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -File "$PLUGINSDIR\cli-user-path.ps1" -Action ${Action} -InstallDirectory "$INSTDIR"'
+  Pop $0
+  ${If} $0 == 0
+    SendMessage 0xffff 0x001A 0 "STR:Environment" /TIMEOUT=2000
+  ${Else}
+    DetailPrint "Current-user PATH was not updated. The CLI is available at $INSTDIR\cairn.exe."
+  ${EndIf}
+  SetOutPath "$INSTDIR"
+!macroend
+
+Section /o "Add Cairn CLI to my user PATH" SecCliPath
+  ${If} $Portable == 0
+    !insertmacro UpdateCliPath Add
+  ${EndIf}
+SectionEnd
+
 Section "Uninstall"
+  ReadRegStr $0 HKCU "${PRODUCT_KEY}" "CliPathEntry"
+  ${If} $0 != ""
+    !insertmacro UpdateCliPath Remove
+  ${EndIf}
   SetShellVarContext current
   Delete "$DESKTOP\Cairn Hub.lnk"
   Delete "$SMPROGRAMS\Cairn Engine\Cairn Hub.lnk"
@@ -125,6 +158,10 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Cairn Engine\Uninstall Cairn Engine.lnk"
   RMDir "$SMPROGRAMS\Cairn Engine"
   !insertmacro RootFiles Delete "$INSTDIR"
+  Delete "$INSTDIR\managed\Cairn.Managed.Host.dll"
+  Delete "$INSTDIR\managed\Cairn.Managed.Host.runtimeconfig.json"
+  Delete "$INSTDIR\managed\Cairn.Managed.Host.deps.json"
+  RMDir "$INSTDIR\managed"
   Delete "$INSTDIR\Uninstall.exe"
   ; The example can be edited and saved. Keep it, and any unrelated user files.
   RMDir "$INSTDIR"

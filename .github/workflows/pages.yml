@@ -2,11 +2,19 @@ name: Deploy GitHub Pages
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
     paths:
       - "docs/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      manifest_sha256:
+        type: string
+        required: true
+    secrets:
+      R2_PUBLIC_BASE_URL:
+        required: true
 
 permissions:
   contents: read
@@ -14,7 +22,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: "pages"
+  group: pages
   cancel-in-progress: false
 
 jobs:
@@ -24,17 +32,41 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload docs artifact
-        uses: actions/upload-pages-artifact@v3
+      - uses: actions/checkout@v4
         with:
-          path: "docs"
-
+          # Releasing an older tag must never roll back the website.
+          ref: main
+      - name: Mirror the stable R2 manifest for installed Hubs
+        env:
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+          EXPECTED_SHA256: ${{ inputs.manifest_sha256 }}
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/latest.json"
+          status=404
+          if [[ -n "$R2_PUBLIC_BASE_URL" ]]; then
+            status=$(curl --proto '=https' --show-error --silent --retry 3 --max-time 30 \
+              "${R2_PUBLIC_BASE_URL%/}/releases/latest.json?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+              -o "$candidate" --write-out '%{http_code}')
+          fi
+          if [[ "$status" == 404 && -z "$EXPECTED_SHA256" ]]; then
+            # Before the first R2 release, keep the live Hub feed on docs-only deploys.
+            # Never publish a stale repository snapshot over a newer release.
+            curl --proto '=https' --fail --show-error --silent --retry 3 --max-time 30 \
+              'https://v3nn7.github.io/Cairnengine/latest.json' -o "$candidate"
+            cmp docs/latest.json "$candidate"
+          else
+            test "$status" == 200
+            cp "$candidate" docs/latest.json
+            if [[ -n "$EXPECTED_SHA256" ]]; then
+              echo "$EXPECTED_SHA256  docs/latest.json" | sha256sum --check -
+            fi
+            python3 scripts/release_manifest.py mirror
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

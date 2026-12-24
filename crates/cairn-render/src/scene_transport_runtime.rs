@@ -16,7 +16,14 @@ use glam::{UVec3, Vec3};
 
 const MAX_PROBES: usize = 512;
 const PROBES_PER_FRAME: usize = 2;
-const INITIAL_STEP: f32 = 2.0;
+const DEFAULT_STEP: f32 = 2.0;
+const MIN_STEP: f32 = 1.0;
+
+fn preferred_step(value: f32) -> Option<f32> {
+    value
+        .is_finite()
+        .then(|| value.clamp(MIN_STEP, DEFAULT_STEP))
+}
 const MAX_VOLUME_EXTENT: f32 = 1024.0;
 const MAX_COORDINATE: f32 = 1_000_000.0;
 // Default angular radius of a clear sun; caller supplies the same artist value as direct shadows.
@@ -57,7 +64,7 @@ struct GridSpec {
 }
 
 impl GridSpec {
-    fn choose(scene: &Scene, limit: usize) -> Option<Self> {
+    fn choose(scene: &Scene, limit: usize, preferred: f32) -> Option<Self> {
         // Exactly one visible, non-rendering marker is supported. Never pick
         // a different volume depending on camera position or scene draw order.
         let mut markers = scene.entities.iter().filter(|e| {
@@ -106,7 +113,7 @@ impl GridSpec {
         }
         // Adapt spacing, not crop coverage. Keep the world-aligned volume
         // centered and at least a half-cell away from its requested extent.
-        let mut step = INITIAL_STEP;
+        let mut step = preferred_step(preferred)?;
         for _ in 0..96 {
             let dimensions = (extent / step).ceil().as_uvec3() + UVec3::splat(2);
             let n = u64::from(dimensions.x) * u64::from(dimensions.y) * u64::from(dimensions.z);
@@ -145,6 +152,8 @@ struct Active {
 pub(crate) struct SceneTransportRuntime {
     buffer: wgpu::Buffer,
     max_probes: usize,
+    preferred_step: f32,
+    sky_diffuse_bounce: bool,
     active: Option<Active>,
     // Don't repeatedly construct unavailable/over-budget geometry every frame.
     // Retry once a revision, asset epoch, light or marker-derived grid changes.
@@ -195,9 +204,30 @@ impl SceneTransportRuntime {
         Some(Self {
             buffer,
             max_probes,
+            preferred_step: DEFAULT_STEP,
+            sky_diffuse_bounce: false,
             active: None,
             rejected: None,
         })
+    }
+
+    /// Prefer a smaller grid cell where the existing fixed storage budget permits.
+    /// Geometry/lighting otherwise uses exactly the same transport and samples.
+    pub(crate) fn set_probe_spacing(&mut self, value: f32) {
+        if let Some(step) = preferred_step(value) {
+            self.preferred_step = step;
+        }
+    }
+
+    /// Explicit first-hit diffuse sky reflection; not enabled by default.
+    pub(crate) fn set_sky_diffuse_bounce(&mut self, enabled: bool) {
+        if self.sky_diffuse_bounce != enabled {
+            self.sky_diffuse_bounce = enabled;
+            self.rejected = None;
+            if let Some(active) = &mut self.active {
+                active.cache.set_sky_diffuse_bounce(enabled);
+            }
+        }
     }
 
     pub(crate) fn binding(&self) -> wgpu::BindGroupEntry<'_> {
@@ -226,7 +256,7 @@ impl SceneTransportRuntime {
         lookup: impl Fn(&str) -> Option<&'a ModelSnapshot>,
         mode: TransportBakeMode,
     ) -> TransportUpdate {
-        let Some(grid) = GridSpec::choose(scene, self.max_probes) else {
+        let Some(grid) = GridSpec::choose(scene, self.max_probes, self.preferred_step) else {
             self.rejected = None;
             return self.deactivate(queue);
         };
@@ -291,7 +321,8 @@ impl SceneTransportRuntime {
                 self.rejected = Some(request);
                 return TransportUpdate::default();
             };
-            let cache = StaticSceneTransport::new(cpu_grid, Quality::Preview);
+            let mut cache = StaticSceneTransport::new(cpu_grid, Quality::Preview);
+            cache.set_sky_diffuse_bounce(self.sky_diffuse_bounce);
             self.active = Some(Active { spec: grid, cache });
             // Header with correct positive spacing + cleared whole active
             // range; old buffer suffix is ignored by WGSL dimensions.
@@ -369,7 +400,7 @@ mod tests {
     fn bounded_grid_covers_marker_and_preserves_center() {
         let mut scene = test_scene();
         scene.entities.push(marker(1));
-        let g = GridSpec::choose(&scene, MAX_PROBES).unwrap();
+        let g = GridSpec::choose(&scene, MAX_PROBES, DEFAULT_STEP).unwrap();
         let d = g.dimensions;
         assert!(d.x * d.y * d.z <= MAX_PROBES as u32);
         let span = (d - UVec3::ONE).as_vec3() * g.step;
@@ -381,18 +412,44 @@ mod tests {
     }
 
     #[test]
+    fn fine_volume_is_denser_without_exceeding_storage_budget() {
+        let mut scene = test_scene();
+        let mut e = marker(1);
+        e.scale = Vec3::new(6.0, 4.0, 6.0);
+        scene.entities.push(e);
+        let normal = GridSpec::choose(&scene, MAX_PROBES, DEFAULT_STEP).unwrap();
+        let fine = GridSpec::choose(&scene, MAX_PROBES, MIN_STEP).unwrap();
+        assert_eq!(normal.step, 2.0);
+        assert_eq!(normal.dimensions, UVec3::new(5, 4, 5));
+        assert_eq!(fine.step, 1.0);
+        assert_eq!(fine.dimensions, UVec3::new(8, 6, 8));
+        // Fine changes density, not the marker center or transport allocation.
+        let center = |g: GridSpec| g.origin + 0.5 * (g.dimensions - UVec3::ONE).as_vec3() * g.step;
+        assert!((center(normal) - center(fine)).length() < 1e-6);
+        assert!(GridSpec::choose(&scene, 8, MIN_STEP).is_none());
+        for cap in [27, 32, 100, MAX_PROBES] {
+            let g = GridSpec::choose(&scene, cap, MIN_STEP).unwrap();
+            assert!(g.dimensions.x * g.dimensions.y * g.dimensions.z <= cap as u32);
+            assert!((center(g) - scene.entities[0].position).length() < 1e-5);
+        }
+        assert_eq!(preferred_step(10.0), Some(DEFAULT_STEP));
+        assert_eq!(preferred_step(-10.0), Some(MIN_STEP));
+        assert_eq!(preferred_step(f32::NAN), None);
+    }
+
+    #[test]
     fn disabled_multiple_and_invalid_markers_do_not_activate() {
         let mut scene = test_scene();
-        assert!(GridSpec::choose(&scene, MAX_PROBES).is_none());
+        assert!(GridSpec::choose(&scene, MAX_PROBES, DEFAULT_STEP).is_none());
         let mut e = marker(1);
         e.visible = false;
         scene.entities.push(e);
-        assert!(GridSpec::choose(&scene, MAX_PROBES).is_none());
+        assert!(GridSpec::choose(&scene, MAX_PROBES, DEFAULT_STEP).is_none());
         scene.entities[0].visible = true;
         scene.entities.push(marker(2));
-        assert!(GridSpec::choose(&scene, MAX_PROBES).is_none());
+        assert!(GridSpec::choose(&scene, MAX_PROBES, DEFAULT_STEP).is_none());
         scene.entities.pop();
         scene.entities[0].scale.x = f32::NAN;
-        assert!(GridSpec::choose(&scene, MAX_PROBES).is_none());
+        assert!(GridSpec::choose(&scene, MAX_PROBES, DEFAULT_STEP).is_none());
     }
 }

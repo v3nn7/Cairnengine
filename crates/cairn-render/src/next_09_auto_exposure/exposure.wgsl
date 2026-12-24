@@ -1,6 +1,6 @@
 // Two ordered dispatches over Cairn's unexposed, scene-linear HDR attachment.
 struct Frame {
-    post: vec4f,     // existing Params: manual gain, AA, encode_srgb, padding
+    post: vec4f,     // existing Params: manual gain, AA, encode_srgb, sharpen
     limits: vec4f,   // low rank, high rank, min automatic EV, max automatic EV
     timing: vec4f,   // brighten weight, darken weight, log2(middle gray), unused
 }

@@ -328,6 +328,17 @@ float4 fs_main(VertexOutput input) : SV_Target0
     float3 final_rgb = lerp(lit, horizon_col, fog);
 
     float mode = debug_flags.x;
+    if (mode > 6.5) return float4(shadow.xxx, 1.0);
+    if (mode > 5.5) {
+        float3 energy = max(base_color * ambient * (1.0 - metallic), 0.0);
+        return float4(energy / (1.0 + energy), 1.0);
+    }
+    if (mode > 4.5) {
+        float3 x = mul(float4(1,0,0,0), inv_view_proj).xyz;
+        float3 y = mul(float4(0,1,0,0), inv_view_proj).xyz;
+        float z = max(dot(input.world_pos - camera_pos.xyz, -normalize(cross(x, y))), 0.0);
+        return float4((z / (z + 10.0)).xxx, 1.0);
+    }
     if (mode > 3.5)
     {
         return float4(n * 0.5 + 0.5, 1.0);

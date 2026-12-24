@@ -72,7 +72,7 @@ mod zip_extractor;
 
 use anyhow::Result;
 use cairn_tools::{
-    DEFAULT_UPDATE_MANIFEST_URL, ProjectManifest, ProjectTemplate, UpdateStatus, check_for_updates,
+    ProjectManifest, ProjectTemplate, ScriptLanguage, UpdateStatus, check_for_updates,
 };
 
 use cairn_render::{GpuContext, readback_texture_rgba};
@@ -422,7 +422,7 @@ impl HubState {
     }
 
     fn trigger_update_check(&mut self) {
-        let url = DEFAULT_UPDATE_MANIFEST_URL.to_string();
+        let url = self.updates_model.manifest_url();
         let current = env!("CARGO_PKG_VERSION").to_string();
         let (tx, rx) = mpsc::channel();
         self.update_state = UpdateCheckUiState::Checking;
@@ -430,7 +430,7 @@ impl HubState {
         self.notify(ToastLevel::Info, "Checking for updates...");
 
         std::thread::spawn(move || {
-            let res = check_for_updates(&current, &url).map_err(|e| format!("{e:#}"));
+            let res = check_for_updates(&current, url).map_err(|e| format!("{e:#}"));
             let _ = tx.send(res);
         });
     }
@@ -440,13 +440,16 @@ impl HubState {
         dir: &Path,
         name: &str,
         template: ProjectTemplate,
+        language: ScriptLanguage,
         auto_git: bool,
         remote_url: Option<&str>,
     ) -> Result<()> {
         if auto_git {
-            ProjectManifest::create_project_dir_with_git(dir, name, template, remote_url)?;
+            ProjectManifest::create_project_dir_with_git_and_language(
+                dir, name, template, remote_url, language,
+            )?;
         } else {
-            ProjectManifest::create_project_dir_with_template(dir, name, template)?;
+            ProjectManifest::create_project_dir_with_language(dir, name, template, language)?;
         }
         self.browser.clear_filters();
         self.catalog.add_or_update(RecentProject {
@@ -794,7 +797,7 @@ impl HubState {
                     );
                     ctx.dummy(Vec2::new(0.0, 6.0));
                     text_disabled(ctx, "Official Update Source (read-only)");
-                    text_colored(ctx, pal.col32_text_muted, DEFAULT_UPDATE_MANIFEST_URL);
+                    text_colored(ctx, pal.col32_text_muted, self.updates_model.manifest_url());
                     ctx.dummy(Vec2::new(0.0, 4.0));
                     text_disabled(
                         ctx,
@@ -812,10 +815,8 @@ impl HubState {
                     ctx.dummy(Vec2::new(0.0, 12.0));
                     match &self.update_state {
                         UpdateCheckUiState::Idle => {
-                            text_disabled(
-                                ctx,
-                                "Click 'Check for Updates' to check GitHub Releases.",
-                            );
+                            // Check once on first visit. Headless captures stay offline.
+                            action_check_updates = self.screenshot_path.is_none();
                         }
                         UpdateCheckUiState::Checking => {}
                         UpdateCheckUiState::Result(Ok(UpdateStatus::UpToDate { current })) => {
@@ -828,6 +829,7 @@ impl HubState {
                         UpdateCheckUiState::Result(Ok(UpdateStatus::UpdateAvailable {
                             latest,
                             notes,
+                            download_url,
                             ..
                         })) => {
                             text_colored(
@@ -837,6 +839,12 @@ impl HubState {
                             );
                             for line in format_changelog_lines(notes) {
                                 text_disabled(ctx, &format!("• {line}"));
+                            }
+                            if hub_updates_model::is_valid_https_url(download_url) {
+                                text(ctx, "Download for this platform");
+                                rimgui::text_wrapped(ctx, download_url);
+                            } else {
+                                text_colored(ctx, pal.col32_warning, "Invalid download URL.");
                             }
                         }
                         UpdateCheckUiState::Result(Err(err)) => {
@@ -941,7 +949,14 @@ impl HubState {
                 self.notify(ToastLevel::Warn, "Choose another project name.");
                 return;
             }
-            match self.create_and_register_project(&dir, &name, tpl, true, None) {
+            match self.create_and_register_project(
+                &dir,
+                &name,
+                tpl,
+                ScriptLanguage::NEW_PROJECT,
+                true,
+                None,
+            ) {
                 Ok(()) => {
                     self.notify(
                         ToastLevel::Ok,
@@ -966,6 +981,7 @@ impl HubState {
                     &dir,
                     &raw_name,
                     self.form.template,
+                    self.form.language,
                     self.form.auto_git,
                     remote.as_deref(),
                 ) {
@@ -1241,6 +1257,7 @@ impl ApplicationHandler for CairnHubApp {
                 remote: String::new(),
                 auto_git: true,
                 template: ProjectTemplate::Cairn3DDemo,
+                language: ScriptLanguage::NEW_PROJECT,
                 existing_path: String::new(),
             },
             update_state: UpdateCheckUiState::Idle,

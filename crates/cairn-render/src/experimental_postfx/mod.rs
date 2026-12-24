@@ -2,6 +2,23 @@
 //! See README.md for integration, especially the two input conventions.
 use wgpu::util::DeviceExt;
 
+/// Alternative current-frame spatial filters; none runs when temporal AA is active.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpatialAaMode {
+    Off,
+    #[default]
+    Tangent,
+    /// Original fast approximate anti-aliasing; FXAA-inspired, not NVIDIA code.
+    FastApproximate,
+}
+fn aa_uniform(value: f32, mode: SpatialAaMode) -> f32 {
+    match mode {
+        SpatialAaMode::Off => 0.0,
+        SpatialAaMode::Tangent => value,
+        SpatialAaMode::FastApproximate => -value,
+    }
+}
+
 pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const SHADER: &str = include_str!("resolve.wgsl");
 
@@ -59,6 +76,14 @@ impl Settings {
     }
 }
 
+fn sharpen_strength(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 struct Input {
     view: wgpu::TextureView,
     uniform: [f32; 4],
@@ -106,6 +131,8 @@ pub struct PostFx {
     pipeline: wgpu::RenderPipeline,
     format: wgpu::TextureFormat,
     input: Option<Input>,
+    contrast_sharpen: f32,
+    aa_mode: SpatialAaMode,
 }
 
 impl PostFx {
@@ -144,7 +171,21 @@ impl PostFx {
             pipeline,
             format,
             input: None,
+            contrast_sharpen: 0.0,
+            aa_mode: SpatialAaMode::Tangent,
         }
+    }
+
+    /// Select a spatial fallback. Settings::aa == 0 always disables it, including TAA frames.
+    pub fn set_spatial_aa_mode(&mut self, mode: SpatialAaMode) {
+        self.aa_mode = mode;
+    }
+
+    /// Original contrast-adaptive detail enhancement, not AMD FidelityFX CAS.
+    /// OFF at zero; strength is finite and clamped to [0,1]. It is applied only
+    /// to the scene-linear filmic path, never diagnostic/already mapped views.
+    pub fn set_contrast_sharpen(&mut self, strength: f32) {
+        self.contrast_sharpen = sharpen_strength(strength);
     }
 
     /// Render the opaque scene to this single-sampled attachment with Store.
@@ -161,7 +202,11 @@ impl PostFx {
             height: height.max(1),
             depth_or_array_layers: 1,
         };
-        let uniform = settings.uniform(self.format);
+        let mut uniform = settings.uniform(self.format);
+        uniform[1] = aa_uniform(uniform[1], self.aa_mode);
+        if settings.exposure_ev.is_some() {
+            uniform[3] = self.contrast_sharpen;
+        }
         match &mut self.input {
             Some(input) if input.view.texture().size() == size => {
                 if input.uniform != uniform {

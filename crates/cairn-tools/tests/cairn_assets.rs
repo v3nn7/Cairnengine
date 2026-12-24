@@ -224,3 +224,150 @@ fn reports_pbr_errors_and_valid_models_in_stable_path_order() {
     assert_eq!(assets[1]["path"], "z.glb");
     assert_eq!(assets[1]["errors"], json!([]));
 }
+
+fn sync_report(f: &Fixture, ok: bool) -> Value {
+    serde_json::from_slice(&f.run(&["sync", "model", "cache", "--json"], ok).stdout).unwrap()
+}
+
+#[test]
+fn sync_reuses_verified_objects_tracks_resources_and_removes_deleted_models() {
+    let f = Fixture::new("incremental");
+    let input = "source.gltf";
+    let index = f.0.join("cache/index.json");
+    let paths = f.0.join("model");
+    let first = sync_report(&f, true);
+    assert_eq!(first["imported"], json!([input]));
+    let saved = fs::read(&index).unwrap();
+    let parsed: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(
+        parsed["assets"][input]["inputs"].as_object().unwrap().len(),
+        3
+    );
+    let digest = parsed["assets"][input]["sha256"].as_str().unwrap();
+    let object = f.0.join("cache/objects").join(format!("{digest}.glb"));
+    f.run(&["check", object.to_str().unwrap()], true);
+    let next = sync_report(&f, true);
+    assert_eq!(next["unchanged"], json!([input]));
+    assert_eq!(fs::read(&index).unwrap(), saved);
+    fs::write(&object, b"broken cached bytes").unwrap();
+    assert_eq!(sync_report(&f, true)["imported"], json!([input]));
+    f.run(&["check", object.to_str().unwrap()], true);
+
+    // Same-size source dependency edit: timestamps/size alone must not produce a hit.
+    let mut buffer = fs::read(paths.join("mesh.bin")).unwrap();
+    buffer[..4].copy_from_slice(&0.5_f32.to_le_bytes());
+    fs::write(paths.join("mesh.bin"), buffer).unwrap();
+    assert_eq!(sync_report(&f, true)["imported"], json!([input]));
+    assert_ne!(fs::read(&index).unwrap(), saved);
+    assert_eq!(sync_report(&f, true)["unchanged"], json!([input]));
+
+    fs::remove_file(paths.join(input)).unwrap();
+    assert_eq!(sync_report(&f, true)["removed"], json!([input]));
+    let empty: Value = serde_json::from_slice(&fs::read(index).unwrap()).unwrap();
+    assert!(empty["assets"].as_object().unwrap().is_empty());
+    assert!(object.exists()); // old readers keep their immutable object names
+}
+
+#[test]
+fn sync_failure_is_per_asset_and_never_switches_a_working_index() {
+    let f = Fixture::new("sync-failure");
+    let index = f.0.join("cache/index.json");
+    sync_report(&f, true);
+    let previous = fs::read(&index).unwrap();
+    let source = f.0.join("model/source.gltf");
+    let mut doc: Value = serde_json::from_slice(&fs::read(&source).unwrap()).unwrap();
+    doc["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = json!(2.0);
+    fs::write(&source, doc.to_string()).unwrap();
+    fs::write(f.0.join("model/truncated.glb"), b"glTF").unwrap();
+    let result = sync_report(&f, false);
+    assert_eq!(result["committed"], false);
+    assert!(
+        result["errors"]["source.gltf"]
+            .as_str()
+            .unwrap()
+            .contains("roughnessFactor")
+    );
+    assert!(result["errors"]["truncated.glb"].is_string());
+    assert_eq!(fs::read(&index).unwrap(), previous);
+    doc["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = json!(0.2);
+    fs::write(source, doc.to_string()).unwrap();
+    fs::remove_file(f.0.join("model/truncated.glb")).unwrap();
+    assert_eq!(sync_report(&f, true)["imported"], json!(["source.gltf"]));
+}
+
+#[test]
+fn sync_rejects_bad_manifest_and_nested_or_unowned_cache() {
+    let f = Fixture::new("sync-safety");
+    f.run(&["sync", "model", "model/cache"], false);
+    assert!(!f.0.join("model/cache").exists());
+    fs::create_dir(f.0.join("elsewhere")).unwrap();
+    fs::write(f.0.join("elsewhere/personal.txt"), b"keep").unwrap();
+    f.run(&["sync", "model", "elsewhere"], false);
+    assert!(!f.0.join("elsewhere/.cairn-model-cache").exists());
+    sync_report(&f, true);
+    let index = f.0.join("cache/index.json");
+    fs::write(&index, b"broken-index").unwrap();
+    f.run(&["sync", "model", "cache"], false);
+    assert_eq!(fs::read(index).unwrap(), b"broken-index");
+}
+#[test]
+fn sync_force_rechecks_and_a_missing_or_strictly_rejected_input_preserves_index() {
+    let f = Fixture::new("force-strict");
+    let file = f.0.join("model/source.gltf");
+    let mut doc: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    doc["materials"][0]["doubleSided"] = json!(true);
+    fs::write(&file, doc.to_string()).unwrap();
+    let first = sync_report(&f, true);
+    assert!(
+        !first["warnings"]["source.gltf"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let saved = fs::read(f.0.join("cache/index.json")).unwrap();
+    let forced = f.run(&["sync", "model", "cache", "--force", "--json"], true);
+    let r: Value = serde_json::from_slice(&forced.stdout).unwrap();
+    assert_eq!(r["imported"], json!(["source.gltf"]));
+    let strict = f.run(&["sync", "model", "cache", "--strict", "--json"], false);
+    let r: Value = serde_json::from_slice(&strict.stdout).unwrap();
+    assert_eq!(r["unchanged"], json!(["source.gltf"]));
+    assert_eq!(r["committed"], false);
+    fs::remove_file(f.0.join("model/color.png")).unwrap();
+    let r = sync_report(&f, false);
+    assert!(
+        r["errors"]["source.gltf"]
+            .as_str()
+            .unwrap()
+            .contains("color.png")
+    );
+    assert_eq!(fs::read(f.0.join("cache/index.json")).unwrap(), saved);
+}
+#[test]
+fn sync_deduplicates_output_is_reproducible_and_refuses_a_second_writer() {
+    let f = Fixture::new("sync-lock-and-dedupe");
+    fs::copy(
+        f.0.join("model/source.gltf"),
+        f.0.join("model/duplicate.gltf"),
+    )
+    .unwrap();
+    let r = sync_report(&f, true);
+    assert_eq!(r["imported"], json!(["duplicate.gltf", "source.gltf"]));
+    assert_eq!(fs::read_dir(f.0.join("cache/objects")).unwrap().count(), 1);
+    let index = fs::read(f.0.join("cache/index.json")).unwrap();
+    f.run(&["sync", "model", "replica"], true);
+    assert_eq!(fs::read(f.0.join("replica/index.json")).unwrap(), index);
+    let guard = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(f.0.join("cache/.cairn-model-cache"))
+        .unwrap();
+    guard.lock().unwrap();
+    let denied = f.run(&["sync", "model", "cache"], false);
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("cache is busy"));
+    drop(guard);
+    assert_eq!(
+        sync_report(&f, true)["unchanged"],
+        json!(["duplicate.gltf", "source.gltf"])
+    );
+    assert_eq!(fs::read(f.0.join("cache/index.json")).unwrap(), index);
+}

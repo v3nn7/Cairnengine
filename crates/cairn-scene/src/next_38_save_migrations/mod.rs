@@ -233,6 +233,22 @@ pub fn encode(scene: &Scene) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Re-seal a verified scene document after a deliberate normalization of its
+/// JSON paths/metadata. The caller must decode and verify the original bytes
+/// first. Unknown fields survive; the exact edited document is checked again.
+pub fn reencode_verified_document(mut document: Value) -> Result<Vec<u8>> {
+    let fields=document.as_object_mut().context("expected scene object")?;
+    ensure!(fields.get("schema_version").and_then(Value::as_u64)==Some(SCHEMA_VERSION),"not a versioned scene document");
+    fields.remove("schema_version");fields.remove("checksum");
+    let digest=checksum(&mut document)?;
+    let fields=document.as_object_mut().unwrap();
+    fields.insert("schema_version".into(),SCHEMA_VERSION.into());
+    fields.insert("checksum".into(),digest.into());
+    let bytes=serde_json::to_vec_pretty(&document)?;
+    decode(&bytes,ReadPolicy::RequireChecksum)?;
+    Ok(bytes)
+}
+
 fn read_generation(file: File) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(MAX_SAVE_BYTES as u64 + 1)

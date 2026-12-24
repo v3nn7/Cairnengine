@@ -12,11 +12,15 @@ use std::{
 const USAGE: &str = "cairn-assets check <file.glb|folder> [--json] [--strict]
 cairn-assets pack <file.gltf|file.glb> <new.glb> [--json] [--strict]
 cairn-assets maps <file.glb> <new-folder> [--json] [--strict]
+cairn-assets sync <source-folder> <cache-folder> [--json] [--strict] [--force]
 
 check scans GLBs recursively without reading external resources.
 pack embeds a single buffer and local or base64 PNG/JPEG images.
 maps extracts original images without decoding or overwriting files.
---strict treats warnings as failures and prevents writing.
+sync incrementally packs glTF/GLB with local dependencies and validates PBR materials.
+Use a separate, dedicated cache; errors preserve the last successful index.
+--force reimports every model even when its cache inputs match.
+--strict treats warnings as failures; sync retains the last valid index.
 Exit codes: 0 passed, 1 asset failed, 2 usage or I/O failure.";
 
 #[derive(Serialize)]
@@ -199,10 +203,13 @@ enum Output<'a> {
 fn run() -> Result<ExitCode> {
     let mut json = false;
     let mut strict = false;
+    let mut force = false;
     let mut args = Vec::<PathBuf>::new();
     for arg in env::args_os().skip(1) {
         if arg == "--json" {
             json = true;
+        } else if arg == "--force" {
+            force = true;
         } else if arg == "--strict" {
             strict = true;
         } else if arg == "-h" || arg == "--help" {
@@ -212,6 +219,44 @@ fn run() -> Result<ExitCode> {
             args.push(arg.into());
         }
     }
+    if let [cmd, source, cache] = args.as_slice()
+        && cmd == Path::new("sync")
+    {
+        let report = glb::incremental::sync(source, cache, strict, force)?;
+        let mut stdout = io::stdout().lock();
+        if json {
+            serde_json::to_writer_pretty(&mut stdout, &report)?;
+            writeln!(stdout)?;
+        } else {
+            for (file, error) in &report.errors {
+                writeln!(stdout, "ERROR {file}: {error}")?;
+            }
+            for (file, warnings) in &report.warnings {
+                for warning in warnings {
+                    writeln!(stdout, "WARN {file}: {warning}")?;
+                }
+            }
+            writeln!(
+                stdout,
+                "{}: {} cooked, {} reused, {} removed; index {}",
+                if report.committed { "PASS" } else { "FAIL" },
+                report.imported.len(),
+                report.unchanged.len(),
+                report.removed.len(),
+                if report.committed {
+                    "current"
+                } else {
+                    "unchanged"
+                }
+            )?;
+        }
+        return Ok(if report.committed {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
+    ensure!(!force, "--force is for sync only");
     let mut output = None;
     let mut assets = match args.as_slice() {
         [cmd, input] if cmd == Path::new("check") => scan(input)?,

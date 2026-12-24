@@ -181,6 +181,7 @@ impl View<'_> {
         c.camera_pos = [eye.x, eye.y, eye.z, plane];
         // Contacts come from the main camera. Do not imprint them on secondary views.
         c.ambient_color[3] = 0.;
+        c.sun_color[3] = 1.; // main-view direct contact visibility is invalid in auxiliary views
         c.debug_flags[0] = 0.;
         c.debug_flags[2] = 0.;
         c.debug_flags[3] = 0.;

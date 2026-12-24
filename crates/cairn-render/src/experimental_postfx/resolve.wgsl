@@ -1,9 +1,9 @@
 // Both branches return linear display RGB. Only the final store applies sRGB.
 struct Params {
     gain: f32,          // 0 = already mapped, otherwise 2^EV
-    aa: f32,
+    aa: f32,            // 0 = off, positive = tangent, negative = fast approximate
     encode_srgb: f32,   // 1 only on plain UNORM presentation targets
-    padding: f32,
+    sharpen: f32,     // original contrast-adaptive sharpening; 0 = off
 }
 
 @group(0) @binding(0) var scene: texture_2d<f32>;
@@ -69,6 +69,23 @@ fn spatial_aa(p: vec2i, center: vec3f) -> vec3f {
         return center;
     }
 
+    // Fast approximate AA: 5 total loads; shade only mixed-axis edge coverage
+    // and isolated subpixel contrast. Preserve perfectly axis-aligned edges
+    // and one-pixel straight strokes. This is Cairn's original filter, not an
+    // implementation of the official NVIDIA FXAA reference shader.
+    if params.aa < 0.0 {
+        let gradients = abs(vec2f(e-w,s-n));
+        let slope = min(gradients.x,gradients.y) / max(max(gradients.x,gradients.y),1e-5);
+        let local_mean = 0.25 * (n+s+w+e);
+        let subpixel = smoothstep(0.10,0.50,abs(local_mean-m)/cross_span);
+        let nearest = min(min(abs(n-m),abs(s-m)),min(abs(w-m),abs(e-m)));
+        let isolated = smoothstep(0.70,0.95,nearest/cross_span);
+        let diagonal = smoothstep(0.04,0.65,slope);
+        let contrast = smoothstep(threshold,2.0*threshold,cross_span);
+        let coverage = -params.aa * contrast * subpixel * max(0.28*diagonal,0.14*isolated);
+        return mix(center,0.25*(north+south+west+east),coverage);
+    }
+
     let nw = tap(p + vec2i(-1, -1), limit);
     let ne = tap(p + vec2i( 1, -1), limit);
     let sw = tap(p + vec2i(-1,  1), limit);
@@ -115,11 +132,37 @@ fn spatial_aa(p: vec2i, center: vec3f) -> vec3f {
     return mix(smoothed, mean, 0.14 * detail * gate);
 }
 
+// A bounded, luminance-only high frequency term for existing display-linear
+// image detail. Suppress strong silhouette/high-contrast edges instead of
+// amplifying ringing. Exposure and spatial AA have already been applied.
+fn contrast_sharpen(p: vec2i, center: vec3f) -> vec3f {
+    if params.sharpen <= 0.0 || params.gain <= 0.0 { return center; }
+    let size = vec2i(textureDimensions(scene)) - 1;
+    let y = dot(center, LUMA);
+    if y <= 0.0001 { return center; }
+    let n = dot(tap(p + vec2i(0,-1), size), LUMA);
+    let s = dot(tap(p + vec2i(0, 1), size), LUMA);
+    let w = dot(tap(p + vec2i(-1,0), size), LUMA);
+    let e = dot(tap(p + vec2i( 1,0), size), LUMA);
+    let lo = min(y, min(min(n,s), min(w,e)));
+    let hi = max(y, max(max(n,s), max(w,e)));
+    let span = hi - lo;
+    let gate = 1.0 - smoothstep(0.10,0.45,span);
+    let limit = min(0.04, span * 0.25);
+    let detail = clamp(y - 0.25 * (n+s+w+e), -limit, limit);
+    let target_luma = saturate(y + params.sharpen * gate * detail);
+    // Scale rather than sharpen RGB channels individually to preserve hue.
+    let peak = max(max(center.r,center.g),max(center.b,0.0001));
+    let gain = clamp(target_luma / y, 0.0, 1.0 / peak);
+    return center * gain;
+}
+
 @fragment
 fn resolve(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let p = vec2i(pos.xy);
     let source = textureLoad(scene, p, 0);
     var color = spatial_aa(p, display_rgb(source.rgb));
+    color = contrast_sharpen(p, color);
     if params.encode_srgb > 0.0 {
         let hi = 1.055 * pow(color, vec3f(1.0 / 2.4)) - vec3f(0.055);
         color = select(hi, 12.92 * color, color <= vec3f(0.0031308));

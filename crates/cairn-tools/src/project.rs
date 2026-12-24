@@ -15,6 +15,28 @@ pub enum ProjectTemplate {
     Playground,
 }
 
+/// Source authoring preference only. Existing bindings still determine the runtime.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScriptLanguage {
+    #[default]
+    Rust,
+    #[serde(rename = "csharp")]
+    CSharp,
+}
+impl ScriptLanguage {
+    pub const NEW_PROJECT: Self = Self::CSharp;
+    pub const fn label(self) -> &'static str {
+        match self { Self::Rust => "Rust", Self::CSharp => "C#" }
+    }
+    pub const fn extension(self) -> &'static str {
+        match self { Self::Rust => "rs", Self::CSharp => "cs" }
+    }
+    pub const fn other(self) -> Self {
+        match self { Self::Rust => Self::CSharp, Self::CSharp => Self::Rust }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectManifest {
     pub name: String,
@@ -22,6 +44,8 @@ pub struct ProjectManifest {
     pub engine_version: String,
     pub entry_scene: String,
     pub description: String,
+    #[serde(default)]
+    pub script_language: ScriptLanguage,
 }
 
 impl ProjectManifest {
@@ -32,6 +56,7 @@ impl ProjectManifest {
             engine_version: env!("CARGO_PKG_VERSION").to_string(),
             entry_scene: "scenes/main.cairn_scene.json".to_string(),
             description: "Cairn Engine 3D Project".to_string(),
+            script_language: ScriptLanguage::NEW_PROJECT,
         }
     }
 
@@ -71,6 +96,17 @@ impl ProjectManifest {
         })
     }
 
+    /// Persist only the preference, preserving unrelated fields and all script assets.
+    pub fn set_script_language(root_dir: &Path, language: ScriptLanguage) -> Result<()> {
+        let path = root_dir.join(PROJECT_MANIFEST_FILENAME);
+        let raw = fs::read(&path)?;
+        let _: Self = serde_json::from_slice(&raw).context("invalid project manifest")?;
+        let mut document: serde_json::Value = serde_json::from_slice(&raw)?;
+        document["script_language"] = serde_json::to_value(language)?;
+        cairn_base::atomic_write(&path, &serde_json::to_vec_pretty(&document)?)?;
+        Ok(())
+    }
+
     /// Scaffolds a new Cairn project directory on disk and returns the manifest path.
     pub fn create_project_dir(root_dir: &Path, name: &str) -> Result<PathBuf> {
         Self::create_project_dir_with_template(root_dir, name, ProjectTemplate::Cairn3DDemo)
@@ -82,10 +118,21 @@ impl ProjectManifest {
         name: &str,
         template: ProjectTemplate,
     ) -> Result<PathBuf> {
+        Self::create_project_dir_with_language(root_dir, name, template, ScriptLanguage::NEW_PROJECT)
+    }
+
+    pub fn create_project_dir_with_language(
+        root_dir: &Path,
+        name: &str,
+        template: ProjectTemplate,
+        language: ScriptLanguage,
+    ) -> Result<PathBuf> {
         fs::create_dir_all(root_dir.join("scenes"))?;
         fs::create_dir_all(root_dir.join("assets"))?;
+        fs::create_dir_all(root_dir.join("scripts"))?;
 
         let mut manifest = Self::new(name);
+        manifest.script_language = language;
         if template == ProjectTemplate::Playground {
             manifest.description =
                 "Playground with health, a damage trigger, a checkpoint, and a cube spawner"
@@ -119,7 +166,19 @@ impl ProjectManifest {
         template: ProjectTemplate,
         remote_url: Option<&str>,
     ) -> Result<PathBuf> {
-        let manifest_path = Self::create_project_dir_with_template(root_dir, name, template)?;
+        Self::create_project_dir_with_git_and_language(
+            root_dir, name, template, remote_url, ScriptLanguage::NEW_PROJECT,
+        )
+    }
+
+    pub fn create_project_dir_with_git_and_language(
+        root_dir: &Path,
+        name: &str,
+        template: ProjectTemplate,
+        remote_url: Option<&str>,
+        language: ScriptLanguage,
+    ) -> Result<PathBuf> {
+        let manifest_path = Self::create_project_dir_with_language(root_dir, name, template, language)?;
         if let Some(url) = remote_url.map(str::trim).filter(|u| !u.is_empty()) {
             set_project_git_remote(root_dir, url);
         }
@@ -262,6 +321,16 @@ fn playground_scene() -> Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_projects_default_to_csharp_but_missing_legacy_field_is_rust() {
+        let new = ProjectManifest::new("New");
+        assert_eq!(new.script_language, ScriptLanguage::CSharp);
+        let mut old = serde_json::to_value(new).unwrap();
+        old.as_object_mut().unwrap().remove("script_language");
+        let legacy: ProjectManifest = serde_json::from_value(old).unwrap();
+        assert_eq!(legacy.script_language, ScriptLanguage::Rust);
+    }
 
     #[test]
     fn roundtrip_project_manifest() {

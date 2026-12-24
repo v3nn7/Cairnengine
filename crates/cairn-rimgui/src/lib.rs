@@ -383,16 +383,21 @@ fn transport_controls(
             ctx.same_line_ex(0.0, gap);
         }
         let pos = ctx.get_cursor_screen_pos();
+        let enabled = i == 0 || (playing && (i == 1 || paused));
+        ctx.begin_disabled(!enabled);
         if active {
             ctx.push_style_color(Col::Button, LIVE);
         }
-        if button_ex(ctx, &format!("##transport_{i}"), size) {
+        if button_ex(ctx, &format!("##transport_{i}"), size) && enabled {
             result = Some(action);
         }
         if active {
             ctx.pop_style_color(1);
         }
-        let tint = if active {
+        ctx.end_disabled();
+        let tint = if !enabled {
+            im_col32(113, 121, 136, 255)
+        } else if active {
             im_col32(255, 230, 202, 255)
         } else {
             im_col32(225, 233, 241, 255)

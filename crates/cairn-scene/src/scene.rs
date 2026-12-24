@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use cairn_components::comp_checkpoint::CheckpointComponent;
 use cairn_components::comp_health::HealthComponent;
+use cairn_components::comp_post_process::PostProcessVolumeComponent;
 use cairn_components::comp_spawner::SpawnerComponent;
 use cairn_components::comp_trigger::TriggerVolumeComponent;
 use glam::{EulerRot, Mat4, Quat, Vec3};
@@ -203,6 +204,8 @@ pub struct Entity {
     pub checkpoint: Option<CheckpointComponent>,
     #[serde(default)]
     pub spawner: Option<SpawnerComponent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_process_volume: Option<PostProcessVolumeComponent>,
     #[serde(default)]
     pub extra_components: Vec<String>,
 }
@@ -238,6 +241,7 @@ impl Entity {
             trigger: None,
             checkpoint: None,
             spawner: None,
+            post_process_volume: None,
             extra_components: Vec::new(),
         }
     }
@@ -509,20 +513,45 @@ impl Scene {
     }
 
     pub fn delete_entity_recursive(&mut self, root_id: u64) -> usize {
-        let mut to_delete = vec![root_id];
-        let mut i = 0;
-        while i < to_delete.len() {
-            let cur = to_delete[i];
-            i += 1;
-            for e in &self.entities {
-                if e.parent_id == Some(cur) && !to_delete.contains(&e.id) {
-                    to_delete.push(e.id);
-                }
+        use std::collections::{HashMap, HashSet};
+        let mut children = HashMap::<u64, Vec<u64>>::new();
+        for e in &self.entities {
+            if let Some(parent) = e.parent_id {
+                children.entry(parent).or_default().push(e.id);
+            }
+        }
+        let mut to_delete = HashSet::new();
+        let mut stack = vec![root_id];
+        while let Some(id) = stack.pop() {
+            if to_delete.insert(id) && let Some(kids) = children.get(&id) {
+                stack.extend(kids);
             }
         }
         let before = self.entities.len();
         self.entities.retain(|e| !to_delete.contains(&e.id));
-        before - self.entities.len()
+        let removed = before - self.entities.len();
+        if removed == 0 {
+            return 0;
+        }
+
+        // Animators whose roots disappear must not survive the deletion; the
+        // remaining actors may still have tracks targeting deleted descendants.
+        // Keep their state machines and clip names so the remaining graph is valid.
+        let prune = |clip: &mut crate::timeline::Timeline| {
+            clip.position_tracks.retain(|t| !to_delete.contains(&t.entity_id));
+            clip.rotation_tracks.retain(|t| !to_delete.contains(&t.entity_id));
+            clip.scale_tracks.retain(|t| !to_delete.contains(&t.entity_id));
+        };
+        self.play_animators.retain(|animator| !to_delete.contains(&animator.actor));
+        for animator in &mut self.play_animators {
+            for clip in animator.clips.values_mut() {
+                prune(clip);
+            }
+        }
+        if let Some(clip) = &mut self.play_timeline {
+            prune(clip);
+        }
+        removed
     }
 
     pub fn is_effectively_visible(&self, entity_id: u64) -> bool {

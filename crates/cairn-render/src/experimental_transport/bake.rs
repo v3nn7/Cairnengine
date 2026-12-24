@@ -49,12 +49,14 @@ pub enum Quality {
 struct Ray {
     dir: Vec3,
     area: f32,
+    sky_local: Vec3,
 }
 
 /// Precomputed quadrature. Reuse across captures for a fixed sun and quality.
 pub struct Baker {
     rays: Vec<Ray>,
     sun_rays: Vec<(Vec3, Vec3)>,
+    sky_diffuse_bounce: bool,
 }
 
 impl Baker {
@@ -88,7 +90,8 @@ impl Baker {
 
         // Keep each octahedral texel's samples contiguous. Every direction has
         // coverage, including the folded -Z corners of the map.
-        let mut rays = Vec::with_capacity(SIDE * SIDE * strata * strata);
+        let count = SIDE * SIDE * strata * strata;
+        let mut rays = Vec::with_capacity(count);
         for bin in 0..SIDE * SIDE {
             let cell = Vec2::new((bin % SIDE) as f32, (bin / SIDE) as f32);
             for sub in 0..strata * strata {
@@ -97,16 +100,39 @@ impl Baker {
                 rays.push(octahedral_ray(uv * 2.0 - 1.0));
             }
         }
-        Some(Self { rays, sun_rays })
+        Some(Self {
+            rays,
+            sun_rays,
+            sky_diffuse_bounce: false,
+        })
+    }
+
+    /// Optional direct environment reflection at the first diffuse hit.
+    /// The original cache does not include that term. One deterministic
+    /// secondary ray per primary hit with nonzero diffuse is the strict cap.
+    pub fn with_sky_diffuse_bounce(mut self, enabled: bool) -> Self {
+        self.set_sky_diffuse_bounce(enabled);
+        self
+    }
+
+    pub fn set_sky_diffuse_bounce(&mut self, enabled: bool) {
+        if enabled && !self.sky_diffuse_bounce {
+            let count = self.rays.len() as u32;
+            for (i, ray) in self.rays.iter_mut().enumerate() {
+                ray.sky_local = secondary_cosine_sample(i as u32, count);
+            }
+        }
+        self.sky_diffuse_bounce = enabled;
     }
 
     fn incoming(
         &self,
         scene: &impl Scene,
         origin: Vec3,
-        dir: Vec3,
+        ray: &Ray,
         step: f32,
     ) -> Option<(Vec3, f32)> {
+        let dir = ray.dir;
         let Some(hit) = scene.trace(origin, dir) else {
             return Some((scene.sky(dir), 1.0));
         };
@@ -130,6 +156,20 @@ impl Baker {
         let mut reflected = Vec3::ZERO;
         let diffuse = hit.diffuse.clamp(Vec3::ZERO, Vec3::ONE);
         if diffuse != Vec3::ZERO {
+            if self.sky_diffuse_bounce {
+                let (u, v) = n.any_orthonormal_pair();
+                let l = u * ray.sky_local.x + v * ray.sky_local.y + n * ray.sky_local.z;
+                let sky = scene.sky(l);
+                if !sky.is_finite() {
+                    return None;
+                }
+                let sky = sky.max(Vec3::ZERO);
+                // Cosine-weighted hemisphere PDF cancels the Lambertian
+                // cosine and pi. This term excludes the solar disk.
+                if sky != Vec3::ZERO && !scene.occluded(p, l) {
+                    reflected += sky;
+                }
+            }
             for &(l, flux_over_pi) in &self.sun_rays {
                 let cosine = n.dot(l);
                 if cosine > 0.0 && !scene.occluded(p, l) {
@@ -151,7 +191,7 @@ impl Baker {
         for (bin, rays) in self.rays.chunks_exact(samples).enumerate() {
             let mut moments = Vec3::ZERO;
             for ray in rays {
-                let (li, distance) = self.incoming(scene, origin, ray.dir, step)?;
+                let (li, distance) = self.incoming(scene, origin, ray, step)?;
                 if !li.is_finite() {
                     return None;
                 }
@@ -197,5 +237,20 @@ fn octahedral_ray(p: Vec2) -> Ray {
     Ray {
         dir: v * inv,
         area: inv * inv * inv,
+        sky_local: Vec3::ZERO,
     }
 }
+
+fn secondary_cosine_sample(index: u32, count: u32) -> Vec3 {
+    // Primary count is a power of two (256 or 1024). An odd multiply
+    // permutes the low-discrepancy strata across primary octahedral directions.
+    let i = index.wrapping_mul(151).wrapping_add(53) & (count - 1);
+    let r = ((i as f32 + 0.5) / count as f32).sqrt();
+    let angle = (i.reverse_bits() >> 8) as f32 * (std::f32::consts::TAU / 16_777_216.0);
+    let (s, c) = angle.sin_cos();
+    Vec3::new(r * c, r * s, (1.0 - r * r).sqrt())
+}
+
+#[cfg(test)]
+#[path = "sky_bounce_tests.rs"]
+mod sky_bounce_tests;

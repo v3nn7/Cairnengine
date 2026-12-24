@@ -1,5 +1,5 @@
 // Camera prefix is byte-compatible with the shared camera uniform.
-struct Camera { vp:mat4x4<f32>, inv_vp:mat4x4<f32>, light_vp:mat4x4<f32>, eye:vec4<f32> };
+struct Camera { vp:mat4x4<f32>, inv_vp:mat4x4<f32>, light_vp:mat4x4<f32>, eye:vec4<f32>, sun_dir:vec4<f32>, sun_color:vec4<f32>, ambient_color:vec4<f32> };
 @group(0) @binding(0) var<uniform> cam:Camera;
 @group(1) @binding(0) var depths:texture_depth_2d;
 @group(1) @binding(1) var normals:texture_2d<f32>;
@@ -25,8 +25,7 @@ fn reconstruct(ij:vec2<i32>, dims:vec2<f32>, d:f32)->vec3<f32> {
     let h=cam.inv_vp*vec4<f32>(uv*vec2<f32>(2.0,-2.0)+vec2<f32>(-1.0,1.0),d,1.0);
     return h.xyz/h.w;
 }
-@fragment fn visibility_fs(@builtin(position) pixel:vec4<f32>)->@location(0) vec2<f32> {
-    let ij=vec2<i32>(pixel.xy);
+fn horizon_visibility(ij:vec2i)->vec2f {
     let extent_i=vec2<i32>(textureDimensions(depths)); let dims=vec2<f32>(extent_i);
     let d=textureLoad(depths,ij,0);
     if(d>=1.0){return vec2<f32>(1.0,65504.0);}
@@ -65,3 +64,5 @@ fn reconstruct(ij:vec2<i32>, dims:vec2<f32>, d:f32)->vec3<f32> {
     let visibility=1.0-min(0.78,total*(1.55/8.0));
     return vec2<f32>(visibility,eye_dist);
 }
+
+@fragment fn visibility_fs(@builtin(position) pixel:vec4f)->@location(0) vec2f {return horizon_visibility(vec2i(pixel.xy));}

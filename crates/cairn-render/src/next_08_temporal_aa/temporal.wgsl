@@ -18,7 +18,7 @@ struct Params {
 @group(0) @binding(4) var history: texture_2d<f32>;
 
 struct MotionVertex {
-    @builtin(position) raster: vec4f,
+    @builtin(position) @invariant raster: vec4f,
     @location(0) previous: vec4f,
 }
 

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use cairn_scene::scene::Scene;
+use cairn_scene::next_38_save_migrations::{self as scene_format,ReadPolicy,Source};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -91,11 +91,16 @@ pub(super) fn inspect(path: &str, entry: &str, bytes: &[u8]) -> Result<Asset> {
         dependencies: BTreeSet::new(),
         normalized: None,
     };
+    if path == crate::project_settings::FILENAME {
+        crate::project_settings::ProjectSettings::from_bytes(bytes)?;
+        asset.kind = AssetKind::Config;
+        return Ok(asset);
+    }
     let lower = path.to_ascii_lowercase();
     if path == entry || lower.ends_with(".cairn") || lower.ends_with(".cairn_scene.json") {
         asset.kind = AssetKind::Scene;
         scene_dependencies(bytes, &mut asset)?;
-    } else if lower.ends_with(".rs") {
+    } else if lower.ends_with(".rs") || lower.ends_with(".cs.dll") {
         asset.kind = AssetKind::Script;
     } else if lower.ends_with(".gltf") {
         gltf_dependencies(path, bytes, &mut asset.dependencies)?;
@@ -113,12 +118,13 @@ pub(super) fn inspect(path: &str, entry: &str, bytes: &[u8]) -> Result<Asset> {
 fn scene_dependencies(bytes: &[u8], asset: &mut Asset) -> Result<()> {
     // Match Scene::load on this one snapshot. Only parse an editable document
     // when a reference actually needs rewriting for the target filesystem.
-    let scene: Scene = serde_json::from_slice(bytes)?;
-    if let Some(timeline) = scene.play_timeline {
-        timeline.validate().map_err(anyhow::Error::msg)?;
-    }
-    let mut edits = Vec::new();
-    for (index, entity) in scene.entities.iter().enumerate() {
+    let loaded=scene_format::decode(bytes,ReadPolicy::AllowLegacy).context("verify and migrate source scene")?;
+    let mut edits=Vec::new();
+    for (index,entity) in loaded.scene.entities.iter().enumerate(){
+        if let Some(name)=entity.script.as_ref().filter(|s|s.enabled).and_then(|s|s.name.strip_prefix("cs:")){
+            ensure!(!name.is_empty()&&name.len()<=96&&name.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'),"invalid C# component name {name:?}");
+            asset.dependencies.insert(format!("scripts/out/{name}.cs.dll"));
+        }
         let clip = entity
             .audio_source
             .as_ref()
@@ -138,14 +144,16 @@ fn scene_dependencies(bytes: &[u8], asset: &mut Asset) -> Result<()> {
         }
     }
     if !edits.is_empty() {
-        let mut doc: Value = serde_json::from_slice(bytes)?;
+        let mut doc:Value=serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))?;
         for (index, field, canonical) in edits {
             let slot = doc["entities"][index]
                 .pointer_mut(field)
                 .context("missing scene reference")?;
             *slot = Value::String(canonical);
         }
-        asset.normalized = Some(serde_json::to_vec(&doc)?);
+        let normalized=match loaded.source{Source::VerifiedV1=>scene_format::reencode_verified_document(doc)?,Source::Legacy{..}=>serde_json::to_vec(&doc)?};
+        scene_format::decode(&normalized,ReadPolicy::AllowLegacy)?;
+        asset.normalized=Some(normalized);
     }
     Ok(())
 }

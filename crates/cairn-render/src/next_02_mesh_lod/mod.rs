@@ -2,6 +2,7 @@
 //! instance per view, then reuse the result across passes. See README.md.
 
 mod chain;
+mod cluster;
 mod view;
 
 pub use chain::{IndexLods, LodRanges};

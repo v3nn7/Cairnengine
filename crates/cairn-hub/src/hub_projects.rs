@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cairn_tools::ProjectTemplate;
+use cairn_tools::{ProjectTemplate, ScriptLanguage};
 use rimgui::{
     HoveredFlags, Rect, StyleVar, Vec2, checkbox, im_col32, input_text_hint, set_tooltip,
 };
@@ -44,6 +44,7 @@ pub struct ProjectForm {
     pub remote: String,
     pub auto_git: bool,
     pub template: ProjectTemplate,
+    pub language: ScriptLanguage,
     pub existing_path: String,
 }
 
@@ -600,6 +601,17 @@ impl ProjectForm {
         ) {
             action = Some(ProjectAction::Go(HubNav::Projects));
         }
+        if creating
+            && ui.button(
+                "##script_language",
+                rect(p + Vec2::new(w - 274.0, 0.0), 148.0, 38.0),
+                Icon::None,
+                &format!("Scripts: {}", self.language.label()),
+                Button::Secondary,
+            )
+        {
+            self.language = self.language.other();
+        }
         let compact = ui.ctx.io.display_size.y < 660.0;
         let mut pos = p + Vec2::new(0.0, if compact { 54.0 } else { 76.0 });
         if creating {
@@ -797,6 +809,7 @@ mod tests {
             remote: String::new(),
             auto_git: false,
             template: ProjectTemplate::Playground,
+            language: ScriptLanguage::NEW_PROJECT,
             existing_path: String::new(),
         };
         assert_eq!(form.destination().unwrap(), root.join("Demo"));
@@ -830,6 +843,7 @@ mod tests {
             remote: String::new(),
             auto_git: true,
             template: ProjectTemplate::Cairn3DDemo,
+            language: ScriptLanguage::NEW_PROJECT,
             existing_path: String::new(),
         };
         let mut frame = |x, y, down| {

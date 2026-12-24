@@ -2,6 +2,7 @@
 
 pub mod next_57_script_reload;
 pub mod next_58_script_debugger;
+pub mod managed;
 pub mod script_host;
 pub mod scripting;
 pub mod visual_script;

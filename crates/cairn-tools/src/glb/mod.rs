@@ -3,6 +3,7 @@
 //! [check] never follows URIs. [pack] resolves local resources explicitly and
 //! returns a validated, self-contained candidate without writing to disk.
 mod image;
+pub mod incremental;
 mod pack;
 mod validate;
 

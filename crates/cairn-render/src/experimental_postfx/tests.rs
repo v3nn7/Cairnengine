@@ -199,3 +199,129 @@ fn headless_resolve() {
         &checker[39..=40]
     );
 }
+
+#[test]
+fn contrast_sharpen_controls() {
+    assert_eq!(sharpen_strength(f32::NAN), 0.0);
+    assert_eq!(sharpen_strength(f32::INFINITY), 0.0);
+    assert_eq!(sharpen_strength(-1.0), 0.0);
+    assert_eq!(sharpen_strength(4.0), 1.0);
+    assert_eq!(sharpen_strength(0.35), 0.35);
+}
+
+#[test]
+#[ignore = "Requires a headless wgpu adapter"]
+fn headless_contrast_sharpen() {
+    let gpu = crate::GpuContext::new_headless(9, 9).unwrap();
+    let mut fx = PostFx::new(&gpu.device, Rgba8UnormSrgb);
+    let mut filmic = Settings::filmic(0.0);
+    filmic.aa = 0.0;
+    let fine: Vec<_> = (0..81)
+        .map(|i| {
+            gray(if (i % 9 + i / 9) % 2 == 0 {
+                0x3740
+            } else {
+                0x3880
+            })
+        })
+        .collect();
+    let flat = vec![gray(HALF); 81];
+    let edge: Vec<_> = (0..81)
+        .map(|i| gray(if i % 9 >= 4 { ONE } else { 0 }))
+        .collect();
+    let base = render(&gpu.device, &gpu.queue, &mut fx, filmic, 9, &fine);
+    let flat_base = render(&gpu.device, &gpu.queue, &mut fx, filmic, 9, &flat);
+    let edge_base = render(&gpu.device, &gpu.queue, &mut fx, filmic, 9, &edge);
+    let debug_base = render(&gpu.device, &gpu.queue, &mut fx, Settings::BYPASS, 9, &fine);
+    fx.set_contrast_sharpen(1.0);
+    let sharpened = render(&gpu.device, &gpu.queue, &mut fx, filmic, 9, &fine);
+    let contrast = |v: &[[u8; 4]]| v[40][0].abs_diff(v[41][0]);
+    println!(
+        "checker contrast sRGB: before {} after {}",
+        contrast(&base),
+        contrast(&sharpened)
+    );
+    assert!(contrast(&sharpened) > contrast(&base));
+    assert!(sharpened.iter().zip(&base).all(|(a, b)| a[3] == b[3]));
+    assert_eq!(
+        flat_base,
+        render(&gpu.device, &gpu.queue, &mut fx, filmic, 9, &flat)
+    );
+    assert_eq!(
+        edge_base,
+        render(&gpu.device, &gpu.queue, &mut fx, filmic, 9, &edge)
+    );
+    assert_eq!(
+        debug_base,
+        render(&gpu.device, &gpu.queue, &mut fx, Settings::BYPASS, 9, &fine)
+    );
+    fx.set_contrast_sharpen(0.0);
+    assert_eq!(
+        base,
+        render(&gpu.device, &gpu.queue, &mut fx, filmic, 9, &fine)
+    );
+}
+
+#[test]
+fn alternative_aa_controls() {
+    assert_eq!(aa_uniform(0.8, SpatialAaMode::Off), 0.0);
+    assert_eq!(aa_uniform(0.8, SpatialAaMode::Tangent), 0.8);
+    assert_eq!(aa_uniform(0.8, SpatialAaMode::FastApproximate), -0.8);
+    assert_eq!(aa_uniform(0.0, SpatialAaMode::FastApproximate), 0.0);
+}
+#[test]
+#[ignore = "Requires a headless wgpu adapter"]
+fn headless_fast_approximate_aa() {
+    let gpu = crate::GpuContext::new_headless(9, 9).unwrap();
+    let mut fx = PostFx::new(&gpu.device, Rgba8UnormSrgb);
+    let pattern = |f: fn(usize, usize) -> bool| {
+        (0..81)
+            .map(|i| gray(if f(i % 9, i / 9) { ONE } else { 0 }))
+            .collect::<Vec<_>>()
+    };
+    let diagonal = pattern(|x, y| x >= y);
+    let straight = pattern(|x, _| x >= 4);
+    let stroke = pattern(|_, y| y == 4);
+    let flat = vec![gray(HALF); 81];
+    let checker = pattern(|x, y| (x + y) % 2 == 0);
+    let render_pattern = |fx: &mut PostFx, pixels: &[[u16; 4]], settings: Settings| {
+        render(&gpu.device, &gpu.queue, fx, settings, 9, pixels)
+    };
+    fx.set_spatial_aa_mode(SpatialAaMode::Off);
+    let raw = render_pattern(&mut fx, &diagonal, Settings::default());
+    let raw_straight = render_pattern(&mut fx, &straight, Settings::default());
+    let raw_stroke = render_pattern(&mut fx, &stroke, Settings::default());
+    let raw_flat = render_pattern(&mut fx, &flat, Settings::default());
+    let raw_checker = render_pattern(&mut fx, &checker, Settings::default());
+    fx.set_spatial_aa_mode(SpatialAaMode::Tangent);
+    let tangent = render_pattern(&mut fx, &diagonal, Settings::default());
+    fx.set_spatial_aa_mode(SpatialAaMode::FastApproximate);
+    let fast = render_pattern(&mut fx, &diagonal, Settings::default());
+    println!(
+        "fast diagonal: raw {:?}, tangent {:?}, fast {:?}",
+        &raw[39..41],
+        &tangent[39..41],
+        &fast[39..41]
+    );
+    assert_ne!(fast, raw);
+    assert_ne!(fast, tangent);
+    assert!((80..130).contains(&fast[39][0]) && (225..250).contains(&fast[40][0]));
+    assert_eq!(
+        raw_straight,
+        render_pattern(&mut fx, &straight, Settings::default())
+    );
+    assert_eq!(
+        raw_stroke,
+        render_pattern(&mut fx, &stroke, Settings::default())
+    );
+    assert_eq!(
+        raw_flat,
+        render_pattern(&mut fx, &flat, Settings::default())
+    );
+    assert_ne!(
+        raw_checker,
+        render_pattern(&mut fx, &checker, Settings::default())
+    );
+    assert_eq!(raw, render_pattern(&mut fx, &diagonal, Settings::BYPASS));
+    assert!(fast.iter().zip(raw).all(|(a, b)| a[3] == b[3]));
+}
