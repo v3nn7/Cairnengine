@@ -92,7 +92,9 @@ impl Config {
         if self.min_percent < 50 || self.min_percent > self.max_percent || self.max_percent > 100 {
             return Err(InvalidConfig::InvalidScaleRange);
         }
-        if self.min_percent % SCALE_STEP != 0 || self.max_percent % SCALE_STEP != 0 {
+        if !self.min_percent.is_multiple_of(SCALE_STEP)
+            || !self.max_percent.is_multiple_of(SCALE_STEP)
+        {
             return Err(InvalidConfig::UnalignedScale);
         }
         Ok(())
