@@ -1,5 +1,30 @@
 # Cairn local multiplayer runtime
 
+## Playable local client
+
+The standalone runtime has a gameplay display client in addition to the headless observer and editor collaboration. Start three terminals using the same installed Cairn version:
+
+```text
+cairn multiplayer host --port 43170 --session local
+cairn multiplayer join --port 43170 --session local
+cairn multiplayer join --port 43170 --session local
+```
+
+Connects to 127.0.0.1 only; no port forwarding, discovery or Internet authentication.
+The new clients run a small flat network playground (or pass the same `--project <directory>` or `--scene <file>` to each).
+Arrow keys move a server-owned teal proxy, while WASD and right-mouse look control the independent fly camera. Other players are amber and remote generic NPC proxies grey. The window title shows the room, own stable network ID, visible player count and server tick. Escape disconnects. The client clears movement on focus loss and closes the socket on exit. On server loss it clears proxies and reports disconnection; restart join to reconnect.
+
+The server applies validated input requests on fixed ticks and assigns separate initial spawn positions. The client uses its own disposable ID-to-scene-entity mapping and interpolates existing snapshots; it never sends transforms or saves replicated proxies to the authored scene. The domain is intentionally kinematic movement demonstration, not shared physics, project asset streaming, matchmaking, Internet security or a complete gameplay session. Existing room labels are not credentials. The extended inventory/terrain observer remains separate.
+
+The equivalent commands directly in the runtime are `cairn-app --serve ...` and `cairn-app --join ...`. To test the real clients without GPU windows, the same join path accepts bounded probes:
+```text
+cairn multiplayer host --port 43170 --session local --ticks 900
+cairn multiplayer join --port 43170 --session local --ticks 120 --move east
+cairn multiplayer join --port 43170 --session local --ticks 120 --move north
+```
+A probe prints its actual ID, final server tick/visible actor count and authoritative position. Both clients should be started concurrently. No installation or global networking changes are necessary.
+
+
 Start a dedicated headless server (no camera, renderer or display):
 
 ```

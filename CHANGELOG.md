@@ -2,6 +2,22 @@
 
 All notable changes to **Cairn Engine** will be documented in this file.
 
+## [0.1.3] - Unreleased
+
+### Added and improved
+- Added a standalone Cairn CLI, named per-project desktop and dedicated-server build profiles (Windows/Linux, Dev/Release), dependency-based exports and a Windows installer option for user-level CLI PATH.
+- Added real .NET 8 C# behaviour compilation and execution with trusted project opt-in, transactional hot reload and desktop export. New projects select C#; legacy projects without a language field retain Rust. Switching the source preference does not rewrite existing scripts.
+- Added a separate headless gameplay server and local client integration, with authoritative entity IDs and replicated/interpolated movement. The server and dedicated exporter explicitly reject enabled C# components until managed server gameplay is supported.
+- Expanded personal Editor Preferences, shared Project Settings, scene/document undo and Play lifecycle, script editing, model import/cache diagnostics and MCP Agent Presence with local authenticated camera following.
+- Added Render Debugger views for real surface/depth/indirect-light/shadow signals, improved clustered LOD and shadow reuse, opt-in post-process volumes for exposure/bloom/vignette, directional lens flare with opaque-depth occlusion, native contrast sharpening and Fast Approximate AA.
+- Added opt-in desktop spatial dynamic resolution driven by GPU timing, and experimental local diffuse transport improvements. Existing settings and legacy content retain their defaults.
+
+### Verification and limitations
+- The final Windows development verification batch passed 1,087 normal tests (0 failed, 46 ignored). Separate targeted tests exercised real managed compilation, Play/hot reload, packaged Windows desktop execution, two loopback gameplay clients, hidden editor/Hub screenshots and selected GPU effects. These are development and focused fixture checks, not a production FPS guarantee.
+- C# authoring requires a compatible .NET 8 SDK; a deployed managed desktop game requires the .NET 8 runtime and the packaged engine bridge. Native Linux end-to-end execution and a Linux installer have not yet been verified.
+- Gameplay networking is loopback-only in the verified implementation; no public multiplayer or dedicated C# gameplay claim. Experimental rendering research and optional effects are not a complete production renderer.
+- This is a draft entry. A new matching Release distribution must be built and verified before publication; the prior v0.1.2 installer does not contain these changes.
+
 ## [0.1.2] - 2026-12-23
 
 ### Added and improved

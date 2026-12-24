@@ -6,7 +6,7 @@ use cairn_collab::{
     multiplayer::{MultiplayerHost, SessionAction, SessionNotice},
     network_sync::EntityState,
     next_34_chunk_replication::{ChunkKey, ChunkPublisher},
-    next_37_headless_runtime::{HeadlessRuntime, TickBudget},
+    next_37_headless_runtime::{HeadlessRuntime, Tick, TickBudget},
     next_39_inventory_replication::{Access, InventoryHost, SessionId},
 };
 use cairn_gameplay::{
@@ -29,6 +29,31 @@ use std::{
     path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+// Shared by the dedicated server and loopback integration tests. Only the server
+// creates IDs, spawn poses, velocity, and final transforms; no client pose packets.
+pub(super) fn step_players(tick: &mut Tick<'_>) {
+    for &id in tick.joined {
+        if let Some(e) = tick.entities.get_mut(&id) {
+            let slot = id.saturating_sub(1) % 64;
+            e.position = [
+                ((slot % 8) as f32 - 3.5) * 2.,
+                0.5,
+                ((slot / 8) as f32) * 2.,
+            ];
+        }
+    }
+    for (&id, input) in tick.players {
+        let Some(e) = tick.entities.get_mut(&id) else {
+            continue;
+        };
+        let speed = input.direction * 2.;
+        e.position = (e.position_vec3() + speed * tick.dt_seconds)
+            .clamp(Vec3::splat(-2000.), Vec3::splat(2000.))
+            .to_array();
+        e.velocity = speed.to_array();
+    }
+}
+
 fn mapped<E: std::fmt::Debug>(e: E) -> anyhow::Error {
     anyhow::anyhow!("{e:?}")
 }
@@ -321,10 +346,32 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
                 ensure!(t > 0, "--ticks must be positive");
                 limit = Some(t)
             }
-            "--scene" => scene = Some(Scene::load(Path::new(&val()?))?),
+            "--scene" => {
+                ensure!(scene.is_none(), "specify one --project or --scene");
+                scene = Some(Scene::load(Path::new(&val()?))?);
+            }
+            "--project" => {
+                ensure!(scene.is_none(), "specify one --project or --scene");
+                let path = std::path::PathBuf::from(val()?).canonicalize()?;
+                let root = if path.is_dir() {
+                    path.clone()
+                } else {
+                    path.parent().context("missing project root")?.to_owned()
+                };
+                let meta = cairn_tools::ProjectManifest::load(&path)?;
+                let entry = root.join(meta.entry_scene).canonicalize()?;
+                ensure!(
+                    entry.starts_with(&root) && entry.is_file(),
+                    "project entry scene is outside its root"
+                );
+                scene = Some(Scene::load(&entry)?);
+            }
             "--seed" => seed = val()?.parse()?,
             v => bail!("unknown server parameter {v}"),
         }
+    }
+    if let Some(scene) = &scene {
+        cairn_tools::next_50_project_export::build_profiles::validate_dedicated_scene(scene)?;
     }
     if resume_check {
         ensure!(
@@ -415,20 +462,11 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
         let now = Instant::now();
         let dt = now.duration_since(clock);
         clock = now;
-        let r = runtime.advance(dt, |tick| {
+        let r = runtime.advance(dt, |mut tick| {
             if tick.number == 1 {
                 tick.entities.extend(spawn.iter().map(|(&id, e)| (id, *e)));
             }
-            for (&id, input) in tick.players {
-                let Some(e) = tick.entities.get_mut(&id) else {
-                    continue;
-                };
-                let speed = input.direction * 2.;
-                e.position = (e.position_vec3() + speed * tick.dt_seconds)
-                    .clamp(Vec3::splat(-2000.), Vec3::splat(2000.))
-                    .to_array();
-                e.velocity = speed.to_array();
-            }
+            step_players(&mut tick);
             let players: Vec<_> = tick
                 .players
                 .keys()

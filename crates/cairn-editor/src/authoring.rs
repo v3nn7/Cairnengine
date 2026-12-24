@@ -135,11 +135,14 @@ fn write<T: Serialize>(path: &Path, data: &T) -> Result<()> {
 }
 
 impl Authoring {
+    #[cfg(test)]
     pub(super) fn push_undo(&mut self) {
+        self.push_undo_with_limit(50);
+    }
+    pub(super) fn push_undo_with_limit(&mut self, limit: usize) {
         self.undo.push(self.workspace.clone());
-        if self.undo.len() > 50 {
-            self.undo.remove(0);
-        }
+        let remove = self.undo.len().saturating_sub(limit);
+        self.undo.drain(..remove);
         self.redo.clear();
     }
     pub(super) fn undo(&mut self) {

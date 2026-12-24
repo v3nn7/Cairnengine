@@ -56,8 +56,15 @@ impl Scene for Snapshot {
 pub struct StaticSceneTransport {
     grid: Grid,
     quality: Quality,
+    sky_diffuse_bounce: bool,
     snapshot: Option<Snapshot>,
+    // Keep the cursor under lighting edits. Never rewind until geometry changes.
     next: usize,
+    // Number of probes still owed to the latest lighting state. Unlike a
+    // prefix this can cross the end of the grid during a rolling refresh.
+    pending: usize,
+    // Upper bound of records written since the last geometry rebuild.
+    initialized_end: usize,
     clear_until: usize,
 }
 
@@ -67,8 +74,11 @@ impl StaticSceneTransport {
         Self {
             grid,
             quality,
+            sky_diffuse_bounce: false,
             snapshot: None,
             next: 0,
+            pending: 0,
+            initialized_end: 0,
             clear_until: 0,
         }
     }
@@ -78,11 +88,28 @@ impl StaticSceneTransport {
     }
 
     pub fn remaining(&self) -> usize {
-        if self.snapshot.is_some() {
-            self.grid.probe_count() - self.next
-        } else {
-            0
+        self.pending
+    }
+
+    /// Explicit transport quality edit. Invalidate old lighting immediately
+    /// but reuse the geometry BVH. Never leave bounced sky behind when disabled.
+    pub fn set_sky_diffuse_bounce(&mut self, enabled: bool) {
+        if enabled == self.sky_diffuse_bounce {
+            return;
         }
+        self.sky_diffuse_bounce = enabled;
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.baker.set_sky_diffuse_bounce(enabled);
+            self.invalidate_initialized();
+            self.pending = self.grid.probe_count();
+        }
+    }
+
+    fn invalidate_initialized(&mut self) {
+        self.grid.probes[..self.initialized_end].fill(Probe::zeroed());
+        self.clear_until = self.clear_until.max(self.initialized_end);
+        self.initialized_end = 0;
+        self.next = 0;
     }
 
     /// Returns true if a new bake was scheduled. The closure supplies world-space
@@ -105,11 +132,18 @@ impl StaticSceneTransport {
             if old.sky == sky && old.sun.map(key) == sun.map(key) {
                 return Ok(false);
             }
-            old.baker = Baker::new(self.quality, sun).ok_or(CacheError::InvalidSun)?;
+            // Sky-only edits do not change the quadrature or directional rays.
+            if old.sun.map(key) != sun.map(key) {
+                old.baker = Baker::new(self.quality, sun)
+                    .ok_or(CacheError::InvalidSun)?
+                    .with_sky_diffuse_bounce(self.sky_diffuse_bounce);
+            }
             old.sky = sky;
             old.sun = sun;
         } else {
-            let baker = Baker::new(self.quality, sun).ok_or(CacheError::InvalidSun)?;
+            let baker = Baker::new(self.quality, sun)
+                .ok_or(CacheError::InvalidSun)?
+                .with_sky_diffuse_bounce(self.sky_diffuse_bounce);
             let triangles = build().ok_or(CacheError::MissingGeometry)?;
             self.snapshot = Some(Snapshot {
                 revision,
@@ -118,13 +152,14 @@ impl StaticSceneTransport {
                 sun,
                 baker,
             });
+            // Changing geometry can unblock/occlude light. Never display
+            // irradiance or visibility from the old geometry after the upload.
+            self.invalidate_initialized();
         }
-
-        // The unvisited suffix is already blank. Retain pending invalidation
-        // even if several edits arrive before the next upload.
-        self.grid.probes[..self.next].fill(Probe::zeroed());
-        self.clear_until = self.clear_until.max(self.next);
-        self.next = 0;
+        // Lighting-only edits retain the last valid diffuse estimate until
+        // its replacement is ready. Restarting at cell zero here would starve
+        // the far end of the volume when an animated sun changes every frame.
+        self.pending = self.grid.probe_count();
         Ok(true)
     }
 
@@ -135,13 +170,32 @@ impl StaticSceneTransport {
         let Some(snapshot) = &self.snapshot else {
             return Ok(0..0);
         };
-        let start = self.next;
-        let end = start + max_probes.min(self.remaining());
-        if end != start {
+        let count = self.grid.probe_count();
+        let mut start = self.next;
+        if self.pending != 0 && start == count {
+            start = 0;
+        }
+        // Keep one contiguous upload per interactive frame. The explicit
+        // full-grid budget used for screenshots must finish even mid-sweep.
+        let work = if max_probes >= count && self.pending > count - start {
+            start = 0;
+            count
+        } else {
+            max_probes.min(self.pending).min(count - start)
+        };
+        let end = start + work;
+        if work != 0 {
             self.grid.update(start..end, &snapshot.baker, snapshot)?;
             self.next = end;
+            self.pending = self.pending.saturating_sub(work);
+            self.initialized_end = self.initialized_end.max(end);
         }
-        Ok(start..end.max(std::mem::take(&mut self.clear_until)))
+        let clear = std::mem::take(&mut self.clear_until);
+        Ok(if clear == 0 {
+            start..end
+        } else {
+            0..end.max(clear)
+        })
     }
 }
 
@@ -173,21 +227,53 @@ mod tests {
             radius: 0.01,
         };
         assert!(c.sync(1, Vec3::X, Some(sun), unchanged).unwrap());
-        assert_eq!(c.tick(1).unwrap(), 0..8);
+        assert_eq!(c.tick(1).unwrap(), 0..1);
         assert_eq!(c.remaining(), 7);
         assert_eq!(c.grid().probes[0].faces[0], [1.0, 0.0, 0.0, 1.0]);
+        for probe in &c.grid().probes[1..8] {
+            assert_eq!(probe.faces[0], [1.0; 4]); // no fallback flash
+        }
+        assert!(c.sync(2, Vec3::X, Some(sun), || Some(vec![])).unwrap());
+        assert_eq!(c.tick(0).unwrap(), 0..8);
         assert!(
             c.grid()
-                .probe_bytes(1..8)
+                .probe_bytes(0..8)
                 .unwrap()
                 .1
                 .iter()
                 .all(|&b| b == 0)
         );
-        assert!(c.sync(2, Vec3::X, Some(sun), || Some(vec![])).unwrap());
-        assert_eq!(c.tick(0).unwrap(), 0..1);
         assert_eq!(c.remaining(), 8);
         assert_eq!(c.tick(2).unwrap(), 0..2);
+    }
+
+    #[test]
+    fn sky_bounce_edit_clears_previous_generation_without_rebuilding_geometry() {
+        let mut c = cache();
+        c.sync(1, Vec3::ONE, None, || Some(vec![])).unwrap();
+        c.tick(8).unwrap();
+        let initial = c.grid().probe_bytes(0..8).unwrap().1.to_vec();
+        let no_rebuild =
+            || -> Option<Vec<Triangle>> { panic!("lighting quality edit rebuilt geometry") };
+        for enabled in [true, false] {
+            c.set_sky_diffuse_bounce(enabled);
+            assert_eq!(c.remaining(), 8);
+            assert!(!c.sync(1, Vec3::ONE, None, no_rebuild).unwrap());
+            assert_eq!(c.tick(0).unwrap(), 0..8);
+            assert!(
+                c.grid()
+                    .probe_bytes(0..8)
+                    .unwrap()
+                    .1
+                    .iter()
+                    .all(|&b| b == 0)
+            );
+            assert_eq!(c.tick(8).unwrap(), 0..8);
+            // Empty geometry has no bounce: sky must not be added twice.
+            assert_eq!(c.grid().probe_bytes(0..8).unwrap().1, initial.as_slice());
+            c.set_sky_diffuse_bounce(enabled);
+            assert_eq!(c.remaining(), 0);
+        }
     }
 
     #[test]
@@ -218,3 +304,7 @@ mod tests {
         assert_eq!(c.tick(1).unwrap(), 3..4);
     }
 }
+
+#[cfg(test)]
+#[path = "rolling_room.rs"]
+mod rolling_room;

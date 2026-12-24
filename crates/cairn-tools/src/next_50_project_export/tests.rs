@@ -26,6 +26,89 @@ impl Drop for Scratch {
     }
 }
 
+#[test]
+fn export_validates_and_reseals_versioned_scene_paths() -> Result<()> {
+    use cairn_scene::next_38_save_migrations::{self as f, ReadPolicy, Source};
+    let temp = Scratch::new()?;
+    let root = temp.0.join("fixture");
+    fixture(&root)?;
+    let scene = Scene::load(&root.join(MAIN))?;
+    let good = f::encode(&scene)?;
+    let mut doc: serde_json::Value = serde_json::from_slice(&good)?;
+    doc["entities"][0]["custom"] = "preserved".into();
+    let versioned = f::reencode_verified_document(doc)?;
+    fs::write(root.join(MAIN), &versioned)?;
+    let pkg = ProjectPackage::from_pak(build_pak(&root, ExportOptions::default())?)?;
+    let materialized = temp.0.join("materialized");
+    pkg.materialize_new(&materialized)?;
+    let b = fs::read(materialized.join(MAIN))?;
+    let verified = f::decode(&b, ReadPolicy::RequireChecksum)?;
+    assert_eq!(verified.source, Source::VerifiedV1);
+    assert_eq!(verified.scene.entities[0].mesh_path.as_deref(), Some(MESH));
+    let out: serde_json::Value = serde_json::from_slice(&b)?;
+    assert_eq!(out["entities"][0]["custom"], "preserved");
+    assert_eq!(fs::read(root.join(MAIN))?, versioned);
+    let mut tampered: serde_json::Value = serde_json::from_slice(&versioned)?;
+    tampered["name"] = "changed without resealing".into();
+    fs::write(root.join(MAIN), serde_json::to_vec(&tampered)?)?;
+    assert!(
+        format!(
+            "{:#}",
+            build_pak(&root, ExportOptions::default()).unwrap_err()
+        )
+        .contains("checksum")
+    );
+    Ok(())
+}
+
+#[test]
+fn export_accepts_legacy_scene_without_next_id_and_migrates_entry() -> Result<()> {
+    let t = Scratch::new()?;
+    let root = t.0.join("fixture");
+    fixture(&root)?;
+    let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(root.join(MAIN))?)?;
+    raw.as_object_mut().unwrap().remove("next_id");
+    fs::write(root.join(MAIN), serde_json::to_vec(&raw)?)?;
+    let pkg = ProjectPackage::from_pak(build_pak(&root, ExportOptions::default())?)?;
+    let mut scene = pkg.entry_scene()?;
+    let previous = scene.entities.iter().map(|e| e.id).max().unwrap();
+    assert!(scene.add_cube("new", glam::Vec3::ZERO) > previous);
+    Ok(())
+}
+
+#[test]
+fn managed_components_are_required_packed_assets() -> Result<()> {
+    let t = Scratch::new()?;
+    let root = t.0.join("fixture");
+    fixture(&root)?;
+    let mut scene = Scene::load(&root.join(MAIN))?;
+    scene.entities[0].script = Some(cairn_scene::scene::ScriptComponent {
+        name: "cs:MoveCube".into(),
+        enabled: true,
+    });
+    scene.save(&root.join(MAIN))?;
+    assert!(
+        format!(
+            "{:#}",
+            build_pak(&root, ExportOptions::default()).unwrap_err()
+        )
+        .contains("scripts/out/MoveCube.cs.dll")
+    );
+    fs::create_dir_all(root.join("scripts/out"))?;
+    fs::write(
+        root.join("scripts/out/MoveCube.cs.dll"),
+        b"synthetic asset graph fixture",
+    )?;
+    let pkg = ProjectPackage::from_pak(build_pak(&root, ExportOptions::default())?)?;
+    assert!(
+        pkg.manifest()
+            .assets
+            .iter()
+            .any(|a| a.path == "scripts/out/MoveCube.cs.dll" && a.kind == AssetKind::Script)
+    );
+    Ok(())
+}
+
 const MAIN: &str = "scenes/main.cairn_scene.json";
 const MESH: &str = "assets/meshes/robot.gltf";
 const BIN: &str = "assets/buffers/robot data.bin";
@@ -61,6 +144,44 @@ fn fixture(root: &Path) -> Result<()> {
     fs::write(root.join("scripts/logic.rs"), b"fn tick() {}")?;
     fs::write(root.join("settings.json"), b"{}")?;
     fs::write(root.join("assets/unused.txt"), b"unreferenced")?;
+    Ok(())
+}
+
+#[test]
+fn shared_project_settings_are_validated_and_packaged() -> Result<()> {
+    use crate::project_settings::{FILENAME, ProjectSettings, Quality, Snapshot};
+    let temp = Scratch::new()?;
+    fixture(&temp.0)?;
+    let root = &temp.0;
+    let mut snapshot = Snapshot::load(root)?;
+    let mut settings = ProjectSettings {
+        quality: Quality::Performance,
+        desktop_drs: crate::project_settings::DesktopDrs {
+            enabled: true,
+            target_fps: 45,
+            min_percent: 70,
+        },
+        local_diffuse: crate::project_settings::LocalDiffuse {
+            spacing_m: 1,
+            sky_bounce: true,
+        },
+        ..ProjectSettings::default()
+    };
+    snapshot.save(root, &settings)?;
+    // Save upgrades v1 only when the opted-in new options require v2.
+    settings.prepare_schema();
+    assert_eq!(snapshot.value, settings);
+    assert_eq!(settings.schema_version, 2);
+    let package = ProjectPackage::from_pak(build_pak(root, ExportOptions::default())?)?;
+    assert_eq!(
+        ProjectSettings::from_bytes(package.archive().read_entry_verified(FILENAME)?)?,
+        settings
+    );
+    let extracted = temp.0.join("materialized");
+    package.materialize_new(&extracted)?;
+    assert_eq!(Snapshot::load(&extracted)?.value, settings);
+    fs::write(root.join(FILENAME), br#"{"schema_version":99}"#)?;
+    assert!(build_pak(root, ExportOptions::default()).is_err());
     Ok(())
 }
 

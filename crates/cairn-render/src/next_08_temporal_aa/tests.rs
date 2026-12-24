@@ -7,6 +7,22 @@ use glam::Vec3;
 #[test]
 fn shader_and_uniform_layout() {
     crate::validate_wgsl_source(gpu::SHADER, "temporal.wgsl").unwrap();
+    // Equal-depth motion requires invariant raster positions in both passes.
+    let forward = crate::forward_source::source(false);
+    for (source, name) in [(forward.as_str(), "vs_main"), (gpu::SHADER, "rigid_vs")] {
+        let module = naga::front::wgsl::parse_str(source).unwrap();
+        let entry = module.entry_points.iter().find(|e| e.name == name).unwrap();
+        let result = entry.function.result.as_ref().unwrap();
+        let naga::TypeInner::Struct { members, .. } = &module.types[result.ty].inner else {
+            panic!("expected a vertex output structure");
+        };
+        assert!(members.iter().any(|m| matches!(
+            m.binding,
+            Some(naga::Binding::BuiltIn(naga::BuiltIn::Position {
+                invariant: true
+            }))
+        )));
+    }
     assert_eq!(std::mem::size_of::<Params>(), 320);
     assert_eq!(std::mem::offset_of!(Params, flags), 304);
 }

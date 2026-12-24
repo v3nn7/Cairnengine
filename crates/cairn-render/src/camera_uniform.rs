@@ -9,16 +9,41 @@ pub enum ShadingMode {
     ShadedWire,
     Unlit,
     Normals,
+    ViewDepth,
+    IndirectDiffuse,
+    SunVisibility,
 }
 
 impl ShadingMode {
+    /// Forward surface diagnostics have no meaningful sky or editor grid sample.
+    pub fn is_surface_debug(self) -> bool {
+        matches!(
+            self,
+            Self::Normals | Self::ViewDepth | Self::IndirectDiffuse | Self::SunVisibility
+        )
+    }
+
+    pub const ALL: [Self; 8] = [
+        Self::Shaded,
+        Self::Wireframe,
+        Self::ShadedWire,
+        Self::Unlit,
+        Self::Normals,
+        Self::ViewDepth,
+        Self::IndirectDiffuse,
+        Self::SunVisibility,
+    ];
+
     pub fn next(self) -> Self {
         match self {
             Self::Shaded => Self::Wireframe,
             Self::Wireframe => Self::ShadedWire,
             Self::ShadedWire => Self::Unlit,
             Self::Unlit => Self::Normals,
-            Self::Normals => Self::Shaded,
+            Self::Normals => Self::ViewDepth,
+            Self::ViewDepth => Self::IndirectDiffuse,
+            Self::IndirectDiffuse => Self::SunVisibility,
+            Self::SunVisibility => Self::Shaded,
         }
     }
 
@@ -29,6 +54,9 @@ impl ShadingMode {
             Self::ShadedWire => "Shaded+Wire",
             Self::Unlit => "Unlit",
             Self::Normals => "Normals",
+            Self::ViewDepth => "View depth",
+            Self::IndirectDiffuse => "Diffuse GI",
+            Self::SunVisibility => "Sun visibility",
         }
     }
 
@@ -39,6 +67,9 @@ impl ShadingMode {
             Self::ShadedWire => 2.0,
             Self::Unlit => 3.0,
             Self::Normals => 4.0,
+            Self::ViewDepth => 5.0,
+            Self::IndirectDiffuse => 6.0,
+            Self::SunVisibility => 7.0,
         }
     }
 }
@@ -195,6 +226,10 @@ impl CameraUniform {
 }
 
 #[cfg(test)]
+#[path = "render_debugger_pixel_test.rs"]
+mod debugger_pixels;
+
+#[cfg(test)]
 mod tests {
     use super::{CameraUniform, ShadingMode};
     use cairn_scene::{FlyCamera, Scene};
@@ -231,7 +266,15 @@ mod tests {
         let u = CameraUniform::from_camera_and_scene_with_mode(&cam, &scene, 1.0, mode);
         assert_eq!(u.debug_flags[0], 1.0);
         assert_eq!(mode.next().next(), ShadingMode::Unlit);
-        assert_eq!(ShadingMode::Normals.next(), ShadingMode::Shaded);
+        let mut current = ShadingMode::Shaded;
+        for (index, expected) in ShadingMode::ALL.into_iter().enumerate() {
+            assert_eq!(current, expected);
+            let u = CameraUniform::from_camera_and_scene_with_mode(&cam, &scene, 1.0, current);
+            assert_eq!(u.debug_flags[0], index as f32);
+            assert_eq!(current.is_surface_debug(), index >= 4);
+            current = current.next();
+        }
+        assert_eq!(current, ShadingMode::Shaded);
     }
 
     #[test]

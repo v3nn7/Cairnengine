@@ -21,7 +21,7 @@ pub struct UpdateChannelInfo {
 /// Official default stable release channel for Cairn Hub.
 pub const STABLE_CHANNEL: UpdateChannelInfo = UpdateChannelInfo {
     name: "Stable",
-    manifest_url: "https://v3nn7.github.io/Cairnengine/latest.json",
+    manifest_url: cairn_tools::DEFAULT_UPDATE_MANIFEST_URL,
     description: "Official stable releases for Cairn Engine and Cairn Hub.",
 };
 

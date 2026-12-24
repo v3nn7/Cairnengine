@@ -1,9 +1,12 @@
 //! Endpoint-only, material-local edge contractions. Keep the original vertex,
 //! normal, UV and tangent buffers addressable at every level.
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+};
 
 use anyhow::{Result, ensure};
-use glam::{Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::{
@@ -11,17 +14,41 @@ use crate::{
     mesh_simplify::{QuadricAccumulator, extract_unique_edges},
 };
 
+use super::cluster::Tree;
+
 pub(super) const LEVELS: usize = 3;
 
 #[derive(Debug)]
 pub struct LodRanges {
     parts: Vec<[Range<u32>; LEVELS]>,
     count: usize,
+    clusters: BTreeMap<(u32, u32), Tree>,
 }
 
 impl LodRanges {
     pub fn level_count(&self) -> usize {
         self.count
+    }
+
+    /// True if the worker has produced cluster metadata for at least one LOD.
+    pub fn has_clusters(&self) -> bool {
+        !self.clusters.is_empty()
+    }
+
+    /// The actual opaque indexed draw may use a bounded subset of the alternative
+    /// clustered index layout. None retains the full ordinary index range.
+    /// The caller must pass the exact view-projection and model transforms and exclude deforming geometry.
+    pub fn visible_cluster_ranges(
+        &self,
+        part: usize,
+        level: u8,
+        view_proj: Mat4,
+        model: Mat4,
+    ) -> Option<Vec<Range<u32>>> {
+        let r = self.range(part, level)?;
+        self.clusters
+            .get(&(r.start, r.end))?
+            .select(view_proj, model)
     }
 
     /// Ranges are in u32 indices, with base_vertex = 0, in ImportedMesh.parts order.
@@ -84,9 +111,33 @@ impl IndexLods {
             }
             parts.push(ranges);
         }
+        // Original and reduced index ranges remain unchanged, including aliases
+        // to an earlier level where simplification could not reduce further.
+        let mut clusters = BTreeMap::new();
+        // Keep the worker's existing large-model data budget: do not grow the
+        // alternative layout outside the import worker's normal size envelope.
+        if mesh.indices.len() <= 500_000 {
+            for ranges in &parts {
+                for r in &ranges[..count] {
+                    if r.len() / 3 < super::cluster::MIN_TRIANGLES {
+                        continue;
+                    }
+                    if let std::collections::btree_map::Entry::Vacant(slot) =
+                        clusters.entry((r.start, r.end))
+                        && let Some(tree) = Tree::append(&mesh.vertices, r.clone(), &mut indices)?
+                    {
+                        slot.insert(tree);
+                    }
+                }
+            }
+        }
         Ok(Self {
             indices,
-            ranges: LodRanges { parts, count },
+            ranges: LodRanges {
+                parts,
+                count,
+                clusters,
+            },
         })
     }
 

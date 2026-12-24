@@ -2,104 +2,151 @@ name: Release & Upload to Cloudflare R2
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag / folder name in R2 (e.g. v0.1.0 or nightly)"
-        required: false
-        default: "nightly"
+        description: "nightly, or the exact stable tag selected for this run"
+        required: true
+        default: nightly
 
 permissions:
   contents: read
 
+concurrency:
+  group: cairn-r2-${{ inputs.release_tag == 'nightly' && 'nightly' || 'stable' }}
+  cancel-in-progress: false
+
 jobs:
-  build-and-upload-r2:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: linux-x86_64
-            archive_ext: tar.gz
-          - os: windows-latest
-            target: windows-x86_64
-            archive_ext: zip
-
-    runs-on: ${{ matrix.os }}
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - run: python3 -B scripts/test_release_manifest.py
+      - id: plan
+        env:
+          REQUESTED_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: python3 scripts/release_manifest.py plan >> "$GITHUB_OUTPUT"
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+  windows:
+    needs: plan
+    uses: ./.github/workflows/verify-windows.yml
 
+  linux:
+    needs: plan
+    runs-on: ubuntu-latest
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build required C# bridge
+        run: dotnet build managed/Cairn.Managed.Host -c Release --configfile managed/NuGet.Config
       - name: Install Linux desktop dependencies
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev libasound2-dev
-
-      - name: Build Cairn Engine (release)
-        run: cargo build --workspace --release
-
-      - name: Package Linux binaries & .so libraries
-        if: runner.os == 'Linux'
-        shell: bash
+      - run: cargo build --workspace --locked --release
+      - name: Package and verify Linux distribution
+        id: package
         run: |
-          mkdir -p dist/cairn-${{ matrix.target }}
-          cp target/release/cairn-editor target/release/cairn-hub target/release/cairn-app dist/cairn-${{ matrix.target }}/
-          cp target/release/*.so dist/cairn-${{ matrix.target }}/
-          tar -czf dist/cairn-${{ matrix.target }}.tar.gz -C dist cairn-${{ matrix.target }}
+          set -euo pipefail
+          name=cairn-linux-x86_64
+          mkdir -p "dist/$name/managed" "$RUNNER_TEMP/verify"
+          bridge=managed/Cairn.Managed.Host/bin/Release/net8.0
+          for file in Cairn.Managed.Host.{dll,runtimeconfig.json,deps.json}; do
+            test -s "$bridge/$file"
+            cp "$bridge/$file" "dist/$name/managed/"
+          done
+          cp target/release/cairn{,-hub,-editor,-app,-server,-mcp,-assets} target/release/libcairn_*.so "dist/$name/"
+          tar -czf "dist/$name.tar.gz" -C dist "$name"
+          tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP/verify"
+          diff -r "dist/$name" "$RUNNER_TEMP/verify/$name"
+          for bin in cairn{,-hub,-editor,-app,-server,-mcp,-assets}; do
+            test -x "$RUNNER_TEMP/verify/$name/$bin"
+          done
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          test "$("$RUNNER_TEMP/verify/$name/cairn" --version)" = "Cairn Engine $version"
+          echo "sha256=$(sha256sum "dist/$name.tar.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-linux-distribution
+          path: dist/cairn-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: Package Windows binaries & .dll libraries
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path "dist/cairn-${{ matrix.target }}" | Out-Null
-          Copy-Item target/release/cairn-editor.exe, target/release/cairn-hub.exe, target/release/cairn-app.exe "dist/cairn-${{ matrix.target }}/"
-          Copy-Item target/release/*.dll "dist/cairn-${{ matrix.target }}/"
-          Compress-Archive -Path "dist/cairn-${{ matrix.target }}/*" -DestinationPath "dist/cairn-${{ matrix.target }}.zip" -Force
-
-      - name: Upload archive to Cloudflare R2
-        shell: bash
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-        run: |
-          aws s3 cp \
-            "dist/cairn-${{ matrix.target }}.${{ matrix.archive_ext }}" \
-            "s3://${R2_BUCKET_NAME}/releases/${RELEASE_TAG}/cairn-${{ matrix.target }}.${{ matrix.archive_ext }}" \
-            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
-            --region auto
-
-  publish-update-manifest:
-    needs: build-and-upload-r2
+  publish:
+    needs: [plan, windows, linux]
     runs-on: ubuntu-latest
+    outputs:
+      manifest_sha256: ${{ steps.publish.outputs.manifest_sha256 }}
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
     steps:
-      - name: Generate and upload latest.json to R2
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-windows-distribution
+          path: verified
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-linux-distribution
+          path: verified
+      - name: Compare exact files with verification jobs
+        env:
+          ZIP_SHA256: ${{ needs.windows.outputs.zip_sha256 }}
+          SETUP_SHA256: ${{ needs.windows.outputs.setup_sha256 }}
+          LINUX_SHA256: ${{ needs.linux.outputs.sha256 }}
+        run: python3 scripts/release_manifest.py verify
+      - name: Upload verified files and advance stable last
+        id: publish
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
-          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          BASE_URL="${R2_PUBLIC_BASE_URL:-https://${R2_BUCKET_NAME}.${R2_ACCOUNT_ID}.r2.dev}"
-          cat > latest.json <<EOF
-          {
-            "latest_version": "${RELEASE_TAG#v}",
-            "release_notes": "Cairn Engine ${RELEASE_TAG} release.",
-            "published_at": "$(date -u +%Y-%m-%d)",
-            "linux_x86_64_url": "${BASE_URL}/releases/${RELEASE_TAG}/cairn-linux-x86_64.tar.gz",
-            "windows_x86_64_url": "${BASE_URL}/releases/${RELEASE_TAG}/cairn-windows-x86_64.zip"
-          }
-          EOF
-          aws s3 cp latest.json "s3://${R2_BUCKET_NAME}/releases/latest.json" \
-            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
-            --region auto
+          set -euo pipefail
+          export AWS_DEFAULT_REGION=auto
+          export AWS_ENDPOINT_URL_S3="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          root="s3://${R2_BUCKET_NAME}/releases"
+          if [[ "$RELEASE_TAG" != nightly ]]; then
+            # A failed lookup must not be mistaken for an empty bucket.
+            count=$(aws s3api list-objects-v2 --bucket "$R2_BUCKET_NAME" --prefix releases/latest.json --output json | jq '[.Contents[]? | select(.Key == "releases/latest.json")] | length')
+            if [[ "$count" == 1 ]]; then
+              aws s3 cp "$root/latest.json" previous.json
+            else
+              test "$count" == 0
+            fi
+            python3 scripts/release_manifest.py generate
+          fi
+          cd verified
+          sha256sum --check SHA256SUMS
+          for file in *; do
+            aws s3 cp "$file" "$root/$RELEASE_TAG/$file"
+            aws s3 cp "$root/$RELEASE_TAG/$file" - --only-show-errors | cmp "$file" -
+            curl --fail --silent --show-error --head --retry 3 "${R2_PUBLIC_BASE_URL%/}/releases/$RELEASE_TAG/$file" >/dev/null
+          done
+          if [[ "$RELEASE_TAG" != nightly ]]; then
+            aws s3 cp ../latest.json "$root/latest.json" --content-type application/json --cache-control no-cache
+            echo "manifest_sha256=$(sha256sum ../latest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+
+  refresh-pages:
+    needs: [plan, publish]
+    if: needs.plan.outputs.tag != 'nightly'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      manifest_sha256: ${{ needs.publish.outputs.manifest_sha256 }}
+    secrets:
+      R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}

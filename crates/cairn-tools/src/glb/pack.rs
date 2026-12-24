@@ -34,7 +34,17 @@ fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
 /// a complete GLB ready to write. Existing self-contained GLBs pass through
 /// byte for byte. I/O and conversion failures are returned as errors.
 pub fn pack(source: &Path) -> Result<(Report, Option<Vec<u8>>)> {
+    pack_observed(source, &mut |_, _| Ok(()))
+}
+
+// Record the exact bytes that produced the candidate, including local resources;
+// the unchanged public pack() API does not pay for extra hashing.
+pub(super) fn pack_observed(
+    source: &Path,
+    observe: &mut dyn FnMut(&Path, &[u8]) -> Result<()>,
+) -> Result<(Report, Option<Vec<u8>>)> {
     let bytes = read(source, LIMIT)?;
+    observe(source, &bytes)?;
     let binary = source
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("glb"));
@@ -84,7 +94,7 @@ pub fn pack(source: &Path) -> Result<(Report, Option<Vec<u8>>)> {
             bin.to_owned()
         }
         (None, Some(uri)) => {
-            let data = resource(&folder, &uri, LIMIT, false).context("buffers[0].uri")?;
+            let data = resource(&folder, &uri, LIMIT, false, observe).context("buffers[0].uri")?;
             ensure!(
                 data.len() == length,
                 "buffers[0].byteLength does not match the external buffer"
@@ -120,7 +130,7 @@ pub fn pack(source: &Path) -> Result<(Report, Option<Vec<u8>>)> {
                 "images[{i}] mixes URI and bufferView"
             );
             pad(&mut bin, 0);
-            let data = resource(&folder, &uri, LIMIT - bin.len(), true)
+            let data = resource(&folder, &uri, LIMIT - bin.len(), true, observe)
                 .with_context(|| format!("images[{i}].uri"))?;
             let (mime, _, _) = image::inspect(&data).with_context(|| format!("images[{i}]"))?;
             if let Some(declared) = img.get("mimeType") {
@@ -175,7 +185,13 @@ pub(super) fn encode(mut json: Vec<u8>, mut bin: Vec<u8>, trailing: &[u8]) -> Re
     Ok(out)
 }
 
-fn resource(root: &Path, raw: &RawValue, limit: usize, image: bool) -> Result<Vec<u8>> {
+fn resource(
+    root: &Path,
+    raw: &RawValue,
+    limit: usize,
+    image: bool,
+    observe: &mut dyn FnMut(&Path, &[u8]) -> Result<()>,
+) -> Result<Vec<u8>> {
     let uri: String = serde_json::from_str(raw.get())?;
     if let Some(data) = uri.strip_prefix("data:") {
         let (mime, encoded) = data
@@ -231,7 +247,9 @@ fn resource(root: &Path, raw: &RawValue, limit: usize, image: bool) -> Result<Ve
         resolved.starts_with(root) && resolved.is_file(),
         "resource must be a file inside the input directory"
     );
-    read(&resolved, limit)
+    let bytes = read(&resolved, limit)?;
+    observe(&root.join(path), &bytes)?;
+    Ok(bytes)
 }
 
 fn base64(encoded: &str, limit: usize) -> Result<Vec<u8>> {

@@ -45,3 +45,29 @@ use up to two draws, briefly three when redirected to a third level.
 After registration, run the `next_02_mesh_lod` tests in the central build.
 Include the ignored headless test on a GPU runner. Set `CAIRN_LOD_PREVIEW`
 to a new PNG path for the equal-scale false-color comparison.
+## Spatial geometry clusters (Cairn VG, first stage)
+
+The same bounded worker also cooks alternate material-local index layouts for
+glTF LODs with at least 1,024 triangles. It takes the existing u32 vertex data,
+partitions triangles into deterministic balanced spatial trees (leaves of at
+most 128 triangles), and appends their index ranges, keeping all original and
+reduced LOD index ranges intact. If a level aliases a previous level, it shares
+that tree. The worker publishes cluster-only assets even when simplification
+can't reduce the geometry.
+
+For static, singly-instanced geometry, a conservative local-space frustum
+query may select a subset of those alternative ranges. It falls back to the
+ordinary full LOD draw if the query exceeds 256 visited nodes or 8 draw ranges,
+or if it can't eliminate at least 25% of submitted triangle indices. Small
+models, instanced batches, foliage, terrain, animated geometry and shadow/motion
+passes retain their existing paths. The original LOD selection is unchanged.
+The import worker retains its existing 500,000 source-index limit; alternate
+clustered index layouts use extra index storage, not extra vertex attributes.
+
+This is conventional indexed rasterization and CPU hierarchical culling: not
+a Nanite-style software rasterizer, GPU cluster paging, virtual geometry
+residency or screen-error refinement. The synthetic split-grid test verifies
+that an interleaved set of 2,048 triangles becomes 1,024 submitted triangles
+(3,072 indices) at an opposing clip boundary, without losing any visible
+triangles. Run `cargo test -p cairn-render next_02_mesh_lod --lib` for CPU
+coverage. Runtime GPU frame-time and image comparisons are separate tests.

@@ -22,13 +22,13 @@ function RegValue($key,$name) {
     [string](Get-ItemPropertyValue -LiteralPath $key -Name $name -ErrorAction SilentlyContinue)
 }
 if ((Get-Item -LiteralPath $setup).VersionInfo.ProductVersion -ne $Version) {throw 'Incorrect installer product version.'}
-$prior=@((RegValue $regInstall InstallDir),(RegValue $regUninstall DisplayVersion))
+$prior=@((RegValue $regInstall InstallDir),(RegValue $regUninstall DisplayVersion),(RegValue 'HKCU:\Environment' Path))
 New-Item -ItemType Directory -Path $work -Force|Out-Null
 Expand-Archive -LiteralPath $zip -DestinationPath $expanded
 # NSIS requires /D last and unquoted, even when the directory includes spaces.
 $p=Start-Process -FilePath $setup -ArgumentList "/S /PORTABLE /D=$install" -WindowStyle Hidden -Wait -PassThru
 if ($p.ExitCode -ne 0 -or (Test-Path -LiteralPath (Join-Path $install 'Uninstall.exe'))) {throw 'Portable-mode extraction failed.'}
-$after=@((RegValue $regInstall InstallDir),(RegValue $regUninstall DisplayVersion))
+$after=@((RegValue $regInstall InstallDir),(RegValue $regUninstall DisplayVersion),(RegValue 'HKCU:\Environment' Path))
 if (Compare-Object $prior $after) {throw 'Portable extraction changed the install registration.'}
 $zipFiles = @(Get-ChildItem -LiteralPath $expanded -Recurse -File)
 $installed = @(Get-ChildItem -LiteralPath $install -Recurse -File)
@@ -47,6 +47,10 @@ try {
     $env:USERPROFILE=Join-Path $work 'profile'; $env:HOME=$env:USERPROFILE
     $env:LOCALAPPDATA=Join-Path $env:USERPROFILE 'AppData\Local'; $env:APPDATA=Join-Path $env:USERPROFILE 'AppData\Roaming'
     New-Item -ItemType Directory -Path $env:LOCALAPPDATA,$env:APPDATA -Force|Out-Null
+    $cli=Join-Path $install 'cairn.exe'
+    if ((& $cli --version) -ne "Cairn Engine $Version" -or $LASTEXITCODE -ne 0) {throw 'Installed Cairn CLI version mismatch.'}
+    $list=(& $cli profiles (Join-Path $install 'examples\salt-upland')) -join [Environment]::NewLine
+    if($LASTEXITCODE -ne 0 -or $list -notmatch 'windows-release' -or $list -notmatch 'linux-dev' -or $list -notmatch 'windows-server-release'){throw 'Installed CLI cannot list project profiles.'}
     foreach($name in 'app','editor','hub'){
         $shot=Join-Path $work "$name.png"
         $args1=if($name -eq 'hub'){@('--screenshot',$shot)}else{@('--project',(Join-Path $install 'examples\salt-upland\project.cairn'),'--screenshot',$shot)}

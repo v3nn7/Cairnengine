@@ -1,6 +1,9 @@
 //! Code-workspace adapter: explicit trusted native DLL execution; resumable
 //! debugger for the deterministic visual-graph interpreter, never native Rust frames.
 use super::{EditorState, LogLevel};
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "managed_workbench.rs"]
+mod managed_workbench;
 use cairn_scene::Scene;
 #[cfg(windows)]
 use cairn_script_core::{
@@ -38,6 +41,8 @@ pub(super) struct ScriptWorkbench {
     trusted: Option<PathBuf>,
     #[cfg(windows)]
     groups: BTreeMap<String, NativeGroup>,
+    #[cfg(any(windows, target_os = "linux"))]
+    managed: managed_workbench::ManagedWorkbench,
     reload_status: String,
     debugger: DebugControl,
     debug_tab: bool,
@@ -188,7 +193,7 @@ impl ScriptWorkbench {
         if button(
             ctx,
             if self.debug_tab {
-                "Return to Rust source"
+                "Return to source"
             } else {
                 "Visual debugger"
             },
@@ -198,17 +203,25 @@ impl ScriptWorkbench {
         ctx.same_line();
         let canonical = trusted_root(root);
         let mut trust = canonical.is_some() && self.trusted == canonical;
-        ctx.begin_disabled(playing || canonical.is_none() || !cfg!(windows));
-        if checkbox(ctx, "Trust native project DLLs this session", &mut trust) {
+        ctx.begin_disabled(
+            playing || canonical.is_none() || !cfg!(any(windows, target_os = "linux")),
+        );
+        if checkbox(
+            ctx,
+            "Trust Rust and C# project scripts this session",
+            &mut trust,
+        ) {
             self.trusted = if trust { canonical } else { None };
         }
         ctx.end_disabled();
         text_disabled(
             ctx,
             if cfg!(windows) {
-                "Native DLLs execute at full process privileges; trust only your own SDK-compatible builds."
+                "Rust/C# scripts execute at full process privileges. C# uses cs:Type in the Script component and scripts/out/Type.cs.dll."
+            } else if cfg!(target_os = "linux") {
+                "C# runs trusted code with full process privileges. Native Rust reload is Windows-only."
             } else {
-                "Native DLL reload is Windows-only."
+                "Managed and native script loading are unavailable on this platform."
             },
         );
         text_disabled(
@@ -325,8 +338,10 @@ impl ScriptWorkbench {
     pub(super) fn stop(&mut self) {
         #[cfg(windows)]
         self.groups.clear();
+        #[cfg(any(windows, target_os = "linux"))]
+        self.managed.stop();
         self.debugger = Default::default();
-        self.reload_status = "Play stopped; native generations unloaded.".into();
+        self.reload_status = "Play stopped; script generations released.".into();
     }
     pub(super) fn begin(&mut self, root: Option<&Path>) {
         self.stop();
@@ -334,7 +349,7 @@ impl ScriptWorkbench {
             if trusted_root(root).is_some_and(|r| self.trusted.as_ref() == Some(&r)) {
                 "Trusted SDK group loader active. First game tick loads compatible DLLs.".into()
             } else {
-                "Native scripts blocked: opt in through Code before entering Play.".into()
+                "Scripts blocked: opt in through Code before entering Play.".into()
             };
     }
     /// Forced poll after successful editor build; no other output starts automatically.
@@ -344,6 +359,8 @@ impl ScriptWorkbench {
             group.force_poll = true;
             group.next_poll = 0.0;
         }
+        #[cfg(any(windows, target_os = "linux"))]
+        self.managed.force_poll();
     }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn tick(
@@ -355,11 +372,26 @@ impl ScriptWorkbench {
         compiling: bool,
         hot_reload: bool,
         poll_ms: u32,
+        input: u32,
     ) -> Vec<(LogLevel, String)> {
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
-            let _ = (root, scene, dt, elapsed, compiling, hot_reload, poll_ms);
+            let _ = (
+                root, scene, dt, elapsed, compiling, hot_reload, poll_ms, input,
+            );
             Vec::new()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = compiling;
+            let Some(root) = trusted_root(root).filter(|r| self.trusted.as_ref() == Some(r)) else {
+                return Vec::new();
+            };
+            let logs = self
+                .managed
+                .tick(&root, scene, dt, elapsed, input, (hot_reload, poll_ms));
+            self.reload_status = self.managed.status();
+            logs
         }
         #[cfg(windows)]
         {
@@ -387,7 +419,9 @@ impl ScriptWorkbench {
                 }
             }
             self.groups.retain(|name, _| frames.contains_key(name));
-            let mut logs = Vec::new();
+            let mut logs =
+                self.managed
+                    .tick(&root, scene, dt, elapsed, input, (hot_reload, poll_ms));
             let mut deltas = Vec::<(u64, ScriptTransformDelta)>::new();
             for (name, frame) in frames {
                 let path = root.join("scripts").join("out").join(format!("{name}.dll"));
@@ -490,8 +524,9 @@ impl ScriptWorkbench {
                 .filter(|g| g.slot.generation() > 0)
                 .count();
             self.reload_status = format!(
-                "{active}/{} native script groups active; reload preserves compatible exported state",
-                self.groups.len()
+                "{active}/{} Rust groups active; compatible state preserved. {}",
+                self.groups.len(),
+                self.managed.status()
             );
             logs
         }
@@ -505,7 +540,19 @@ fn valid_name(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
-pub(super) fn tick(state: &mut EditorState, dt: f32) {
+pub(super) fn tick(state: &mut EditorState, controls: cairn_scene::PlayInput) {
+    use cairn_script_core::managed::*;
+    let dt = controls.dt;
+    let input = [
+        (controls.forward, INPUT_FORWARD),
+        (controls.backward, INPUT_BACK),
+        (controls.left, INPUT_LEFT),
+        (controls.right, INPUT_RIGHT),
+        (controls.jump, INPUT_JUMP),
+    ]
+    .into_iter()
+    .filter(|(pressed, _)| *pressed)
+    .fold(0, |mask, (_, flag)| mask | flag);
     let logs = state.script_workbench.tick(
         state.project.as_ref().map(|p| p.root_dir.as_path()),
         &mut state.scene,
@@ -514,6 +561,7 @@ pub(super) fn tick(state: &mut EditorState, dt: f32) {
         state.is_compiling_script,
         state.prefs_scripting.hot_reload_enabled,
         state.prefs_scripting.hot_reload_poll_ms,
+        input,
     );
     for (level, message) in logs {
         state.log(level, message);
@@ -536,6 +584,109 @@ mod tests {
             !control.waiting,
             "Debugger worker did not report a boundary"
         );
+    }
+
+    #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    #[ignore = "requires local .NET SDK and built engine bridge"]
+    fn generated_csharp_behaviour_plays_reloads_and_preserves_legacy_sources() -> anyhow::Result<()>
+    {
+        use cairn_tools::{ProjectManifest, ProjectTemplate, ScriptLanguage, managed_authoring};
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("cairn_workbench_{}_{stamp}", std::process::id()));
+        ProjectManifest::create_project_dir_with_template(
+            &root,
+            "CSharp Proof",
+            ProjectTemplate::Empty3DWorld,
+        )?;
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _scratch = Scratch(root.clone());
+        let manifest = ProjectManifest::load(&root)?;
+        assert_eq!(manifest.script_language, ScriptLanguage::CSharp);
+        let (source, original) =
+            managed_authoring::create_source(&root, manifest.script_language, "MoveProbe")?;
+        let build = managed_authoring::compile(&root, &source)?;
+        let mut scene = Scene::load(&root.join(&manifest.entry_scene))?;
+        let id = scene.add_cube("Managed Marker", glam::Vec3::new(0., 2., 0.));
+        scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == id)
+            .unwrap()
+            .script = Some(cairn_scene::scene::ScriptComponent {
+            name: "cs:MoveProbe".into(),
+            enabled: true,
+        });
+        let mut bench = ScriptWorkbench {
+            trusted: root.canonicalize().ok(),
+            ..Default::default()
+        };
+        bench.begin(Some(&root));
+        let logs = bench.tick(Some(&root), &mut scene, 0.5, 0.5, false, false, 200, 0);
+        assert!(
+            logs.iter()
+                .any(|(_, m)| m.contains("generation 1 committed")),
+            "{logs:?}"
+        );
+        let x = |scene: &Scene| {
+            scene
+                .entities
+                .iter()
+                .find(|e| e.id == id)
+                .unwrap()
+                .position
+                .x
+        };
+        assert!((x(&scene) - 0.5).abs() < 0.001);
+        let updated = original.replace("= frame.DeltaTime;", "= frame.DeltaTime * 2;");
+        std::fs::write(root.join(&source), &updated)?;
+        managed_authoring::compile(&root, &source)?;
+        bench.build_succeeded();
+        let logs = bench.tick(Some(&root), &mut scene, 0.5, 1., false, false, 200, 0);
+        assert!(
+            logs.iter()
+                .any(|(_, m)| m.contains("generation 2 committed")),
+            "{logs:?}"
+        );
+        assert!((x(&scene) - 1.5).abs() < 0.001);
+        let bytes = std::fs::read(&build.artifact)?;
+        std::fs::write(root.join(&source), "invalid C#")?;
+        assert!(managed_authoring::compile(&root, &source).is_err());
+        assert_eq!(std::fs::read(&build.artifact)?, bytes);
+        std::fs::write(root.join(&source), &updated)?;
+        bench.tick(Some(&root), &mut scene, 0.5, 1.5, false, false, 200, 0);
+        assert!((x(&scene) - 2.5).abs() < 0.001);
+        ProjectManifest::set_script_language(&root, ScriptLanguage::Rust)?;
+        let (rust, _) = managed_authoring::create_source(
+            &root,
+            ProjectManifest::load(&root)?.script_language,
+            "MoveProbe",
+        )?;
+        assert!(rust.ends_with(".rs"));
+        assert_eq!(std::fs::read_to_string(root.join(&source))?, updated);
+        assert_eq!(std::fs::read(&build.artifact)?, bytes);
+        assert_eq!(
+            scene
+                .entities
+                .iter()
+                .find(|e| e.id == id)
+                .unwrap()
+                .script
+                .as_ref()
+                .unwrap()
+                .name,
+            "cs:MoveProbe"
+        );
+        bench.stop();
+        Ok(())
     }
 
     #[test]

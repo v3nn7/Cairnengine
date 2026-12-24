@@ -1,13 +1,17 @@
+mod dynamic_view;
+mod local_play;
+mod managed_play;
+mod net_play;
 mod net_server;
 mod sim_articulation;
 mod sim_audio;
 mod sim_world;
 mod sim_world_snapshot;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use cairn_base::Time;
-use cairn_dynamics::PhysicsWorld;
-use cairn_scene::{CameraInput, FlyCamera, PlayEvent, PlayInput, PlaySession, Scene};
+use cairn_scene::{CameraInput, FlyCamera, PlayInput, Scene};
+use cairn_tools::project_settings::{ProjectSettings, Snapshot};
 use cairn_tools::{CarinProjectBundle, CepakArchive, ProjectManifest};
 
 use cairn_render::{DepthTexture, GpuContext, SceneRenderer, ShadingMode};
@@ -31,6 +35,8 @@ struct CliArgs {
     /// Headless play-session frame count. `None` keeps the windowed runtime.
     simulate: Option<u32>,
     report_bodies: bool,
+    trust_project_scripts: bool,
+    dynamic_resolution: Option<bool>,
     audio_out: Option<PathBuf>,
     world_sim: Option<PathBuf>,
 }
@@ -48,6 +54,8 @@ where
         screenshot: None,
         simulate: None,
         report_bodies: false,
+        trust_project_scripts: false,
+        dynamic_resolution: None,
         audio_out: None,
         world_sim: None,
     };
@@ -81,6 +89,12 @@ where
             out.world_sim = iter.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--world-sim=") {
             out.world_sim = Some(PathBuf::from(rest));
+        } else if arg == "--dynamic-resolution" {
+            out.dynamic_resolution = Some(true);
+        } else if arg == "--native-resolution" {
+            out.dynamic_resolution = Some(false);
+        } else if arg == "--trust-project-scripts" {
+            out.trust_project_scripts = true;
         } else if arg == "--report-bodies" {
             out.report_bodies = true;
         } else if arg == "--audio-out" {
@@ -108,71 +122,42 @@ fn run_headless_simulation(
     frames: u32,
     report_bodies: bool,
     mut audio: Option<sim_audio::SimAudio>,
-    mut articulation: Option<sim_articulation::SimArticulation>,
+    root: &std::path::Path,
+    settings: &ProjectSettings,
+    trust: bool,
 ) -> Result<()> {
-    // Same solver and step ordering as editor Play. Its velocity/contact cache lives for the whole run.
-    let mut physics = PhysicsWorld::new();
-    let mut session = PlaySession::begin(scene);
-    let step = PlayInput {
-        dt: 1.0 / 60.0,
-        ..PlayInput::default()
-    };
-    let mut checkpoint_active = false;
+    let mut play = local_play::LocalPlay::begin(scene, root, settings, trust)?;
+    if let Some(audio) = &mut audio {
+        audio.set_project_mix(&settings.audio);
+    }
     for frame in 0..frames {
-        let events = session.step(scene, step);
-        // PlaySession has its own character controller and gravity. Treat its entity as
-        // kinematic for collision with props, without changing its authored rigidbody.
-        let controlled = session.player_id.and_then(|id| {
-            scene
-                .entities
-                .iter()
-                .position(|e| e.id == id && e.rigidbody.as_ref().is_some_and(|rb| !rb.is_kinematic))
-        });
-        if let Some(i) = controlled {
-            scene.entities[i].rigidbody.as_mut().unwrap().is_kinematic = true;
-        }
-        if let Some(rig) = articulation.as_mut() {
-            rig.step(scene)?;
-            rig.guard(scene, true);
-        }
-        physics.step(scene, step.dt);
-        if let Some(rig) = articulation.as_mut() {
-            rig.guard(scene, false);
-        }
-        if let Some(i) = controlled {
-            scene.entities[i].rigidbody.as_mut().unwrap().is_kinematic = false;
-        }
-        if let Some(audio) = audio.as_mut() {
-            audio.step(scene, session.player_id, frame)?;
-        }
-        if events
-            .iter()
-            .any(|event| matches!(event, PlayEvent::Checkpoint { .. }))
-        {
-            checkpoint_active = true;
+        play.step(
+            scene,
+            PlayInput {
+                dt: 1. / 60.,
+                ..PlayInput::default()
+            },
+        )?;
+        if let Some(audio) = &mut audio {
+            audio.step(scene, play.player_id(), frame)?;
         }
     }
-
-    let (player_hp, player_max_hp) = match session.player_hp(scene) {
-        Some((hp, max_hp)) => (serde_json::json!(hp), serde_json::json!(max_hp)),
+    let (hp, max) = match play.player_hp(scene) {
+        Some((a, b)) => (serde_json::json!(a), serde_json::json!(b)),
         None => (serde_json::Value::Null, serde_json::Value::Null),
     };
     if let Some(audio) = audio {
         audio.finish()?;
     }
-    let mut report = serde_json::json!({
-        "player_hp": player_hp,
-        "player_max_hp": player_max_hp,
-        "entity_count": scene.entities.len(),
-        "checkpoint_active": checkpoint_active,
-    });
+    let mut report = serde_json::json!({"player_hp":hp,"player_max_hp":max,"entity_count":scene.entities.len(),"checkpoint_active":play.checkpoint_active()});
     if report_bodies {
-        report["bodies"] = scene.entities.iter().filter(|e| e.rigidbody.is_some()).map(|e|
-            serde_json::json!({"id":e.id, "position":scene.world_position(e.id).to_array(), "velocity": articulation.as_ref().and_then(|r|r.velocity(e.id)).unwrap_or_else(||physics.velocity(e.id)).to_array()})
-        ).collect::<Vec<_>>().into();
+        report["bodies"]=scene.entities.iter().filter(|e|e.rigidbody.is_some()).map(|e|serde_json::json!({"id":e.id,"position":scene.world_position(e.id).to_array(),"velocity":play.velocity(e.id).to_array()})).collect::<Vec<_>>().into();
     }
-    if let Some(rig) = articulation.as_ref() {
-        report["articulation"] = rig.report(scene);
+    if let Some(r) = play.articulation_report(scene) {
+        report["articulation"] = r;
+    }
+    if let Some(r) = play.managed_report(scene) {
+        report["managed_scripts"] = r;
     }
     println!("{report}");
     Ok(())
@@ -285,11 +270,38 @@ fn load_scene_from_project(project_path: Option<PathBuf>) -> (String, Scene) {
     )
 }
 
+fn load_project_strict(path: &std::path::Path) -> Result<(String, Scene)> {
+    let path = path.canonicalize().context("resolve project")?;
+    let root = if path.is_dir() {
+        path.clone()
+    } else {
+        path.parent().context("missing project root")?.to_owned()
+    };
+    let manifest = ProjectManifest::load(&path)?;
+    let entry = root
+        .join(&manifest.entry_scene)
+        .canonicalize()
+        .context("resolve project entry scene")?;
+    anyhow::ensure!(
+        entry.starts_with(&root) && entry.is_file(),
+        "project entry is outside the root"
+    );
+    let scene =
+        Scene::load(&entry).with_context(|| format!("load project entry {}", entry.display()))?;
+    log::info!(
+        "Loaded project '{}' from {}",
+        manifest.name,
+        entry.display()
+    );
+    Ok((format!("Cairn Runtime - {}", manifest.name), scene))
+}
+
 struct AppState {
     gpu: GpuContext,
     window: Arc<Window>,
     depth: DepthTexture,
     renderer: SceneRenderer,
+    dynamic_view: Option<dynamic_view::DynamicView>,
     camera: FlyCamera,
     scene: Scene,
     time: Time,
@@ -298,11 +310,28 @@ struct AppState {
     mouse_delta: Vec2,
 }
 
+fn apply_project_render_settings(renderer: &mut SceneRenderer, s: &ProjectSettings) {
+    let [taa, shadows, probes] = s.quality.features();
+    renderer.set_temporal_aa(taa);
+    renderer.set_local_light_shadows(shadows);
+    renderer.set_reflection_probes(probes);
+    let diffuse = s.local_diffuse;
+    let spacing_supported = renderer.set_local_diffuse_spacing(f32::from(diffuse.spacing_m));
+    let sky_supported = renderer.set_local_diffuse_sky_bounce(diffuse.sky_bounce);
+    if (!spacing_supported && diffuse.spacing_m != 2) || (!sky_supported && diffuse.sky_bounce) {
+        log::warn!("Requested local diffuse GI options unavailable on this renderer.");
+    }
+}
+
 struct CairnApp {
+    dynamic_resolution: Option<cairn_base::dynamic_resolution::Config>,
+    project_settings: ProjectSettings,
     project_root: PathBuf,
     title: String,
     scene: Scene,
     state: Option<AppState>,
+    network: Option<net_play::NetPlay>,
+    play: Option<local_play::LocalPlay>,
 }
 
 impl ApplicationHandler for CairnApp {
@@ -326,14 +355,50 @@ impl ApplicationHandler for CairnApp {
         let mut renderer = SceneRenderer::new(&gpu.device, gpu.surface_format());
         renderer.configure_adapter(&gpu.adapter);
         renderer.set_project_root(&self.project_root);
+        apply_project_render_settings(&mut renderer, &self.project_settings);
         renderer.set_show_grid(false);
+        let dynamic_view = if let Some(config) = self.dynamic_resolution {
+            let extent = cairn_base::dynamic_resolution::Extent::new(
+                gpu.surface_config.width,
+                gpu.surface_config.height,
+            );
+            let mode = dynamic_view::DynamicView::new(&gpu, config, extent);
+            if let Some(view) = &mode {
+                let plan = view.plan();
+                log::info!(
+                    "DRS enabled: native output {}x{}, initial render {}x{}, GPU budget {:.2} ms, min {}%; spatial upscale, no FSR",
+                    plan.output.width,
+                    plan.output.height,
+                    plan.render.width,
+                    plan.render.height,
+                    config.target_gpu_ms,
+                    config.min_percent
+                );
+            } else {
+                log::warn!(
+                    "DRS unavailable: device lacks GPU timing or compatible surface format; using native rendering."
+                );
+            }
+            mode
+        } else {
+            None
+        };
 
+        let mut camera = if self.network.is_some() {
+            net_play::camera_for_playground()
+        } else {
+            FlyCamera::default()
+        };
+        if let Some(play) = &self.play {
+            play.sync_camera(&self.scene, &mut camera);
+        }
         self.state = Some(AppState {
             window,
             gpu,
             depth,
             renderer,
-            camera: FlyCamera::default(),
+            dynamic_view,
+            camera,
             scene: self.scene.clone(),
             time: Time::new(),
             pressed_keys: HashSet::new(),
@@ -368,6 +433,11 @@ impl ApplicationHandler for CairnApp {
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Focused(false) => {
+                state.pressed_keys.clear();
+                state.right_mouse_down = false;
+                state.mouse_delta = Vec2::ZERO;
+            }
             WindowEvent::Resized(new_size) => {
                 state.gpu.resize(new_size.width, new_size.height);
                 state.depth = DepthTexture::new(
@@ -401,6 +471,10 @@ impl ApplicationHandler for CairnApp {
             }
             WindowEvent::RedrawRequested => {
                 let dt = state.time.tick();
+                if let Some(network) = &mut self.network {
+                    network.update(&mut state.scene, &state.pressed_keys);
+                    state.window.set_title(network.title());
+                }
                 let cam_input = CameraInput {
                     forward: state.pressed_keys.contains(&KeyCode::KeyW),
                     backward: state.pressed_keys.contains(&KeyCode::KeyS),
@@ -411,10 +485,43 @@ impl ApplicationHandler for CairnApp {
                     down: state.pressed_keys.contains(&KeyCode::KeyQ)
                         || state.pressed_keys.contains(&KeyCode::ControlLeft),
                     boost: state.pressed_keys.contains(&KeyCode::ShiftLeft),
-                    mouse_delta: state.mouse_delta,
+                    mouse_delta: self
+                        .project_settings
+                        .input
+                        .scaled(state.mouse_delta.to_array())
+                        .into(),
                 };
                 state.mouse_delta = Vec2::ZERO;
-                state.camera.update(&cam_input, dt);
+                let follow = if let Some(play) = &mut self.play {
+                    let input = PlayInput {
+                        forward: cam_input.forward,
+                        backward: cam_input.backward,
+                        left: cam_input.left,
+                        right: cam_input.right,
+                        jump: state.pressed_keys.contains(&KeyCode::Space),
+                        look_dx: cam_input.mouse_delta.x,
+                        look_dy: cam_input.mouse_delta.y,
+                        dt,
+                    };
+                    match play.step(&mut state.scene, input) {
+                        Ok(events) => {
+                            for event in events {
+                                log::info!("Play: {event:?}");
+                            }
+                        }
+                        Err(e) => {
+                            log::error!("Local gameplay failed: {e:#}");
+                            event_loop.exit();
+                            return;
+                        }
+                    }
+                    play.sync_camera(&state.scene, &mut state.camera)
+                } else {
+                    false
+                };
+                if !follow {
+                    state.camera.update(&cam_input, dt);
+                }
 
                 let frame = match state
                     .gpu
@@ -426,6 +533,9 @@ impl ApplicationHandler for CairnApp {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
                     wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                        if let Some(drs) = &mut state.dynamic_view {
+                            drs.invalidate();
+                        }
                         let size = state.window.inner_size();
                         state.gpu.resize(size.width, size.height);
                         return;
@@ -452,19 +562,33 @@ impl ApplicationHandler for CairnApp {
                             label: Some("Cairn App Encoder"),
                         });
 
-                state.renderer.render_to_view(
-                    &state.gpu.device,
-                    &state.gpu.queue,
-                    &mut encoder,
-                    &view,
-                    &state.depth.view,
-                    state.gpu.surface_config.width,
-                    state.gpu.surface_config.height,
-                    &state.camera,
-                    &state.scene,
-                );
+                if let Some(drs) = &mut state.dynamic_view {
+                    drs.render(
+                        &state.gpu,
+                        &mut state.renderer,
+                        &mut encoder,
+                        &view,
+                        &state.depth,
+                        &state.camera,
+                        &state.scene,
+                    );
+                } else {
+                    state.renderer.render_to_view(
+                        &state.gpu.device,
+                        &state.gpu.queue,
+                        &mut encoder,
+                        &view,
+                        &state.depth.view,
+                        state.gpu.surface_config.width,
+                        state.gpu.surface_config.height,
+                        &state.camera,
+                        &state.scene,
+                    );
+                }
 
+                let shadow_ticket = state.renderer.sun_shadow_submission_ticket();
                 state.gpu.queue.submit(Some(encoder.finish()));
+                state.renderer.confirm_sun_shadow_submission(shadow_ticket);
                 state.gpu.queue.present(frame);
             }
             _ => {}
@@ -479,6 +603,8 @@ impl ApplicationHandler for CairnApp {
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         self.state = None;
+        self.network = None;
+        self.play = None;
     }
 }
 
@@ -486,6 +612,9 @@ fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     if std::env::args().nth(1).as_deref() == Some("--serve") {
         return net_server::run(std::env::args().skip(2));
+    }
+    if std::env::args().nth(1).as_deref() == Some("--join") {
+        return net_play::run(std::env::args().skip(2));
     }
     let cli = parse_cli_args_from(std::env::args().skip(1));
     if let Some(path) = &cli.world_sim {
@@ -498,7 +627,26 @@ fn main() -> Result<()> {
         );
         return sim_world::run(path, frames, cli.report_bodies, cli.screenshot.as_deref());
     }
-    let (title, mut scene) = load_scene_from_args(&cli);
+    anyhow::ensure!(
+        !cli.trust_project_scripts
+            || (cli.project.is_some()
+                && cli.scene.is_none()
+                && cli.carin.is_none()
+                && cli.cepak.is_none()),
+        "trusted C# requires an explicit loose --project"
+    );
+    let (title, mut scene) = if cli.carin.is_none() && cli.cepak.is_none() {
+        if let Some(path) = &cli.scene {
+            let scene = Scene::load(path)?;
+            (format!("Cairn Runtime - {}", scene.name), scene)
+        } else if let Some(path) = &cli.project {
+            load_project_strict(path)?
+        } else {
+            load_scene_from_args(&cli)
+        }
+    } else {
+        load_scene_from_args(&cli)
+    };
     let project_root = cli
         .project
         .as_deref()
@@ -509,9 +657,17 @@ fn main() -> Result<()> {
                 path.parent().unwrap_or(path)
             }
         })
+        .or_else(|| cli.scene.as_deref().and_then(std::path::Path::parent))
+        .filter(|root| !root.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."))
         .to_owned();
 
+    // No implicit current-directory settings for standalone scenes or unrelated packages.
+    let project_settings = if cli.project.is_some() && cli.carin.is_none() {
+        Snapshot::load(&project_root)?.value
+    } else {
+        ProjectSettings::default()
+    };
     anyhow::ensure!(
         cli.simulate.is_some() || (cli.audio_out.is_none() && !cli.report_bodies),
         "--audio-out and --report-bodies require --simulate N"
@@ -529,8 +685,15 @@ fn main() -> Result<()> {
             .as_deref()
             .map(|path| sim_audio::SimAudio::new(&scene, root, path, frames))
             .transpose()?;
-        let articulation = sim_articulation::SimArticulation::load(&scene, root)?;
-        run_headless_simulation(&mut scene, frames, cli.report_bodies, audio, articulation)?;
+        run_headless_simulation(
+            &mut scene,
+            frames,
+            cli.report_bodies,
+            audio,
+            root,
+            &project_settings,
+            cli.trust_project_scripts,
+        )?;
     }
 
     if let Some(shot_path) = cli.screenshot {
@@ -538,6 +701,7 @@ fn main() -> Result<()> {
         let mut renderer = SceneRenderer::new_headless(&gpu.device);
         renderer.configure_adapter(&gpu.adapter);
         renderer.set_project_root(&project_root);
+        apply_project_render_settings(&mut renderer, &project_settings);
         renderer.set_show_grid(false);
         renderer.render_to_png(
             &gpu.device,
@@ -575,13 +739,48 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    run_windowed(
+        title,
+        scene,
+        project_root,
+        project_settings,
+        None,
+        cli.trust_project_scripts,
+        cli.dynamic_resolution,
+    )
+}
+
+fn run_windowed(
+    title: String,
+    scene: Scene,
+    project_root: PathBuf,
+    project_settings: ProjectSettings,
+    network: Option<net_play::NetPlay>,
+    trust: bool,
+    drs_override: Option<bool>,
+) -> Result<()> {
+    let dynamic_resolution = project_settings.desktop_drs.active_config(drs_override)?;
+    let play = if network.is_none() {
+        Some(local_play::LocalPlay::begin(
+            &scene,
+            &project_root,
+            &project_settings,
+            trust,
+        )?)
+    } else {
+        None
+    };
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = CairnApp {
+        dynamic_resolution,
+        project_settings,
         project_root,
         title,
         scene,
         state: None,
+        network,
+        play,
     };
     event_loop.run_app(&mut app)?;
     Ok(())
@@ -592,6 +791,19 @@ mod tests {
     use super::parse_cli_args_from;
     use std::path::PathBuf;
 
+    #[test]
+    fn cli_desktop_resolution_override_is_explicit() {
+        let parse = |flags: &[&str]| {
+            parse_cli_args_from(flags.iter().map(|s| s.to_string())).dynamic_resolution
+        };
+        assert_eq!(parse(&[]), None);
+        assert_eq!(parse(&["--dynamic-resolution"]), Some(true));
+        assert_eq!(parse(&["--native-resolution"]), Some(false));
+        assert_eq!(
+            parse(&["--dynamic-resolution", "--native-resolution"]),
+            Some(false)
+        );
+    }
     #[test]
     fn cli_parses_project_scene_and_screenshot_flags() {
         let args = parse_cli_args_from([

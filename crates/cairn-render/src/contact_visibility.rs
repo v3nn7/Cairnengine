@@ -1,9 +1,15 @@
-//! Half-resolution visibility for the forward pass. Only indirect light is affected.
+//! Half-resolution horizon AO and opt-in independent direct-sun contact visibility.
 use super::{DepthTexture, InstanceRaw, Vertex};
 use std::ops::Range;
 
 const NORMAL: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SIGNAL: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+const SIGNAL_DIRECT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const CONTACT_SOURCE: &str = concat!(
+    include_str!("contact_visibility.wgsl"),
+    "\n",
+    include_str!("contact_direct.wgsl")
+);
 
 fn texture_view(
     device: &wgpu::Device,
@@ -42,6 +48,7 @@ fn entry(binding: u32, ty: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntr
 }
 struct Targets {
     size: [u32; 2],
+    direct: bool,
     depth: DepthTexture,
     normal: wgpu::TextureView,
     signal: wgpu::TextureView,
@@ -54,13 +61,14 @@ impl Targets {
         size: [u32; 2],
         inputs: &wgpu::BindGroupLayout,
         output: &wgpu::BindGroupLayout,
+        direct: bool,
     ) -> Self {
         let depth = DepthTexture::new(device, size[0], size[1], "Contact depth");
         let normal = texture_view(device, size, NORMAL, "Contact normal");
         let signal = texture_view(
             device,
             size,
-            SIGNAL,
+            if direct { SIGNAL_DIRECT } else { SIGNAL },
             "Contact visibility + receiver distance",
         );
         let inputs = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -87,6 +95,7 @@ impl Targets {
         });
         Self {
             size,
+            direct,
             depth,
             normal,
             signal,
@@ -98,6 +107,9 @@ impl Targets {
 pub(super) struct ContactPass {
     geometry: wgpu::RenderPipeline,
     visibility: wgpu::RenderPipeline,
+    direct_visibility: Option<wgpu::RenderPipeline>,
+    shader: wgpu::ShaderModule,
+    visibility_layout: wgpu::PipelineLayout,
     inputs: wgpu::BindGroupLayout,
     pub(super) output: wgpu::BindGroupLayout,
     targets: Targets,
@@ -130,7 +142,7 @@ impl ContactPass {
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Contact visibility shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("contact_visibility.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(CONTACT_SOURCE.into()),
         });
         let make = |label,
                     layout: &wgpu::PipelineLayout,
@@ -192,19 +204,58 @@ impl ContactPass {
             SIGNAL,
             false,
         );
-        let targets = Targets::new(device, [1, 1], &inputs, &output);
+        let targets = Targets::new(device, [1, 1], &inputs, &output, false);
         Self {
             geometry,
             visibility,
+            direct_visibility: None,
+            shader: module,
+            visibility_layout: light_layout,
             inputs,
             output,
             targets,
         }
     }
-    pub(super) fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+    pub(super) fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32, direct: bool) {
+        if direct && self.direct_visibility.is_none() {
+            self.direct_visibility = Some(device.create_render_pipeline(
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("Horizon AO and direct sun contact visibility"),
+                    layout: Some(&self.visibility_layout),
+                    vertex: wgpu::VertexState {
+                        module: &self.shader,
+                        entry_point: Some("full_vs"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &self.shader,
+                        entry_point: Some("visibility_direct_fs"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: SIGNAL_DIRECT,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: None,
+                },
+            ));
+        }
         let size = [width.max(1).div_ceil(2), height.max(1).div_ceil(2)];
-        if self.targets.size != size {
-            self.targets = Targets::new(device, size, &self.inputs, &self.output);
+        if self.targets.size != size || self.targets.direct != direct {
+            self.targets = Targets::new(device, size, &self.inputs, &self.output, direct);
+        }
+    }
+    // Release the wider target when both effects are disabled, while preserving
+    // the existing baseline allocation behavior for ordinary horizon AO.
+    pub(super) fn release_direct(&mut self, device: &wgpu::Device) {
+        if self.targets.direct {
+            self.targets = Targets::new(device, [1, 1], &self.inputs, &self.output, false);
         }
     }
     pub(super) fn signal(&self) -> &wgpu::TextureView {
@@ -275,9 +326,19 @@ impl ContactPass {
             })],
             ..Default::default()
         });
-        p.set_pipeline(&self.visibility);
+        p.set_pipeline(if t.direct {
+            self.direct_visibility
+                .as_ref()
+                .expect("direct contact pipeline initialized by resize")
+        } else {
+            &self.visibility
+        });
         p.set_bind_group(0, camera, &[]);
         p.set_bind_group(1, &t.inputs, &[]);
         p.draw(0..3, 0..1);
     }
 }
+
+#[cfg(test)]
+#[path = "contact_direct_tests.rs"]
+mod direct_tests;

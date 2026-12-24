@@ -428,3 +428,71 @@ fn nonindexed_charts_reduce_without_erasing_uv_seams_or_hard_normals() {
 
 #[path = "gpu_test.rs"]
 mod gpu_test;
+#[test]
+fn clusters_preserve_material_and_u32_indices_in_worker_cooker() {
+    // Deliberately non-reducible disconnected triangles, case which used to
+    // cause the LOD worker to discard the result. Include high u32 vertex IDs.
+    let mut mesh = ImportedMesh {
+        vertices: vec![
+            Vertex {
+                position: [0.; 3],
+                normal: [0., 0., 1.]
+            };
+            65536
+        ],
+        indices: Vec::new(),
+        uvs: vec![[0.; 2]; 65536],
+        tangents: vec![[0.; 4]; 65536],
+        images: HashMap::new(),
+        parts: Vec::new(),
+        warnings: Vec::new(),
+    };
+    for part_idx in 0..2 {
+        let start = mesh.indices.len() as u32;
+        for i in 0..2048 {
+            let x = if part_idx == 1 || i % 2 == 1 { 50. } else { 0. };
+            let y = (i % 64) as f32 * 0.01 - 0.32;
+            let z = 0.1 + (i / 64) as f32 * 0.02;
+            let base = mesh.vertices.len() as u32;
+            for position in [[x, y, z], [x + 0.001, y, z], [x, y + 0.001, z]] {
+                mesh.vertices.push(Vertex {
+                    position,
+                    normal: [0., 0., 1.],
+                });
+                mesh.uvs.push([0., 0.]);
+                mesh.tangents.push([0.; 4]);
+            }
+            mesh.indices.extend([base, base + 1, base + 2]);
+        }
+        mesh.parts.push(part(start..mesh.indices.len() as u32));
+    }
+    let cooked = IndexLods::cook(&mesh).unwrap();
+    assert!(cooked.ranges.has_clusters());
+    assert_eq!(cooked.ranges.level_count(), 1);
+    assert_eq!(&cooked.indices[..mesh.indices.len()], &mesh.indices);
+    let slices = cooked
+        .ranges
+        .visible_cluster_ranges(0, 0, Mat4::IDENTITY, Mat4::IDENTITY)
+        .unwrap();
+    let mut seen = 0;
+    for r in slices {
+        for &v in &cooked.indices[r.start as usize..r.end as usize] {
+            assert!((65536..65536 + 2048 * 3).contains(&v));
+            assert!(mesh.vertices[v as usize].position[0] < 1.);
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 3072);
+    assert_eq!(
+        cooked
+            .ranges
+            .visible_cluster_ranges(1, 0, Mat4::IDENTITY, Mat4::IDENTITY),
+        Some(vec![])
+    );
+    assert!(
+        cooked
+            .ranges
+            .visible_cluster_ranges(2, 0, Mat4::IDENTITY, Mat4::IDENTITY)
+            .is_none()
+    );
+}

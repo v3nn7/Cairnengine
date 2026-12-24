@@ -102,10 +102,39 @@ var lit = sunlight + base_color * ambient * (1.0 - metallic) + ibl_spec;
   previous cache. Some(empty) means unobstructed sky. Sky or sun changes reuse
   the BVH. Pass None for a disabled sun. Camera motion requires no rebake.
 - `tick(n)` processes at most n probes. A finished cache returns an empty range.
-  The first upload after invalidation also clears stale records, even for
-  `tick(0)`. BVH construction and this clearing/upload cost are separate from
-  the ray budget. Coalesce rapid edits or bake a stable snapshot off-thread.
-  An animated sun updated every frame would continually restart this static bake.
+  The first upload after a **geometry** revision clears old visibility and
+  irradiance, even for `tick(0)`. BVH construction/upload are outside the ray budget.
+  **Sky/sun** edits instead retain the last valid lighting and roll forward from
+  the current cell. With a continuously moving sun, different probes therefore
+  represent slightly different times; this is not instantaneous global relighting.
+  Once the light stops changing, one traversal converges to the current lighting.
+  Full-grid screenshot budgets refresh the complete solution in one call.
+- CPU regression: `cargo test -p cairn-render --lib rolling_room` exercises the
+  actual cache used by the forward renderer on an open room with red and green
+  walls, a changing sun, a two-probe update budget and a fresh full-bake reference.
+  It measures probe coverage and radiance, not GPU frame time or final pixels.
+- Visual regression: `cargo run --offline -p cairn-render --example rolling_gi_room -- <new.png>` renders frame 50 of a fixed sun sweep in a red/green room through Cairn's normal forward path, with two probes per frame, 100 probes, one fixed camera and exposure, and no temporal or screen-space reflections. The final image is a GPU readback, not a fully converged offline screenshot. Pass a new file path; the example refuses to replace an existing capture.
+- Fixed-volume GI resolution: `SceneRenderer::set_local_diffuse_spacing(1.0)`
+  opts into finer local probes. Existing projects default to 2 m. The existing
+  512-probe storage cap and two-record interactive update budget remain fixed;
+  large volumes coarsen automatically and paged GI is unaffected. A denser mesh
+  of probes is more spatially detailed but may require more frames to converge.
+  Compare `rolling_gi_room -- <new.png> shaded --settled` with
+  `rolling_gi_room -- <new.png> shaded --settled --fine` under the same frozen sun.
+  Passing `gi` or `sun` instead of `shaded` reads the real diffuse indirect or
+  directional visibility diagnostic.
+- **Optional first-hit diffuse sky reflection**, default OFF:
+  `SceneRenderer::set_local_diffuse_sky_bounce(true)` enables one precomputed,
+  cosine-weighted auxiliary ray per primary front-facing, non-black diffuse hit.
+  It adds the reflected environment term excluding the solar disk; misses
+  still sample sky exactly once and direct sunlight is unchanged. For zero sky
+  radiance no extra visibility query is issued. This is not recursive
+  multibounce transport or a change to the path's GPU probe layout. The 2-probe
+  interactive budget and fixed storage cap remain, but the CPU cost per
+  record increases when enabled. Toggle edits clear the old lighting without
+  rebuilding scene triangles. Streamed pages retain their existing defaults.
+  Compare identical `rolling_gi_room -- <new.png> shaded --settled --sky-only`
+  and `rolling_gi_room -- <new.png> shaded --settled --sky-only --sky-bounce`.
 - The adapter accepts a constant sky without the sun disk. For directional skies,
   texture-dependent hits or a different acceleration structure, use `Grid::update`
   with `TriangleScene::new(triangles, sky_fn)` or implement `Scene` directly.

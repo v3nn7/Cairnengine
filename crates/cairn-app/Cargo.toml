@@ -1,5 +1,6 @@
 [package]
 name = "cairn-app"
+default-run = "cairn-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +12,7 @@ cairn-collab = { path = "../cairn-collab" }
 cairn-gameplay = { path = "../cairn-gameplay" }
 cairn-base.workspace = true
 cairn-scene.workspace = true
+cairn-script-core.workspace = true
 cairn-dynamics.workspace = true
 cairn-procedural = { path = "../cairn-procedural" }
 serde.workspace = true

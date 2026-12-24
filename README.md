@@ -20,6 +20,7 @@ Cairn brings a project hub, a 3D editor, and a standalone runtime together in on
 | **Cairn Hub** | Create a project or pick one back up. |
 | **Cairn Editor** | Build a scene in the viewport, edit entities in the Inspector, and test in Play mode. |
 | **Cairn Runtime** | Launch the project without the editor. |
+| **[Cairn CLI](docs/BUILD-PROFILES.md)** | Run an asset check, select a build profile, or export a playable Windows/Linux project without opening Hub. |
 | **Cairn MCP** | Inspect or edit a scene, validate shaders, and render a frame without opening the editor. |
 
 For a first look, grab the installer or portable package from [Releases](https://github.com/v3nn7/Cairnengine/releases/latest). For the latest source changes, use the commands below.
@@ -165,6 +166,9 @@ The editor and hub render with **`rimgui 0.2.0`** (`rimgui`, `rimgui-wgpu`, `rim
   - `R2_ACCESS_KEY_ID`
   - `R2_SECRET_ACCESS_KEY`
   - `R2_BUCKET_NAME`
+  - `R2_PUBLIC_BASE_URL` (public HTTPS bucket URL, without `/releases`)
+
+See [release verification and Hub updates](docs/RELEASES.md) for the stable tag rules, the Windows and Linux package checks, and the Pages mirror.
 
 </details>
 

@@ -14,7 +14,7 @@ impl Cook {
             .spawn(move || {
                 while let Ok((path, rev, mesh)) = rx.recv() {
                     if let Ok(lods) = IndexLods::cook(&mesh)
-                        && lods.ranges.level_count() > 1
+                        && (lods.ranges.level_count() > 1 || lods.ranges.has_clusters())
                         && tx.send((path, rev, lods)).is_err()
                     {
                         break;

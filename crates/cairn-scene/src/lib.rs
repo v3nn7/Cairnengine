@@ -8,6 +8,7 @@ pub mod material_graph;
 pub mod multi_scene;
 pub mod play_replay;
 pub mod play_session;
+mod post_volume;
 pub mod prefab;
 pub mod prefab_instance;
 pub mod rotation_track;

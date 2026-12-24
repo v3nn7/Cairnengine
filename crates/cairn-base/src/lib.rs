@@ -3,6 +3,7 @@
 pub mod alloc;
 pub mod animation;
 pub mod config_store;
+pub mod dynamic_resolution;
 pub mod events;
 pub mod fiber_scheduler;
 pub mod gamepad;

@@ -6,6 +6,7 @@ use cairn_components::comp_health::HealthComponent;
 use cairn_components::comp_spawner::{SpawnEntry, SpawnWave, SpawnerComponent};
 use cairn_components::comp_trigger::{TriggerShape, TriggerVolumeComponent};
 use cairn_scene::{FlyCamera, Scene};
+use cairn_tools::agent_presence::{Pose, Publisher, scene_key};
 use cairn_tools::{ProjectManifest, ProjectTemplate};
 
 use cairn_render::{GpuContext, SceneRenderer, ShadingMode, validate_wgsl_file};
@@ -22,6 +23,8 @@ struct McpEngineState {
     /// Dedicated camera exclusively for the MCP AI agent to fly around and inspect scenes
     /// without disturbing the user's or game's Main Camera.
     agent_camera: FlyCamera,
+    presence: Option<(Publisher, String)>,
+    agent_aspect: f32,
     sim_time: f64,
     frame_count: u64,
     gpu: Option<GpuContext>,
@@ -39,6 +42,8 @@ impl Default for McpEngineState {
             loaded_scene_path: None,
             camera: FlyCamera::default(),
             agent_camera,
+            presence: None,
+            agent_aspect: 16.0 / 9.0,
             sim_time: 0.0,
             frame_count: 0,
             gpu: None,
@@ -48,6 +53,33 @@ impl Default for McpEngineState {
 }
 
 impl McpEngineState {
+    fn detach_presence(&mut self) {
+        if let Some((publisher, key)) = self.presence.take()
+            && let Err(e) = publisher.send(key, None)
+        {
+            log::debug!("Presence disconnect: {e}");
+        }
+    }
+
+    fn publish_presence(&mut self) {
+        let Some((publisher, key)) = &self.presence else {
+            return;
+        };
+        let actual = self
+            .loaded_scene_path
+            .as_deref()
+            .and_then(|path| scene_key(path).ok());
+        if actual.as_deref() != Some(key) {
+            self.detach_presence();
+            return;
+        }
+        let result = Pose::from_camera(&self.agent_camera, self.agent_aspect)
+            .and_then(|pose| publisher.send(key.clone(), Some(pose)));
+        if result.is_err() {
+            self.presence = None;
+        }
+    }
+
     fn ensure_headless_renderer(&mut self, width: u32, height: u32) -> Result<()> {
         if self.gpu.is_none() {
             let gpu = GpuContext::new_headless(width, height)?;
@@ -469,6 +501,10 @@ impl McpEngineState {
         shading_mode: ShadingMode,
     ) -> Result<Value> {
         let saved = self.camera.clone();
+        let aspect = width as f32 / height.max(1) as f32;
+        if (0.25..=4.0).contains(&aspect) {
+            self.agent_aspect = aspect;
+        }
         self.camera = self.agent_camera.clone();
         let res = self.render_frame(width, height, output_path, shading_mode);
         self.camera = saved;
@@ -1174,7 +1210,7 @@ fn tool_definitions() -> Value {
                     "output_path": { "type": "string" },
                     "shading_mode": {
                         "type": "string",
-                        "enum": ["shaded", "wireframe", "shaded_wire", "unlit", "normals"],
+                        "enum": ["shaded", "wireframe", "shaded_wire", "unlit", "normals", "depth", "indirect_diffuse", "sun_visibility"],
                         "description": "Optional shading mode (defaults to shaded)"
                     }
                 },
@@ -1355,6 +1391,27 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["path"]
             }
+        },
+        {
+            "name": "agent_presence_connect",
+            "description": "Pair this dedicated agent camera with a consenting local editor displaying the same saved scene. Use only a port and token supplied by the editor's View > Agent Presence panel. Token is in-memory and this does not control editor/game camera.",
+            "inputSchema": {
+                "type":"object", "properties":{
+                    "port":{"type":"integer","minimum":1,"maximum":65535},
+                    "token":{"type":"string","minLength":32,"maxLength":32},
+                    "label":{"type":"string","maxLength":40}
+                }, "required":["port","token"]
+            }
+        },
+        {
+            "name":"agent_presence_disconnect",
+            "description":"Disconnect agent presence and remove its editor camera marker.",
+            "inputSchema":{"type":"object","properties":{}}
+        },
+        {
+            "name":"agent_presence_status",
+            "description":"Report whether this agent has a paired local editor session. No token is exposed.",
+            "inputSchema":{"type":"object","properties":{}}
         },
         {
             "name": "agent_camera_get",
@@ -1543,8 +1600,11 @@ fn parse_shading_mode(raw: Option<&str>) -> Result<ShadingMode> {
         "shaded_wire" => Ok(ShadingMode::ShadedWire),
         "unlit" => Ok(ShadingMode::Unlit),
         "normals" => Ok(ShadingMode::Normals),
+        "depth" => Ok(ShadingMode::ViewDepth),
+        "indirect_diffuse" => Ok(ShadingMode::IndirectDiffuse),
+        "sun_visibility" => Ok(ShadingMode::SunVisibility),
         other => Err(anyhow!(
-            "Invalid shading_mode '{other}' (expected shaded, wireframe, shaded_wire, unlit, or normals)"
+            "Invalid shading_mode '{other}' (expected shaded, wireframe, shaded_wire, unlit, normals, depth, indirect_diffuse, or sun_visibility)"
         )),
     }
 }
@@ -1830,6 +1890,36 @@ fn dispatch_tool(state: &mut McpEngineState, name: &str, args: &Value) -> Result
                 "path": path,
             }))
         }
+        "agent_presence_connect" => {
+            let port = args
+                .get("port")
+                .and_then(Value::as_u64)
+                .and_then(|n| u16::try_from(n).ok())
+                .context("Invalid local port")?;
+            let token = args
+                .get("token")
+                .and_then(Value::as_str)
+                .context("Missing pairing token")?;
+            let label = args.get("label").and_then(Value::as_str).unwrap_or("Agent");
+            let path = state
+                .loaded_scene_path
+                .as_deref()
+                .context("Load the same saved scene as the editor first")?;
+            let key = scene_key(path)?;
+            let publisher = Publisher::new(port, token, label)?;
+            publisher.send(
+                key.clone(),
+                Some(Pose::from_camera(&state.agent_camera, state.agent_aspect)?),
+            )?;
+            state.detach_presence();
+            state.presence = Some((publisher, key));
+            Ok(json!({"paired":true,"message":"Editor acknowledged agent camera"}))
+        }
+        "agent_presence_disconnect" => {
+            state.detach_presence();
+            Ok(json!({"paired":false}))
+        }
+        "agent_presence_status" => Ok(json!({"paired":state.presence.is_some()})),
         "agent_camera_get" => Ok(state.agent_camera_get()),
         "agent_camera_set" => {
             let pos = parse_vec3_arg(args, "position")?;
@@ -2043,7 +2133,11 @@ fn handle_request(state: &mut McpEngineState, req: JsonRpcRequest) -> Option<Val
                 .and_then(|v| v.as_str())
                 .unwrap_or_default();
             let args = req.params.get("arguments").cloned().unwrap_or(json!({}));
-            match dispatch_tool(state, tool_name, &args) {
+            let result = dispatch_tool(state, tool_name, &args);
+            if result.is_ok() && !tool_name.starts_with("agent_presence_") {
+                state.publish_presence();
+            }
+            match result {
                 Ok(payload) => json!({
                     "jsonrpc": "2.0",
                     "id": id,
@@ -2149,7 +2243,20 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 40);
+        let tools = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 43);
+        let names = tools
+            .iter()
+            .map(|tool| tool["name"].as_str().expect("tool name"))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(names.len(), tools.len(), "tool names must be unique");
+        for name in [
+            "agent_presence_connect",
+            "agent_presence_disconnect",
+            "agent_presence_status",
+        ] {
+            assert!(names.contains(name), "missing presence tool {name}");
+        }
     }
 
     #[test]
@@ -2471,6 +2578,13 @@ mod tests {
             parse_shading_mode(Some("normals")).unwrap(),
             ShadingMode::Normals
         );
+        for (id, mode) in [
+            ("depth", ShadingMode::ViewDepth),
+            ("indirect_diffuse", ShadingMode::IndirectDiffuse),
+            ("sun_visibility", ShadingMode::SunVisibility),
+        ] {
+            assert_eq!(parse_shading_mode(Some(id)).unwrap(), mode);
+        }
         assert!(parse_shading_mode(Some("unknown")).is_err());
     }
 

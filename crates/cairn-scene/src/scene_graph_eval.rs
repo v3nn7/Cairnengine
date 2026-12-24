@@ -6,6 +6,10 @@ use std::error::Error;
 use std::fmt;
 
 use glam::{Mat3, Mat4, Quat, Vec3};
+
+#[path = "scene_frame_cache.rs"]
+mod frame_cache;
+pub use frame_cache::SceneFrameCache;
 use serde::{Deserialize, Serialize};
 
 /// Unique identifier for a node in a [`SceneGraphEvaluator`].
