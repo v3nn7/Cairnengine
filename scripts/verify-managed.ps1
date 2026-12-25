@@ -20,6 +20,8 @@ try {
         $env:CAIRN_MANAGED_TEST=$out
         & cargo test --offline --locked --release -p cairn-script-core --lib managed::tests -- --include-ignored --nocapture
         if($LASTEXITCODE -ne 0){throw 'Managed host acceptance failed'}
+        & cargo test --offline --locked --release -p cairn-dynamics --lib script_ -- --include-ignored --nocapture
+        if($LASTEXITCODE -ne 0){throw 'Managed scene API acceptance failed'}
     }finally{$env:CAIRN_MANAGED_TEST=$previous}
     Write-Output "Managed proof: $out"
 }finally{Pop-Location}

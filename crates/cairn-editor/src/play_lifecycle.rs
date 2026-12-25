@@ -39,7 +39,9 @@ pub(super) fn tick(s: &mut EditorState, mut input: PlayInput, single: bool) {
     s.play_elapsed += dt;
     script_workbench::tick(s, input);
     if s.play_session.is_none() {
-        s.play_session = Some(PlaySession::begin(&s.scene));
+        s.play_session = Some(PlaySession::begin_with_walk_driver(
+            &s.scene, cairn_gameplay::walk_policy::step,
+        ));
     }
     let (events, hp_text) = {
         let session = s.play_session.as_mut().expect("active Play Session");

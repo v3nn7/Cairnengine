@@ -10,6 +10,8 @@ All notable changes to **Cairn Engine** will be documented in this file.
 - Added a separate headless gameplay server and local client integration, with authoritative entity IDs and replicated/interpolated movement. The server and dedicated exporter explicitly reject enabled C# components until managed server gameplay is supported.
 - Expanded personal Editor Preferences, shared Project Settings, scene/document undo and Play lifecycle, script editing, model import/cache diagnostics and MCP Agent Presence with local authenticated camera following.
 - Added Render Debugger views for real surface/depth/indirect-light/shadow signals, improved clustered LOD and shadow reuse, opt-in post-process volumes for exposure/bloom/vignette, directional lens flare with opaque-depth occlusion, native contrast sharpening and Fast Approximate AA.
+- Added a C# scene API: entity access, creation and destruction, raycasts and trigger callbacks, with changes undone when a script throws. Adding a scripted entity during Play no longer restarts the other scripts of that type. The managed bridge must be rebuilt (ABI 2); existing behaviour DLLs keep working.
+- Added alpha blending: per-entity Opacity for cubes and models, and glTF `alphaMode: BLEND`. Blended surfaces are depth sorted, cast no shadows and are absent from reflections. `MASK` is still ignored.
 - Added opt-in desktop spatial dynamic resolution driven by GPU timing, and experimental local diffuse transport improvements. Existing settings and legacy content retain their defaults.
 
 ### Verification and limitations

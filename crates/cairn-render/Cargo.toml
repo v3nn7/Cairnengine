@@ -10,6 +10,7 @@ repository.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [dependencies]
+cairn-base.workspace = true
 cairn-scene.workspace = true
 cairn-components.workspace = true
 wgpu.workspace = true

@@ -1,5 +1,6 @@
 use super::{Container, Image, Map, Material, Report, digest, image};
 use anyhow::{Context, Result, bail, ensure};
+use cairn_base::texture_import_budget as texture_budget;
 use serde_json::Value;
 use std::ops::Range;
 
@@ -165,19 +166,55 @@ pub(super) fn inspect(glb: Container<'_>, out: &mut Report) -> Result<()> {
         let material = inspect_material(i, mat, textures, &mut uses, out);
         out.materials.push(material);
     }
+    // Identical embedded ranges share storage even if multiple texture or image
+    // records reference them. Keep rgba8_bytes as original unique source bytes.
+    // The shared sizing policy is deliberately conservative here: preflight
+    // checks all material definitions, while runtime imports the active scene.
+    use std::collections::BTreeMap;
+    let mut unique = BTreeMap::<(usize, usize, usize, &str), (usize, u8)>::new();
     for (i, (&flags, img)) in uses.iter().zip(&out.images).enumerate() {
+        if flags == 0 || img.width == 0 || img.height == 0 {
+            continue;
+        }
+        let source_key = (
+            img.byte_offset.unwrap_or(usize::MAX),
+            img.bytes,
+            if img.byte_offset.is_some() { 0 } else { i },
+            img.mime.as_str(),
+        );
+        unique
+            .entry(source_key)
+            .and_modify(|(_, f)| *f |= flags)
+            .or_insert((i, flags));
+    }
+    let mut sources = Vec::with_capacity(unique.len());
+    for &(i, flags) in unique.values() {
+        let img = &out.images[i];
         if flags == 3 {
             out.warnings.push(format!(
                 "images[{i}] is shared between sRGB and linear maps, check the channel assignments"
             ));
         }
-        if flags != 0 {
-            out.rgba8_bytes += u64::from(img.width) * u64::from(img.height) * 4;
-        }
+        out.rgba8_bytes = out
+            .rgba8_bytes
+            .saturating_add(u64::from(img.width) * u64::from(img.height) * 4);
+        sources.push(texture_budget::Source {
+            width: img.width,
+            height: img.height,
+            variants: flags.count_ones() as u8,
+        });
     }
-    if out.rgba8_bytes > 256 * 1024 * 1024 {
-        out.errors
-            .push("referenced images exceed the 256 MiB RGBA8 model budget".into());
+    match texture_budget::plan(&sources) {
+        Ok(plan) => {
+            let count = plan.shifts.iter().filter(|&&s| s != 0).count();
+            if count > 0 {
+                out.warnings.push(format!(
+                    "Texture budget: up to {count} source image(s) will be reduced during static import to fit 256 MiB including mipmaps (planned {} MiB); original asset unchanged",
+                    plan.rgba8_with_mips.div_ceil(1 << 20)
+                ));
+            }
+        }
+        Err(err) => out.errors.push(format!("texture budget: {err}")),
     }
     let meshes = array(&doc["meshes"]);
     out.meshes = meshes.len();
@@ -225,7 +262,7 @@ fn inspect_image(
     info.sha256 = digest(bytes);
     let (mime, width, height) = image::inspect(bytes)?;
     ensure!(
-        width <= 8192 && height <= 8192,
+        width <= texture_budget::MAX_EDGE && height <= texture_budget::MAX_EDGE,
         "{width}x{height} exceeds the 8192px limit"
     );
     info.mime = mime.into();
@@ -342,11 +379,11 @@ fn inspect_material(
         out,
     );
     if mat["doubleSided"] == true
-        || matches!(mat["alphaMode"].as_str(), Some("MASK" | "BLEND"))
+        || matches!(mat["alphaMode"].as_str(), Some("MASK"))
         || emission != [0.; 3]
     {
         out.warnings.push(format!(
-            "{at}: opaque static import ignores alpha mode, double-sided and emissive settings"
+            "{at}: static import ignores alpha MASK, double-sided and emissive settings"
         ));
     }
     for (parent, key, srgb, supported) in [

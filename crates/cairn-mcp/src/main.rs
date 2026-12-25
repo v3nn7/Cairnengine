@@ -309,6 +309,7 @@ impl McpEngineState {
         }))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn entity_set_material(
         &mut self,
         id: u64,
@@ -317,6 +318,7 @@ impl McpEngineState {
         metallic: Option<f32>,
         ao: Option<f32>,
         normal_map: Option<bool>,
+        opacity: Option<f32>,
     ) -> Result<Value> {
         let ent = self
             .scene
@@ -343,6 +345,9 @@ impl McpEngineState {
         if let Some(nm) = normal_map {
             ent.normal_map = nm;
         }
+        if let Some(o) = opacity {
+            ent.opacity = o.clamp(0.0, 1.0);
+        }
         Ok(json!({
             "id": ent.id,
             "name": ent.name,
@@ -351,6 +356,7 @@ impl McpEngineState {
             "metallic": ent.metallic,
             "ao": ent.ao,
             "normal_map": ent.normal_map,
+            "opacity": ent.opacity,
         }))
     }
 
@@ -1242,7 +1248,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "entity_set_material",
-            "description": "Update PBR material properties (color, roughness, metallic, ao, normal_map) for an entity by id.",
+            "description": "Update PBR material properties (color, roughness, metallic, ao, normal_map, opacity) for an entity by id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1251,7 +1257,8 @@ fn tool_definitions() -> Value {
                     "roughness": { "type": "number", "minimum": 0.04, "maximum": 1.0 },
                     "metallic": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
                     "ao": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-                    "normal_map": { "type": "boolean" }
+                    "normal_map": { "type": "boolean" },
+                    "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
                 },
                 "required": ["id"]
             }
@@ -1689,7 +1696,11 @@ fn dispatch_tool(state: &mut McpEngineState, name: &str, args: &Value) -> Result
                 .map(|v| v as f32);
             let ao = args.get("ao").and_then(|v| v.as_f64()).map(|v| v as f32);
             let normal_map = args.get("normal_map").and_then(|v| v.as_bool());
-            state.entity_set_material(id, color, roughness, metallic, ao, normal_map)
+            let opacity = args
+                .get("opacity")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32);
+            state.entity_set_material(id, color, roughness, metallic, ao, normal_map, opacity)
         }
         "entity_delete" => {
             let id = args
@@ -2518,10 +2529,12 @@ mod tests {
                 "roughness": 0.18,
                 "metallic": 0.95,
                 "ao": 0.9,
-                "normal_map": true
+                "normal_map": true,
+                "opacity": 0.5
             }),
         )
         .unwrap();
+        assert_eq!(res["opacity"], 0.5);
         assert!((res["roughness"].as_f64().unwrap() - 0.18).abs() < 1e-4);
         assert!((res["metallic"].as_f64().unwrap() - 0.95).abs() < 1e-4);
         assert_eq!(res["normal_map"], true);

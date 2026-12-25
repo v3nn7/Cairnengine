@@ -24,6 +24,8 @@ type GetPointer = unsafe extern "system" fn(
 type Open =
     unsafe extern "C" fn(*const u8, i32, *const u8, i32, *const Frame, i32, *mut u64) -> i32;
 type Tick = unsafe extern "C" fn(u64, *const Frame, i32, *mut Delta, i32) -> i32;
+type Trigger = unsafe extern "C" fn(u64, i32, u64) -> i32;
+type Bind = unsafe extern "C" fn(*const super::api::HostApi, i32) -> i32;
 type DropInstance = unsafe extern "C" fn(u64) -> i32;
 type ErrorText = unsafe extern "C" fn(*mut u8, i32) -> i32;
 type Abi = unsafe extern "C" fn() -> i32;
@@ -174,6 +176,7 @@ pub(super) struct Host {
     _library: Library,
     open: Open,
     tick: Tick,
+    trigger: Trigger,
     close: DropInstance,
     error: ErrorText,
 }
@@ -238,16 +241,28 @@ impl Host {
             }
         };
         let abi: Abi = unsafe { std::mem::transmute(resolve("AbiVersion")?) };
-        if unsafe { abi() } != super::ABI_VERSION as i32 {
-            return Err(err("managed bridge ABI mismatch"));
+        let found = unsafe { abi() };
+        if found != super::ABI_VERSION as i32 {
+            return Err(err(format!(
+                "managed bridge ABI mismatch: found {found}, need {}; rebuild managed/Cairn.Managed.Host",
+                super::ABI_VERSION
+            )));
         }
-        Ok(Self {
+        let bind: Bind = unsafe { std::mem::transmute(resolve("Bind")?) };
+        let host = Self {
             open: unsafe { std::mem::transmute::<*mut c_void, Open>(resolve("Open")?) },
             tick: unsafe { std::mem::transmute::<*mut c_void, Tick>(resolve("Tick")?) },
+            trigger: unsafe { std::mem::transmute::<*mut c_void, Trigger>(resolve("Trigger")?) },
             close: unsafe { std::mem::transmute::<*mut c_void, DropInstance>(resolve("Close")?) },
             error: unsafe { std::mem::transmute::<*mut c_void, ErrorText>(resolve("LastError")?) },
             _library: library,
-        })
+        };
+        let api = &super::api::HOST_API;
+        let rc = unsafe { bind(api, std::mem::size_of_val(api) as i32) };
+        if rc != 0 {
+            return Err(host.failed("Bind", rc));
+        }
+        Ok(host)
     }
     fn failed(&self, action: &str, rc: i32) -> std::io::Error {
         let mut buf = [0u8; 4096];
@@ -296,6 +311,14 @@ impl Host {
             Err(self.failed("Update", rc))
         } else {
             Ok(d)
+        }
+    }
+    pub(super) fn trigger(&self, handle: u64, kind: i32, other: u64) -> Result<()> {
+        let rc = unsafe { (self.trigger)(handle, kind, other) };
+        if rc != 0 {
+            Err(self.failed("Trigger", rc))
+        } else {
+            Ok(())
         }
     }
     pub(super) fn close(&self, handle: u64) -> Result<()> {

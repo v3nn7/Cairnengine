@@ -9,7 +9,7 @@ namespace Cairn.Managed;
 
 public static unsafe class Exports
 {
-    private const int Version=1, MaxImage=32*1024*1024;
+    private const int Version=2, MaxImage=32*1024*1024;
     private static readonly object Gate=new();
     private static readonly Dictionary<ulong,Instance> Live=new();
     private static ulong Next;
@@ -56,6 +56,7 @@ public static unsafe class Exports
             if(type==null || type.IsAbstract || !typeof(Behaviour).IsAssignableFrom(type))
                 throw new InvalidOperationException($"Behaviour '{name}' not found or incompatible");
             script=(Behaviour?)Activator.CreateInstance(type)??throw new InvalidOperationException("Behaviour requires public parameterless constructor");
+            script.Entity=new Entity(frame->EntityId);
             script.Start(in *frame);
             lock(Gate){
                 if(Next==ulong.MaxValue)throw new InvalidOperationException("Behaviour ID limit");
@@ -79,6 +80,37 @@ public static unsafe class Exports
             lock(Gate){
                 if(!Live.TryGetValue(handle,out var script)||script.Entity!=frame->EntityId)throw new InvalidOperationException("Invalid entity/behaviour handle");
                 *output=script.Script.Update(in *frame);
+            }
+            return 0;
+        }catch(Exception ex){return Fail(ex);}
+    }
+    /// Connects the engine callbacks. The table is copied; its functions live as long as the engine.
+    [UnmanagedCallersOnly(CallConvs=new[]{typeof(CallConvCdecl)})]
+    public static int Bind(void* api,int size)
+    {
+        Error=null;
+        try{
+            var table=(HostApi*)api;
+            if(table==null||size!=sizeof(HostApi)||table->Version!=Version||table->Size!=size)
+                throw new ArgumentException("Managed engine API mismatch");
+            Native.Bind(in *table);
+            return 0;
+        }catch(Exception ex){return Fail(ex);}
+    }
+    [UnmanagedCallersOnly(CallConvs=new[]{typeof(CallConvCdecl)})]
+    public static int Trigger(ulong handle,int kind,ulong other)
+    {
+        Error=null;
+        try{
+            lock(Gate){
+                if(!Live.TryGetValue(handle,out var script))throw new InvalidOperationException("Invalid behaviour handle");
+                var entity=new Entity(other);
+                switch(kind){
+                    case 0:script.Script.OnTriggerEnter(entity);break;
+                    case 1:script.Script.OnTriggerStay(entity);break;
+                    case 2:script.Script.OnTriggerExit(entity);break;
+                    default:throw new ArgumentException("Unknown trigger event");
+                }
             }
             return 0;
         }catch(Exception ex){return Fail(ex);}

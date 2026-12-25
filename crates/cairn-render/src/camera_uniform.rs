@@ -169,6 +169,8 @@ impl CameraUniform {
                 // Imported mesh entities also carry the default Cube enum. Their GLB
                 // silhouette must not cast or reflect an additional invisible unit cube.
                 && ent.mesh_path.as_deref().is_none_or(|path| path.trim().is_empty())
+                // Panes neither block light nor reflect as solid boxes.
+                && ent.opacity >= 1.0
                 && refl_count < 16
                 && ent.scale.y > 0.15
             {

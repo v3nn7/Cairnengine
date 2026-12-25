@@ -6,6 +6,7 @@ use crate::gltf_loader::{
     GltfAlphaMode, GltfMaterial, GltfMesh, GltfNode, GltfPbrMetallicRoughness, GltfScene,
 };
 use anyhow::{Context, Result, bail, ensure};
+use cairn_base::texture_import_budget as texture_budget;
 use glam::{Mat4, Quat, Vec3};
 use serde::Deserialize;
 
@@ -31,6 +32,20 @@ pub struct ImportedMesh {
 }
 
 impl ImportedMesh {
+    /// Middle of each part's bounding box in model space.
+    pub fn part_centers(&self) -> Vec<Vec3> {
+        let center = |part: &MeshPart| {
+            let range = part.indices.start as usize..part.indices.end as usize;
+            let mut points = self.indices[range]
+                .iter()
+                .map(|&i| Vec3::from(self.vertices[i as usize].position));
+            let first = points.next().unwrap_or_default();
+            let (min, max) = points.fold((first, first), |(a, b), p| (a.min(p), b.max(p)));
+            (min + max) * 0.5
+        };
+        self.parts.iter().map(center).collect()
+    }
+
     /// Bounds of the drawn geometry in model space.
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
         let mut positions = self
@@ -49,6 +64,8 @@ pub struct MeshPart {
     /// Base color, metallic-roughness and normal, in shader binding order.
     pub maps: [Option<TextureRef>; 3],
     pub normal_scale: f32,
+    /// glTF `alphaMode: BLEND`.
+    pub blend: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -253,9 +270,9 @@ fn decode_mesh(
         warnings.push("Only the active glTF scene is imported".into());
     }
     if doc.materials.iter().any(|m| {
-        m.alpha_mode != GltfAlphaMode::Opaque || m.double_sided || m.emissive_factor != [0.; 3]
+        m.alpha_mode == GltfAlphaMode::Mask || m.double_sided || m.emissive_factor != [0.; 3]
     }) {
-        warnings.push("Alpha modes, double-sided and emissive materials are ignored".into());
+        warnings.push("Alpha MASK, double-sided and emissive materials are ignored".into());
     }
     let mut buffers: Vec<Option<Vec<u8>>> = Vec::with_capacity(doc.buffers.len());
     ensure!(
@@ -318,6 +335,7 @@ fn decode_mesh(
         !out.indices.is_empty(),
         "active scene has no supported triangles"
     );
+    decode_material_images(&mut out, &doc, &buffers)?;
     out.warnings.sort();
     out.warnings.dedup();
     Ok(out)
@@ -386,7 +404,6 @@ fn mesh_instances(doc: &Doc) -> Result<Vec<(usize, Mat4)>> {
 fn resolve_map(
     out: &mut ImportedMesh,
     doc: &Doc,
-    buffers: &[Option<Vec<u8>>],
     info: &crate::gltf_loader::GltfTextureInfo,
 ) -> Result<Option<TextureRef>> {
     let texture = doc.textures.get(info.index).context("missing texture")?;
@@ -413,48 +430,168 @@ fn resolve_map(
             && matches!(sampler.min_filter, None | Some(9728 | 9729 | 9984..=9987)),
         "invalid texture sampler"
     );
-    if !out.images.contains_key(&image) {
-        let format = match src.mime_type.as_deref() {
-            Some("image/png") => image::ImageFormat::Png,
-            Some("image/jpeg") => image::ImageFormat::Jpeg,
-            _ => bail!("expected embedded PNG or JPEG"),
-        };
-        let view = doc
-            .buffer_views
-            .get(src.buffer_view.context("missing image bufferView")?)
-            .context("invalid image bufferView")?;
-        let data = buffers
-            .get(view.buffer)
-            .and_then(Option::as_deref)
-            .and_then(|b| b.get(view.byte_offset..))
-            .and_then(|b| b.get(..view.byte_length))
-            .context("image outside buffer")?;
-        let reader = || image::ImageReader::with_format(std::io::Cursor::new(data), format);
-        let (w, h) = reader()
-            .into_dimensions()
-            .context("invalid embedded image header")?;
-        let used: usize = out.images.values().map(|img| img.as_raw().len()).sum();
-        ensure!(
-            w > 0
-                && h > 0
-                && w <= 8192
-                && h <= 8192
-                && used + 4 * w as usize * h as usize <= 256 * 1024 * 1024,
-            "texture exceeds 8192px or 256 MiB model budget"
-        );
-        let mut decoder = reader();
-        let mut limits = image::Limits::default();
-        limits.max_alloc = Some(256 * 1024 * 1024);
-        decoder.limits(limits);
-        out.images.insert(
-            image,
-            decoder
-                .decode()
-                .context("invalid embedded image")?
-                .into_rgba8(),
-        );
-    }
     Ok(Some(TextureRef { image, sampler }))
+}
+
+/// The actual embedded range, not a texture index or sampler, identifies
+/// reusable encoded data. Different MIME tags still have to validate.
+type ImageRange = (usize, usize, usize, u8);
+
+fn embedded_image<'a>(
+    doc: &Doc,
+    buffers: &'a [Option<Vec<u8>>],
+    id: usize,
+) -> Result<(ImageRange, &'a [u8], image::ImageFormat)> {
+    let src = doc.images.get(id).context("missing source image")?;
+    let (format, mime) = match src.mime_type.as_deref() {
+        Some("image/png") => (image::ImageFormat::Png, 1),
+        Some("image/jpeg") => (image::ImageFormat::Jpeg, 2),
+        _ => bail!("expected embedded PNG or JPEG"),
+    };
+    let view = doc
+        .buffer_views
+        .get(src.buffer_view.context("missing image bufferView")?)
+        .context("invalid image bufferView")?;
+    ensure!(
+        view.byte_stride.is_none(),
+        "image bufferView cannot be strided"
+    );
+    let data = buffers
+        .get(view.buffer)
+        .and_then(Option::as_deref)
+        .and_then(|b| b.get(view.byte_offset..))
+        .and_then(|b| b.get(..view.byte_length))
+        .context("image outside buffer")?;
+    Ok((
+        (view.buffer, view.byte_offset, view.byte_length, mime),
+        data,
+        format,
+    ))
+}
+
+fn bounded_image_reader(
+    data: &[u8],
+    format: image::ImageFormat,
+) -> image::ImageReader<std::io::Cursor<&[u8]>> {
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(texture_budget::MAX_EDGE);
+    limits.max_image_height = Some(texture_budget::MAX_EDGE);
+    limits.max_alloc = Some(texture_budget::DECODE_BUDGET);
+    reader.limits(limits);
+    reader
+}
+
+fn reduce_material_image(source: &image::RgbaImage, shifts: u8, srgb: bool) -> image::RgbaImage {
+    debug_assert!(shifts > 0);
+    let mut reduced = crate::gltf_textures::downsample(source, srgb);
+    for _ in 1..shifts {
+        reduced = crate::gltf_textures::downsample(&reduced, srgb);
+    }
+    reduced
+}
+
+/// Plan all active material images before allocating their pixel data.
+/// Aliases share a canonical image ID; samplers and per-part map slots are
+/// untouched. Decode one source at a time with the original hard decode cap.
+fn decode_material_images(
+    out: &mut ImportedMesh,
+    doc: &Doc,
+    buffers: &[Option<Vec<u8>>],
+) -> Result<()> {
+    use std::collections::{BTreeMap, HashMap};
+    let mut uses = BTreeMap::<usize, u8>::new();
+    for part in &out.parts {
+        for (slot, map) in part.maps.iter().enumerate() {
+            if let Some(map) = map {
+                *uses.entry(map.image).or_default() |= if slot == 0 { 1 } else { 2 };
+            }
+        }
+    }
+    ensure!(
+        uses.len() <= texture_budget::MAX_IMAGES,
+        "too many referenced images"
+    );
+    let mut ranges = HashMap::<ImageRange, usize>::new();
+    let mut aliases = HashMap::<usize, usize>::new();
+    let mut unique = BTreeMap::<usize, u8>::new();
+    for (id, flags) in uses {
+        let (key, _, _) =
+            embedded_image(doc, buffers, id).with_context(|| format!("image {id}"))?;
+        let canonical = *ranges.entry(key).or_insert(id);
+        aliases.insert(id, canonical);
+        *unique.entry(canonical).or_default() |= flags;
+    }
+    // Dimension-only first pass; a malformed oversized header still fails.
+    let mut sources = Vec::with_capacity(unique.len());
+    for (&id, &flags) in &unique {
+        let (_, data, format) = embedded_image(doc, buffers, id)?;
+        let (width, height) = bounded_image_reader(data, format)
+            .into_dimensions()
+            .with_context(|| format!("invalid embedded image header for image {id}"))?;
+        sources.push(texture_budget::Source {
+            width,
+            height,
+            variants: flags.count_ones() as u8,
+        });
+    }
+    let plan = texture_budget::plan(&sources)?;
+    let mut srgb_aliases = HashMap::new();
+    let mut next_slot = doc.images.len();
+    let mut retained_bytes = 0u64;
+    let mut reduced_count = 0;
+    for (((&id, &flags), source), &shift) in unique.iter().zip(&sources).zip(&plan.shifts) {
+        let (_, data, format) = embedded_image(doc, buffers, id)?;
+        let decoded = bounded_image_reader(data, format)
+            .decode()
+            .with_context(|| format!("invalid embedded image {id}"))?
+            .into_rgba8();
+        ensure!(
+            decoded.dimensions() == (source.width, source.height),
+            "image header changed during decoding"
+        );
+        if shift == 0 {
+            retained_bytes += decoded.as_raw().len() as u64;
+            out.images.insert(id, decoded);
+            continue;
+        }
+        reduced_count += 1;
+        if flags == 3 {
+            // Distinct reduction filters are necessary for the same encoded
+            // image used in both sRGB and linear slots. Source is decoded once.
+            let srgb = reduce_material_image(&decoded, shift, true);
+            retained_bytes += srgb.as_raw().len() as u64;
+            out.images.insert(next_slot, srgb);
+            srgb_aliases.insert(id, next_slot);
+            next_slot = next_slot.checked_add(1).context("image index overflow")?;
+        }
+        let reduced = reduce_material_image(&decoded, shift, flags == 1);
+        retained_bytes += reduced.as_raw().len() as u64;
+        out.images.insert(id, reduced);
+    }
+    ensure!(
+        retained_bytes <= plan.rgba8_with_mips,
+        "decoded images exceeded planned storage"
+    );
+    for part in &mut out.parts {
+        for (slot, map) in part.maps.iter_mut().enumerate() {
+            if let Some(map) = map {
+                let id = aliases[&map.image];
+                map.image = if slot == 0 {
+                    srgb_aliases.get(&id).copied().unwrap_or(id)
+                } else {
+                    id
+                };
+            }
+        }
+    }
+    if reduced_count != 0 {
+        out.warnings.push(format!(
+            "Texture budget: reduced {reduced_count} source image(s) to fit 256 MiB including mipmaps (planned {} MiB); original asset unchanged",
+            plan.rgba8_with_mips.div_ceil(1 << 20)
+        ));
+    }
+    Ok(())
 }
 
 fn append_primitive(
@@ -527,8 +664,8 @@ fn append_primitive(
     .enumerate()
     {
         if let Some(info) = info {
-            maps[slot] = resolve_map(out, doc, buffers, info)
-                .with_context(|| format!("texture {}", info.index))?;
+            maps[slot] =
+                resolve_map(out, doc, info).with_context(|| format!("texture {}", info.index))?;
             ensure!(
                 maps[slot].is_none() || uv.is_some(),
                 "textured primitive requires TEXCOORD_0"
@@ -622,6 +759,9 @@ fn append_primitive(
         material,
         maps,
         normal_scale,
+        blend: prim
+            .material
+            .is_some_and(|id| doc.materials[id].alpha_mode == GltfAlphaMode::Blend),
     });
     Ok(())
 }
@@ -886,6 +1026,82 @@ mod tests {
         assert!(mr.pixels().all(|p| p[0] == 255 && p[1] > 0 && p[2] == 0));
         assert!(model.images[&2].pixels().any(|p| p[0] > 140 && p[2] > 200));
         assert_eq!(model.tangents.len(), model.vertices.len());
+    }
+
+    #[test]
+    fn exact_embedded_ranges_share_the_same_canonical_image() {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            4,
+            3,
+            image::Rgba([64, 128, 192, 255]),
+        ))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+        let data = bytes.into_inner();
+        let doc = serde_json::from_value::<Doc>(serde_json::json!({
+            "buffers": [{"byteLength":data.len()}],
+            "bufferViews": [
+                {"buffer":0, "byteLength":data.len()},
+                {"buffer":0, "byteLength":data.len()}
+            ],
+            "images": [
+                {"bufferView":0,"mimeType":"image/png"},
+                {"bufferView":1,"mimeType":"image/png"}
+            ]
+        }))
+        .unwrap();
+        let repeat = TextureSampler::default();
+        let clamp = TextureSampler {
+            wrap_s: Some(33071),
+            ..repeat
+        };
+        let mut mesh = ImportedMesh {
+            vertices: vec![],
+            indices: vec![],
+            uvs: vec![],
+            tangents: vec![],
+            images: Default::default(),
+            warnings: vec![],
+            parts: vec![MeshPart {
+                indices: 0..0,
+                material: GltfPbrMetallicRoughness::default(),
+                normal_scale: 1.0,
+                blend: false,
+                maps: [
+                    Some(TextureRef {
+                        image: 0,
+                        sampler: repeat,
+                    }),
+                    Some(TextureRef {
+                        image: 1,
+                        sampler: clamp,
+                    }),
+                    None,
+                ],
+            }],
+        };
+        decode_material_images(&mut mesh, &doc, &[Some(data)]).unwrap();
+        assert_eq!(mesh.images.len(), 1);
+        assert_eq!(mesh.parts[0].maps[0].unwrap().image, 0);
+        assert_eq!(mesh.parts[0].maps[1].unwrap().image, 0);
+        assert_eq!(mesh.parts[0].maps[1].unwrap().sampler, clamp);
+        assert_eq!(mesh.images[&0].dimensions(), (4, 3));
+        assert_eq!(mesh.images[&0].get_pixel(0, 0).0, [64, 128, 192, 255]);
+    }
+
+    #[test]
+    fn material_reduction_uses_the_correct_transfer_function() {
+        let picture = image::RgbaImage::from_fn(2, 2, |x, y| {
+            let v = if (x + y) % 2 == 0 { 0 } else { 255 };
+            image::Rgba([v, v, v, 255])
+        });
+        let color = reduce_material_image(&picture, 1, true);
+        let packed = reduce_material_image(&picture, 1, false);
+        assert_eq!(color.dimensions(), (1, 1));
+        assert_eq!(packed.get_pixel(0, 0).0, [128, 128, 128, 255]);
+        assert!(color.get_pixel(0, 0).0[0] > 180);
+        assert_eq!(color.get_pixel(0, 0).0[3], 255);
     }
 
     #[test]

@@ -1,0 +1,351 @@
+{
+  "name": "Main Scene",
+  "entities": [
+    {
+      "id": 1,
+      "name": "Ground Plane",
+      "parent_id": null,
+      "is_static": false,
+      "tag": "Untagged",
+      "layer": "Default",
+      "position": [
+        0.0,
+        -0.05,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        48.0,
+        0.1,
+        48.0
+      ],
+      "color": [
+        0.22,
+        0.24,
+        0.27
+      ],
+      "roughness": 0.65,
+      "metallic": 0.05,
+      "ao": 1.0,
+      "normal_map": false,
+      "mesh": "Plane",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "rigidbody": null,
+      "box_collider": {
+        "is_trigger": false,
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "light": null,
+      "camera_component": null,
+      "script": null,
+      "audio_source": null
+    },
+    {
+      "id": 2,
+      "name": "Cairn Base",
+      "parent_id": null,
+      "is_static": false,
+      "tag": "Untagged",
+      "layer": "Default",
+      "position": [
+        0.0,
+        0.45,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        12.0,
+        0.0
+      ],
+      "scale": [
+        2.2,
+        0.9,
+        2.2
+      ],
+      "color": [
+        0.55,
+        0.57,
+        0.6
+      ],
+      "roughness": 0.65,
+      "metallic": 0.05,
+      "ao": 1.0,
+      "normal_map": false,
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "rigidbody": null,
+      "box_collider": {
+        "is_trigger": false,
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "size": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "light": null,
+      "camera_component": null,
+      "script": null,
+      "audio_source": null
+    },
+    {
+      "id": 3,
+      "name": "Cairn Midstone",
+      "parent_id": null,
+      "is_static": false,
+      "tag": "Untagged",
+      "layer": "Default",
+      "position": [
+        0.0,
+        1.35,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        35.0,
+        0.0
+      ],
+      "scale": [
+        1.4,
+        0.85,
+        1.4
+      ],
+      "color": [
+        0.68,
+        0.7,
+        0.73
+      ],
+      "roughness": 0.65,
+      "metallic": 0.05,
+      "ao": 1.0,
+      "normal_map": false,
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "rigidbody": null,
+      "box_collider": null,
+      "light": null,
+      "camera_component": null,
+      "script": null,
+      "audio_source": null
+    },
+    {
+      "id": 4,
+      "name": "Cairn Capstone",
+      "parent_id": null,
+      "is_static": false,
+      "tag": "Untagged",
+      "layer": "Default",
+      "position": [
+        0.0,
+        2.12,
+        0.0
+      ],
+      "rotation_deg": [
+        0.0,
+        -18.0,
+        0.0
+      ],
+      "scale": [
+        0.75,
+        0.65,
+        0.75
+      ],
+      "color": [
+        0.88,
+        0.58,
+        0.28
+      ],
+      "roughness": 0.65,
+      "metallic": 0.05,
+      "ao": 1.0,
+      "normal_map": false,
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "rigidbody": null,
+      "box_collider": null,
+      "light": null,
+      "camera_component": null,
+      "script": null,
+      "audio_source": null
+    },
+    {
+      "id": 5,
+      "name": "Accent Monolith",
+      "parent_id": null,
+      "is_static": false,
+      "tag": "Untagged",
+      "layer": "Default",
+      "position": [
+        -3.2,
+        1.0,
+        -2.0
+      ],
+      "rotation_deg": [
+        0.0,
+        25.0,
+        0.0
+      ],
+      "scale": [
+        0.9,
+        2.0,
+        0.9
+      ],
+      "color": [
+        0.3,
+        0.56,
+        0.78
+      ],
+      "roughness": 0.65,
+      "metallic": 0.05,
+      "ao": 1.0,
+      "normal_map": false,
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "rigidbody": null,
+      "box_collider": null,
+      "light": null,
+      "camera_component": null,
+      "script": null,
+      "audio_source": null
+    },
+    {
+      "id": 6,
+      "name": "Main Camera",
+      "parent_id": null,
+      "is_static": false,
+      "tag": "Untagged",
+      "layer": "Default",
+      "position": [
+        0.0,
+        1.7,
+        6.8
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.75,
+        0.75,
+        0.78
+      ],
+      "roughness": 0.65,
+      "metallic": 0.05,
+      "ao": 1.0,
+      "normal_map": false,
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "rigidbody": null,
+      "box_collider": null,
+      "light": null,
+      "camera_component": {
+        "fov_deg": 60.0,
+        "near": 0.1,
+        "far": 500.0,
+        "is_main": true
+      },
+      "script": null,
+      "audio_source": null
+    },
+    {
+      "id": 7,
+      "name": "Directional Light",
+      "parent_id": null,
+      "is_static": false,
+      "tag": "Untagged",
+      "layer": "Default",
+      "position": [
+        1.0,
+        5.5,
+        0.0
+      ],
+      "rotation_deg": [
+        -55.0,
+        35.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "color": [
+        0.75,
+        0.75,
+        0.78
+      ],
+      "roughness": 0.65,
+      "metallic": 0.05,
+      "ao": 1.0,
+      "normal_map": false,
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "rigidbody": null,
+      "box_collider": null,
+      "light": {
+        "kind": "Directional",
+        "color": [
+          1.0,
+          0.96,
+          0.9
+        ],
+        "intensity": 2.3616238,
+        "range": 100.0
+      },
+      "camera_component": null,
+      "script": null,
+      "audio_source": null
+    }
+  ],
+  "sun_direction": [
+    -0.8998548,
+    -0.27563736,
+    0.3380612
+  ],
+  "sun_color": [
+    1.0,
+    0.72,
+    0.42
+  ],
+  "ambient_color": [
+    0.18,
+    0.14,
+    0.18
+  ],
+  "sky_color": [
+    0.16,
+    0.1,
+    0.11
+  ],
+  "next_id": 8
+}

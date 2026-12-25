@@ -110,7 +110,7 @@ The editor and hub render with **`rimgui 0.2.0`** (`rimgui`, `rimgui-wgpu`, `rim
 - `batch_spawn(entities)` — spawn multiple entities with optional scale/color in one call
 - `entity_set_transform(id, position, rotation, scale)` — update entity transform
 - `entity_set_color(id, color, visible?)` — update entity RGB color and visibility
-- `entity_set_material(id, color?, roughness?, metallic?, ao?, normal_map?)` — update PBR material properties
+- `entity_set_material(id, color?, roughness?, metallic?, ao?, normal_map?, opacity?)` — update PBR material properties
 - `entity_delete(id)` — remove an entity from the active scene
 - `entity_duplicate(id, offset?)` — clone an entity with an optional position offset
 - `entity_rename(id, name)` — rename an entity in the active scene
