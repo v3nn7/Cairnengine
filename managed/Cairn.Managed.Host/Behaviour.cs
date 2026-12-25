@@ -35,7 +35,17 @@ public struct TransformDelta
 /// <summary>Trusted game code. The host applies returned deltas once, not direct scene mutation.</summary>
 public abstract class Behaviour
 {
+    /// <summary>The entity this script is attached to. Set before Start, not in the constructor.</summary>
+    public Entity Entity { get; internal set; } = null!;
     public virtual void Start(in Frame frame) { }
     public abstract TransformDelta Update(in Frame frame);
+    /// <summary>
+    /// Trigger callbacks run before Update, on the scripts of both the trigger and the entity inside it.
+    /// </summary>
+    public virtual void OnTriggerEnter(Entity other) { }
+    public virtual void OnTriggerStay(Entity other) { }
+    /// <summary>The other entity may already be destroyed; check Exists before using it.</summary>
+    public virtual void OnTriggerExit(Entity other) { }
+    /// <summary>Final cleanup. The scene is no longer accessible here.</summary>
     public virtual void Destroy() { }
 }

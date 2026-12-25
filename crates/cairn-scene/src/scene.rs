@@ -151,6 +151,14 @@ fn default_ao() -> f32 {
     1.0
 }
 
+fn default_opacity() -> f32 {
+    1.0
+}
+
+fn is_opaque(opacity: &f32) -> bool {
+    *opacity >= 1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entity {
     pub id: u64,
@@ -176,6 +184,9 @@ pub struct Entity {
     pub ao: f32,
     #[serde(default)]
     pub normal_map: bool,
+    /// `1` is solid, lower values blend with the scene behind. Applies to models too.
+    #[serde(default = "default_opacity", skip_serializing_if = "is_opaque")]
+    pub opacity: f32,
     pub mesh: MeshKind,
     pub visible: bool,
     #[serde(default = "default_true")]
@@ -227,6 +238,7 @@ impl Entity {
             metallic: 0.05,
             ao: default_ao(),
             normal_map: false,
+            opacity: default_opacity(),
             mesh,
             visible: true,
             has_mesh_renderer: true,
@@ -821,10 +833,12 @@ impl Scene {
         let mut scene_nodes = Vec::with_capacity(visible_entities.len());
 
         for (i, ent) in visible_entities.iter().enumerate() {
+            let opacity = ent.opacity.clamp(0.0, 1.0);
             materials.push(serde_json::json!({
                 "name": format!("{}_Mat", ent.name),
+                "alphaMode": if opacity < 1.0 { "BLEND" } else { "OPAQUE" },
                 "pbrMetallicRoughness": {
-                    "baseColorFactor": [ent.color[0], ent.color[1], ent.color[2], 1.0],
+                    "baseColorFactor": [ent.color[0], ent.color[1], ent.color[2], opacity],
                     "metallicFactor": 0.1,
                     "roughnessFactor": 0.55
                 }
@@ -1252,8 +1266,11 @@ mod tests {
             ent.metallic = 0.92;
             ent.ao = 0.85;
             ent.normal_map = true;
+            ent.opacity = 0.4;
         }
         let json = serde_json::to_string(&scene).unwrap();
+        // Solid entities keep the old file format.
+        assert_eq!(json.matches("\"opacity\"").count(), 1);
         let parsed: Scene = serde_json::from_str(&json).unwrap();
         let brass = parsed.entities.iter().find(|e| e.id == id).unwrap();
         assert!(brass.is_static);
@@ -1261,5 +1278,7 @@ mod tests {
         assert!((brass.metallic - 0.92).abs() < 1e-6);
         assert!((brass.ao - 0.85).abs() < 1e-6);
         assert!(brass.normal_map);
+        assert_eq!(brass.opacity, 0.4);
+        assert_eq!(parsed.entities[0].opacity, 1.0);
     }
 }

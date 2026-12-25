@@ -1,3 +1,4 @@
+mod cursor_capture;
 mod dynamic_view;
 mod local_play;
 mod managed_play;
@@ -23,7 +24,9 @@ use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorGrabMode, Window, WindowId};
+
+use cursor_capture::{CaptureAction, CursorCapture, EscapeAction};
 
 struct CliArgs {
     project: Option<PathBuf>,
@@ -32,6 +35,7 @@ struct CliArgs {
     cepak: Option<PathBuf>,
     key: Option<String>,
     screenshot: Option<PathBuf>,
+    capture_main_camera: bool,
     /// Headless play-session frame count. `None` keeps the windowed runtime.
     simulate: Option<u32>,
     report_bodies: bool,
@@ -52,6 +56,7 @@ where
         cepak: None,
         key: None,
         screenshot: None,
+        capture_main_camera: false,
         simulate: None,
         report_bodies: false,
         trust_project_scripts: false,
@@ -85,6 +90,8 @@ where
             out.screenshot = iter.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--screenshot=") {
             out.screenshot = Some(PathBuf::from(rest));
+        } else if arg == "--capture-main-camera" {
+            out.capture_main_camera = true;
         } else if arg == "--world-sim" {
             out.world_sim = iter.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--world-sim=") {
@@ -307,7 +314,71 @@ struct AppState {
     time: Time,
     pressed_keys: HashSet<KeyCode>,
     right_mouse_down: bool,
+    cursor_capture: CursorCapture,
     mouse_delta: Vec2,
+}
+
+impl AppState {
+    fn clear_player_input(&mut self) {
+        self.pressed_keys.clear();
+        self.right_mouse_down = false;
+        self.mouse_delta = Vec2::ZERO;
+    }
+
+    fn acquire_cursor(&mut self) {
+        if !self.cursor_capture.may_acquire() || !self.window.has_focus() {
+            return;
+        }
+        // On Windows Winit supports Confined, rather than Locked. Raw device
+        // motion is independent of cursor position, so it remains unbounded.
+        let result = if cfg!(target_os = "windows") {
+            self.window.set_cursor_grab(CursorGrabMode::Confined)
+        } else {
+            self.window
+                .set_cursor_grab(CursorGrabMode::Locked)
+                .or_else(|_| self.window.set_cursor_grab(CursorGrabMode::Confined))
+        };
+        match result {
+            Ok(()) => {
+                self.cursor_capture.acquisition_finished(true);
+                self.clear_player_input();
+                self.window.set_cursor_visible(false);
+                log::info!("First-person cursor captured. Esc releases; click to recapture.");
+            }
+            Err(err) => {
+                self.cursor_capture.acquisition_finished(false);
+                log::warn!("First-person cursor capture unavailable: {err}; click to retry.");
+            }
+        }
+    }
+
+    fn release_cursor(&mut self) {
+        let had_capture = self.cursor_capture.is_captured();
+        self.cursor_capture.release();
+        self.clear_player_input();
+        if had_capture {
+            self.release_native_cursor();
+        }
+    }
+
+    fn release_native_cursor(&self) {
+        if let Err(err) = self.window.set_cursor_grab(CursorGrabMode::None) {
+            log::warn!("Cursor release failed: {err}");
+        }
+        self.window.set_cursor_visible(true);
+    }
+
+    fn focus_changed(&mut self, focused: bool) {
+        let action = self.cursor_capture.focus_changed(focused);
+        if !focused {
+            self.clear_player_input();
+        }
+        match action {
+            CaptureAction::Acquire => self.acquire_cursor(),
+            CaptureAction::Release => self.release_native_cursor(),
+            CaptureAction::None => {}
+        }
+    }
 }
 
 fn apply_project_render_settings(renderer: &mut SceneRenderer, s: &ProjectSettings) {
@@ -392,6 +463,14 @@ impl ApplicationHandler for CairnApp {
         if let Some(play) = &self.play {
             play.sync_camera(&self.scene, &mut camera);
         }
+        // A camera tag is an explicit opt-in. The existing cinematic walking
+        // preset in Uncam opts in, as does a generic cursor-only tag.
+        let first_person_cursor = self
+            .play
+            .as_ref()
+            .and_then(|play| play.player_id())
+            .and_then(|id| self.scene.entities.iter().find(|e| e.id == id))
+            .is_some_and(|e| matches!(e.tag.as_str(), "CinematicWalk" | "FirstPersonCursor"));
         self.state = Some(AppState {
             window,
             gpu,
@@ -403,8 +482,12 @@ impl ApplicationHandler for CairnApp {
             time: Time::new(),
             pressed_keys: HashSet::new(),
             right_mouse_down: false,
+            cursor_capture: CursorCapture::new(first_person_cursor),
             mouse_delta: Vec2::ZERO,
         });
+        if let Some(state) = &mut self.state {
+            state.focus_changed(state.window.has_focus());
+        }
     }
 
     fn device_event(
@@ -415,7 +498,7 @@ impl ApplicationHandler for CairnApp {
     ) {
         if let Some(state) = &mut self.state
             && let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
-            && state.right_mouse_down
+            && state.cursor_capture.accept_motion(state.right_mouse_down)
         {
             state.mouse_delta += Vec2::new(dx as f32, dy as f32);
         }
@@ -432,12 +515,11 @@ impl ApplicationHandler for CairnApp {
         };
 
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Focused(false) => {
-                state.pressed_keys.clear();
-                state.right_mouse_down = false;
-                state.mouse_delta = Vec2::ZERO;
+            WindowEvent::CloseRequested => {
+                state.release_cursor();
+                event_loop.exit();
             }
+            WindowEvent::Focused(focused) => state.focus_changed(focused),
             WindowEvent::Resized(new_size) => {
                 state.gpu.resize(new_size.width, new_size.height);
                 state.depth = DepthTexture::new(
@@ -449,19 +531,35 @@ impl ApplicationHandler for CairnApp {
             }
             WindowEvent::MouseInput {
                 state: btn_state,
-                button: MouseButton::Right,
+                button,
                 ..
             } => {
-                state.right_mouse_down = btn_state == ElementState::Pressed;
+                if state.cursor_capture.enabled() {
+                    if btn_state == ElementState::Pressed
+                        && matches!(button, MouseButton::Left | MouseButton::Right)
+                    {
+                        state.acquire_cursor();
+                    }
+                } else if button == MouseButton::Right {
+                    state.right_mouse_down = btn_state == ElementState::Pressed;
+                }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match event.state {
                         ElementState::Pressed => {
                             if code == KeyCode::Escape {
-                                event_loop.exit();
+                                match state.cursor_capture.escape_action(event.repeat) {
+                                    EscapeAction::Release => state.release_cursor(),
+                                    EscapeAction::Exit => {
+                                        state.release_cursor();
+                                        event_loop.exit();
+                                    }
+                                    EscapeAction::Ignore => {}
+                                }
+                            } else if state.cursor_capture.accept_keyboard() {
+                                state.pressed_keys.insert(code);
                             }
-                            state.pressed_keys.insert(code);
                         }
                         ElementState::Released => {
                             state.pressed_keys.remove(&code);
@@ -601,7 +699,16 @@ impl ApplicationHandler for CairnApp {
         }
     }
 
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(state) = &mut self.state {
+            state.focus_changed(false);
+        }
+    }
+
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(state) = &mut self.state {
+            state.release_cursor();
+        }
         self.state = None;
         self.network = None;
         self.play = None;
@@ -703,12 +810,17 @@ fn main() -> Result<()> {
         renderer.set_project_root(&project_root);
         apply_project_render_settings(&mut renderer, &project_settings);
         renderer.set_show_grid(false);
+        let mut capture_view = FlyCamera::default();
+        if cli.capture_main_camera {
+            let play = local_play::LocalPlay::begin(&scene, &project_root, &project_settings, false)?;
+            anyhow::ensure!(play.sync_camera(&scene, &mut capture_view), "No authored main camera for capture");
+        }
         renderer.render_to_png(
             &gpu.device,
             &gpu.queue,
             1280,
             720,
-            &FlyCamera::default(),
+            &capture_view,
             &scene,
             ShadingMode::Shaded,
             &shot_path,
@@ -812,6 +924,7 @@ mod tests {
             "--scene=/tmp/custom.cairn_scene.json".to_string(),
             "--screenshot".to_string(),
             "/tmp/shot.png".to_string(),
+            "--capture-main-camera".to_string(),
         ]);
         assert_eq!(args.project, Some(PathBuf::from("/tmp/proj")));
         assert_eq!(
@@ -819,6 +932,7 @@ mod tests {
             Some(PathBuf::from("/tmp/custom.cairn_scene.json"))
         );
         assert_eq!(args.screenshot, Some(PathBuf::from("/tmp/shot.png")));
+        assert!(args.capture_main_camera);
         assert_eq!(args.simulate, None);
     }
 
@@ -833,6 +947,7 @@ mod tests {
         assert_eq!(spaced.project, Some(PathBuf::from("/tmp/proj")));
         assert_eq!(spaced.simulate, Some(120));
         assert_eq!(spaced.screenshot, None);
+        assert!(!spaced.capture_main_camera);
 
         let equals = parse_cli_args_from(["--simulate=30".to_string()]);
         assert_eq!(equals.simulate, Some(30));

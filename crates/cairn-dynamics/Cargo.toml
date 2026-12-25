@@ -15,4 +15,6 @@ serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 cairn-base.workspace = true
+cairn-components.workspace = true
 cairn-scene.workspace = true
+cairn-script-core.workspace = true

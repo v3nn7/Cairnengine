@@ -18,6 +18,7 @@ pub mod platform;
 pub mod runtime;
 pub mod spline;
 pub mod spline_mesh;
+pub mod texture_import_budget;
 pub mod time;
 pub mod tween;
 pub mod uuid;

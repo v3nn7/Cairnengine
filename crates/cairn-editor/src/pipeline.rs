@@ -18,7 +18,20 @@ impl Pipeline {
         };
         if let Some(root) = root {
             match ImportQueue::new(root, |bytes| {
-                Ok(cairn_render::gltf_import::import_gltf_bytes(bytes, None)?.warnings)
+                let mesh = cairn_render::gltf_import::import_gltf_bytes(bytes, None)?;
+                let mut warnings = mesh.warnings;
+                if warnings.iter().any(|w| w == "Static import ignores animations") {
+                    match cairn_render::inspect_embedded_skin_clip(bytes, mesh.parts.len()) {
+                        Ok(info) => {
+                            warnings.retain(|w| w != "Static import ignores skins" && w != "Static import ignores animations");
+                            if info.clip_count > 1 {
+                                warnings.push(format!("Scene playback uses first skeletal clip ({} total); other clips not selected by this importer.", info.clip_count));
+                            }
+                        }
+                        Err(err) => warnings.push(format!("No compatible embedded skeletal clip; scene placement will use static geometry ({err:#}).")),
+                    }
+                }
+                Ok(warnings)
             }) {
                 Ok(q) => p.queue = Some(q),
                 Err(e) => p.error = Some(format!("{e:#}")),

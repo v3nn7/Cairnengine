@@ -601,10 +601,14 @@ fn draw_asset_card(
     dl.pop_clip_rect();
 }
 
-fn insert_model(scene: &mut Scene, relative: &str, position: Vec3) -> u64 {
+fn insert_model(scene: &mut Scene, relative: &str, position: Vec3, skinned: bool) -> u64 {
     let id = scene.add_cube(asset_stem_name(relative), position);
     if let Some(entity) = scene.entities.iter_mut().find(|e| e.id == id) {
         entity.mesh_path = Some(relative.to_owned());
+        if skinned {
+            // Existing Cairn 0.1.3 serialized entity contract selected by the native renderer.
+            entity.tag = "Skinned".to_owned();
+        }
     }
     id
 }
@@ -851,14 +855,37 @@ impl EditorState {
         let path = resolve_project_path(self.project.as_ref(), relative);
         match cairn_render::gltf_import::import_gltf_file(&path) {
             Ok(mesh) => {
+                // Opt into the existing skeletal rendering path only after CPU preflight.
+                let animation = if mesh.warnings.iter().any(|w| w == "Static import ignores animations") {
+                    match std::fs::read(&path).map_err(anyhow::Error::from).and_then(|bytes|
+                        cairn_render::inspect_embedded_skin_clip(&bytes, mesh.parts.len())
+                    ) {
+                        Ok(info) => Some(info),
+                        Err(err) => {
+                            self.log(LogLevel::Warn, format!(
+                                "{relative}: unsupported animation for scene playback; using static geometry ({err:#})."
+                            ));
+                            None
+                        }
+                    }
+                } else { None };
                 for warning in &mesh.warnings {
+                    if animation.is_some() && (warning == "Static import ignores skins" || warning == "Static import ignores animations") {
+                        continue;
+                    }
                     self.log(LogLevel::Warn, format!("{relative}: {warning}"));
                 }
                 if ground && let Some((min, _)) = mesh.bounds() {
                     position.y = 0.0 - min.y;
                 }
                 self.push_undo();
-                self.selected_entity_id = Some(insert_model(&mut self.scene, relative, position));
+                self.selected_entity_id = Some(insert_model(&mut self.scene, relative, position, animation.is_some()));
+                if let Some(info) = animation {
+                    self.log(LogLevel::Info, format!(
+                        "{relative}: enabled skeletal clip 1/{} ({:.2}s, STEP/LINEAR TRS; GPU upload checked at render time).",
+                        info.clip_count, info.duration_seconds
+                    ));
+                }
                 self.log(
                     LogLevel::Ok,
                     format!("Added {relative} ({} triangles).", mesh.indices.len() / 3),
@@ -1345,7 +1372,9 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
         self.is_paused = false;
         self.play_velocity_y = 0.0;
         self.play_grounded = true;
-        self.play_session = Some(PlaySession::begin(&self.scene));
+        self.play_session = Some(PlaySession::begin_with_walk_driver(
+            &self.scene, cairn_gameplay::walk_policy::step,
+        ));
         self.play_hp_text.clear();
         self.start_play_audio();
         self.load_play_scripts();
@@ -4050,6 +4079,7 @@ fn build_editor_ui(state: &mut EditorState) {
                         if !keep {
                             remove_mesh = true;
                         }
+                        slider_float(ctx, "Opacity", &mut ent.opacity, 0.0, 1.0);
                         if ent.mesh_path.is_none()
                             && collapsing_header_ex(ctx, "PBR Material Properties", true)
                         {
@@ -5770,6 +5800,19 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn inserted_animated_asset_retains_existing_tag_across_scene_serde() {
+        let mut scene = Scene::default_demo();
+        let path = "assets/neutral-character.glb";
+        let id = super::insert_model(&mut scene, path, glam::Vec3::X, true);
+        let static_id = super::insert_model(&mut scene, "assets/neutral-statue.glb", glam::Vec3::ZERO, false);
+        let reopened: Scene = serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
+        let entity = reopened.entities.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(entity.mesh_path.as_deref(), Some(path));
+        assert_eq!(entity.tag, "Skinned");
+        assert_ne!(reopened.entities.iter().find(|e| e.id == static_id).unwrap().tag, "Skinned");
+    }
+
+    #[test]
     fn browser_import_insert_save_reopen() {
         let root = std::env::temp_dir().join(format!(
             "cairn-browser-{}-{}",
@@ -5789,7 +5832,7 @@ mod tests {
             .unwrap();
         assert_eq!(relative, "assets/arch.glb");
         let mut scene = Scene::default_demo();
-        let id = super::insert_model(&mut scene, &relative, glam::Vec3::X);
+        let id = super::insert_model(&mut scene, &relative, glam::Vec3::X, false);
         let path = root.join("saved.cairn");
         scene.save(&path).unwrap();
         let loaded = Scene::load(&path).unwrap();

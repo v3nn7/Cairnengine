@@ -1,6 +1,11 @@
 //! Official .NET hostfxr bridge for trusted C# behaviours. CLR stays alive; script
 //! generations use collectible contexts and byte snapshots so DLLs stay writable.
+mod api;
 mod hostfxr;
+pub use api::{
+    Denied, EntityState, EntityWrite, FLAG_ALIVE, FLAG_COLLIDER, FLAG_HEALTH, FLAG_RIGIDBODY,
+    FLAG_TRIGGER, FLAG_VISIBLE, RayHit, RayQuery, ScriptWorld, SpawnKind, TextField,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -8,7 +13,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 pub const INPUT_FORWARD: u32 = 1;
 pub const INPUT_BACK: u32 = 2;
 pub const INPUT_LEFT: u32 = 4;
@@ -92,6 +97,19 @@ impl Frame {
         Ok(())
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactKind {
+    Enter = 0,
+    Stay = 1,
+    Exit = 2,
+}
+/// Trigger overlap delivered to the script on `entity`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Contact {
+    pub entity: u64,
+    pub other: u64,
+    pub kind: ContactKind,
+}
 /// Main-thread owner. Loading user assemblies executes trusted code at process privileges.
 #[derive(Clone)]
 pub struct ManagedHost(Rc<hostfxr::Host>);
@@ -130,14 +148,40 @@ struct Instance {
 }
 impl Instance {
     // SAFETY: explicitly trusted bytes. C# can run arbitrary code; not a sandbox.
-    unsafe fn open(host: ManagedHost, bytes: &[u8], name: &str, frame: &Frame) -> Result<Self> {
-        let handle = host.0.open(bytes, name, frame)?;
+    unsafe fn open(
+        host: ManagedHost,
+        bytes: &[u8],
+        name: &str,
+        frame: &Frame,
+        world: &mut dyn ScriptWorld,
+    ) -> Result<Self> {
+        let handle = api::enter(world, || host.0.open(bytes, name, frame))?;
         Ok(Self { host, handle })
     }
-    fn update(&self, ctx: &Frame) -> Result<Delta> {
-        let d = self.host.0.tick(self.handle, ctx)?;
+    /// Trigger callbacks, then Update. An entity destroyed earlier in this pass is skipped.
+    fn update(
+        &self,
+        ctx: &Frame,
+        contacts: &[Contact],
+        world: &mut dyn ScriptWorld,
+    ) -> Result<Option<Delta>> {
+        for c in contacts.iter().filter(|c| c.entity == ctx.entity_id) {
+            if !world.exists(ctx.entity_id) {
+                return Ok(None);
+            }
+            if c.kind != ContactKind::Exit && !world.exists(c.other) {
+                continue;
+            }
+            api::enter(world, || {
+                self.host.0.trigger(self.handle, c.kind as i32, c.other)
+            })?;
+        }
+        if !world.exists(ctx.entity_id) {
+            return Ok(None);
+        }
+        let d = api::enter(world, || self.host.0.tick(self.handle, ctx))?;
         ctx.check(&d)?;
-        Ok(d)
+        Ok(Some(d))
     }
 }
 impl Drop for Instance {
@@ -151,6 +195,9 @@ struct Live {
 }
 /// Transactional per-type generation. Successful reload resets private managed fields,
 /// retains scene transform state. Failed candidate Start/Update never commits its deltas.
+///
+/// Scripts also write to the [`ScriptWorld`] directly. After an `Err` the caller must
+/// undo those writes.
 pub struct ManagedSlot {
     host: ManagedHost,
     path: PathBuf,
@@ -181,18 +228,57 @@ impl ManagedSlot {
             l.instances.remove(&id);
         }
     }
-    pub fn update(&self, frame: &Frame) -> Result<Delta> {
-        frame.validate()?;
-        self.live
-            .as_ref()
-            .and_then(|l| l.instances.get(&frame.entity_id))
-            .ok_or_else(|| err("entity not bound"))?
-            .update(frame)
+    /// Runs one pass over bound entities; frames without an instance are skipped.
+    pub fn update(
+        &self,
+        frames: &[Frame],
+        contacts: &[Contact],
+        world: &mut dyn ScriptWorld,
+    ) -> Result<Vec<(u64, Delta)>> {
+        let mut deltas = vec![];
+        let Some(live) = &self.live else {
+            return Ok(deltas);
+        };
+        for f in frames {
+            let Some(instance) = live.instances.get(&f.entity_id) else {
+                continue;
+            };
+            f.validate()?;
+            if let Some(d) = instance.update(f, contacts, world)? {
+                deltas.push((f.entity_id, d));
+            }
+        }
+        Ok(deltas)
     }
+    /// Starts one more entity from the image that is already running, without
+    /// restarting the others.
+    pub fn attach(&mut self, frame: &Frame, world: &mut dyn ScriptWorld) -> Result<()> {
+        frame.validate()?;
+        let live = self
+            .live
+            .as_mut()
+            .ok_or_else(|| err("no managed generation to attach to"))?;
+        if live.instances.contains_key(&frame.entity_id) {
+            return Err(err("managed entity is already bound"));
+        }
+        // SAFETY: the same bytes were already trusted by `reload`.
+        let i =
+            unsafe { Instance::open(self.host.clone(), &live.image, &self.name, frame, world) }?;
+        live.instances.insert(frame.entity_id, i);
+        Ok(())
+    }
+    /// Starts a new generation when the built image changed; `None` otherwise.
+    /// New entities of an unchanged image go through [`Self::attach`].
+    ///
     /// # Safety
     /// The caller explicitly trusts this project's C# code and dependencies.
     /// No arbitrary external effects can be rolled back, nor is CLR shutdown attempted.
-    pub unsafe fn reload(&mut self, frames: &[Frame]) -> Result<Option<Vec<(u64, Delta)>>> {
+    pub unsafe fn reload(
+        &mut self,
+        frames: &[Frame],
+        contacts: &[Contact],
+        world: &mut dyn ScriptWorld,
+    ) -> Result<Option<Vec<(u64, Delta)>>> {
         if frames.is_empty() {
             return Err(err("empty managed script frame"));
         }
@@ -204,17 +290,20 @@ impl ManagedSlot {
             }
         }
         let bytes = read_image(&self.path)?;
-        if self.live.as_ref().is_some_and(|l| {
-            l.image == bytes && l.instances.keys().copied().eq(ids.iter().copied())
-        }) {
+        if self.live.as_ref().is_some_and(|l| l.image == bytes) {
             return Ok(None);
         }
         let mut candidate = BTreeMap::new();
         let mut deltas = vec![];
         for f in frames {
-            let i = unsafe { Instance::open(self.host.clone(), &bytes, &self.name, f) }?;
-            let d = i.update(f)?;
-            deltas.push((f.entity_id, d));
+            // Started and then destroyed by an earlier script in the same pass.
+            if !world.exists(f.entity_id) {
+                continue;
+            }
+            let i = unsafe { Instance::open(self.host.clone(), &bytes, &self.name, f, world) }?;
+            if let Some(d) = i.update(f, contacts, world)? {
+                deltas.push((f.entity_id, d));
+            }
             candidate.insert(f.entity_id, i);
         }
         if read_image(&self.path)? != bytes {
@@ -250,6 +339,34 @@ fn read_image(path: &Path) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Every entity exists; nothing else is available.
+    struct Bare;
+    impl ScriptWorld for Bare {
+        fn exists(&self, _: u64) -> bool {
+            true
+        }
+        fn state(&self, _: u64) -> Option<EntityState> {
+            None
+        }
+        fn text(&self, _: u64, _: TextField) -> Option<&str> {
+            None
+        }
+        fn find(&self, _: TextField, _: &str) -> Vec<u64> {
+            vec![]
+        }
+        fn write(&mut self, _: u64, _: EntityWrite) -> std::result::Result<(), Denied> {
+            Err(Denied::NotFound)
+        }
+        fn spawn(&mut self, _: SpawnKind<'_>, _: [f32; 3]) -> std::result::Result<u64, Denied> {
+            Err(Denied::NotFound)
+        }
+        fn destroy(&mut self, _: u64) -> std::result::Result<(), Denied> {
+            Err(Denied::NotFound)
+        }
+        fn raycast(&self, _: &RayQuery) -> Option<RayHit> {
+            None
+        }
+    }
     #[test]
     fn abi_layout() {
         assert_eq!(std::mem::size_of::<Frame>(), 64);
@@ -280,23 +397,36 @@ mod tests {
             },
         );
         let mut slot = ManagedSlot::new(host, p.clone(), "MoveCube".into());
-        let delta = unsafe { slot.reload(&[a, b]) }?.unwrap();
+        let w = &mut Bare;
+        let delta = unsafe { slot.reload(&[a, b], &[], w) }?.unwrap();
         assert_eq!(delta[0].1.position_offset, [0.5, 1., 1.]);
         assert_eq!(delta[1].1.position_offset, [0.5, 1., 0.]);
-        assert!(unsafe { slot.reload(&[a, b]) }?.is_none());
-        assert_eq!(slot.update(&a)?.position_offset[1], 2.);
+        assert!(unsafe { slot.reload(&[a, b], &[], w) }?.is_none());
+        assert_eq!(slot.update(&[a], &[], w)?[0].1.position_offset[1], 2.);
+        // A new entity starts without resetting the running ones.
+        let c = Frame {
+            entity_id: 3,
+            ..a
+        };
+        slot.attach(&c, w)?;
+        assert!(slot.attach(&c, w).is_err());
+        assert_eq!(slot.update(&[c], &[], w)?[0].1.position_offset[1], 1.);
+        slot.detach(3);
         fs::copy(dir.join("bad/MoveCube.cs.dll"), &p)?;
-        assert!(unsafe { slot.reload(&[a, b]) }.is_err());
+        assert!(unsafe { slot.reload(&[a, b], &[], w) }.is_err());
         assert_eq!(slot.generation(), 1);
-        assert_eq!(slot.update(&a)?.position_offset, [0.5, 3., 1.]);
+        assert_eq!(
+            slot.update(&[a], &[], w)?[0].1.position_offset,
+            [0.5, 3., 1.]
+        );
         fs::copy(dir.join("v2/MoveCube.cs.dll"), &p)?;
         a.position[0] = 10.;
         b.position[0] = 20.;
-        let d = unsafe { slot.reload(&[a, b]) }?.unwrap();
+        let d = unsafe { slot.reload(&[a, b], &[], w) }?.unwrap();
         assert_eq!(slot.generation(), 2);
         assert_eq!(d[0].1.position_offset, [1., 1., 1.]);
         slot.detach(2);
-        assert!(slot.update(&b).is_err());
+        assert!(slot.update(&[b], &[], w)?.is_empty());
         drop(slot);
         fs::remove_file(p)?;
         fs::remove_dir(root)?;

@@ -45,6 +45,23 @@ fn shared_images_count_once_and_report_color_space_conflicts() {
 }
 
 #[test]
+fn identical_encoded_image_range_is_accounted_once() {
+    let mut doc = model();
+    let image = doc["images"][0].clone();
+    doc["images"].as_array_mut().unwrap().push(image);
+    doc["textures"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"source":1}));
+    doc["materials"][0]["normalTexture"] = json!({"index":1});
+    let report = check(&glb(doc));
+    assert!(report.errors.is_empty(), "{report:?}");
+    assert_eq!(report.rgba8_bytes, 4);
+    assert_eq!(report.images.len(), 2);
+    assert!(report.warnings.iter().any(|w| w.contains("sRGB")));
+}
+
+#[test]
 fn collects_independent_errors_with_locations() {
     let mut doc = model();
     let p = &mut doc["materials"][0]["pbrMetallicRoughness"];

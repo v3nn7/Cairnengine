@@ -10,6 +10,14 @@ use cairn_components::comp_spawner::{SpawnEntry, SpawnWave, SpawnerComponent};
 use cairn_components::comp_trigger::TriggerCandidate;
 use glam::{EulerRot, Quat, Vec3};
 
+#[path = "walk_motion.rs"]
+mod walk_motion;
+use walk_motion::WalkMotion;
+
+// Plain Rust fn pointer boundary: no renderer or engine-only data escapes.
+// First value is next velocity, second is integrated horizontal displacement.
+pub type WalkDriver = fn([f32; 2], [f32; 2], f32) -> ([f32; 2], [f32; 2]);
+
 const EYE_HEIGHT: f32 = 1.7;
 const WALK_SPEED: f32 = 5.0;
 const GRAVITY: f32 = 20.0;
@@ -66,6 +74,7 @@ pub struct PlaySession {
     pitch: f32,
     velocity_y: f32,
     grounded: bool,
+    smooth_walk: Option<WalkMotion>,
     runtime_timeline: Option<crate::timeline::Timeline>,
     pub(crate) runtime_actors:
         std::collections::BTreeMap<u64, crate::actor_animation::PlayingActor>,
@@ -108,6 +117,11 @@ impl PlaySession {
             pitch,
             velocity_y: 0.0,
             grounded: true,
+            // Optional scene-authoring preset. Old cameras retain immediate
+            // key-to-motion semantics, and no new serialized field is needed.
+            smooth_walk: player
+                .filter(|e| matches!(e.tag.as_str(), "CinematicWalk" | "SmoothWalk"))
+                .map(|_| WalkMotion::default()),
             // On-disk scenes are validated on load. Programmatically constructed invalid
             // graphs have no effect on existing PlaySession callers or movement.
             runtime_actors: crate::actor_animation::bind(scene).unwrap_or_default(),
@@ -118,6 +132,18 @@ impl PlaySession {
                 .cloned(),
             respawn,
         }
+    }
+
+    /// Optional leaf gameplay policy. Legacy callers keep the frozen default.
+    /// The driver receives horizontal velocity, requested velocity and seconds;
+    /// it returns next velocity and integrated displacement. Physics and
+    /// scene writes remain in PlaySession. This only affects SmoothWalk cameras.
+    pub fn begin_with_walk_driver(scene: &Scene, driver: WalkDriver) -> Self {
+        let mut session = Self::begin(scene);
+        if let Some(motion) = &mut session.smooth_walk {
+            motion.set_driver(driver);
+        }
+        session
     }
 
     /// Reads the player health pool, if the player entity has one.
@@ -239,23 +265,62 @@ impl PlaySession {
         }
 
         let mut pos = scene.world_position(player_id);
-        let prev_y = pos.y;
-        if self.grounded && input.jump {
-            self.velocity_y = JUMP_SPEED;
-            self.grounded = false;
+        if let Some(motion) = &mut self.smooth_walk {
+            // Match LocalPlay's bounded frame delta. The existing collision
+            // solver is evaluated in small steps to avoid carrying momentum
+            // through a thin wall after a long render frame.
+            let dt_walk = dt.min(0.1);
+            if dt_walk > 0.0 {
+                if self.grounded && input.jump {
+                    self.velocity_y = JUMP_SPEED;
+                    self.grounded = false;
+                }
+                let steps = (dt_walk * 120.0).ceil().max(1.0) as u32;
+                let sub_dt = dt_walk / steps as f32;
+                let target = [wish.x * WALK_SPEED, wish.z * WALK_SPEED];
+                for _ in 0..steps {
+                    let prev_y = pos.y;
+                    let old_vy = self.velocity_y;
+                    self.velocity_y -= GRAVITY * sub_dt;
+                    pos.y += (old_vy + self.velocity_y) * (0.5 * sub_dt);
+                    let [dx, dz] = motion.advance(target, sub_dt);
+                    pos.x += dx;
+                    pos.z += dz;
+                    let intended = pos;
+                    pos = resolve_player_collision_excluding(
+                        pos,
+                        prev_y,
+                        EYE_HEIGHT,
+                        &mut self.velocity_y,
+                        &mut self.grounded,
+                        scene,
+                        Some(player_id),
+                    );
+                    // Contact removes momentum into the wall, not along it.
+                    // The push-out solver remains the only source of position.
+                    motion.cancel_blocked_axes([pos.x - intended.x, pos.z - intended.z]);
+                }
+            }
+        } else {
+            // Deliberately retain exact legacy movement for untagged scenes.
+            let prev_y = pos.y;
+            if self.grounded && input.jump {
+                self.velocity_y = JUMP_SPEED;
+                self.grounded = false;
+            }
+            self.velocity_y -= GRAVITY * dt;
+            pos.y += self.velocity_y * dt;
+            pos += wish * WALK_SPEED * dt;
+            pos = resolve_player_collision_excluding(
+                pos,
+                prev_y,
+                EYE_HEIGHT,
+                &mut self.velocity_y,
+                &mut self.grounded,
+                scene,
+                Some(player_id),
+            );
         }
-        self.velocity_y -= GRAVITY * dt;
-        pos.y += self.velocity_y * dt;
-        pos += wish * WALK_SPEED * dt;
-        pos = resolve_player_collision_excluding(
-            pos,
-            prev_y,
-            EYE_HEIGHT,
-            &mut self.velocity_y,
-            &mut self.grounded,
-            scene,
-            Some(player_id),
-        );
 
         if let Some(ent) = scene.entities.iter_mut().find(|e| e.id == player_id) {
             ent.position = pos;
@@ -332,6 +397,9 @@ impl PlaySession {
         self.pitch = pitch;
         self.velocity_y = 0.0;
         self.grounded = true;
+        if let Some(motion) = &mut self.smooth_walk {
+            motion.reset();
+        }
         if let Some(ent) = scene.entities.iter_mut().find(|e| e.id == player_id) {
             ent.position = spawn.position;
             ent.rotation_deg.y = yaw.to_degrees();
@@ -441,6 +509,7 @@ fn instantiate_spawn(
         ent.metallic = template.metallic;
         ent.ao = template.ao;
         ent.normal_map = template.normal_map;
+        ent.opacity = template.opacity;
         ent.has_mesh_renderer = template.has_mesh_renderer;
         ent.rotation_deg.x = template.rotation_deg.x;
         ent.rotation_deg.z = template.rotation_deg.z;
@@ -683,6 +752,107 @@ mod tests {
         assert_eq!(clones.len(), 2);
         assert!(clones.iter().all(|e| (e.scale.x - 0.4).abs() < 1e-4));
         assert!(clones.iter().all(|e| e.color[1] > 0.8));
+    }
+
+    fn smooth_scene() -> Scene {
+        let mut scene = bare_scene();
+        scene.entities.iter_mut().find(|e| e.id == 6).unwrap().tag =
+            "CinematicWalk".to_owned();
+        scene
+    }
+
+    fn forward_input(dt: f32) -> PlayInput {
+        PlayInput { forward: true, dt, ..PlayInput::default() }
+    }
+
+    #[test]
+    fn untagged_camera_keeps_legacy_start_and_stop() {
+        let mut scene = bare_scene();
+        let mut session = PlaySession::begin(&scene);
+        assert!(session.smooth_walk.is_none());
+        session.step(&mut scene, forward_input(1.0 / 60.0));
+        assert!((player(&scene).position.x - WALK_SPEED / 60.0).abs() < 1e-5);
+        let before = player(&scene).position;
+        session.step(&mut scene, PlayInput { dt: 1.0 / 60.0, ..Default::default() });
+        assert!(player(&scene).position.distance(before) < 1e-5);
+    }
+
+    #[test]
+    fn smooth_walk_accelerates_and_stops_without_permanent_drift() {
+        let mut scene = smooth_scene();
+        let mut session = PlaySession::begin(&scene);
+        assert!(session.smooth_walk.is_some());
+        session.step(&mut scene, forward_input(1.0 / 60.0));
+        let first = player(&scene).position.x;
+        assert!(first > 0.0 && first < WALK_SPEED / 60.0 * 0.3);
+        for _ in 0..30 { session.step(&mut scene, forward_input(1.0 / 60.0)); }
+        let before = player(&scene).position.x;
+        session.step(&mut scene, forward_input(1.0 / 60.0));
+        assert!((player(&scene).position.x - before - WALK_SPEED / 60.0).abs() < 1e-4);
+        let before = player(&scene).position.x;
+        for _ in 0..30 {
+            session.step(&mut scene, PlayInput { dt: 1.0 / 60.0, ..Default::default() });
+        }
+        let stop = player(&scene).position.x;
+        assert!(stop > before && stop - before < 0.40);
+        for _ in 0..30 {
+            session.step(&mut scene, PlayInput { dt: 1.0 / 60.0, ..Default::default() });
+        }
+        assert!((player(&scene).position.x - stop).abs() < 1e-4);
+    }
+
+    #[test]
+    fn smooth_walk_open_ground_is_nearly_rate_independent() {
+        fn travel(hz: usize) -> f32 {
+            let mut scene = smooth_scene();
+            let mut session = PlaySession::begin(&scene);
+            let dt = 1.0 / hz as f32;
+            for _ in 0..hz { session.step(&mut scene, forward_input(dt)); }
+            for _ in 0..hz {
+                session.step(&mut scene, PlayInput { dt, ..Default::default() });
+            }
+            player(&scene).position.x
+        }
+        let slow = travel(30);
+        assert!((slow - travel(60)).abs() < 0.003);
+        assert!((slow - travel(144)).abs() < 0.003);
+    }
+
+    #[test]
+    fn smooth_walk_wall_contact_and_jump_still_use_collision() {
+        let mut scene = smooth_scene();
+        let wall = scene.add_cube("Wall", Vec3::new(2.0, 1.5, 0.0));
+        scene.entities.iter_mut().find(|e| e.id == wall).unwrap().scale =
+            Vec3::new(0.2, 3.0, 5.0);
+        let mut session = PlaySession::begin(&scene);
+        for _ in 0..30 { session.step(&mut scene, forward_input(0.1)); }
+        let at_wall = player(&scene).position.x;
+        assert!(at_wall > 1.50 && at_wall <= 1.581, "wall position {at_wall}");
+        for _ in 0..20 {
+            session.step(&mut scene, PlayInput { dt: 0.05, ..Default::default() });
+        }
+        assert!((player(&scene).position.x - at_wall).abs() < 0.002);
+        session.step(&mut scene, PlayInput { jump: true, dt: 1.0 / 60.0, ..Default::default() });
+        assert!(player(&scene).position.y > EYE_HEIGHT + 0.05);
+        for _ in 0..60 {
+            session.step(&mut scene, PlayInput { dt: 1.0 / 60.0, ..Default::default() });
+        }
+        assert!((player(&scene).position.y - EYE_HEIGHT).abs() < 1e-4);
+        assert!(session.grounded);
+    }
+
+    #[test]
+    fn smooth_walk_respawn_clears_previous_momentum() {
+        let mut scene = smooth_scene();
+        let mut session = PlaySession::begin(&scene);
+        for _ in 0..30 { session.step(&mut scene, forward_input(1.0 / 60.0)); }
+        let health = scene.entities.iter_mut().find(|e| e.id == 6)
+            .unwrap().health.as_mut().unwrap();
+        health.hp = 0.0;
+        session.step(&mut scene, PlayInput { dt: 1.0 / 60.0, ..Default::default() });
+        let after = player(&scene).position;
+        session.step(&mut scene, PlayInput { dt: 1.0 / 60.0, ..Default::default() });
+        assert!(player(&scene).position.distance(after) < 1e-4);
     }
 
     #[test]

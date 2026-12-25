@@ -217,6 +217,7 @@ pub struct SceneRenderer {
     sky_revision: u64,
     shadow_pipeline: wgpu::RenderPipeline,
     pipeline: wgpu::RenderPipeline,
+    blend_pipeline: Option<wgpu::RenderPipeline>,
     grid_pipeline: wgpu::RenderPipeline,
     post_fx: crate::experimental_postfx::PostFx,
     exposure_ev: f32,
@@ -395,6 +396,8 @@ struct GpuMesh {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     parts: Vec<crate::gltf_import::MeshPart>,
+    /// Model-space middle of each part, for depth sorting.
+    centers: Vec<glam::Vec3>,
 }
 
 fn scene_sky_pipeline(
@@ -929,6 +932,11 @@ impl SceneRenderer {
                          module: &wgpu::ShaderModule,
                          front_face: wgpu::FrontFace,
                          targets: &[Option<wgpu::ColorTargetState>]| {
+            // Blended surfaces must not hide what is drawn after them.
+            let blended = targets
+                .iter()
+                .flatten()
+                .any(|t| t.blend == Some(wgpu::BlendState::ALPHA_BLENDING));
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Cairn 3D Render Pipeline"),
                 layout: Some(layout),
@@ -963,7 +971,7 @@ impl SceneRenderer {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DepthTexture::FORMAT,
-                    depth_write_enabled: Some(true),
+                    depth_write_enabled: Some(!blended),
                     depth_compare: Some(wgpu::CompareFunction::Less),
                     stencil: wgpu::StencilState::default(),
                     bias: wgpu::DepthBiasState::default(),
@@ -981,6 +989,21 @@ impl SceneRenderer {
         })];
         let sky_pipeline = make_sky(&simple);
         let pipeline = make_mesh(&pipeline_layout, &shader, wgpu::FrontFace::Ccw, &simple);
+        let blend_pipeline = crate::scene_blend::shader(&source)
+            .inspect_err(|e| log::warn!("Alpha blending unavailable: {e:#}"))
+            .ok()
+            .map(|src| {
+                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Cairn alpha-blended surfaces"),
+                    source: wgpu::ShaderSource::Wgsl(src.into()),
+                });
+                let targets = [Some(wgpu::ColorTargetState {
+                    format: crate::experimental_postfx::SCENE_FORMAT,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })];
+                make_mesh(&pipeline_layout, &module, wgpu::FrontFace::Ccw, &targets)
+            });
         // Secondary views reverse winding. Clip only after shading derivatives.
         let decals = (|| -> anyhow::Result<SceneDecals> {
             anyhow::ensure!(
@@ -1191,6 +1214,7 @@ impl SceneRenderer {
             sky_revision: 0,
             shadow_pipeline,
             pipeline,
+            blend_pipeline,
             grid_pipeline,
             contact,
             adapter: None,
@@ -1441,6 +1465,7 @@ impl SceneRenderer {
                     vertex_buffer,
                     index_buffer,
                     parts: mesh.parts.clone(),
+                    centers: mesh.part_centers(),
                 };
                 // An oversized import or a full queue keeps full detail, never blocks rendering.
                 if (900..=500_000).contains(&mesh.indices.len()) {
@@ -1645,9 +1670,21 @@ impl SceneRenderer {
             if entity.tag.eq_ignore_ascii_case("Skinned") && key.is_some() {
                 skin_ids.insert(entity.id);
             }
+            // Foliage and terrain have their own opaque pipelines.
+            let opacity = if self.blend_pipeline.is_none()
+                || fol_ids.contains(&entity.id)
+                || terr_ids.contains(&entity.id)
+            {
+                1.0
+            } else {
+                entity.opacity.clamp(0.0, 1.0)
+            };
+            if opacity == 0.0 {
+                continue;
+            }
             let instance = InstanceRaw {
                 model: frame_world(entity.id).to_cols_array_2d(),
-                color: [entity.color[0], entity.color[1], entity.color[2], 1.0],
+                color: [entity.color[0], entity.color[1], entity.color[2], opacity],
                 pbr: [
                     entity.roughness.clamp(0.04, 1.0),
                     entity.metallic.clamp(0.0, 1.0),
@@ -1922,6 +1959,61 @@ impl SceneRenderer {
             start: u32,
             count: u32,
         }
+        /// Kept apart from `prepared`, so shadow, contact, reflection, culling and motion
+        /// passes see only solid geometry.
+        struct BlendedDraw {
+            depth: f32,
+            instance: InstanceRaw,
+            draw: PreparedDraw,
+        }
+        fn record_blended(
+            encoder: &mut wgpu::CommandEncoder,
+            (view, depth): (&wgpu::TextureView, &wgpu::TextureView),
+            pipeline: &wgpu::RenderPipeline,
+            [camera, world, contact]: &[wgpu::BindGroup; 3],
+            instances: &wgpu::Buffer,
+            draws: &[BlendedDraw],
+        ) {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Cairn alpha-blended surfaces"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, camera, &[]);
+            pass.set_bind_group(1, world, &[]);
+            pass.set_bind_group(3, contact, &[]);
+            pass.set_vertex_buffer(1, instances.slice(..));
+            for BlendedDraw { draw, .. } in draws {
+                pass.set_bind_group(2, &draw.bindings, &[]);
+                pass.set_vertex_buffer(0, draw.vertices.slice(..));
+                pass.set_vertex_buffer(2, draw.uv.slice(..));
+                pass.set_index_buffer(draw.indices.slice(..), draw.format);
+                pass.draw_indexed(draw.range.clone(), 0, draw.start..draw.start + draw.count);
+            }
+        }
+        let view_depth = |model: [[f32; 4]; 4], center: glam::Vec3| {
+            let world = glam::Mat4::from_cols_array_2d(&model).transform_point3(center);
+            (world - camera.position).dot(camera.forward())
+        };
+        let can_blend = self.blend_pipeline.is_some();
+        let mut blended: Vec<BlendedDraw> = Vec::new();
         let mut instances = Vec::new();
         let mut packed_ids = Vec::new();
         // One accepted upload per frame. Original index ranges are an exact prefix.
@@ -1959,7 +2051,6 @@ impl SceneRenderer {
                     .is_some_and(|f| f.authored.contains(id))
             });
             let terrain = bucket.first().is_some_and(|(id, _)| terr_ids.contains(id));
-            let count = bucket.len() as u32;
             if let Some(path) = path {
                 let mut bucket = bucket;
                 let Some(Some(mesh)) = self.mesh_cache.get(&path) else {
@@ -1978,16 +2069,15 @@ impl SceneRenderer {
                         let mut raw = *raw;
                         raw.model = (glam::Mat4::from_cols_array_2d(&raw.model) * mesh_world)
                             .to_cols_array_2d();
-                        for ((part, binding), range) in
-                            mesh.parts.iter().zip(&mesh.bindings).zip(&skin.ranges)
+                        let opacity = raw.color[3];
+                        for (pi, ((part, binding), range)) in
+                            mesh.parts.iter().zip(&mesh.bindings).zip(&skin.ranges).enumerate()
                         {
                             raw.color = part.material.base_color_factor;
                             raw.pbr[0] = part.material.roughness_factor;
                             raw.pbr[1] = part.material.metallic_factor;
                             let start = instances.len() as u32;
-                            packed_ids.push(*id);
-                            instances.push(raw);
-                            prepared.push(PreparedDraw {
+                            let draw = PreparedDraw {
                                 foliage: false,
                                 terrain: false,
                                 local_bounds: None,
@@ -2000,7 +2090,23 @@ impl SceneRenderer {
                                 format: wgpu::IndexFormat::Uint32,
                                 start,
                                 count: 1,
-                            });
+                            };
+                            if can_blend && (part.blend || opacity < 1.0) {
+                                raw.color[3] = crate::scene_blend::instance_alpha(
+                                    opacity,
+                                    raw.color[3],
+                                    part.blend,
+                                );
+                                blended.push(BlendedDraw {
+                                    depth: view_depth(raw.model, mesh.centers[pi]),
+                                    instance: raw,
+                                    draw,
+                                });
+                                continue;
+                            }
+                            packed_ids.push(*id);
+                            instances.push(raw);
+                            prepared.push(draw);
                         }
                         false
                     });
@@ -2031,6 +2137,45 @@ impl SceneRenderer {
                 }
                 for (pi, (part, binding)) in mesh.parts.iter().zip(&mesh.bindings).enumerate() {
                     for (level, bucket) in levels.iter().enumerate() {
+                        let level_range = mesh
+                            .lod
+                            .as_ref()
+                            .and_then(|r| r.range(pi, level as u8))
+                            .unwrap_or_else(|| part.indices.clone());
+                        let blends = |raw: &InstanceRaw| {
+                            can_blend && !foliage && !terrain && (part.blend || raw.color[3] < 1.0)
+                        };
+                        for (_, raw) in bucket.iter().filter(|(_, raw)| blends(raw)) {
+                            let mut instance = *raw;
+                            instance.color = part.material.base_color_factor;
+                            instance.color[3] = crate::scene_blend::instance_alpha(
+                                raw.color[3],
+                                instance.color[3],
+                                part.blend,
+                            );
+                            instance.pbr[0] = part.material.roughness_factor;
+                            instance.pbr[1] = part.material.metallic_factor;
+                            blended.push(BlendedDraw {
+                                depth: view_depth(raw.model, mesh.centers[pi]),
+                                instance,
+                                draw: PreparedDraw {
+                                    foliage: false,
+                                    terrain: false,
+                                    local_bounds: None,
+                                    uv: mesh.uv.clone(),
+                                    bindings: binding.clone(),
+                                    vertices: mesh.vertex_buffer.clone(),
+                                    indices: mesh.index_buffer.clone(),
+                                    range: level_range.clone(),
+                                    visible_clusters: None,
+                                    format: wgpu::IndexFormat::Uint32,
+                                    start: 0,
+                                    count: 1,
+                                },
+                            });
+                        }
+                        let bucket: Vec<_> =
+                            bucket.iter().filter(|(_, raw)| !blends(raw)).copied().collect();
                         if bucket.is_empty() {
                             continue;
                         }
@@ -2073,11 +2218,7 @@ impl SceneRenderer {
                             bindings: binding.clone(),
                             vertices: mesh.vertex_buffer.clone(),
                             indices: mesh.index_buffer.clone(),
-                            range: mesh
-                                .lod
-                                .as_ref()
-                                .and_then(|r| r.range(pi, level as u8))
-                                .unwrap_or_else(|| part.indices.clone()),
+                            range: level_range,
                             visible_clusters,
                             format: wgpu::IndexFormat::Uint32,
                             start,
@@ -2086,6 +2227,30 @@ impl SceneRenderer {
                     }
                 }
             } else {
+                let (bucket, see_through): (Vec<_>, Vec<_>) =
+                    bucket.into_iter().partition(|(_, raw)| raw.color[3] >= 1.0);
+                blended.extend(see_through.into_iter().map(|(_, instance)| BlendedDraw {
+                    depth: view_depth(instance.model, glam::Vec3::ZERO),
+                    instance,
+                    draw: PreparedDraw {
+                        foliage: false,
+                        terrain: false,
+                        local_bounds: None,
+                        uv: self.cube_uv.clone(),
+                        bindings: self.materials.plain.clone(),
+                        vertices: self.vertex_buffer.clone(),
+                        indices: self.index_buffer.clone(),
+                        range: 0..self.index_count,
+                        visible_clusters: None,
+                        format: wgpu::IndexFormat::Uint16,
+                        start: 0,
+                        count: 1,
+                    },
+                }));
+                let count = bucket.len() as u32;
+                if count == 0 {
+                    continue;
+                }
                 prepared.push(PreparedDraw {
                     foliage,
                     terrain,
@@ -2108,6 +2273,14 @@ impl SceneRenderer {
             }
         }
 
+        // Farthest first; equal depths keep scene order. They follow all solid instances.
+        blended.sort_by(|a, b| b.depth.total_cmp(&a.depth));
+        let solid_count = instances.len();
+        for b in &mut blended {
+            b.draw.start = instances.len() as u32;
+            instances.push(b.instance);
+        }
+
         if instances.len() > self.instance_capacity {
             let new_capacity = instances.len().next_power_of_two().max(64);
             self.instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -2127,6 +2300,7 @@ impl SceneRenderer {
         }
 
         let instance_buffer = self.instance_buffer.clone();
+        instances.truncate(solid_count);
 
         if direct_contacts || (contacts && !prepared.is_empty()) {
             self.contact.resize(device, width, height, direct_contacts);
@@ -2759,6 +2933,27 @@ impl SceneRenderer {
         if let Some(frame) = reflection_frame {
             frame.encode(encoder);
         }
+        let blend_groups = [
+            self.camera_bind_group.clone(),
+            self.probe_group
+                .as_ref()
+                .map_or(&self.shadow_bind_group, |(_, g)| g)
+                .clone(),
+            self.contact.binding().clone(),
+        ];
+        let blend_pipeline = self.blend_pipeline.clone().filter(|_| !blended.is_empty());
+        // With temporal AA the camera is jittered, so blend before its resolve. Clouds and
+        // water exclude temporal AA; then blend after them, as they ignore blended depth.
+        let blend_late = temporal_frame.is_none();
+        let blend = |encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView| {
+            if let Some(pipeline) = &blend_pipeline {
+                let views = (view, depth_view);
+                record_blended(encoder, views, pipeline, &blend_groups, &instance_buffer, &blended);
+            }
+        };
+        if !blend_late {
+            blend(encoder, opaque_view);
+        }
         if let Some(f) = temporal_frame {
             let draws: Vec<_> = prepared
                 .iter()
@@ -2887,6 +3082,9 @@ impl SceneRenderer {
         } else {
             // Release snapshot and old depth view outside authored water scenes.
             self.water = None;
+        }
+        if blend_late {
+            blend(encoder, scene_view);
         }
         // Effects are authored rather than injecting spray/motes in every scene. Sim once per view-frame.
         let mut emit: Vec<_> = scene

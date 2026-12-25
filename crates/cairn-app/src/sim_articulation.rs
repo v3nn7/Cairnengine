@@ -198,11 +198,10 @@ impl SimArticulation {
         self.contacts = step.contacts.len();
         for &(entity, id, dynamic) in &self.ids {
             if dynamic {
-                let e = scene
-                    .entities
-                    .iter_mut()
-                    .find(|e| e.id == entity)
-                    .context("articulated entity despawned")?;
+                // Scripts may destroy articulated entities during Play.
+                let Some(e) = scene.entities.iter_mut().find(|e| e.id == entity) else {
+                    continue;
+                };
                 e.position = self.physics.get_body(id).unwrap().position;
                 e.rotation_deg = degrees(self.articulated.angular(id).unwrap().rotation());
             }
@@ -212,12 +211,9 @@ impl SimArticulation {
             let mut pose = rig.animation.clone();
             rig.motor.blend_pose(&mut pose, 1.0)?;
             for (&id, q) in rig.ids.iter().zip(pose) {
-                scene
-                    .entities
-                    .iter_mut()
-                    .find(|e| e.id == id)
-                    .context("rig bone despawned")?
-                    .rotation_deg = degrees(q);
+                if let Some(e) = scene.entities.iter_mut().find(|e| e.id == id) {
+                    e.rotation_deg = degrees(q);
+                }
             }
         }
         Ok(())
@@ -227,6 +223,6 @@ impl SimArticulation {
         Some(self.physics.get_body(*id)?.linear_velocity)
     }
     pub fn report(&self, scene: &Scene) -> serde_json::Value {
-        serde_json::json!({"contacts":self.contacts,"bodies":self.ids.iter().map(|(entity,id,_)|serde_json::json!({"entity":entity,"rotation_deg":scene.entities.iter().find(|e|e.id==*entity).unwrap().rotation_deg.to_array(),"angular_velocity":self.articulated.angular(*id).unwrap().angular_velocity().to_array()})).collect::<Vec<_>>(),"rigs":self.rigs.iter().map(|rig|rig.ids.iter().map(|id|serde_json::json!({"entity":id,"rotation_deg":scene.entities.iter().find(|e|e.id==*id).unwrap().rotation_deg.to_array()})).collect::<Vec<_>>()).collect::<Vec<_>>()})
+        serde_json::json!({"contacts":self.contacts,"bodies":self.ids.iter().map(|(entity,id,_)|serde_json::json!({"entity":entity,"rotation_deg":scene.entities.iter().find(|e|e.id==*entity).map(|e|e.rotation_deg.to_array()),"angular_velocity":self.articulated.angular(*id).unwrap().angular_velocity().to_array()})).collect::<Vec<_>>(),"rigs":self.rigs.iter().map(|rig|rig.ids.iter().map(|id|serde_json::json!({"entity":id,"rotation_deg":scene.entities.iter().find(|e|e.id==*id).map(|e|e.rotation_deg.to_array())})).collect::<Vec<_>>()).collect::<Vec<_>>()})
     }
 }

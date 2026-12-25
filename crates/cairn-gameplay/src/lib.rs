@@ -13,5 +13,6 @@ pub mod particles_cpu;
 pub mod quest;
 pub mod weather;
 pub mod weather_fx;
+pub mod walk_policy;
 
 pub mod next_32_npc_runtime;

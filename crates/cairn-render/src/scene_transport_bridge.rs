@@ -486,6 +486,7 @@ mod tests {
             )]),
             parts: vec![MeshPart {
                 indices: 0..3,
+                blend: false,
                 material: GltfPbrMetallicRoughness {
                     base_color_factor: [0.8, 0.9, 0.4, 1.0],
                     metallic_factor: 0.25,

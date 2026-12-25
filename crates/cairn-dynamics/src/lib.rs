@@ -27,6 +27,8 @@ pub mod prediction;
 pub mod ragdoll;
 pub mod raycast;
 pub mod rigidbody_island;
+pub mod script_play;
+pub mod script_world;
 pub mod spatial_hash;
 pub mod steering;
 pub mod vehicle;

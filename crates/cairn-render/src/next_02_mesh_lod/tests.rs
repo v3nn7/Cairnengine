@@ -14,6 +14,7 @@ fn part(indices: Range<u32>) -> MeshPart {
         material: Default::default(),
         maps: [None; 3],
         normal_scale: 1.0,
+        blend: false,
     }
 }
 
