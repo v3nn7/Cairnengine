@@ -20,7 +20,44 @@ pub enum PostProcessVolumeShape {
     },
 }
 
+/// Curve that maps scene-linear radiance to the display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ToneCurve {
+    /// Cairn's own luminance curve with gamut compression.
+    #[default]
+    Filmic,
+    Aces,
+    Reinhard,
+    AgX,
+    /// Clamps without a curve.
+    Neutral,
+}
+
+impl ToneCurve {
+    pub const ALL: [Self; 5] = [
+        Self::Filmic,
+        Self::Aces,
+        Self::Reinhard,
+        Self::AgX,
+        Self::Neutral,
+    ];
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Filmic => "Filmic",
+            Self::Aces => "ACES",
+            Self::Reinhard => "Reinhard",
+            Self::AgX => "AgX",
+            Self::Neutral => "Neutral",
+        }
+    }
+}
+
 /// Post-processing grading and screen-space effect parameters.
+///
+/// Every field added after the first release is neutral by default, so older scenes keep
+/// their look.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PostProcessSettings {
@@ -40,6 +77,44 @@ pub struct PostProcessSettings {
     pub contrast: f32,
     /// Ambient occlusion blend factor in `[0.0, 1.0]`.
     pub ao_blend: f32,
+    /// Share of the wide bloom scales in `[0.0, 1.0]`.
+    pub bloom_scatter: f32,
+    /// Adapts exposure to the image; `exposure` then acts as compensation.
+    pub auto_exposure: bool,
+    /// Display curve. Switches at half weight, because curves cannot be mixed.
+    pub tone_curve: ToneCurve,
+    /// White balance from cold (`-1.0`) to warm (`1.0`).
+    pub temperature: f32,
+    /// White balance from green (`-1.0`) to magenta (`1.0`).
+    pub tint: f32,
+    /// Hue rotation in degrees.
+    pub hue_shift: f32,
+    /// Linear multiplier per color channel.
+    pub color_filter: [f32; 3],
+    /// Shadow offset (`0.0` = neutral).
+    pub lift: f32,
+    /// Midtone power (`1.0` = neutral, higher is brighter).
+    pub gamma: f32,
+    /// Highlight multiplier (`1.0` = neutral).
+    pub gain: f32,
+    /// Contrast-adaptive sharpening in `[0.0, 1.0]`.
+    pub sharpen: f32,
+    /// Film grain strength in `[0.0, 1.0]`.
+    pub film_grain: f32,
+    /// Color fringing towards the screen edges in `[0.0, 1.0]`.
+    pub chromatic_aberration: f32,
+    /// Barrel (`> 0`) or pincushion (`< 0`) distortion in `[-1.0, 1.0]`.
+    pub lens_distortion: f32,
+    /// Sun lens flare strength in `[0.0, 2.0]`.
+    pub lens_flare: f32,
+    /// Depth of field strength in `[0.0, 1.0]`; zero turns it off.
+    pub dof_strength: f32,
+    /// Distance from the camera to the sharp plane, in meters.
+    pub focus_distance: f32,
+    /// Half-depth of the fully sharp zone around the focus distance, in meters.
+    pub focus_range: f32,
+    /// Camera motion blur in `[0.0, 1.0]`; `1.0` blurs over a whole frame.
+    pub motion_blur: f32,
 }
 
 impl Default for PostProcessSettings {
@@ -53,6 +128,25 @@ impl Default for PostProcessSettings {
             saturation: 1.0,
             contrast: 1.0,
             ao_blend: 1.0,
+            bloom_scatter: 0.7,
+            auto_exposure: false,
+            tone_curve: ToneCurve::Filmic,
+            temperature: 0.0,
+            tint: 0.0,
+            hue_shift: 0.0,
+            color_filter: [1.0; 3],
+            lift: 0.0,
+            gamma: 1.0,
+            gain: 1.0,
+            sharpen: 0.0,
+            film_grain: 0.0,
+            chromatic_aberration: 0.0,
+            lens_distortion: 0.0,
+            lens_flare: 0.0,
+            dof_strength: 0.0,
+            focus_distance: 10.0,
+            focus_range: 3.0,
+            motion_blur: 0.0,
         }
     }
 }
@@ -78,6 +172,7 @@ impl PostProcessSettings {
             0.0
         };
         let mix = |a: f32, b: f32| a + (b - a) * t;
+        let nearest = if t < 0.5 { self } else { other };
         Self {
             exposure: mix(self.exposure, other.exposure),
             bloom_intensity: mix(self.bloom_intensity, other.bloom_intensity),
@@ -87,6 +182,25 @@ impl PostProcessSettings {
             saturation: mix(self.saturation, other.saturation),
             contrast: mix(self.contrast, other.contrast),
             ao_blend: mix(self.ao_blend, other.ao_blend),
+            bloom_scatter: mix(self.bloom_scatter, other.bloom_scatter),
+            auto_exposure: nearest.auto_exposure,
+            tone_curve: nearest.tone_curve,
+            temperature: mix(self.temperature, other.temperature),
+            tint: mix(self.tint, other.tint),
+            hue_shift: mix(self.hue_shift, other.hue_shift),
+            color_filter: std::array::from_fn(|i| mix(self.color_filter[i], other.color_filter[i])),
+            lift: mix(self.lift, other.lift),
+            gamma: mix(self.gamma, other.gamma),
+            gain: mix(self.gain, other.gain),
+            sharpen: mix(self.sharpen, other.sharpen),
+            film_grain: mix(self.film_grain, other.film_grain),
+            chromatic_aberration: mix(self.chromatic_aberration, other.chromatic_aberration),
+            lens_distortion: mix(self.lens_distortion, other.lens_distortion),
+            lens_flare: mix(self.lens_flare, other.lens_flare),
+            dof_strength: mix(self.dof_strength, other.dof_strength),
+            focus_distance: mix(self.focus_distance, other.focus_distance),
+            focus_range: mix(self.focus_range, other.focus_range),
+            motion_blur: mix(self.motion_blur, other.motion_blur),
         }
     }
 
@@ -111,6 +225,34 @@ impl PostProcessSettings {
         self.saturation = sanitize_min(self.saturation, defaults.saturation, 0.0);
         self.contrast = sanitize_min(self.contrast, defaults.contrast, 0.0);
         self.ao_blend = sanitize_clamped(self.ao_blend, defaults.ao_blend, 0.0, 1.0);
+        for (value, fallback, min, max) in [
+            (&mut self.bloom_scatter, defaults.bloom_scatter, 0.0, 1.0),
+            (&mut self.temperature, 0.0, -1.0, 1.0),
+            (&mut self.tint, 0.0, -1.0, 1.0),
+            (&mut self.hue_shift, 0.0, -180.0, 180.0),
+            (&mut self.lift, 0.0, -1.0, 1.0),
+            (&mut self.gamma, 1.0, 0.2, 5.0),
+            (&mut self.gain, 1.0, 0.0, 4.0),
+            (&mut self.sharpen, 0.0, 0.0, 1.0),
+            (&mut self.film_grain, 0.0, 0.0, 1.0),
+            (&mut self.chromatic_aberration, 0.0, 0.0, 1.0),
+            (&mut self.lens_distortion, 0.0, -1.0, 1.0),
+            (&mut self.lens_flare, 0.0, 0.0, 2.0),
+            (&mut self.dof_strength, 0.0, 0.0, 1.0),
+            (
+                &mut self.focus_distance,
+                defaults.focus_distance,
+                0.05,
+                10_000.0,
+            ),
+            (&mut self.focus_range, defaults.focus_range, 0.0, 10_000.0),
+            (&mut self.motion_blur, 0.0, 0.0, 1.0),
+        ] {
+            *value = sanitize_clamped(*value, fallback, min, max);
+        }
+        for channel in &mut self.color_filter {
+            *channel = sanitize_clamped(*channel, 1.0, 0.0, 4.0);
+        }
     }
 }
 
@@ -422,9 +564,21 @@ mod tests {
                 saturation: -2.0,
                 contrast: f32::NEG_INFINITY,
                 ao_blend: 3.0,
+                gamma: 0.0,
+                hue_shift: f32::NAN,
+                color_filter: [-1.0, f32::NAN, 9.0],
+                lens_distortion: -7.0,
+                focus_distance: f32::INFINITY,
+                ..Default::default()
             },
         };
         vol.sanitize();
+        assert_eq!(vol.settings.color_filter, [0.0, 1.0, 4.0]);
+        assert_eq!([vol.settings.gamma, vol.settings.hue_shift], [0.2, 0.0]);
+        assert_eq!(
+            [vol.settings.lens_distortion, vol.settings.focus_distance],
+            [-1.0, 10.0]
+        );
 
         assert!(approx_eq(vol.blend_distance, 0.0));
         assert!(approx_eq(vol.weight, 1.0));
@@ -442,6 +596,27 @@ mod tests {
         assert!(approx_eq(vol.settings.saturation, 0.0));
         assert!(approx_eq(vol.settings.contrast, 1.0));
         assert!(approx_eq(vol.settings.ao_blend, 1.0));
+    }
+
+    #[test]
+    fn switches_flip_at_half_weight_and_old_files_stay_neutral() {
+        let other = PostProcessSettings {
+            tone_curve: ToneCurve::AgX,
+            auto_exposure: true,
+            motion_blur: 1.0,
+            ..Default::default()
+        };
+        let base = PostProcessSettings::default();
+        let low = base.lerp(&other, 0.25);
+        assert_eq!(
+            (low.tone_curve, low.auto_exposure),
+            (ToneCurve::Filmic, false)
+        );
+        assert!(approx_eq(low.motion_blur, 0.25));
+        assert_eq!(base.lerp(&other, 1.0), other);
+        let old: PostProcessSettings =
+            serde_json::from_str(r#"{"exposure":0.0,"bloom_intensity":0.2}"#).unwrap();
+        assert_eq!(old, base);
     }
 
     #[test]
@@ -637,6 +812,7 @@ mod tests {
                 saturation: 1.15,
                 contrast: 1.05,
                 ao_blend: 0.9,
+                ..Default::default()
             },
         );
         let json = serde_json::to_string(&vol).expect("serialize PostProcessVolumeComponent");

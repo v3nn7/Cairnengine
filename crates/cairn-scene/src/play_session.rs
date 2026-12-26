@@ -756,13 +756,16 @@ mod tests {
 
     fn smooth_scene() -> Scene {
         let mut scene = bare_scene();
-        scene.entities.iter_mut().find(|e| e.id == 6).unwrap().tag =
-            "CinematicWalk".to_owned();
+        scene.entities.iter_mut().find(|e| e.id == 6).unwrap().tag = "CinematicWalk".to_owned();
         scene
     }
 
     fn forward_input(dt: f32) -> PlayInput {
-        PlayInput { forward: true, dt, ..PlayInput::default() }
+        PlayInput {
+            forward: true,
+            dt,
+            ..PlayInput::default()
+        }
     }
 
     #[test]
@@ -773,7 +776,13 @@ mod tests {
         session.step(&mut scene, forward_input(1.0 / 60.0));
         assert!((player(&scene).position.x - WALK_SPEED / 60.0).abs() < 1e-5);
         let before = player(&scene).position;
-        session.step(&mut scene, PlayInput { dt: 1.0 / 60.0, ..Default::default() });
+        session.step(
+            &mut scene,
+            PlayInput {
+                dt: 1.0 / 60.0,
+                ..Default::default()
+            },
+        );
         assert!(player(&scene).position.distance(before) < 1e-5);
     }
 
@@ -785,18 +794,32 @@ mod tests {
         session.step(&mut scene, forward_input(1.0 / 60.0));
         let first = player(&scene).position.x;
         assert!(first > 0.0 && first < WALK_SPEED / 60.0 * 0.3);
-        for _ in 0..30 { session.step(&mut scene, forward_input(1.0 / 60.0)); }
+        for _ in 0..30 {
+            session.step(&mut scene, forward_input(1.0 / 60.0));
+        }
         let before = player(&scene).position.x;
         session.step(&mut scene, forward_input(1.0 / 60.0));
         assert!((player(&scene).position.x - before - WALK_SPEED / 60.0).abs() < 1e-4);
         let before = player(&scene).position.x;
         for _ in 0..30 {
-            session.step(&mut scene, PlayInput { dt: 1.0 / 60.0, ..Default::default() });
+            session.step(
+                &mut scene,
+                PlayInput {
+                    dt: 1.0 / 60.0,
+                    ..Default::default()
+                },
+            );
         }
         let stop = player(&scene).position.x;
         assert!(stop > before && stop - before < 0.40);
         for _ in 0..30 {
-            session.step(&mut scene, PlayInput { dt: 1.0 / 60.0, ..Default::default() });
+            session.step(
+                &mut scene,
+                PlayInput {
+                    dt: 1.0 / 60.0,
+                    ..Default::default()
+                },
+            );
         }
         assert!((player(&scene).position.x - stop).abs() < 1e-4);
     }
@@ -807,9 +830,17 @@ mod tests {
             let mut scene = smooth_scene();
             let mut session = PlaySession::begin(&scene);
             let dt = 1.0 / hz as f32;
-            for _ in 0..hz { session.step(&mut scene, forward_input(dt)); }
             for _ in 0..hz {
-                session.step(&mut scene, PlayInput { dt, ..Default::default() });
+                session.step(&mut scene, forward_input(dt));
+            }
+            for _ in 0..hz {
+                session.step(
+                    &mut scene,
+                    PlayInput {
+                        dt,
+                        ..Default::default()
+                    },
+                );
             }
             player(&scene).position.x
         }
@@ -822,20 +853,48 @@ mod tests {
     fn smooth_walk_wall_contact_and_jump_still_use_collision() {
         let mut scene = smooth_scene();
         let wall = scene.add_cube("Wall", Vec3::new(2.0, 1.5, 0.0));
-        scene.entities.iter_mut().find(|e| e.id == wall).unwrap().scale =
-            Vec3::new(0.2, 3.0, 5.0);
+        scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == wall)
+            .unwrap()
+            .scale = Vec3::new(0.2, 3.0, 5.0);
         let mut session = PlaySession::begin(&scene);
-        for _ in 0..30 { session.step(&mut scene, forward_input(0.1)); }
+        for _ in 0..30 {
+            session.step(&mut scene, forward_input(0.1));
+        }
         let at_wall = player(&scene).position.x;
-        assert!(at_wall > 1.50 && at_wall <= 1.581, "wall position {at_wall}");
+        assert!(
+            at_wall > 1.50 && at_wall <= 1.581,
+            "wall position {at_wall}"
+        );
         for _ in 0..20 {
-            session.step(&mut scene, PlayInput { dt: 0.05, ..Default::default() });
+            session.step(
+                &mut scene,
+                PlayInput {
+                    dt: 0.05,
+                    ..Default::default()
+                },
+            );
         }
         assert!((player(&scene).position.x - at_wall).abs() < 0.002);
-        session.step(&mut scene, PlayInput { jump: true, dt: 1.0 / 60.0, ..Default::default() });
+        session.step(
+            &mut scene,
+            PlayInput {
+                jump: true,
+                dt: 1.0 / 60.0,
+                ..Default::default()
+            },
+        );
         assert!(player(&scene).position.y > EYE_HEIGHT + 0.05);
         for _ in 0..60 {
-            session.step(&mut scene, PlayInput { dt: 1.0 / 60.0, ..Default::default() });
+            session.step(
+                &mut scene,
+                PlayInput {
+                    dt: 1.0 / 60.0,
+                    ..Default::default()
+                },
+            );
         }
         assert!((player(&scene).position.y - EYE_HEIGHT).abs() < 1e-4);
         assert!(session.grounded);
@@ -845,13 +904,33 @@ mod tests {
     fn smooth_walk_respawn_clears_previous_momentum() {
         let mut scene = smooth_scene();
         let mut session = PlaySession::begin(&scene);
-        for _ in 0..30 { session.step(&mut scene, forward_input(1.0 / 60.0)); }
-        let health = scene.entities.iter_mut().find(|e| e.id == 6)
-            .unwrap().health.as_mut().unwrap();
+        for _ in 0..30 {
+            session.step(&mut scene, forward_input(1.0 / 60.0));
+        }
+        let health = scene
+            .entities
+            .iter_mut()
+            .find(|e| e.id == 6)
+            .unwrap()
+            .health
+            .as_mut()
+            .unwrap();
         health.hp = 0.0;
-        session.step(&mut scene, PlayInput { dt: 1.0 / 60.0, ..Default::default() });
+        session.step(
+            &mut scene,
+            PlayInput {
+                dt: 1.0 / 60.0,
+                ..Default::default()
+            },
+        );
         let after = player(&scene).position;
-        session.step(&mut scene, PlayInput { dt: 1.0 / 60.0, ..Default::default() });
+        session.step(
+            &mut scene,
+            PlayInput {
+                dt: 1.0 / 60.0,
+                ..Default::default()
+            },
+        );
         assert!(player(&scene).position.distance(after) < 1e-4);
     }
 

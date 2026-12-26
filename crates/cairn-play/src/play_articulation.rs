@@ -46,7 +46,7 @@ struct Rig {
     motor: SkeletalRuntime,
     animation: Vec<Quat>,
 }
-pub(super) struct SimArticulation {
+pub struct PlayArticulation {
     physics: PhysicsRuntime,
     articulated: ArticulatedRuntime,
     ids: Vec<(u64, BodyId, bool)>,
@@ -61,7 +61,7 @@ fn degrees(q: Quat) -> Vec3 {
     let (y, x, z) = q.to_euler(EulerRot::YXZ);
     Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees())
 }
-impl SimArticulation {
+impl PlayArticulation {
     pub fn load(scene: &Scene, root: &Path) -> Result<Option<Self>> {
         let bytes = match std::fs::read(root.join("articulation.json")) {
             Ok(b) => b,

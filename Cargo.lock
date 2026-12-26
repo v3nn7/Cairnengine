@@ -409,13 +409,14 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cairn-app"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "cairn-base",
  "cairn-collab",
  "cairn-dynamics",
  "cairn-gameplay",
+ "cairn-play",
  "cairn-procedural",
  "cairn-render",
  "cairn-scene",
@@ -433,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-audio"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam",
  "serde",
@@ -441,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-base"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "glam",
@@ -451,14 +452,14 @@ dependencies = [
 
 [[package]]
 name = "cairn-base-dll"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "cairn-base",
 ]
 
 [[package]]
 name = "cairn-collab"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "cairn-base",
@@ -470,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-components"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam",
  "serde",
@@ -479,14 +480,14 @@ dependencies = [
 
 [[package]]
 name = "cairn-components-dll"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "cairn-components",
 ]
 
 [[package]]
 name = "cairn-crypto"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "miasma1024",
  "serde",
@@ -495,13 +496,11 @@ dependencies = [
 
 [[package]]
 name = "cairn-dynamics"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "cairn-base",
- "cairn-components",
  "cairn-scene",
- "cairn-script-core",
  "glam",
  "serde",
  "serde_json",
@@ -509,13 +508,14 @@ dependencies = [
 
 [[package]]
 name = "cairn-editor"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "cairn-base",
  "cairn-components",
  "cairn-dynamics",
  "cairn-gameplay",
+ "cairn-play",
  "cairn-render",
  "cairn-rimgui",
  "cairn-scene",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-gameplay"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam",
  "serde",
@@ -548,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-hub"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "cairn-base",
@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-mcp"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "cairn-components",
@@ -585,15 +585,29 @@ dependencies = [
 
 [[package]]
 name = "cairn-physics"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam",
  "serde",
 ]
 
 [[package]]
+name = "cairn-play"
+version = "0.1.4"
+dependencies = [
+ "anyhow",
+ "cairn-components",
+ "cairn-dynamics",
+ "cairn-scene",
+ "cairn-script-core",
+ "glam",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cairn-procedural"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam",
  "serde",
@@ -602,7 +616,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-render"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -622,14 +636,14 @@ dependencies = [
 
 [[package]]
 name = "cairn-rimgui"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "rimgui",
 ]
 
 [[package]]
 name = "cairn-scene"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "cairn-base",
@@ -641,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-script-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam",
  "serde",
@@ -650,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-scripting"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -658,11 +672,11 @@ dependencies = [
 
 [[package]]
 name = "cairn-sdk"
-version = "0.1.3"
+version = "0.1.4"
 
 [[package]]
 name = "cairn-sound"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "cairn-base",
@@ -674,7 +688,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-tools"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "cairn-base",
@@ -688,7 +702,7 @@ dependencies = [
 
 [[package]]
 name = "cairn-ui"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "glam",
  "serde",

@@ -84,6 +84,10 @@ pub(super) struct Behavior {
     pub show_tooltips: bool,
     pub show_gizmo_icons: bool,
     pub show_collab_cameras: bool,
+    /// Play covers the whole editor window, like the standalone Player.
+    pub fullscreen_play: bool,
+    /// Post-process volumes in the Scene view. Play always shows them.
+    pub scene_post_fx: bool,
 }
 impl Default for Behavior {
     fn default() -> Self {
@@ -92,6 +96,8 @@ impl Default for Behavior {
             show_tooltips: true,
             show_gizmo_icons: true,
             show_collab_cameras: true,
+            fullscreen_play: true,
+            scene_post_fx: true,
         }
     }
 }
@@ -375,6 +381,11 @@ pub(super) fn window(state: &mut EditorState, display: Vec2) {
                     ctx,
                     "Collaborator camera icons",
                     &mut state.prefs_general.show_collab_cameras,
+                );
+                checkbox(
+                    ctx,
+                    "Play in the whole window (F11)",
+                    &mut state.prefs_general.fullscreen_play,
                 );
                 checkbox(
                     ctx,

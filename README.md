@@ -69,6 +69,7 @@ Engine crates (`cairn-base` … `cairn-ui`, plus `cairn-render`) use `crate-type
 │   ├── cairn-components-dll/# Thin shim emitting cairn_components.dll (components is rlib-only)
 │   ├── cairn-scene/         # Scene graph, ECS, prefabs, timelines, FlyCamera, play sessions
 │   ├── cairn-dynamics/      # Physics, raycasts, navigation, cloth, ragdolls, vehicles
+│   ├── cairn-play/          # Play runtime shared by Player and editor: scripts, blocks, view
 │   ├── cairn-sound/         # Spatial audio world, WAV decoding, audio mixer
 │   ├── cairn-gameplay/      # Abilities, quests, inventory, crafting, dialogue, weather
 │   ├── cairn-procedural/    # Landscapes, procedural cities/dungeons, voxel chunks

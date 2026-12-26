@@ -338,7 +338,11 @@ mod tests {
             self.exists(id).then_some("Gracz")
         }
         fn find(&self, _: TextField, value: &str) -> Vec<u64> {
-            if value == "Gracz" { vec![7, 8, 9] } else { vec![] }
+            if value == "Gracz" {
+                vec![7, 8, 9]
+            } else {
+                vec![]
+            }
         }
         fn write(&mut self, id: u64, write: EntityWrite) -> Result<(), Denied> {
             self.exists(id).then_some(()).ok_or(Denied::NotFound)?;
@@ -389,7 +393,10 @@ mod tests {
             assert_eq!(text(7, 0, name.as_mut_ptr(), 3), 5);
             assert_eq!(&name, b"Gra");
             let mut id = 0;
-            assert_eq!(spawn(0, 0, std::ptr::null(), 0, &[0.; 3], &mut id), PANICKED);
+            assert_eq!(
+                spawn(0, 0, std::ptr::null(), 0, &[0.; 3], &mut id),
+                PANICKED
+            );
             // The world stays connected after a contained panic.
             assert_eq!(get(7, &mut EntityState::default()), 0);
         });

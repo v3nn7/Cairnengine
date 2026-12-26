@@ -1,5 +1,6 @@
 //! One-pass HDR filmic resolve and spatial AA for Cairn's forward scene.
 //! See README.md for integration, especially the two input conventions.
+use cairn_components::comp_post_process::{PostProcessSettings, ToneCurve};
 use wgpu::util::DeviceExt;
 
 /// Alternative current-frame spatial filters; none runs when temporal AA is active.
@@ -84,6 +85,104 @@ fn sharpen_strength(value: f32) -> f32 {
     }
 }
 
+/// Color grading applied by the filmic resolve. `None` in [`PostFx::set_grade`] is a no-op.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grade {
+    pub tone_curve: ToneCurve,
+    /// Linear channel multipliers, white balance included.
+    pub balance: [f32; 3],
+    pub contrast: f32,
+    pub saturation: f32,
+    pub hue_degrees: f32,
+    pub lift: f32,
+    pub gamma: f32,
+    pub gain: f32,
+    pub grain: f32,
+    /// Changes the grain pattern between frames.
+    pub grain_seed: f32,
+}
+
+impl Grade {
+    /// `None` when the settings do not change a single pixel.
+    pub fn from_volume(v: &PostProcessSettings, grain_seed: f32) -> Option<Self> {
+        let mut v = *v;
+        v.sanitize();
+        // Opposing red/blue and green/magenta gains, normalized to keep gray brightness.
+        let white = [
+            0.4 * v.temperature + 0.15 * v.tint,
+            -0.3 * v.tint,
+            -0.4 * v.temperature + 0.15 * v.tint,
+        ]
+        .map(f32::exp2);
+        let luma = 0.2126 * white[0] + 0.7152 * white[1] + 0.0722 * white[2];
+        let luma = if white == [1.0; 3] { 1.0 } else { luma };
+        let grade = Self {
+            tone_curve: v.tone_curve,
+            balance: std::array::from_fn(|i| white[i] / luma * v.color_filter[i]),
+            contrast: v.contrast.min(4.0),
+            saturation: v.saturation.min(4.0),
+            hue_degrees: v.hue_shift,
+            lift: v.lift,
+            gamma: v.gamma,
+            gain: v.gain,
+            grain: v.film_grain,
+            grain_seed: if v.film_grain > 0.0 { grain_seed } else { 0.0 },
+        };
+        (grade != Self::NEUTRAL).then_some(grade)
+    }
+
+    const NEUTRAL: Self = Self {
+        tone_curve: ToneCurve::Filmic,
+        balance: [1.0; 3],
+        contrast: 1.0,
+        saturation: 1.0,
+        hue_degrees: 0.0,
+        lift: 0.0,
+        gamma: 1.0,
+        gain: 1.0,
+        grain: 0.0,
+        grain_seed: 0.0,
+    };
+
+    fn uniform(grade: Option<Self>) -> [[f32; 4]; 4] {
+        let g = grade.unwrap_or(Self::NEUTRAL);
+        let [r, gr, b] = g.balance;
+        let curve = match g.tone_curve {
+            ToneCurve::Filmic => 0.0,
+            ToneCurve::Aces => 1.0,
+            ToneCurve::Reinhard => 2.0,
+            ToneCurve::AgX => 3.0,
+            ToneCurve::Neutral => 4.0,
+        };
+        [
+            [r, gr, b, if grade.is_some() { 1.0 } else { 0.0 }],
+            [g.contrast, g.saturation, g.hue_degrees.to_radians(), curve],
+            [g.lift, 1.0 / g.gamma, g.gain, g.grain],
+            [g.grain_seed, 0.0, 0.0, 0.0],
+        ]
+    }
+
+    fn bind(
+        device: &wgpu::Device,
+        pipeline: &wgpu::RenderPipeline,
+        uniform: &[[f32; 4]; 4],
+    ) -> wgpu::BindGroup {
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Cairn color grade"),
+            contents: bytemuck::bytes_of(uniform),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Cairn color grade"),
+            layout: &pipeline.get_bind_group_layout(1),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        })
+    }
+}
+
 struct Input {
     view: wgpu::TextureView,
     uniform: [f32; 4],
@@ -133,6 +232,7 @@ pub struct PostFx {
     input: Option<Input>,
     contrast_sharpen: f32,
     aa_mode: SpatialAaMode,
+    grade: ([[f32; 4]; 4], wgpu::BindGroup),
 }
 
 impl PostFx {
@@ -167,12 +267,23 @@ impl PostFx {
             multiview_mask: None,
             cache: None,
         });
+        let neutral = Grade::uniform(None);
+        let binding = Grade::bind(device, &pipeline, &neutral);
         Self {
             pipeline,
             format,
             input: None,
             contrast_sharpen: 0.0,
             aa_mode: SpatialAaMode::Tangent,
+            grade: (neutral, binding),
+        }
+    }
+
+    /// Affects the scene-linear filmic path only, like sharpening.
+    pub fn set_grade(&mut self, device: &wgpu::Device, grade: Option<Grade>) {
+        let uniform = Grade::uniform(grade);
+        if self.grade.0 != uniform {
+            self.grade = (uniform, Grade::bind(device, &self.pipeline, &uniform));
         }
     }
 
@@ -272,6 +383,7 @@ impl PostFx {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, binding.unwrap_or(&input.binding), &[]);
+        pass.set_bind_group(1, &self.grade.1, &[]);
         pass.draw(0..3, 0..1);
     }
 }

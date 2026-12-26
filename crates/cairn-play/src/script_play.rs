@@ -48,7 +48,13 @@ pub struct ScriptPlay {
 #[derive(Default)]
 struct Issues(BTreeMap<(String, &'static str), String>);
 impl Issues {
-    fn report(&mut self, name: &str, stage: &'static str, note: ScriptNote, notes: &mut Vec<ScriptNote>) {
+    fn report(
+        &mut self,
+        name: &str,
+        stage: &'static str,
+        note: ScriptNote,
+        notes: &mut Vec<ScriptNote>,
+    ) {
         let (ScriptNote::Info(m) | ScriptNote::Warn(m) | ScriptNote::Failed(m)) = &note;
         let key = (name.to_owned(), stage);
         if self.0.get(&key) != Some(m) {
@@ -343,9 +349,7 @@ fn frames(scene: &Scene, name: &str, tick: &ScriptTick<'_>) -> Vec<Frame> {
 /// Runs scripts against the scene. `Ok(false)` means nothing ran; `Err` undoes everything.
 fn transaction(
     scene: &mut Scene,
-    run: impl FnOnce(
-        &mut SceneWorld<'_>,
-    ) -> io::Result<Option<Vec<(u64, Delta)>>>,
+    run: impl FnOnce(&mut SceneWorld<'_>) -> io::Result<Option<Vec<(u64, Delta)>>>,
 ) -> io::Result<bool> {
     let mut world = SceneWorld::new(scene);
     match run(&mut world) {
@@ -390,7 +394,11 @@ mod tests {
         by_name(&mut scene, "Ball").rigidbody = Some(RigidbodyComponent::default());
         let mut play = ScriptPlay::default();
         let pair = |kind| {
-            [(zone, ball), (ball, zone)].map(|(entity, other)| Contact { entity, other, kind })
+            [(zone, ball), (ball, zone)].map(|(entity, other)| Contact {
+                entity,
+                other,
+                kind,
+            })
         };
         assert!(play.contacts(&scene).is_empty());
         by_name(&mut scene, "Ball").position = Vec3::X * 1.9; // Scaled half size is 2.
@@ -441,9 +449,8 @@ mod tests {
             };
             play.tick(scene, &tick)
         };
-        let count = |scene: &Scene, name: &str| {
-            scene.entities.iter().filter(|e| e.name == name).count()
-        };
+        let count =
+            |scene: &Scene, name: &str| scene.entities.iter().filter(|e| e.name == name).count();
 
         // Start creates, OnTriggerEnter destroys.
         let notes = step(&mut scene, 0);

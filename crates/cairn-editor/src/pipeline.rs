@@ -20,7 +20,10 @@ impl Pipeline {
             match ImportQueue::new(root, |bytes| {
                 let mesh = cairn_render::gltf_import::import_gltf_bytes(bytes, None)?;
                 let mut warnings = mesh.warnings;
-                if warnings.iter().any(|w| w == "Static import ignores animations") {
+                if warnings
+                    .iter()
+                    .any(|w| w == "Static import ignores animations")
+                {
                     match cairn_render::inspect_embedded_skin_clip(bytes, mesh.parts.len()) {
                         Ok(info) => {
                             warnings.retain(|w| w != "Static import ignores skins" && w != "Static import ignores animations");

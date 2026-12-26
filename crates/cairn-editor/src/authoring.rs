@@ -1,10 +1,12 @@
 //! Native authoring tabs. Graph drafts are independent of saved Scene data;
 //! only explicit Apply/Run/Prefab commits edit the scene, through host history.
+use super::block_editor::BlockEditor;
 use super::{
     EditorState, LogLevel, next_40_prefab_workspace as prefab, next_43_material_graph as mat,
     next_45_visual_graph as vis,
 };
 use anyhow::{Context as _, Result, ensure};
+use cairn_components::comp_blocks::BlocksComponent;
 use cairn_scene::{
     MaterialGraph, NodeId, Scene,
     prefab_instance::{PrefabAsset, PrefabInstance},
@@ -34,6 +36,8 @@ pub(super) enum Action {
     PrefabCommit(Box<prefab::Commit>),
     Material(u64),
     Run(VisualScriptOutput),
+    /// New block scripts of an entity; `None` removes them.
+    Blocks(u64, Option<BlocksComponent>),
 }
 type Workspace = Option<prefab::PrefabWorkspace>;
 #[derive(Default)]
@@ -45,6 +49,8 @@ pub(super) struct Authoring {
     material: Option<mat::Editor>,
     material_target: Option<u64>,
     visual: Option<vis::VisualGraph>,
+    blocks: BlockEditor,
+    node_graph: bool,
     message: Option<String>,
     last_selection: Option<u64>,
 }
@@ -202,7 +208,7 @@ impl Authoring {
         let action = match tab {
             Tab::Prefab => self.prefab(ctx, scene, selected, root, doc),
             Tab::Material => self.material(ctx, scene, selected, root, doc),
-            Tab::Visual => self.visual(ctx, root, doc),
+            Tab::Visual => self.scripting(ctx, scene, selected, root, doc),
         };
         ctx.pop_id();
         action
@@ -413,6 +419,60 @@ impl Authoring {
         }
         Action::None
     }
+    fn scripting(
+        &mut self,
+        ctx: &mut Context,
+        scene: &Scene,
+        selected: Option<u64>,
+        root: Option<&Path>,
+        doc: Option<&Path>,
+    ) -> Action {
+        for (i, (label, graph)) in [("Blocks", false), ("Node graph", true)]
+            .into_iter()
+            .enumerate()
+        {
+            if i > 0 {
+                ctx.same_line();
+            }
+            let mark = if self.node_graph == graph { "> " } else { "" };
+            if button(ctx, &format!("{mark}{label}##visual_mode")) {
+                self.node_graph = graph;
+            }
+        }
+        if self.node_graph {
+            return self.visual(ctx, root, doc);
+        }
+        ctx.same_line();
+        let Some(entity) = selected.and_then(|id| scene.entities.iter().find(|e| e.id == id))
+        else {
+            text_disabled(ctx, "Select an object in Hierarchy to give it blocks.");
+            return Action::None;
+        };
+        let own = entity.blocks.clone().unwrap_or_default();
+        text_disabled(
+            ctx,
+            &format!(
+                "Scripts of '{}'. They run in Play and in the Player.",
+                entity.name
+            ),
+        );
+        if entity.blocks.is_some() {
+            ctx.same_line();
+            if rimgui::small_button(ctx, "Remove all##blocks") {
+                return Action::Blocks(entity.id, None);
+            }
+        }
+        let mut names: Vec<String> = Vec::new();
+        for e in scene.entities.iter().filter(|e| e.id != entity.id) {
+            if !names.contains(&e.name) {
+                names.push(e.name.clone());
+            }
+        }
+        match self.blocks.show(ctx, entity.id, &own, &names) {
+            Some(next) => Action::Blocks(entity.id, Some(next)),
+            None => Action::None,
+        }
+    }
     fn visual(&mut self, ctx: &mut Context, root: Option<&Path>, doc: Option<&Path>) -> Action {
         cairn_rimgui::eyebrow(ctx, "VISUAL SCRIPT", "Explicit edit-scene execution");
         if self.visual.is_none() {
@@ -522,6 +582,14 @@ impl Action {
                         LogLevel::Ok,
                         "Applied baked material graph to selected mesh.",
                     );
+                }
+            }
+            Self::Blocks(id, blocks) => {
+                if state.scene.entities.iter().any(|e| e.id == id) {
+                    state.push_undo();
+                    let blocks = blocks.filter(|b| !b.stacks.is_empty());
+                    let entity = state.scene.entities.iter_mut().find(|e| e.id == id);
+                    entity.expect("just found").blocks = blocks;
                 }
             }
             Self::Run(out) => {

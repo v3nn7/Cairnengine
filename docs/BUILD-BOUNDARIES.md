@@ -49,9 +49,18 @@ This tests real compiler-artifact.fresh requiring a renderer artifact event.
 A matching hash alone does not prove a crate was not recompiled. The graph is
 conservative about platform/optional paths; Cargo decides actual freshness.
 
+## Shared Play runtime
+
+cairn-play runs one Play session for the Player, headless simulation and the
+editor: C# and block scripts, articulation, physics, the player view and the
+cursor policy. It is rlib-only because it depends on both cairn-dynamics and
+cairn-script-core; a crate that also emits a DLL may depend on only one engine
+crate that does (see .cargo/config.toml). Do not add those dependencies back to
+cairn-dynamics: `cargo build -p cairn-app` then fails to link.
+
 ## Next architectural milestone
 
-Move the full PlaySession runtime into a dedicated cairn-play crate that
+Move PlaySession itself from cairn-scene into cairn-play, which already
 depends on scene data, never the reverse. Preserve scene serialization, shared
 actor-animation schema and stable collision interfaces. Migrate PlayReplay,
 application/editor session creation, tools and dynamics callsites together and

@@ -31,7 +31,10 @@ pub(crate) fn shader(source: &str) -> Result<String> {
             "fn opaque_surface(in: VertexOutput) -> vec4<f32> {",
         ),
     ] {
-        ensure!(src.matches(from).count() == 1, "blend shader anchor: {from}");
+        ensure!(
+            src.matches(from).count() == 1,
+            "blend shader anchor: {from}"
+        );
         src = src.replacen(from, to, 1);
     }
     src.push_str(
@@ -126,13 +129,25 @@ mod tests {
         reversed.reverse();
         let ordered = render(&build(&panes), unlit);
         assert_eq!(ordered, render(&build(&reversed), unlit));
-        assert!(ordered[0] > ordered[1] && ordered[1] >= ordered[2], "{ordered:?}");
+        assert!(
+            ordered[0] > ordered[1] && ordered[1] >= ordered[2],
+            "{ordered:?}"
+        );
         assert!(half[0] > 100 && half[2] > 100 && half[1] == 0, "{half:?}");
         // Solid objects hide panes behind them; zero opacity draws nothing.
-        assert_eq!(render(&build(&[(4., blue, 1.), (6., red, 0.5)]), unlit), solid);
-        assert_eq!(render(&build(&[(9., blue, 1.), (4., red, 0.)]), unlit), solid);
+        assert_eq!(
+            render(&build(&[(4., blue, 1.), (6., red, 0.5)]), unlit),
+            solid
+        );
+        assert_eq!(
+            render(&build(&[(9., blue, 1.), (4., red, 0.)]), unlit),
+            solid
+        );
         // The lit path, with temporal AA and screen reflections, also mixes both colors.
-        let lit = render(&build(&[(9., blue, 1.), (4., red, 0.5)]), ShadingMode::Shaded);
+        let lit = render(
+            &build(&[(9., blue, 1.), (4., red, 0.5)]),
+            ShadingMode::Shaded,
+        );
         let wall = render(&build(&[(9., blue, 1.)]), ShadingMode::Shaded);
         assert!(lit[0] > wall[0] && lit != wall, "{lit:?} {wall:?}");
         Ok(())

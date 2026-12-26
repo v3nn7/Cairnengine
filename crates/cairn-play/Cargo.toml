@@ -1,0 +1,21 @@
+[package]
+name = "cairn-play"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+# rlib only: a dylib may not depend on two dylib-form engine crates, see .cargo/config.toml.
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+cairn-components.workspace = true
+cairn-dynamics.workspace = true
+cairn-scene.workspace = true
+cairn-script-core.workspace = true

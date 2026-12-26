@@ -3,6 +3,7 @@
 mod agent_presence;
 mod audio_out;
 mod authoring;
+mod block_editor;
 mod desktop_build;
 mod documents;
 mod editor_history;
@@ -19,6 +20,7 @@ mod personal_preferences;
 mod pipeline;
 mod play_controls;
 mod play_lifecycle;
+mod play_view;
 mod post_volume_panel;
 mod precision_view;
 #[allow(dead_code)]
@@ -48,10 +50,9 @@ use cairn_components::comp_checkpoint::{CheckpointComponent, SpawnTransform};
 use cairn_components::comp_health::HealthComponent;
 use cairn_components::comp_spawner::{SpawnEntry, SpawnWave, SpawnerComponent};
 use cairn_components::comp_trigger::{TriggerShape, TriggerVolumeComponent};
-use cairn_dynamics::PhysicsWorld;
 use cairn_scene::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, CameraInput, FlyCamera,
-    LightComponent, PlayEvent, PlaySession, RigidbodyComponent, Scene, ScriptComponent,
+    LightComponent, PlayEvent, RigidbodyComponent, Scene, ScriptComponent,
 };
 use cairn_sound::audio_mixer::{AttenuationParams, AudioBus, MixerListener, VoiceParams};
 use cairn_sound::{decode_wav, resample_mono};
@@ -249,6 +250,16 @@ enum CenterTab {
     VisualScript,
 }
 impl CenterTab {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Scene => "Scene",
+            Self::Game => "Game",
+            Self::Code => "Code",
+            Self::Prefabs => "Prefabs",
+            Self::Materials => "Materials",
+            Self::VisualScript => "Visual",
+        }
+    }
     fn authoring(self) -> Option<authoring::Tab> {
         match self {
             Self::Prefabs => Some(authoring::Tab::Prefab),
@@ -771,16 +782,16 @@ struct EditorState {
     is_paused: bool,
     play_scene_backup: Option<Scene>,
     play_camera_backup: Option<FlyCamera>,
-    play_session: Option<PlaySession>,
+    play: Option<cairn_play::play_runtime::PlayRuntime>,
+    capture: cairn_play::cursor_capture::CursorCapture,
+    /// Tab to bring to the front in the next frame; the tab bar owns the selection.
+    select_tab: Option<CenterTab>,
+    tab_before_play: CenterTab,
     play_hp_text: String,
     play_voices: Vec<(u64, u64)>,
     audio: audio_out::AudioOutput,
     environment_probe: cairn_sound::environment::EnvironmentProbe,
     environment_cooldown: f32,
-    #[allow(dead_code)]
-    play_velocity_y: f32,
-    #[allow(dead_code)]
-    play_grounded: bool,
     #[allow(dead_code)]
     grid_snap: bool,
     shading_mode: ShadingMode,
@@ -796,7 +807,6 @@ struct EditorState {
     console: Vec<ConsoleEntry>,
     frame_times: Vec<f32>,
     time: Time,
-    physics: PhysicsWorld,
     profiler: Profiler,
     animation: next_44_animation_editor::AnimationEditor,
     authoring: authoring::Authoring,
@@ -856,10 +866,16 @@ impl EditorState {
         match cairn_render::gltf_import::import_gltf_file(&path) {
             Ok(mesh) => {
                 // Opt into the existing skeletal rendering path only after CPU preflight.
-                let animation = if mesh.warnings.iter().any(|w| w == "Static import ignores animations") {
-                    match std::fs::read(&path).map_err(anyhow::Error::from).and_then(|bytes|
-                        cairn_render::inspect_embedded_skin_clip(&bytes, mesh.parts.len())
-                    ) {
+                let animation = if mesh
+                    .warnings
+                    .iter()
+                    .any(|w| w == "Static import ignores animations")
+                {
+                    match std::fs::read(&path)
+                        .map_err(anyhow::Error::from)
+                        .and_then(|bytes| {
+                            cairn_render::inspect_embedded_skin_clip(&bytes, mesh.parts.len())
+                        }) {
                         Ok(info) => Some(info),
                         Err(err) => {
                             self.log(LogLevel::Warn, format!(
@@ -868,9 +884,14 @@ impl EditorState {
                             None
                         }
                     }
-                } else { None };
+                } else {
+                    None
+                };
                 for warning in &mesh.warnings {
-                    if animation.is_some() && (warning == "Static import ignores skins" || warning == "Static import ignores animations") {
+                    if animation.is_some()
+                        && (warning == "Static import ignores skins"
+                            || warning == "Static import ignores animations")
+                    {
                         continue;
                     }
                     self.log(LogLevel::Warn, format!("{relative}: {warning}"));
@@ -879,7 +900,12 @@ impl EditorState {
                     position.y = 0.0 - min.y;
                 }
                 self.push_undo();
-                self.selected_entity_id = Some(insert_model(&mut self.scene, relative, position, animation.is_some()));
+                self.selected_entity_id = Some(insert_model(
+                    &mut self.scene,
+                    relative,
+                    position,
+                    animation.is_some(),
+                ));
                 if let Some(info) = animation {
                     self.log(LogLevel::Info, format!(
                         "{relative}: enabled skeletal clip 1/{} ({:.2}s, STEP/LINEAR TRS; GPU upload checked at render time).",
@@ -1365,46 +1391,62 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
         }
         self.animation.close();
         self.authoring.clear_drafts();
-        play_lifecycle::reset_physics(&mut self.physics, &mut self.project_settings.remainder);
+        match play_lifecycle::begin(self) {
+            Ok(play) => self.play = Some(play),
+            Err(e) => {
+                self.log(LogLevel::Warn, format!("Cannot start Play: {e:#}"));
+                return;
+            }
+        }
         self.play_scene_backup = Some(self.scene.clone());
         self.play_camera_backup = Some(self.camera.clone());
         self.is_playing = true;
         self.is_paused = false;
-        self.play_velocity_y = 0.0;
-        self.play_grounded = true;
-        self.play_session = Some(PlaySession::begin_with_walk_driver(
-            &self.scene, cairn_gameplay::walk_policy::step,
-        ));
         self.play_hp_text.clear();
         self.start_play_audio();
         self.load_play_scripts();
+        self.tab_before_play = self.center_tab;
         self.center_tab = CenterTab::Game;
+        self.select_tab = Some(CenterTab::Game);
+        if play_lifecycle::sync_camera(self) {
+            self.log(LogLevel::Ok, "Entered Play Mode. Esc stops.");
+        } else {
+            self.camera = play_lifecycle::default_view();
+            self.log(
+                LogLevel::Warn,
+                "Play has no main camera, so this is a free view, as in the Player. Add a Camera and turn on Main.",
+            );
+        }
+        play_view::begin(self);
+    }
 
-        let main_cam = self
+    /// Play with the main camera moved to the editor view. Stopping puts it back.
+    fn play_from_view(&mut self) {
+        if self.is_playing {
+            return;
+        }
+        let saved = self.scene.clone();
+        let view = self.camera.clone();
+        let main = self
             .scene
             .entities
             .iter()
-            .filter(|e| e.visible && e.camera_component.is_some())
-            .max_by_key(|e| e.camera_component.as_ref().is_some_and(|c| c.is_main));
-        if let Some(ent) = main_cam
-            && let Some(cam_comp) = &ent.camera_component
-        {
-            let mut pos = self.scene.world_position(ent.id);
-            pos.y = pos.y.max(1.7);
-            self.camera.position = pos;
-            self.camera.yaw = ent.rotation_deg.y.to_radians();
-            self.camera.pitch = ent.rotation_deg.x.to_radians();
-            self.camera.fov_y_radians = cam_comp.fov_deg.clamp(25.0, 110.0).to_radians();
-            self.camera.is_2d = false;
-            let name = ent.name.clone();
-            self.log(
-                LogLevel::Ok,
-                format!("Entered Play Mode via '{name}' (WASD, Space jump, RMB look, Esc stop)."),
-            );
+            .position(|e| e.camera_component.as_ref().is_some_and(|c| c.is_main));
+        if let Some(i) = main {
+            let parent = self.scene.entities[i].parent_id;
+            let local = parent.map_or(view.position, |p| {
+                let world = self.scene.world_matrix(p);
+                world.inverse().transform_point3(view.position)
+            });
+            let ent = &mut self.scene.entities[i];
+            ent.position = local;
+            ent.rotation_deg = Vec3::new(view.pitch.to_degrees(), view.yaw.to_degrees(), 0.0);
+        }
+        self.enter_play_mode();
+        if self.is_playing {
+            self.play_scene_backup = Some(saved);
         } else {
-            self.camera.position.y = 1.7;
-            self.camera.is_2d = false;
-            self.log(LogLevel::Ok, "Entered Play Mode (grounded FPS).");
+            self.scene = saved;
         }
     }
 
@@ -1486,10 +1528,10 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
         if !self.is_playing {
             return;
         }
+        play_view::end(self);
         self.is_playing = false;
         self.is_paused = false;
-        self.play_session = None;
-        play_lifecycle::reset_physics(&mut self.physics, &mut self.project_settings.remainder);
+        self.play = None;
         self.play_hp_text.clear();
         self.stop_play_audio();
         self.script_workbench.stop();
@@ -1500,7 +1542,8 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
         if let Some(cam_bak) = self.play_camera_backup.take() {
             self.camera = cam_bak;
         }
-        self.center_tab = CenterTab::Scene;
+        self.center_tab = self.tab_before_play;
+        self.select_tab = Some(self.tab_before_play);
         self.log(LogLevel::Info, "Stopped Play Mode (scene restored).");
     }
 
@@ -1550,10 +1593,6 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
                     pending_open: None,
                 };
                 self.scene = scene;
-                play_lifecycle::reset_physics(
-                    &mut self.physics,
-                    &mut self.project_settings.remainder,
-                );
                 self.dirty = false;
                 self.authoring.reset();
                 self.animation = Default::default();
@@ -1843,14 +1882,15 @@ impl ApplicationHandler for CairnEditorApp {
             is_paused: false,
             play_scene_backup: None,
             play_camera_backup: None,
-            play_session: None,
+            play: None,
+            capture: cairn_play::cursor_capture::CursorCapture::new(false),
+            select_tab: None,
+            tab_before_play: CenterTab::Scene,
             play_hp_text: String::new(),
             play_voices: Vec::new(),
             audio: audio_out::AudioOutput::start(),
             environment_probe: Default::default(),
             environment_cooldown: 0.0,
-            play_velocity_y: 0.0,
-            play_grounded: true,
             grid_snap: false,
             shading_mode: ShadingMode::Shaded,
             render_debugger: render_debugger::RenderDebugger::new(
@@ -1867,7 +1907,6 @@ impl ApplicationHandler for CairnEditorApp {
             console,
             frame_times: vec![16.6; 64],
             time: Time::new(),
-            physics: PhysicsWorld::new(),
             profiler: Profiler::new(),
             animation: Default::default(),
             authoring: Default::default(),
@@ -1944,6 +1983,11 @@ impl ApplicationHandler for CairnEditorApp {
             }
         }
         if let Some(state) = self.state.as_mut()
+            && self.workspace.as_deref() == Some("play")
+        {
+            state.enter_play_mode();
+        }
+        if let Some(state) = self.state.as_mut()
             && let Some(warning) = state.audio.warning.clone()
         {
             state.log(LogLevel::Warn, warning);
@@ -1972,9 +2016,11 @@ impl ApplicationHandler for CairnEditorApp {
         let Some(state) = &mut self.state else {
             return;
         };
-        state
-            .im_platform
-            .handle_window_event(&mut state.im_ctx, &event);
+        if !play_view::game_only(state, &event) {
+            state
+                .im_platform
+                .handle_window_event(&mut state.im_ctx, &event);
+        }
 
         match event {
             WindowEvent::CloseRequested => {
@@ -2013,7 +2059,9 @@ impl ApplicationHandler for CairnEditorApp {
             WindowEvent::ModifiersChanged(new_mods) => {
                 state.modifiers = new_mods.state();
             }
+            WindowEvent::Focused(true) => play_view::focus_changed(state, true),
             WindowEvent::Focused(false) => {
+                play_view::focus_changed(state, false);
                 precision_view::cancel(state);
                 state.controls.clear();
                 state.hierarchy_drag = None;
@@ -2030,6 +2078,9 @@ impl ApplicationHandler for CairnEditorApp {
                 ..
             } => {
                 state.controls.left = button_state == ElementState::Pressed;
+                if state.controls.left && state.viewport_hovered {
+                    play_view::acquire(state);
+                }
             }
             WindowEvent::MouseInput {
                 state: btn_state,
@@ -2071,7 +2122,11 @@ impl ApplicationHandler for CairnEditorApp {
                 ..
             } => {
                 let pressed = btn_state == ElementState::Pressed;
-                if pressed
+                if pressed && state.is_playing && state.capture.enabled() {
+                    if state.viewport_hovered {
+                        play_view::acquire(state);
+                    }
+                } else if pressed
                     && !state.precision_gizmo.is_active()
                     && state.viewport_hovered
                     && state.navigation_drag.is_none()
@@ -2130,15 +2185,27 @@ impl ApplicationHandler for CairnEditorApp {
                                 && state.center_tab == CenterTab::Scene
                                 && !state.is_playing
                                 && !state.timeline_open;
-                            let shortcut = if scene_keys
+                            let block_keys = !state.prefs_open
+                                && !state.im_ctx.io.want_text_input
+                                && !state.is_playing
+                                && matches!(
+                                    state.center_tab,
+                                    CenterTab::VisualScript | CenterTab::Game
+                                );
+                            let shortcut = if (scene_keys || block_keys)
                                 && !event.repeat
                                 && !state.modifiers.alt_key()
                                 && !state.modifiers.super_key()
                                 && !state.right_mouse_down
                             {
-                                personal_preferences::chord(code, ctrl, shift).and_then(|key| {
-                                    personal_preferences::action(&state.prefs_input, &key)
-                                })
+                                personal_preferences::chord(code, ctrl, shift)
+                                    .and_then(|key| {
+                                        personal_preferences::action(&state.prefs_input, &key)
+                                    })
+                                    .filter(|act| {
+                                        scene_keys
+                                            || matches!(*act, "Undo" | "Redo" | "Save" | "Play")
+                                    })
                             } else {
                                 None
                             };
@@ -2158,7 +2225,24 @@ impl ApplicationHandler for CairnEditorApp {
                                     _ => {}
                                 }
                             } else if state.is_playing && code == KeyCode::Escape {
+                                play_view::escape(state, event.repeat);
+                                // Not a game key: Esc is also the default pause binding.
+                                return;
+                            } else if state.is_playing
+                                && !event.repeat
+                                && personal_preferences::chord(code, ctrl, shift).is_some_and(
+                                    |key| {
+                                        personal_preferences::action(&state.prefs_input, &key)
+                                            == Some("Play")
+                                    },
+                                )
+                            {
                                 state.exit_play_mode();
+                                return;
+                            } else if state.is_playing && code == KeyCode::F11 && !event.repeat {
+                                play_view::release(state);
+                                state.prefs_general.fullscreen_play ^= true;
+                                return;
                             } else if scene_keys
                                 && !ctrl
                                 && !shift
@@ -2288,14 +2372,29 @@ fn render_frame(state: &mut EditorState) {
         && !state.im_ctx.io.want_text_input;
     let (mapped_input, pause_action) = state.controls.sample(
         &state.pressed_keys,
-        state.right_mouse_down,
+        if state.is_playing {
+            state.capture.accept_motion(state.right_mouse_down)
+        } else {
+            state.right_mouse_down
+        },
         state.mouse_delta,
         owns_input,
         dt,
     );
     if pause_action && state.is_playing {
-        state.is_paused = true;
+        play_lifecycle::set_paused(state, true);
     }
+    // Like the Player, the game keeps running while the cursor is free, without input.
+    let mapped_input = mapped_input.map(|input| {
+        if state.capture.accept_keyboard() {
+            input
+        } else {
+            cairn_scene::PlayInput {
+                dt: input.dt,
+                ..Default::default()
+            }
+        }
+    });
 
     let frame_ms = (dt * 1000.0).clamp(0.0, 250.0);
     if state.frame_times.len() >= 96 {
@@ -2359,21 +2458,29 @@ fn render_frame(state: &mut EditorState) {
         },
     );
     if state.is_playing {
-        // Play Mode follows the player camera entity after PlaySession moves it.
-        let main_cam = state
-            .scene
-            .entities
-            .iter()
-            .filter(|e| e.visible && e.camera_component.is_some())
-            .max_by_key(|e| e.camera_component.as_ref().is_some_and(|c| c.is_main));
-        if let Some(ent) = main_cam
-            && let Some(cam_comp) = &ent.camera_component
-        {
-            state.camera.position = state.scene.world_position(ent.id);
-            state.camera.yaw = ent.rotation_deg.y.to_radians();
-            state.camera.pitch = ent.rotation_deg.x.to_radians();
-            state.camera.fov_y_radians = cam_comp.fov_deg.clamp(15.0, 120.0).to_radians();
-            state.camera.is_2d = false;
+        // Exactly the Player's view, sway and clip planes included.
+        if !play_lifecycle::sync_camera(state) && !state.is_paused {
+            let key = |k| state.pressed_keys.contains(&k);
+            let [x, y] = state
+                .project_settings
+                .current
+                .input
+                .scaled(if state.right_mouse_down {
+                    state.mouse_delta.to_array()
+                } else {
+                    [0.0; 2]
+                });
+            let input = CameraInput {
+                forward: key(KeyCode::KeyW),
+                backward: key(KeyCode::KeyS),
+                left: key(KeyCode::KeyA),
+                right: key(KeyCode::KeyD),
+                up: key(KeyCode::KeyE) || key(KeyCode::Space),
+                down: key(KeyCode::KeyQ) || key(KeyCode::ControlLeft),
+                boost: key(KeyCode::ShiftLeft),
+                mouse_delta: GVec2::new(x, y),
+            };
+            state.camera.update(&input, dt);
         }
     } else if state.agent_presence.previewing {
         // Follow uses a render-only camera and leaves the user's view untouched.
@@ -2489,7 +2596,15 @@ fn render_frame(state: &mut EditorState) {
             && state.center_tab == CenterTab::Scene
             && state.prefs_graphics.show_infinite_grid,
     );
-    let display_camera = state.agent_presence.camera(&state.camera);
+    state
+        .scene_renderer
+        .set_volume_post(state.center_tab != CenterTab::Scene || state.prefs_general.scene_post_fx);
+    let game_fullscreen = play_view::fullscreen(state);
+    let mut display_camera = state.agent_presence.camera(&state.camera);
+    if !state.is_playing && state.center_tab == CenterTab::Game {
+        // Before Play, the Game tab already shows what Play will open with.
+        cairn_play::play_runtime::opening_view(&view_scene, &mut display_camera);
+    }
     state.scene_renderer.render_to_view_with_mode(
         &state.gpu.device,
         &state.gpu.queue,
@@ -2500,12 +2615,17 @@ fn render_frame(state: &mut EditorState) {
         state.offscreen.height,
         &display_camera,
         &view_scene,
-        state.shading_mode,
+        if game_fullscreen {
+            ShadingMode::Shaded
+        } else {
+            state.shading_mode
+        },
     );
     let sun_shadow_ticket = state.scene_renderer.sun_shadow_submission_ticket();
     use next_46_debug_overlay::Category as Cat;
-    if (state.center_tab == CenterTab::Scene
-        || (state.is_playing && state.center_tab == CenterTab::Game))
+    if !game_fullscreen
+        && (state.center_tab == CenterTab::Scene
+            || (state.is_playing && state.center_tab == CenterTab::Game))
         && [Cat::Collider, Cat::Trigger]
             .into_iter()
             .any(|c| state.overlay_layers.enabled(c))
@@ -2537,7 +2657,11 @@ fn render_frame(state: &mut EditorState) {
         .prepare_frame(&mut state.im_ctx, &state.window);
     state.im_ctx.new_frame();
 
-    build_editor_ui(state);
+    if play_view::fullscreen(state) {
+        play_view::show(state);
+    } else {
+        build_editor_ui(state);
+    }
 
     state
         .im_platform
@@ -2714,6 +2838,10 @@ fn build_editor_ui(state: &mut EditorState) {
     let mut action_reset_scene = false;
     let mut action_toggle_play = false;
     let mut action_step = false;
+    let mut action_toggle_pause = false;
+    let mut action_post = false;
+    let mut play_here = false;
+    let mut open_blocks = false;
     let mut action_frame_scene = false;
     let mut action_focus_selected = false;
     let mut action_add_component: Option<&'static str> = None;
@@ -2842,6 +2970,9 @@ fn build_editor_ui(state: &mut EditorState) {
                 if menu_item(ctx, "Camera", false) {
                     action_add_camera = true;
                 }
+                if menu_item(ctx, "Post-processing (whole scene)", false) {
+                    action_post = true;
+                }
                 if menu_item(ctx, "Procedural Cairn Stack", false) {
                     action_spawn_cairn = true;
                 }
@@ -2920,9 +3051,7 @@ fn build_editor_ui(state: &mut EditorState) {
             state.dirty,
         ) {
             Some(TransportAction::TogglePlay) => action_toggle_play = true,
-            Some(TransportAction::TogglePause) if state.is_playing => {
-                state.is_paused = !state.is_paused
-            }
+            Some(TransportAction::TogglePause) if state.is_playing => action_toggle_pause = true,
             Some(TransportAction::Step) if state.is_playing && state.is_paused => {
                 action_step = true
             }
@@ -3325,6 +3454,11 @@ fn build_editor_ui(state: &mut EditorState) {
                 let id = ctx.current_window().get_id_str(label);
                 ctx.tab_bars[bar].selected_tab_id = id;
             }
+            if let Some(tab) = state.select_tab.take()
+                && let Some(&bar) = ctx.current_tab_bar_stack.last()
+            {
+                ctx.tab_bars[bar].selected_tab_id = ctx.current_window().get_id_str(tab.label());
+            }
             if begin_tab_item(ctx, "Scene") {
                 if !state.is_playing {
                     state.center_tab = CenterTab::Scene;
@@ -3479,8 +3613,25 @@ fn build_editor_ui(state: &mut EditorState) {
             if toolbar_width >= 430.0 {
                 ctx.same_line_ex(0.0, 8.0);
                 checkbox(ctx, "Grid", &mut state.prefs_graphics.show_infinite_grid);
+                ctx.same_line_ex(0.0, 8.0);
+                checkbox(ctx, "Post FX", &mut state.prefs_general.scene_post_fx);
             }
-            if toolbar_width >= 720.0 {
+            if toolbar_width >= 540.0 {
+                ctx.same_line_ex(0.0, 8.0);
+                if state.center_tab == CenterTab::Scene && !state.is_playing {
+                    play_here = button(ctx, "Play here");
+                    if ctx.is_item_hovered(rimgui::HoveredFlags::NONE) {
+                        rimgui::set_tooltip(ctx, "Start Play with the player at this view.");
+                    }
+                } else {
+                    checkbox(
+                        ctx,
+                        "Whole window",
+                        &mut state.prefs_general.fullscreen_play,
+                    );
+                }
+            }
+            if toolbar_width >= 820.0 {
                 ctx.same_line_ex(0.0, 14.0);
                 if state.is_playing {
                     text_colored(ctx, C_GREEN_OK, &format!("PLAYING{}", state.play_hp_text));
@@ -4157,6 +4308,25 @@ fn build_editor_ui(state: &mut EditorState) {
                         if component_header(ctx, "Camera", &mut keep) {
                             slider_float(ctx, "FOV", &mut cam.fov_deg, 15.0, 120.0);
                             checkbox(ctx, "Main Camera", &mut cam.is_main);
+                            if cam.is_main {
+                                // Play and the Player read this choice from the tag.
+                                const VIEWS: [(&str, &str); 4] = [
+                                    ("Untagged", "Hold right mouse"),
+                                    ("FirstPersonCursor", "Mouse look"),
+                                    ("CinematicWalk", "Mouse look, smooth walk and sway"),
+                                    ("SmoothWalk", "Hold right mouse, smooth walk"),
+                                ];
+                                let now = VIEWS.iter().find(|(tag, _)| *tag == ent.tag);
+                                let label = now.map_or("Hold right mouse", |v| v.1);
+                                if rimgui::begin_combo(ctx, "Look in Play", label) {
+                                    for (tag, label) in VIEWS {
+                                        if rimgui::selectable(ctx, label, ent.tag == tag) {
+                                            ent.tag = tag.into();
+                                        }
+                                    }
+                                    rimgui::end_combo(ctx);
+                                }
+                            }
                             if small_button(ctx, "Align With View") {
                                 align_cam = true;
                             }
@@ -4324,6 +4494,18 @@ fn build_editor_ui(state: &mut EditorState) {
                         }
                     }
 
+                    if let Some(blocks) = &mut ent.blocks {
+                        separator(ctx);
+                        let count = block_editor::runnable(blocks);
+                        text_disabled(ctx, &format!("BLOCKS   {count} script(s)"));
+                        ctx.begin_disabled(state.is_playing);
+                        checkbox(ctx, "Run in Play##blocks", &mut blocks.enabled);
+                        ctx.same_line();
+                        if small_button(ctx, "Edit blocks") {
+                            open_blocks = true;
+                        }
+                        ctx.end_disabled();
+                    }
                     if let Some(volume) = &ent.post_process_volume
                         && let Some(change) = post_volume_panel::inspect(
                             ctx,
@@ -4571,6 +4753,11 @@ fn build_editor_ui(state: &mut EditorState) {
             color_edit3(ctx, "Sun", &mut next.sun);
             color_edit3(ctx, "Ambient", &mut next.ambient);
             color_edit3(ctx, "Sky / fog", &mut next.sky);
+            ctx.spacing();
+            cairn_rimgui::eyebrow(ctx, "POST-PROCESSING", "Whole scene");
+            if button(ctx, "Edit look and presets") {
+                action_post = true;
+            }
             ctx.end_disabled();
             if !editable {
                 text_disabled(ctx, "Lighting is read-only in this view.");
@@ -5634,6 +5821,12 @@ fn build_editor_ui(state: &mut EditorState) {
             state.enter_play_mode();
         }
     }
+    if open_blocks {
+        state.select_tab = Some(CenterTab::VisualScript);
+    }
+    if action_toggle_pause {
+        play_lifecycle::set_paused(state, !state.is_paused);
+    }
     if action_step {
         play_lifecycle::step_paused(state);
     }
@@ -5642,7 +5835,6 @@ fn build_editor_ui(state: &mut EditorState) {
     }
     if action_reset_scene && !state.is_playing {
         state.push_undo();
-        play_lifecycle::reset_physics(&mut state.physics, &mut state.project_settings.remainder);
         state.authoring.on_scene_changed();
         state.animation = Default::default();
         state.scene = Scene::default_demo();
@@ -5688,6 +5880,27 @@ fn build_editor_ui(state: &mut EditorState) {
             ent.camera_component = Some(CameraComponent::default());
         }
         state.selected_entity_id = Some(id);
+    }
+    if action_post && !state.is_playing {
+        // Jump to the scene's global volume, or add the first one.
+        let global = state.scene.entities.iter().find(|e| {
+            e.post_process_volume
+                .as_ref()
+                .is_some_and(|v| v.is_global())
+        });
+        let id = global.map(|e| e.id).unwrap_or_else(|| {
+            state.push_undo();
+            let id = state.scene.add_empty("Post-processing", None);
+            if let Some(ent) = state.scene.entities.iter_mut().find(|e| e.id == id) {
+                ent.post_process_volume = Some(Default::default());
+            }
+            id
+        });
+        state.selected_entity_id = Some(id);
+        state.lighting = false;
+    }
+    if play_here {
+        state.play_from_view();
     }
     if action_spawn_cairn {
         state.push_undo();
@@ -5804,12 +6017,26 @@ mod tests {
         let mut scene = Scene::default_demo();
         let path = "assets/neutral-character.glb";
         let id = super::insert_model(&mut scene, path, glam::Vec3::X, true);
-        let static_id = super::insert_model(&mut scene, "assets/neutral-statue.glb", glam::Vec3::ZERO, false);
-        let reopened: Scene = serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
+        let static_id = super::insert_model(
+            &mut scene,
+            "assets/neutral-statue.glb",
+            glam::Vec3::ZERO,
+            false,
+        );
+        let reopened: Scene =
+            serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
         let entity = reopened.entities.iter().find(|e| e.id == id).unwrap();
         assert_eq!(entity.mesh_path.as_deref(), Some(path));
         assert_eq!(entity.tag, "Skinned");
-        assert_ne!(reopened.entities.iter().find(|e| e.id == static_id).unwrap().tag, "Skinned");
+        assert_ne!(
+            reopened
+                .entities
+                .iter()
+                .find(|e| e.id == static_id)
+                .unwrap()
+                .tag,
+            "Skinned"
+        );
     }
 
     #[test]

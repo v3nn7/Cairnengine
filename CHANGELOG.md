@@ -2,7 +2,21 @@
 
 All notable changes to **Cairn Engine** will be documented in this file.
 
-## [0.1.3] - Unreleased
+## [0.1.4] - 2026-12-26
+
+### Added and improved
+- Added Scratch-like block scripts: drag, snap and nest blocks per object in the Visual tab. They are saved in the scene and run in editor Play, the Player and exported games. Blocks can also be added by clicking, searched, copied between objects, zoomed and tidied up. The previous node graph stays available next to them. See `docs/BLOCKS.md`.
+- Post-process volumes now control every effect: tone curve, auto exposure, white balance, saturation, contrast, hue, lift/gamma/gain, color filter, bloom spread, lens flare, depth of field, camera motion blur, chromatic aberration, lens distortion, film grain, sharpening and ambient occlusion. New fields are neutral, so existing scenes keep their look, except that saturation, contrast and AO values already saved in a volume now take effect. Eight presets and a one-click volume for the whole scene are included.
+- Editor Play now runs the same runtime as the Player: the same main camera, clip planes, walk sway, view decorations, articulation, fixed physics clock and cursor capture. Play covers the whole editor window; F11 or Preferences brings the panels back. The Camera inspector sets how the mouse looks around, **Play here** starts at the editor view, the Play shortcut also stops, and the Game tab shows the main camera before Play.
+- Added a C# scene API: entity access, creation and destruction, raycasts and trigger callbacks, with changes undone when a script throws. Adding a scripted entity during Play no longer restarts the other scripts of that type. The managed bridge ABI is now 2: rebuild your C# scripts after updating.
+- Added alpha blending: per-entity Opacity for cubes and models, and glTF `alphaMode: BLEND`. Blended surfaces are depth sorted, cast no shadows and are absent from reflections. `MASK` is still ignored.
+- Embedded skeletal GLB models can be placed in a scene, imported textures are kept within a memory budget, and the Player gained smooth walking, cursor capture and camera decorations.
+
+### Changed behaviour
+- Editor Play needs a camera marked **Main Camera**, as the Player always did. Without one it shows a free view and logs a warning.
+- For cameras with mouse look, the first Esc frees the cursor and the second one stops Play.
+
+## [0.1.3] - 2026-12-25
 
 ### Added and improved
 - Added a standalone Cairn CLI, named per-project desktop and dedicated-server build profiles (Windows/Linux, Dev/Release), dependency-based exports and a Windows installer option for user-level CLI PATH.
@@ -10,15 +24,12 @@ All notable changes to **Cairn Engine** will be documented in this file.
 - Added a separate headless gameplay server and local client integration, with authoritative entity IDs and replicated/interpolated movement. The server and dedicated exporter explicitly reject enabled C# components until managed server gameplay is supported.
 - Expanded personal Editor Preferences, shared Project Settings, scene/document undo and Play lifecycle, script editing, model import/cache diagnostics and MCP Agent Presence with local authenticated camera following.
 - Added Render Debugger views for real surface/depth/indirect-light/shadow signals, improved clustered LOD and shadow reuse, opt-in post-process volumes for exposure/bloom/vignette, directional lens flare with opaque-depth occlusion, native contrast sharpening and Fast Approximate AA.
-- Added a C# scene API: entity access, creation and destruction, raycasts and trigger callbacks, with changes undone when a script throws. Adding a scripted entity during Play no longer restarts the other scripts of that type. The managed bridge must be rebuilt (ABI 2); existing behaviour DLLs keep working.
-- Added alpha blending: per-entity Opacity for cubes and models, and glTF `alphaMode: BLEND`. Blended surfaces are depth sorted, cast no shadows and are absent from reflections. `MASK` is still ignored.
 - Added opt-in desktop spatial dynamic resolution driven by GPU timing, and experimental local diffuse transport improvements. Existing settings and legacy content retain their defaults.
 
 ### Verification and limitations
 - The final Windows development verification batch passed 1,087 normal tests (0 failed, 46 ignored). Separate targeted tests exercised real managed compilation, Play/hot reload, packaged Windows desktop execution, two loopback gameplay clients, hidden editor/Hub screenshots and selected GPU effects. These are development and focused fixture checks, not a production FPS guarantee.
 - C# authoring requires a compatible .NET 8 SDK; a deployed managed desktop game requires the .NET 8 runtime and the packaged engine bridge. Native Linux end-to-end execution and a Linux installer have not yet been verified.
 - Gameplay networking is loopback-only in the verified implementation; no public multiplayer or dedicated C# gameplay claim. Experimental rendering research and optional effects are not a complete production renderer.
-- This is a draft entry. A new matching Release distribution must be built and verified before publication; the prior v0.1.2 installer does not contain these changes.
 
 ## [0.1.2] - 2026-12-23
 

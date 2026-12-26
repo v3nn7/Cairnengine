@@ -8,12 +8,82 @@ struct Params {
 
 @group(0) @binding(0) var scene: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: Params;
+
+// Color grading in its own group: the exposure meter owns the Params layout.
+struct Grade {
+    balance: vec4f,   // white balance * color filter; w = 1 when any grading is active
+    color: vec4f,     // contrast, saturation, hue rotation in radians, tone curve
+    tone: vec4f,      // lift, 1/gamma, gain, film grain
+    noise: vec4f,     // grain offset in x; yzw unused
+}
+@group(1) @binding(0) var<uniform> grade: Grade;
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 
 @vertex
 fn fullscreen(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
     let xy = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
     return vec4f(xy * 2.0 - 1.0, 0.0, 1.0);
+}
+
+// Balance, contrast around mid-gray, saturation and hue of exposed scene-linear color.
+fn grade_scene(rgb: vec3f) -> vec3f {
+    var c = rgb * grade.balance.rgb;
+    c = 0.18 * pow(max(c, vec3f(0.0)) / 0.18, vec3f(grade.color.x));
+    c = max(mix(vec3f(dot(c, LUMA)), c, grade.color.y), vec3f(0.0));
+    if grade.color.z != 0.0 {
+        // Rodrigues rotation around the gray axis.
+        let axis = vec3f(0.57735027);
+        let co = cos(grade.color.z);
+        let si = sin(grade.color.z);
+        c = max(c * co + cross(axis, c) * si + axis * dot(axis, c) * (1.0 - co), vec3f(0.0));
+    }
+    return c;
+}
+
+// Same fits as the CPU reference in post_process.rs.
+fn tone_curve(c: vec3f) -> vec3f {
+    let curve = u32(grade.color.w + 0.5);
+    if curve == 1u {
+        return saturate((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14));
+    }
+    if curve == 2u {
+        return c / (c + 1.0);
+    }
+    if curve == 3u {
+        let inset = mat3x3f(
+            vec3f(0.842479062, 0.042328242, 0.042375655),
+            vec3f(0.0784336, 0.878468636, 0.0784336),
+            vec3f(0.079223745, 0.079166127, 0.879142974));
+        let outset = mat3x3f(
+            vec3f(1.196879005, -0.052896852, -0.052971636),
+            vec3f(-0.098020881, 1.15190313, -0.09804345),
+            vec3f(-0.099029744, -0.098961177, 1.151073673));
+        let x = saturate((log2(max(inset * c, vec3f(1e-10))) + 12.47393) / 16.5);
+        let x2 = x * x;
+        let x4 = x2 * x2;
+        let fit = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x
+                + 0.4298 * x2 + 0.1191 * x - 0.00232;
+        // The fit returns display-encoded values and this pass encodes on output.
+        return pow(saturate(outset * fit), vec3f(2.2));
+    }
+    return saturate(c);
+}
+
+// Lift, gamma, gain and grain act on perceptual display values, once per pixel.
+fn finish(p: vec2i, color: vec3f) -> vec3f {
+    if params.gain == 0.0 || grade.balance.w == 0.0 {
+        return color;
+    }
+    var v = sqrt(max(color, vec3f(0.0)));
+    v = pow(max(v * grade.tone.z + grade.tone.x * (1.0 - v), vec3f(0.0)), vec3f(grade.tone.y));
+    if grade.tone.w > 0.0 {
+        var h = fract(vec3f(vec2f(p), grade.noise.x) * vec3f(0.1031, 0.1030, 0.0973));
+        h += dot(h, h.yzx + 33.33);
+        let noise = fract((h.x + h.y) * h.z) - 0.5;
+        v += noise * grade.tone.w * 0.16 * (1.0 - 0.5 * dot(v, LUMA));
+    }
+    v = saturate(v);
+    return v * v;
 }
 
 fn display_rgb(rgb: vec3f) -> vec3f {
@@ -23,7 +93,13 @@ fn display_rgb(rgb: vec3f) -> vec3f {
 
     // Scale all three channels by F(Y)/Y. The toe meets black, F(0.18)
     // is close to Cairn's old fit, and the shoulder approaches 1 from below.
-    let c = max(rgb, vec3f(0.0)) * params.gain;
+    var c = max(rgb, vec3f(0.0)) * params.gain;
+    if grade.balance.w > 0.0 {
+        c = grade_scene(c);
+        if grade.color.w > 0.5 {
+            return tone_curve(c);
+        }
+    }
     let y = dot(c, LUMA);
     let scale = (y + 0.04) / (y * (y + 0.25) + 0.071);
     let gray = y * scale;
@@ -162,7 +238,7 @@ fn resolve(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let p = vec2i(pos.xy);
     let source = textureLoad(scene, p, 0);
     var color = spatial_aa(p, display_rgb(source.rgb));
-    color = contrast_sharpen(p, color);
+    color = finish(p, contrast_sharpen(p, color));
     if params.encode_srgb > 0.0 {
         let hi = 1.055 * pow(color, vec3f(1.0 / 2.4)) - vec3f(0.055);
         color = select(hi, 12.92 * color, color <= vec3f(0.0031308));

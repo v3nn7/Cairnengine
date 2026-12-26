@@ -42,12 +42,12 @@ This is an original stylized optical model: a localized halo, subtle veiling gla
 | Dynamic resolution | Not wired; viewport dimensions flow unchanged into targets and final resolve | Separate render/output sizes, history resets/rescale policy, and a hysteretic GPU-budget controller. |
 | HDR bloom | Native optional multilevel GPU pyramid before final resolve | Quality controls and benchmark per target profile. |
 | Eye adaptation | Native optional exposure meter, camera-cut reset | Validate transitions per content and volume. |
-| Tonemapping | Native custom filmic luminance curve in WGSL | CPU ACES, AgX, Reinhard and grading helpers are not the same runtime curve. Connect only after validating output/gamut. |
-| Vignette / film grain / color grade / chromatic aberration | CPU references in `post_process.rs`, `tonemap_pass.rs`, `color_grading.rs` | Connect selected display-linear effects to the real final resolve. Labels alone aren't implementations. |
-| Depth of field / motion blur | No native active pass found | Requires depth/focus and velocity-aware lookups/filtering; avoid fake global blur. |
+| Tonemapping | Native custom filmic luminance curve in WGSL; ACES, Reinhard, AgX and Neutral selectable per volume with the same fits as `post_process.rs` | Per-content tuning. |
+| Vignette / film grain / color grade / chromatic aberration / lens distortion | Native, driven by post-process volumes: grading and grain in the final resolve, lens geometry in `lens_post.wgsl` | LUT import is not implemented. |
+| Depth of field / motion blur | Native passes in `lens_post.wgsl`, driven by volumes. Motion blur reprojects depth, so it covers camera motion only | Per-object velocity for moving meshes. |
 | SSR | Actual optional scene-reflection pass before TAA | Screen edge / missing off-screen content remains an inherent limitation. |
 | AO | Native half-res contact visibility affecting diffuse indirect; CPU SSAO hemisphere/bilateral reference separate | Not branded GTAO/full-screen reference SSAO; choose a measured improvement. |
-| Global/local volume | Separate work underway; prior component label existed without these render controls | Verify integrated exposure/bloom override before claiming more fields. |
+| Global/local volume | Native; every inspector field is consumed, see `POST-VOLUMES.md` | None. |
 | Lens flare | Implemented as above; actual render snapshot test passed on GTX 1650. | Further artistic tuning and production-scene measurement. |
 
 ## Verification

@@ -1,10 +1,8 @@
-mod cursor_capture;
 mod dynamic_view;
 mod local_play;
 mod managed_play;
 mod net_play;
 mod net_server;
-mod sim_articulation;
 mod sim_audio;
 mod sim_world;
 mod sim_world_snapshot;
@@ -26,7 +24,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-use cursor_capture::{CaptureAction, CursorCapture, EscapeAction};
+use cairn_play::cursor_capture::{CaptureAction, CursorCapture, EscapeAction};
 
 struct CliArgs {
     project: Option<PathBuf>,
@@ -144,6 +142,7 @@ fn run_headless_simulation(
                 dt: 1. / 60.,
                 ..PlayInput::default()
             },
+            &HashSet::new(),
         )?;
         if let Some(audio) = &mut audio {
             audio.step(scene, play.player_id(), frame)?;
@@ -463,14 +462,11 @@ impl ApplicationHandler for CairnApp {
         if let Some(play) = &self.play {
             play.sync_camera(&self.scene, &mut camera);
         }
-        // A camera tag is an explicit opt-in. The existing cinematic walking
-        // preset in Uncam opts in, as does a generic cursor-only tag.
+        // A camera tag is an explicit opt-in.
         let first_person_cursor = self
             .play
             .as_ref()
-            .and_then(|play| play.player_id())
-            .and_then(|id| self.scene.entities.iter().find(|e| e.id == id))
-            .is_some_and(|e| matches!(e.tag.as_str(), "CinematicWalk" | "FirstPersonCursor"));
+            .is_some_and(|play| play.wants_cursor_capture(&self.scene));
         self.state = Some(AppState {
             window,
             gpu,
@@ -601,7 +597,12 @@ impl ApplicationHandler for CairnApp {
                         look_dy: cam_input.mouse_delta.y,
                         dt,
                     };
-                    match play.step(&mut state.scene, input) {
+                    let keys = state
+                        .pressed_keys
+                        .iter()
+                        .map(cairn_play::play_runtime::key_name)
+                        .collect();
+                    match play.step(&mut state.scene, input, &keys) {
                         Ok(events) => {
                             for event in events {
                                 log::info!("Play: {event:?}");
@@ -812,8 +813,12 @@ fn main() -> Result<()> {
         renderer.set_show_grid(false);
         let mut capture_view = FlyCamera::default();
         if cli.capture_main_camera {
-            let play = local_play::LocalPlay::begin(&scene, &project_root, &project_settings, false)?;
-            anyhow::ensure!(play.sync_camera(&scene, &mut capture_view), "No authored main camera for capture");
+            let play =
+                local_play::LocalPlay::begin(&scene, &project_root, &project_settings, false)?;
+            anyhow::ensure!(
+                play.sync_camera(&scene, &mut capture_view),
+                "No authored main camera for capture"
+            );
         }
         renderer.render_to_png(
             &gpu.device,
@@ -882,6 +887,10 @@ fn run_windowed(
     } else {
         None
     };
+    let play = play.map(|mut play| {
+        play.randomize();
+        play
+    });
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = CairnApp {

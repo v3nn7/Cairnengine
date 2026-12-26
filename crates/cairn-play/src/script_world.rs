@@ -2,7 +2,7 @@
 //!
 //! Writes reach the scene immediately, so scripts read back what they wrote. A journal
 //! restores the touched entities when the pass fails.
-use crate::raycast::{Aabb, Ray, ray_aabb};
+use cairn_dynamics::raycast::{Aabb, Ray, ray_aabb};
 use cairn_scene::Prefab;
 use cairn_scene::scene::{Entity, MeshKind, Scene};
 use cairn_script_core::managed::{
@@ -68,7 +68,13 @@ impl<'a> SceneWorld<'a> {
         }
         let entities = &self.scene.entities;
         self.index
-            .get_or_init(|| entities.iter().enumerate().map(|(i, e)| (e.id, i)).collect())
+            .get_or_init(|| {
+                entities
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| (e.id, i))
+                    .collect()
+            })
             .get(&id)
             .copied()
     }
@@ -310,9 +316,17 @@ mod tests {
             include_triggers: 1,
             ..query
         };
-        assert!(SceneWorld::new(&mut scene).raycast(&with_triggers).is_some());
+        assert!(
+            SceneWorld::new(&mut scene)
+                .raycast(&with_triggers)
+                .is_some()
+        );
         scene.entities[0].visible = false;
-        assert!(SceneWorld::new(&mut scene).raycast(&with_triggers).is_none());
+        assert!(
+            SceneWorld::new(&mut scene)
+                .raycast(&with_triggers)
+                .is_none()
+        );
     }
     #[test]
     fn rollback_restores_the_scene_and_commit_keeps_changes() {
@@ -341,7 +355,13 @@ mod tests {
         assert_eq!(scene.entities[0].position, Vec3::ZERO);
         let mut world = SceneWorld::new(&mut scene);
         let copy = script(&mut world);
-        world.commit(&[(copy, Delta { position_offset: [1., 0., 0.], ..Default::default() })]);
+        world.commit(&[(
+            copy,
+            Delta {
+                position_offset: [1., 0., 0.],
+                ..Default::default()
+            },
+        )]);
         assert_eq!(scene.entities.len(), 2);
         assert_eq!(scene.world_position(copy), Vec3::X * 10.);
     }
@@ -350,7 +370,10 @@ mod tests {
         let mut scene = empty();
         let id = scene.add_cube("Enemy", Vec3::ZERO);
         let mut world = SceneWorld::new(&mut scene);
-        assert_eq!(world.write(id, EntityWrite::Damage(1.)), Err(Denied::Invalid));
+        assert_eq!(
+            world.write(id, EntityWrite::Damage(1.)),
+            Err(Denied::Invalid)
+        );
         world.rollback();
         scene.entities[0].health = Some(cairn_components::comp_health::HealthComponent::new(50.));
         let mut world = SceneWorld::new(&mut scene);

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use cairn_components::comp_blocks::BlocksComponent;
 use cairn_components::comp_checkpoint::CheckpointComponent;
 use cairn_components::comp_health::HealthComponent;
 use cairn_components::comp_post_process::PostProcessVolumeComponent;
@@ -217,6 +218,9 @@ pub struct Entity {
     pub spawner: Option<SpawnerComponent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_process_volume: Option<PostProcessVolumeComponent>,
+    /// Visual block scripts, run during Play by the editor and the Player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<BlocksComponent>,
     #[serde(default)]
     pub extra_components: Vec<String>,
 }
@@ -254,6 +258,7 @@ impl Entity {
             checkpoint: None,
             spawner: None,
             post_process_volume: None,
+            blocks: None,
             extra_components: Vec::new(),
         }
     }

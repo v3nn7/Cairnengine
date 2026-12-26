@@ -1,22 +1,22 @@
-//! Desktop-only, opt-in cursor capture policy with no window dependencies.
-//! The application applies these decisions to its own Winit window.
+//! Desktop-only, opt-in cursor capture policy with no window dependencies, shared by the
+//! Player and editor Play. The application applies these decisions to its own window.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CaptureAction {
+pub enum CaptureAction {
     None,
     Acquire,
     Release,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum EscapeAction {
+pub enum EscapeAction {
     Ignore,
     Release,
     Exit,
 }
 
 #[derive(Debug)]
-pub(super) struct CursorCapture {
+pub struct CursorCapture {
     enabled: bool,
     focused: bool,
     captured: bool,
@@ -24,7 +24,7 @@ pub(super) struct CursorCapture {
 }
 
 impl CursorCapture {
-    pub(super) fn new(enabled: bool) -> Self {
+    pub fn new(enabled: bool) -> Self {
         Self {
             enabled,
             focused: false,
@@ -33,15 +33,15 @@ impl CursorCapture {
         }
     }
 
-    pub(super) fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         self.enabled
     }
 
-    pub(super) fn is_captured(&self) -> bool {
+    pub fn is_captured(&self) -> bool {
         self.captured
     }
 
-    pub(super) fn focus_changed(&mut self, focused: bool) -> CaptureAction {
+    pub fn focus_changed(&mut self, focused: bool) -> CaptureAction {
         self.focused = focused;
         if !self.enabled {
             return CaptureAction::None;
@@ -62,21 +62,21 @@ impl CursorCapture {
         CaptureAction::None
     }
 
-    pub(super) fn may_acquire(&self) -> bool {
+    pub fn may_acquire(&self) -> bool {
         self.enabled && self.focused && !self.captured
     }
 
-    pub(super) fn acquisition_finished(&mut self, succeeded: bool) {
+    pub fn acquisition_finished(&mut self, succeeded: bool) {
         self.captured = succeeded && self.enabled && self.focused;
         self.first_focus_pending = false;
     }
 
-    pub(super) fn release(&mut self) {
+    pub fn release(&mut self) {
         self.captured = false;
         self.first_focus_pending = false;
     }
 
-    pub(super) fn accept_motion(&self, legacy_right_down: bool) -> bool {
+    pub fn accept_motion(&self, legacy_right_down: bool) -> bool {
         if self.enabled {
             self.focused && self.captured
         } else {
@@ -84,11 +84,11 @@ impl CursorCapture {
         }
     }
 
-    pub(super) fn accept_keyboard(&self) -> bool {
+    pub fn accept_keyboard(&self) -> bool {
         !self.enabled || (self.focused && self.captured)
     }
 
-    pub(super) fn escape_action(&self, repeat: bool) -> EscapeAction {
+    pub fn escape_action(&self, repeat: bool) -> EscapeAction {
         if self.enabled {
             if repeat {
                 return EscapeAction::Ignore;

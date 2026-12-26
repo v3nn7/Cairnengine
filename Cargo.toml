@@ -7,6 +7,7 @@ members = [
     "crates/cairn-components-dll",
     "crates/cairn-scene",
     "crates/cairn-dynamics",
+    "crates/cairn-play",
     "crates/cairn-sound",
     "crates/cairn-gameplay",
     "crates/cairn-procedural",
@@ -28,7 +29,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 license = "MPL-2.0"
 authors = ["Cairn Engine Contributors"]
@@ -39,6 +40,7 @@ cairn-base = { path = "crates/cairn-base" }
 cairn-components = { path = "crates/cairn-components" }
 cairn-scene = { path = "crates/cairn-scene" }
 cairn-dynamics = { path = "crates/cairn-dynamics" }
+cairn-play = { path = "crates/cairn-play" }
 cairn-sound = { path = "crates/cairn-sound" }
 cairn-script-core = { path = "crates/cairn-script-core" }
 cairn-tools = { path = "crates/cairn-tools" }

@@ -285,6 +285,10 @@ pub struct SceneRenderer {
     bloom: Option<crate::next_55_hdr_bloom::HdrBloom>,
     bloom_settings: Option<crate::next_55_hdr_bloom::Settings>,
     volume_vignette: Option<crate::volume_vignette::VignettePass>,
+    lens_post: Option<crate::lens_post::LensPost>,
+    lens_history: crate::lens_post::ViewHistory,
+    volume_post_enabled: bool,
+    grain_frame: u32,
     lens_flare: Option<crate::lens_flare::LensFlarePass>,
     lens_flare_settings: Option<crate::lens_flare::Settings>,
     volume_lights: Option<crate::next_53_volumetric_lights::VolumePass>,
@@ -518,6 +522,11 @@ impl SceneRenderer {
     /// A zero-intensity override explicitly disables the effect for this view.
     pub fn set_lens_flare(&mut self, settings: Option<crate::lens_flare::Settings>) {
         self.lens_flare_settings = settings;
+    }
+
+    /// Turns authored post-process volumes on or off for this renderer.
+    pub fn set_volume_post(&mut self, enabled: bool) {
+        self.volume_post_enabled = enabled;
     }
 
     pub fn set_hdr_bloom(&mut self, s: Option<crate::next_55_hdr_bloom::Settings>) {
@@ -1266,6 +1275,10 @@ impl SceneRenderer {
             bloom: None,
             bloom_settings: None,
             volume_vignette: None,
+            lens_post: None,
+            lens_history: Default::default(),
+            volume_post_enabled: true,
+            grain_frame: 0,
             lens_flare: None,
             lens_flare_settings: None,
             volume_lights: None,
@@ -1585,8 +1598,38 @@ impl SceneRenderer {
             shading_mode,
             self.show_grid,
         );
+        let legacy_bloom = self.bloom_settings.or_else(|| {
+            scene
+                .entities
+                .iter()
+                .any(|e| {
+                    !e.has_mesh_renderer
+                        && e.tag.eq_ignore_ascii_case("Bloom")
+                        && frame_visible(e.id)
+                })
+                .then(Default::default)
+        });
+        let post_volume = if shading_mode == ShadingMode::Shaded && self.volume_post_enabled {
+            scene.camera_post_process(
+                camera.position,
+                cairn_components::comp_post_process::PostProcessSettings {
+                    exposure: self.exposure_ev,
+                    bloom_intensity: legacy_bloom.map_or(0.0, |b| b.intensity),
+                    bloom_threshold: legacy_bloom.map_or(1.0, |b| b.threshold),
+                    bloom_scatter: legacy_bloom.map_or(0.7, |b| b.scatter),
+                    ..Default::default()
+                },
+            )
+        } else {
+            None
+        };
         // Unused alpha of the ambient radiance uniform; never change its RGB radiance.
-        cam_uniform.ambient_color[3] = if contacts { 1.0 } else { 0.0 };
+        // Zero disables contact occlusion; 0.5 to 1 blends it from invisible to full.
+        cam_uniform.ambient_color[3] = if contacts {
+            0.5 + 0.5 * post_volume.map_or(1.0, |v| v.ao_blend)
+        } else {
+            0.0
+        };
         // Negative unused sun alpha explicitly opts into B-channel SSCS. Ordinary
         // cameras use positive alpha, and auxiliary captures reset it separately.
         cam_uniform.sun_color[3] = if direct_contacts { -1.0 } else { 1.0 };
@@ -2070,8 +2113,12 @@ impl SceneRenderer {
                         raw.model = (glam::Mat4::from_cols_array_2d(&raw.model) * mesh_world)
                             .to_cols_array_2d();
                         let opacity = raw.color[3];
-                        for (pi, ((part, binding), range)) in
-                            mesh.parts.iter().zip(&mesh.bindings).zip(&skin.ranges).enumerate()
+                        for (pi, ((part, binding), range)) in mesh
+                            .parts
+                            .iter()
+                            .zip(&mesh.bindings)
+                            .zip(&skin.ranges)
+                            .enumerate()
                         {
                             raw.color = part.material.base_color_factor;
                             raw.pbr[0] = part.material.roughness_factor;
@@ -2174,8 +2221,11 @@ impl SceneRenderer {
                                 },
                             });
                         }
-                        let bucket: Vec<_> =
-                            bucket.iter().filter(|(_, raw)| !blends(raw)).copied().collect();
+                        let bucket: Vec<_> = bucket
+                            .iter()
+                            .filter(|(_, raw)| !blends(raw))
+                            .copied()
+                            .collect();
                         if bucket.is_empty() {
                             continue;
                         }
@@ -2640,30 +2690,6 @@ impl SceneRenderer {
                 ));
             }
         }
-        let legacy_bloom = self.bloom_settings.or_else(|| {
-            scene
-                .entities
-                .iter()
-                .any(|e| {
-                    !e.has_mesh_renderer
-                        && e.tag.eq_ignore_ascii_case("Bloom")
-                        && frame_visible(e.id)
-                })
-                .then(Default::default)
-        });
-        let post_volume = if shading_mode == ShadingMode::Shaded {
-            scene.camera_post_process(
-                camera.position,
-                cairn_components::comp_post_process::PostProcessSettings {
-                    exposure: self.exposure_ev,
-                    bloom_intensity: legacy_bloom.map_or(0.0, |b| b.intensity),
-                    bloom_threshold: legacy_bloom.map_or(1.0, |b| b.threshold),
-                    ..Default::default()
-                },
-            )
-        } else {
-            None
-        };
         let settings = if shading_mode == ShadingMode::Shaded {
             crate::experimental_postfx::Settings {
                 aa: if temporal_frame.is_some() {
@@ -2736,7 +2762,31 @@ impl SceneRenderer {
         } else {
             0.0
         };
+        // Explicit renderer overrides win; otherwise markers and volumes both can enable it.
+        let sharpen = match post_volume {
+            Some(v) if self.contrast_sharpen_override.is_none() => sharpen.max(v.sharpen),
+            _ => sharpen,
+        };
         self.post_fx.set_contrast_sharpen(sharpen);
+        // Stills stay reproducible: no moving grain and no camera motion.
+        self.grain_frame = if self.offline_probes {
+            0
+        } else {
+            (self.grain_frame + 1) % 1024
+        };
+        let grain_seed = self.grain_frame as f32;
+        self.post_fx.set_grade(
+            device,
+            post_volume
+                .and_then(|v| crate::experimental_postfx::Grade::from_volume(&v, grain_seed)),
+        );
+        let previous_view = if self.offline_probes {
+            None
+        } else {
+            self.lens_history.advance(camera, aspect)
+        };
+        let lens_frame = post_volume
+            .map(|v| crate::lens_post::Frame::plan(&v, camera, [width, height], previous_view));
         use crate::experimental_postfx::SpatialAaMode;
         let spatial_mode = self.spatial_aa_mode_override.unwrap_or_else(|| {
             if scene.entities.iter().any(|e| {
@@ -2948,7 +2998,14 @@ impl SceneRenderer {
         let blend = |encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView| {
             if let Some(pipeline) = &blend_pipeline {
                 let views = (view, depth_view);
-                record_blended(encoder, views, pipeline, &blend_groups, &instance_buffer, &blended);
+                record_blended(
+                    encoder,
+                    views,
+                    pipeline,
+                    &blend_groups,
+                    &instance_buffer,
+                    &blended,
+                );
             }
         };
         if !blend_late {
@@ -3211,6 +3268,7 @@ impl SceneRenderer {
         let on = shading_mode == ShadingMode::Shaded
             && device.limits().max_storage_buffers_per_shader_stage >= 3
             && (self.meter_enabled
+                || post_volume.is_some_and(|v| v.auto_exposure)
                 || scene.entities.iter().any(|e| {
                     !e.has_mesh_renderer
                         && e.tag.eq_ignore_ascii_case("AutoExposure")
@@ -3263,6 +3321,13 @@ impl SceneRenderer {
                         })
                         .then(Default::default)
                 })
+                .or_else(|| {
+                    let intensity = post_volume?.lens_flare;
+                    (intensity > 0.0).then(|| crate::lens_flare::Settings {
+                        intensity,
+                        ..Default::default()
+                    })
+                })
                 .and_then(|s| {
                     crate::lens_flare::Frame::plan(camera, &cam_uniform, [width, height], s)
                 })
@@ -3279,11 +3344,31 @@ impl SceneRenderer {
         } else {
             None
         };
+        let lens_frame = lens_frame.filter(|f| {
+            f.active() && crate::lens_post::LensPost::supported(&optical_hdr, depth_view)
+        });
+        if let Some(frame) = &lens_frame {
+            // Out-of-focus highlights bloom like any other light.
+            use crate::lens_post::Effect::{DepthOfField, MotionBlur};
+            self.lens_post
+                .get_or_insert_with(|| crate::lens_post::LensPost::new(device))
+                .record(
+                    device,
+                    encoder,
+                    &optical_hdr,
+                    depth_view,
+                    frame,
+                    &[DepthOfField, MotionBlur],
+                );
+        } else {
+            self.lens_post = None;
+        }
         let bloom = if let Some(v) = post_volume {
             Some(
                 crate::next_55_hdr_bloom::Settings {
                     intensity: v.bloom_intensity,
                     threshold: v.bloom_threshold,
+                    scatter: v.bloom_scatter,
                     ..legacy_bloom.unwrap_or_default()
                 }
                 .sanitized(),
@@ -3303,6 +3388,16 @@ impl SceneRenderer {
         }
         if let (Some(pass), Some(frame)) = (&self.lens_flare, lens) {
             pass.composite(encoder, &lens_scene_view, frame);
+        }
+        if let (Some(pass), Some(frame)) = (&mut self.lens_post, &lens_frame) {
+            pass.record(
+                device,
+                encoder,
+                &optical_hdr,
+                depth_view,
+                frame,
+                &[crate::lens_post::Effect::Geometry],
+            );
         }
         self.post_fx.resolve(encoder, color_view, metered.as_ref());
         // Already resolved display color: only an active authored vignette adds this pass.

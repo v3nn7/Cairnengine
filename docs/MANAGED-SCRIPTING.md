@@ -96,7 +96,7 @@ public sealed class Turret : Behaviour
 - Changes apply immediately. If a callback throws, all changes made by that script type in that tick are undone and the console shows the error.
 - The scene is available only on the engine thread inside `Start`, `Update` and trigger callbacks, not in constructors, `Destroy()` or background threads.
 - Moving the player's main camera entity affects position; Play mode still owns its rotation.
-- Behaviours compiled against the earlier API keep working. The engine bridge itself must match the engine: after updating, rebuild `managed/Cairn.Managed.Host` with the command above.
+- After updating the engine, rebuild `managed/Cairn.Managed.Host` with the command above, then rebuild your behaviours. The bridge must match the engine.
 
 ## Execution model
 

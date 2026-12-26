@@ -11,10 +11,8 @@ use std::path::Path;
 pub(super) struct Panel {
     pub open: bool,
     pub current: ProjectSettings,
-    pub fixed_clock: bool,
     draft: ProjectSettings,
     snapshot: Option<Snapshot>,
-    pub remainder: f64,
     status: String,
     new_layer: String,
 }
@@ -28,7 +26,6 @@ impl Panel {
         };
         match Snapshot::load(root) {
             Ok(snapshot) => Self {
-                fixed_clock: snapshot.is_saved(),
                 current: snapshot.value.clone(),
                 draft: snapshot.value.clone(),
                 snapshot: Some(snapshot),
@@ -57,7 +54,6 @@ pub(super) fn apply(state: &mut EditorState) {
     let sky_supported = state
         .scene_renderer
         .set_local_diffuse_sky_bounce(diffuse.sky_bounce);
-    state.physics.gravity = v.physics.gravity.into();
     if let Ok(mut mix) = state.audio.mixer.lock() {
         use cairn_sound::audio_mixer::AudioBus::*;
         for (bus, gain) in [
@@ -69,7 +65,6 @@ pub(super) fn apply(state: &mut EditorState) {
             mix.set_bus_gain(bus, gain);
         }
     }
-    state.project_settings.remainder = 0.;
     if (!spacing_supported && diffuse.spacing_m != 2) || (!sky_supported && diffuse.sky_bounce) {
         state.log(
             LogLevel::Warn,
@@ -101,7 +96,6 @@ pub(super) fn show(state: &mut EditorState) {
             apply_changes = loaded.snapshot.is_some();
             if !apply_changes {
                 // Invalid externally edited data must not silently change the live simulation.
-                loaded.fixed_clock = panel.fixed_clock;
                 loaded.current = panel.current.clone();
                 loaded.draft = panel.draft.clone();
             }
@@ -112,7 +106,6 @@ pub(super) fn show(state: &mut EditorState) {
             if button(ctx, "Save and apply") {
                 match snapshot.save(root, &panel.draft) {
                     Ok(()) => {
-                        panel.fixed_clock = true;
                         panel.current = snapshot.value.clone();
                         panel.draft = panel.current.clone();
                         panel.status = "Applied and saved to this project.".into();

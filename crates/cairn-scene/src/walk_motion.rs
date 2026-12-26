@@ -15,7 +15,10 @@ pub(super) struct WalkMotion {
 
 impl Default for WalkMotion {
     fn default() -> Self {
-        Self { velocity: [0.0; 2], driver: compatibility_step }
+        Self {
+            velocity: [0.0; 2],
+            driver: compatibility_step,
+        }
     }
 }
 
@@ -74,7 +77,11 @@ fn compatibility_step(start: [f32; 2], target: [f32; 2], dt: f32) -> ([f32; 2], 
     if length <= f32::EPSILON {
         return (target, [target[0] * dt, target[1] * dt]);
     }
-    let rate = if target == [0.0; 2] { WALK_BRAKING } else { WALK_ACCELERATION };
+    let rate = if target == [0.0; 2] {
+        WALK_BRAKING
+    } else {
+        WALK_ACCELERATION
+    };
     let until_target = length / rate;
     let transition = until_target.min(dt);
     let end = if transition >= until_target {
@@ -84,10 +91,13 @@ fn compatibility_step(start: [f32; 2], target: [f32; 2], dt: f32) -> ([f32; 2], 
         [start[0] + diff[0] * blend, start[1] + diff[1] * blend]
     };
     let hold = dt - transition;
-    (end, [
-        (start[0] + end[0]) * (0.5 * transition) + target[0] * hold,
-        (start[1] + end[1]) * (0.5 * transition) + target[1] * hold,
-    ])
+    (
+        end,
+        [
+            (start[0] + end[0]) * (0.5 * transition) + target[0] * hold,
+            (start[1] + end[1]) * (0.5 * transition) + target[1] * hold,
+        ],
+    )
 }
 
 #[cfg(test)]
@@ -158,8 +168,10 @@ mod tests {
     fn injected_policy_is_used_and_bad_output_is_ignored() {
         let mut motion = WalkMotion::default();
         fn half_step(_: [f32; 2], target: [f32; 2], dt: f32) -> ([f32; 2], [f32; 2]) {
-            ([target[0] * 0.5, target[1] * 0.5],
-             [target[0] * dt * 0.5, target[1] * dt * 0.5])
+            (
+                [target[0] * 0.5, target[1] * 0.5],
+                [target[0] * dt * 0.5, target[1] * dt * 0.5],
+            )
         }
         motion.set_driver(half_step);
         assert_eq!(motion.advance([4.0, 0.0], 0.25), [0.5, 0.0]);

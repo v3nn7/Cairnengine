@@ -1,5 +1,7 @@
 # Cairn scripting quick start
 
+Without code: see [Block scripts](BLOCKS.md).
+
 Cairn uses **C# by default for new projects**. Projects created before the script-language manifest field existed keep Rust as their source preference. Both languages can coexist in one scene.
 
 ## C# (new project default)

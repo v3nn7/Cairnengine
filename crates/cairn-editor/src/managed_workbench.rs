@@ -1,6 +1,6 @@
 //! Scene-side adapter for explicitly trusted C# behaviours. Rust slots remain independent.
 use super::super::LogLevel;
-use cairn_dynamics::script_play::{ScriptNote, ScriptPlay, ScriptTick};
+use cairn_play::script_play::{ScriptNote, ScriptPlay, ScriptTick};
 use cairn_scene::Scene;
 use std::path::Path;
 
@@ -14,7 +14,10 @@ impl ManagedWorkbench {
     pub(super) fn status(&self) -> String {
         format!(
             "{}/{} C# groups active (successful reload resets private fields)",
-            self.0.groups().filter(|(_, generation, _)| *generation > 0).count(),
+            self.0
+                .groups()
+                .filter(|(_, generation, _)| *generation > 0)
+                .count(),
             self.0.groups().count()
         )
     }

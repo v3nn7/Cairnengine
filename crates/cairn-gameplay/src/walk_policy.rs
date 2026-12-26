@@ -12,14 +12,26 @@ pub fn step(start: [f32; 2], target: [f32; 2], dt: f32) -> ([f32; 2], [f32; 2]) 
     if !dt.is_finite() || dt <= 0.0 {
         return (start, [0.0; 2]);
     }
-    let start = if start.iter().all(|n| n.is_finite()) { start } else { [0.0; 2] };
-    let target = if target.iter().all(|n| n.is_finite()) { target } else { [0.0; 2] };
+    let start = if start.iter().all(|n| n.is_finite()) {
+        start
+    } else {
+        [0.0; 2]
+    };
+    let target = if target.iter().all(|n| n.is_finite()) {
+        target
+    } else {
+        [0.0; 2]
+    };
     let diff = [target[0] - start[0], target[1] - start[1]];
     let length = diff[0].hypot(diff[1]);
     if length <= f32::EPSILON {
         return (target, [target[0] * dt, target[1] * dt]);
     }
-    let rate = if target == [0.0; 2] { WALK_BRAKING } else { WALK_ACCELERATION };
+    let rate = if target == [0.0; 2] {
+        WALK_BRAKING
+    } else {
+        WALK_ACCELERATION
+    };
     let until_target = length / rate;
     let transition = until_target.min(dt);
     let end = if transition >= until_target {
@@ -29,10 +41,13 @@ pub fn step(start: [f32; 2], target: [f32; 2], dt: f32) -> ([f32; 2], [f32; 2]) 
         [start[0] + diff[0] * blend, start[1] + diff[1] * blend]
     };
     let hold = dt - transition;
-    (end, [
-        (start[0] + end[0]) * (0.5 * transition) + target[0] * hold,
-        (start[1] + end[1]) * (0.5 * transition) + target[1] * hold,
-    ])
+    (
+        end,
+        [
+            (start[0] + end[0]) * (0.5 * transition) + target[0] * hold,
+            (start[1] + end[1]) * (0.5 * transition) + target[1] * hold,
+        ],
+    )
 }
 
 #[cfg(test)]
@@ -55,7 +70,9 @@ mod tests {
             let mut d: [f32; 2] = [0.; 2];
             for _ in 0..hz {
                 let (next, travel) = step(v, target, dt);
-                v = next; d[0] += travel[0]; d[1] += travel[1];
+                v = next;
+                d[0] += travel[0];
+                d[1] += travel[1];
             }
             assert_eq!(v, reference.0);
             assert!((d[0] - reference.1[0]).abs() < 1e-4);

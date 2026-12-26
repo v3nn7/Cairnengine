@@ -335,7 +335,7 @@ fn surface_contact_visibility(p:vec3<f32>, dx:vec3<f32>, dy:vec3<f32>) -> f32 {
         }
     }
     // A subpixel sliver has no matching sample: don't invent a dark halo.
-    return (sum+0.001)/(weights+0.001);
+    return mix(1.0,(sum+0.001)/(weights+0.001),saturate(camera.ambient_color.w*2.0-1.0));
 }
 
 // Depth-aware reconstruction of the independent direct contact channel.

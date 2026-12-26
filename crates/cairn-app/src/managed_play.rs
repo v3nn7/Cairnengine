@@ -1,11 +1,9 @@
 //! Explicitly trusted managed script execution for the local standalone Player.
 //! Uses the same `ScriptPlay` runner as editor Code.
 use anyhow::{Context, Result, bail};
-use cairn_dynamics::script_play::{ScriptNote, ScriptPlay, ScriptTick, script_name};
+use cairn_play::script_play::{ScriptNote, ScriptPlay, ScriptTick, script_name};
 use cairn_scene::{PlayInput, Scene};
-use cairn_script_core::managed::{
-    INPUT_BACK, INPUT_FORWARD, INPUT_JUMP, INPUT_LEFT, INPUT_RIGHT,
-};
+use cairn_script_core::managed::{INPUT_BACK, INPUT_FORWARD, INPUT_JUMP, INPUT_LEFT, INPUT_RIGHT};
 use std::path::{Path, PathBuf};
 
 const POLL_SECONDS: f32 = 0.25;

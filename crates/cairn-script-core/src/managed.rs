@@ -404,10 +404,7 @@ mod tests {
         assert!(unsafe { slot.reload(&[a, b], &[], w) }?.is_none());
         assert_eq!(slot.update(&[a], &[], w)?[0].1.position_offset[1], 2.);
         // A new entity starts without resetting the running ones.
-        let c = Frame {
-            entity_id: 3,
-            ..a
-        };
+        let c = Frame { entity_id: 3, ..a };
         slot.attach(&c, w)?;
         assert!(slot.attach(&c, w).is_err());
         assert_eq!(slot.update(&[c], &[], w)?[0].1.position_offset[1], 1.);

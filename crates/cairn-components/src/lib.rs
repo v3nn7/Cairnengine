@@ -2,6 +2,7 @@
 
 pub mod comp_animator;
 pub mod comp_audio_reverb;
+pub mod comp_blocks;
 pub mod comp_breakable;
 pub mod comp_canvas;
 pub mod comp_character;

@@ -14,6 +14,7 @@ cairn-base.workspace = true
 cairn-scene.workspace = true
 cairn-script-core.workspace = true
 cairn-dynamics.workspace = true
+cairn-play.workspace = true
 cairn-procedural = { path = "../cairn-procedural" }
 serde.workspace = true
 cairn-sound.workspace = true
