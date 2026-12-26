@@ -8,57 +8,6 @@ use rimgui::{
 };
 use std::path::{Path, PathBuf};
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cairn_tools::agent_presence::Publisher;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn editor_preview_receives_pose_and_leaves_user_camera_unchanged() {
-        let path = PathBuf::from("fixture.cairn");
-        let key = "a".repeat(64);
-        let receiver = Receiver::start(key.clone()).unwrap();
-        let publisher = Publisher::new(receiver.port(), receiver.token(), "MCP smoke").unwrap();
-        let mut presence = Presence {
-            receiver: Some(receiver),
-            path: Some(path.clone()),
-            ..Default::default()
-        };
-        let user = FlyCamera::default();
-        let agent = FlyCamera {
-            position: glam::Vec3::new(1.0, 2.0, 3.0),
-            ..user.clone()
-        };
-        let expected = Pose::from_camera(&agent, 16.0 / 9.0).unwrap();
-        let send = std::thread::spawn(move || publisher.send(key, Some(expected)));
-        let start = Instant::now();
-        while !send.is_finished() && start.elapsed() < Duration::from_secs(2) {
-            presence.poll(Some(&path), true);
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        send.join().unwrap().unwrap();
-        assert_eq!(presence.camera(&user).position, user.position);
-        presence.follow = presence
-            .receiver
-            .as_ref()
-            .unwrap()
-            .peers()
-            .keys()
-            .next()
-            .cloned();
-        presence.poll(Some(&path), true);
-        assert!(presence.previewing);
-        assert_eq!(presence.camera(&user).position, agent.position);
-        assert_ne!(user.position, agent.position);
-        presence.poll(Some(&path), false);
-        assert!(!presence.previewing);
-        assert_eq!(presence.camera(&user).position, user.position);
-        presence.poll(Some(Path::new("other.cairn")), true);
-        assert!(presence.receiver.is_none());
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Presence {
     pub open: bool,
@@ -365,4 +314,55 @@ pub(super) fn show(state: &mut EditorState) {
     }
     ctx.end();
     p.open = open;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cairn_tools::agent_presence::Publisher;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn editor_preview_receives_pose_and_leaves_user_camera_unchanged() {
+        let path = PathBuf::from("fixture.cairn");
+        let key = "a".repeat(64);
+        let receiver = Receiver::start(key.clone()).unwrap();
+        let publisher = Publisher::new(receiver.port(), receiver.token(), "MCP smoke").unwrap();
+        let mut presence = Presence {
+            receiver: Some(receiver),
+            path: Some(path.clone()),
+            ..Default::default()
+        };
+        let user = FlyCamera::default();
+        let agent = FlyCamera {
+            position: glam::Vec3::new(1.0, 2.0, 3.0),
+            ..user.clone()
+        };
+        let expected = Pose::from_camera(&agent, 16.0 / 9.0).unwrap();
+        let send = std::thread::spawn(move || publisher.send(key, Some(expected)));
+        let start = Instant::now();
+        while !send.is_finished() && start.elapsed() < Duration::from_secs(2) {
+            presence.poll(Some(&path), true);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        send.join().unwrap().unwrap();
+        assert_eq!(presence.camera(&user).position, user.position);
+        presence.follow = presence
+            .receiver
+            .as_ref()
+            .unwrap()
+            .peers()
+            .keys()
+            .next()
+            .cloned();
+        presence.poll(Some(&path), true);
+        assert!(presence.previewing);
+        assert_eq!(presence.camera(&user).position, agent.position);
+        assert_ne!(user.position, agent.position);
+        presence.poll(Some(&path), false);
+        assert!(!presence.previewing);
+        assert_eq!(presence.camera(&user).position, user.position);
+        presence.poll(Some(Path::new("other.cairn")), true);
+        assert!(presence.receiver.is_none());
+    }
 }

@@ -27,7 +27,7 @@ impl Plane {
 impl Scene for Plane {
     fn trace(&self, p: Vec3, d: Vec3) -> Option<Hit> {
         self.primary.set(self.primary.get() + 1);
-        (d.y < 0.).then(|| Hit {
+        (d.y < 0.).then_some(Hit {
             distance: -p.y / d.y,
             normal: Vec3::Y,
             diffuse: self.albedo,
