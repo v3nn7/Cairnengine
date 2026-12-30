@@ -472,6 +472,7 @@ fn direct_ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>,
     return nl * (diffuse + d * visibility * f);
 }
 
+
 fn eval_local_lights_simple(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
     var acc = vec3<f32>(0.0);
     let pl_count = i32(camera.debug_flags.y + 0.5);
@@ -801,7 +802,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let diffuse_indirect = base_color * ambient * (1.0 - metallic);
     var lit = sunlight + diffuse_indirect + ibl_spec;
 
-    // Real-time local Point / Spot lights (up to 4)
+    // The four atlas-backed local Point / Spot lights
     let pl_count = i32(camera.debug_flags.y + 0.5);
     for (var i = 0; i < 4; i = i + 1) {
         if (i >= pl_count) {

@@ -208,7 +208,9 @@ mod scene_streams;
 pub struct SceneRenderer {
     texture_streams: Option<scene_streams::Streams>,
     stands: Option<scene_stands::Stands>,
+    forest: Option<crate::forest::Forest>,
     sky_pipeline: wgpu::RenderPipeline,
+    native_sky: bool,
     sky_reload: crate::next_49_shader_reload::ShaderReload<(
         wgpu::RenderPipeline,
         Option<wgpu::RenderPipeline>,
@@ -224,6 +226,7 @@ pub struct SceneRenderer {
     spatial_aa: f32,
     spatial_aa_mode_override: Option<crate::experimental_postfx::SpatialAaMode>,
     contrast_sharpen_override: Option<f32>,
+    water_pipelines: crate::experimental_water::WaterPipelines,
     water: Option<(
         wgpu::Texture,
         wgpu::TextureView,
@@ -231,6 +234,16 @@ pub struct SceneRenderer {
     )>,
     water_started: std::time::Instant,
     water_time_override: Option<f64>,
+    river_wakes: bool,
+    river_current: bool,
+    river_parallax: bool,
+    rain_particles: bool,
+    river_spray: bool,
+    forest_bounce: bool,
+    forest_leaf_shadows: bool,
+    forest_performance: bool,
+    forest_leaf_transmission: bool,
+    forest_lamp_transmission: bool,
     contact: contact_visibility::ContactPass,
     contact_enabled: bool,
     direct_contact_override: Option<bool>,
@@ -255,6 +268,8 @@ pub struct SceneRenderer {
     _shadow_texture: wgpu::Texture,
     shadow_view: wgpu::TextureView,
     shadow_bind_group: wgpu::BindGroup,
+    tiled_lights: crate::tiled_lights::TiledLights,
+    dummy_atlas: Option<crate::next_52_reflection_probes::ProbeAtlas>,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     index_count: u32,
@@ -406,6 +421,7 @@ struct GpuMesh {
 
 fn scene_sky_pipeline(
     device: &wgpu::Device,
+    native_sky: bool,
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     targets: &[Option<wgpu::ColorTargetState>],
@@ -432,7 +448,13 @@ fn scene_sky_pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DepthTexture::FORMAT,
             depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::Always),
+            // The built-in triangle emits z = w. When drawn last, the depth
+            // test rejects covered pixels before atmospheric integration.
+            depth_compare: Some(if native_sky {
+                wgpu::CompareFunction::Equal
+            } else {
+                wgpu::CompareFunction::Always
+            }),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
@@ -443,6 +465,26 @@ fn scene_sky_pipeline(
 }
 
 impl SceneRenderer {
+    pub fn forest_stats(&self) -> Option<crate::forest::ForestStats> {
+        self.forest.as_ref().map(|f| f.stats)
+    }
+    /// Allocated forward light capacity, including the four shadow-capable slots.
+    pub fn dynamic_light_capacity(&self) -> usize {
+        self.tiled_lights.capacity()
+    }
+
+    /// Extra light references across all cells before and after shape culling.
+    /// Returns None when the main view directly traverses page masks.
+    pub fn dynamic_light_cell_counts(&self) -> Option<(usize, usize)> {
+        self.tiled_lights.cell_counts()
+    }
+
+    /// Compare compact lists with direct mask traversal on the next frame.
+    /// This does not change the number of lights, their order or their ranges.
+    pub fn set_dynamic_light_lists(&mut self, enabled: bool) {
+        self.tiled_lights.use_lists = enabled;
+    }
+
     /// Creates a `SceneRenderer` configured for `Rgba8UnormSrgb` headless offscreen rendering.
     pub fn new_headless(device: &wgpu::Device) -> Self {
         Self::new(device, wgpu::TextureFormat::Rgba8UnormSrgb)
@@ -451,6 +493,59 @@ impl SceneRenderer {
     /// Fix wave time for an offline comparison, or pass None for the continuously animated surface.
     pub fn set_water_time(&mut self, time: Option<f64>) {
         self.water_time_override = time.filter(|t| t.is_finite());
+    }
+
+    /// Toggle local ripples and foam from rocks on generated rivers.
+    pub fn set_river_wakes(&mut self, enabled: bool) {
+        self.river_wakes = enabled;
+    }
+
+    /// Use the bed-derived velocity field for the generated woodland river.
+    pub fn set_river_current(&mut self, enabled: bool) {
+        self.river_current = enabled;
+    }
+
+    /// Use the reflected scene depth to locate the river's rippled reflections.
+    pub fn set_river_parallax(&mut self, enabled: bool) {
+        self.river_parallax = enabled;
+    }
+
+    /// Toggle visible drops without changing cloud cover, wet surfaces or waves.
+    pub fn set_rain_particles(&mut self, enabled: bool) {
+        self.rain_particles = enabled;
+    }
+
+    /// Toggle droplets at the impact sites of river ripples.
+    pub fn set_river_spray(&mut self, enabled: bool) {
+        self.river_spray = enabled;
+    }
+
+    /// Gather nearby ground and canopy light for generated woodland.
+    pub fn set_forest_bounce(&mut self, enabled: bool) {
+        self.forest_bounce = enabled;
+    }
+
+    /// Resolve nearby shoots in the first sun cascade when its texels
+    /// are fine enough. Coarse foliage still casts shadows when disabled.
+    pub fn set_forest_leaf_shadows(&mut self, enabled: bool) {
+        self.forest_leaf_shadows = enabled;
+    }
+
+    /// Match forest geometry to shadow and reflection resolution and
+    /// simplify grass bends at 8–14.5 m outside telephoto views.
+    /// Enabled by default. Disable to compare the original detail levels.
+    pub fn set_forest_performance(&mut self, enabled: bool) {
+        self.forest_performance = enabled;
+    }
+
+    /// Compare directional canopy transmission with the original wrapped leaf shading.
+    pub fn set_forest_leaf_transmission(&mut self, enabled: bool) {
+        self.forest_leaf_transmission = enabled;
+    }
+
+    /// Isolate the backlit contribution from point and spot lights on foliage.
+    pub fn set_forest_lamp_transmission(&mut self, enabled: bool) {
+        self.forest_lamp_transmission = enabled;
     }
 
     /// Angular half-radius of the single directional emitter in degrees.
@@ -581,7 +676,16 @@ impl SceneRenderer {
     pub fn render_pass_timing(&mut self) -> Option<crate::next_47_gpu_timestamps::ProfileSnapshot> {
         self.profiler.as_mut().map(|p| {
             p.poll();
-            p.snapshot()
+            let mut snapshot = p.snapshot();
+            // The timer retains history for passes that have gone away.
+            // Only advertise work in the latest resolved frame. Keep the
+            // pass history internally for when water comes back into view.
+            snapshot.timings.passes.retain(|stat| {
+                p.last_passes()
+                    .iter()
+                    .any(|sample| sample.pass == stat.pass)
+            });
+            snapshot
         })
     }
     pub fn capture_pool_stats(&self) -> Option<crate::next_56_transient_resources::Snapshot> {
@@ -849,6 +953,8 @@ impl SceneRenderer {
         if transport.is_some() {
             shadow_layout.push(crate::experimental_transport::layout_entry());
         }
+        let tiled_lights = crate::tiled_lights::TiledLights::new(device);
+        shadow_layout.push(crate::tiled_lights::TiledLights::layout());
         let shadow_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Cairn Shadow and transport Bind Group Layout"),
@@ -880,6 +986,7 @@ impl SceneRenderer {
         if let Some(runtime) = &transport {
             shadow_entries.push(runtime.binding());
         }
+        shadow_entries.push(tiled_lights.entry());
         let shadow_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Cairn Shadow and transport Bind Group"),
             layout: &shadow_bind_group_layout,
@@ -899,7 +1006,7 @@ impl SceneRenderer {
         });
 
         let make_sky = |t: &[Option<wgpu::ColorTargetState>]| {
-            scene_sky_pipeline(device, &sky_pipeline_layout, &sky_shader, t)
+            scene_sky_pipeline(device, true, &sky_pipeline_layout, &sky_shader, t)
         };
 
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1209,15 +1316,28 @@ impl SceneRenderer {
         Self {
             texture_streams: None,
             stands: None,
+            forest: None,
             post_fx: crate::experimental_postfx::PostFx::new(device, target_format),
             exposure_ev: 0.0,
             spatial_aa: 1.0,
             spatial_aa_mode_override: None,
             contrast_sharpen_override: None,
+            water_pipelines: Default::default(),
             water: None,
             water_started: std::time::Instant::now(),
             water_time_override: None,
+            river_wakes: true,
+            river_current: true,
+            river_parallax: true,
+            rain_particles: true,
+            river_spray: true,
+            forest_bounce: true,
+            forest_leaf_shadows: true,
+            forest_performance: true,
+            forest_leaf_transmission: true,
+            forest_lamp_transmission: true,
             sky_pipeline,
+            native_sky: true,
             sky_reload,
             sky_layout: sky_pipeline_layout,
             sky_revision: 0,
@@ -1292,6 +1412,8 @@ impl SceneRenderer {
             local_shadow_maps_enabled: true,
             probe_group: None,
             probe_supported: dummy_probe.is_some(),
+            tiled_lights,
+            dummy_atlas: dummy_probe,
             probes_enabled: true,
             planar_enabled: true,
             capture_mesh,
@@ -1322,6 +1444,11 @@ impl SceneRenderer {
         text: anyhow::Result<String>,
     ) -> anyhow::Result<crate::next_49_shader_reload::Change> {
         self.sky_revision = self.sky_revision.saturating_add(1);
+        // Project shaders may write an arbitrary clip depth. Only opt back
+        // into late drawing after the exact built-in source becomes active.
+        let native_sky = text
+            .as_ref()
+            .is_ok_and(|s| s == &crate::forward_source::sky_source());
         self.sky_reload.enqueue("sky", self.sky_revision, text)?;
         let layout = &self.sky_layout;
         let mrt = self.ssr.is_some();
@@ -1332,10 +1459,11 @@ impl SceneRenderer {
                 write_mask: wgpu::ColorWrites::ALL,
             })];
             Ok((
-                scene_sky_pipeline(dev, layout, module, &simple),
+                scene_sky_pipeline(dev, native_sky, layout, module, &simple),
                 mrt.then(|| {
                     scene_sky_pipeline(
                         dev,
+                        native_sky,
                         layout,
                         module,
                         &crate::next_07_screen_reflect::color_targets(true),
@@ -1346,6 +1474,7 @@ impl SceneRenderer {
         .expect("submitted shader revision")
         .outcome?;
         let (single, ssr) = self.sky_reload.active("sky").expect("registered sky");
+        self.native_sky = native_sky;
         self.sky_pipeline = single.clone();
         if let (Some(dst), Some(p)) = (&mut self.ssr, ssr) {
             dst.1 = p.clone();
@@ -1598,6 +1727,48 @@ impl SceneRenderer {
             shading_mode,
             self.show_grid,
         );
+        if self.tiled_lights.update(
+            device,
+            queue,
+            scene,
+            &mut cam_uniform,
+            frame_visible,
+            frame_world,
+        ) {
+            let mut entries = vec![
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&self.shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: crate::next_05_cascade_shadow::BINDING,
+                    resource: self.cascades.receiver.as_entire_binding(),
+                },
+                self.tiled_lights.entry(),
+            ];
+            if let Some(t) = &self.transport {
+                entries.push(t.binding());
+            }
+            if let Some(p) = &self.paged {
+                entries.push(p.entry());
+            }
+            if let Some(l) = &self.local_shadows {
+                entries.extend(l.entries());
+            }
+            if let Some(a) = &self.dummy_atlas {
+                entries.extend(a.entries());
+            }
+            self.shadow_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Expanded forward lights"),
+                layout: &self.world_layout,
+                entries: &entries,
+            });
+            self.probe_group = None;
+        }
         let legacy_bloom = self.bloom_settings.or_else(|| {
             scene
                 .entities
@@ -1657,12 +1828,30 @@ impl SceneRenderer {
 
         // An explicitly tagged marker owns a finite, horizontal optical surface.
         // Old scenes without one stay dry. Keep this pass to one body per view.
-        let water_marker = scene
+        let authored_water = scene
             .entities
             .iter()
             .find(|e| e.tag.eq_ignore_ascii_case("water") && frame_visible(e.id))
             .map(|e| frame_world(e.id))
             .filter(|m| m.is_finite());
+        let water_marker = authored_water.or_else(|| {
+            let vp = glam::Mat4::from_cols_array_2d(&cam_uniform.view_proj);
+            let bank_visible = || {
+                crate::instancing::CullingFrustum::from_view_proj(vp)
+                    .intersects_aabb(glam::vec3(25., -10.5, -163.), glam::vec3(79., -9.5, 163.))
+            };
+            scene.forest.filter(|f| f.river && bank_visible()).map(|_| {
+                glam::Mat4::from_scale_rotation_translation(
+                    glam::Vec3::new(54., 1., 326.),
+                    glam::Quat::IDENTITY,
+                    glam::Vec3::new(
+                        cairn_scene::forest::RIVER_AXIS_X,
+                        cairn_scene::forest::RIVER_LEVEL,
+                        0.,
+                    ),
+                )
+            })
+        });
         let streaming = scene.entities.iter().any(|e| {
             !e.has_mesh_renderer
                 && e.tag.eq_ignore_ascii_case("TextureStreaming")
@@ -1887,6 +2076,29 @@ impl SceneRenderer {
             }
         }
         self.last_irradiance_weight = cam_uniform.sky_color[3];
+        if let Some(settings) = scene.forest.map(|f| f.bounded()) {
+            let forest = self.forest.get_or_insert_with(|| {
+                crate::forest::Forest::new(
+                    device,
+                    queue,
+                    &self.camera_buffer,
+                    &self.cascades,
+                    &self.shadow_view,
+                    &self.shadow_sampler,
+                    &self.world_layout,
+                    self.local_shadows.is_some(),
+                    self.ssr.is_some(),
+                    settings,
+                )
+            });
+            forest.leaf_shadows = self.forest_leaf_shadows;
+            forest.performance = self.forest_performance;
+            forest.lamp_transmission = self.forest_lamp_transmission;
+            forest.local_lights = cam_uniform.debug_flags[1] > 0.;
+            forest.update(device, queue, settings, camera, pose_time as f32);
+        } else {
+            self.forest = None;
+        }
         if !fol_ids.is_empty() && self.stands.is_none() {
             let src = crate::forward_source::runtime_source(
                 self.transport.is_some(),
@@ -1939,17 +2151,31 @@ impl SceneRenderer {
                 f.pipe.update(queue, &Default::default(), pose_time as f32);
             }
         }
-        let draw_clouds = shading_mode == ShadingMode::Shaded
+        // Diffuse GI diagnostics need the same projected cloud shadows as
+        // the shaded forest, with no sky composed over the diagnostic.
+        let project_only = shading_mode == ShadingMode::IndirectDiffuse
+            && self.forest.is_some()
+            && self.forest_bounce;
+        let draw_clouds = (shading_mode == ShadingMode::Shaded || project_only)
             && self.cloud_quality != crate::next_04_cloud_volume::CloudQuality::Off
-            && scene.entities.iter().any(|e| {
-                !e.has_mesh_renderer
-                    && e.tag.eq_ignore_ascii_case("CloudLayer")
-                    && frame_visible(e.id)
-            });
+            && scene
+                .forest
+                .and_then(|f| f.bounded().cloud_cover)
+                .map_or_else(
+                    || {
+                        scene.entities.iter().any(|e| {
+                            !e.has_mesh_renderer
+                                && e.tag.eq_ignore_ascii_case("CloudLayer")
+                                && frame_visible(e.id)
+                        })
+                    },
+                    |cover| cover > 0.,
+                );
         let use_temporal = self.temporal_enabled
             && shading_mode == ShadingMode::Shaded
             && !self.show_grid
             && !self.offline_probes
+            && self.forest.is_none()
             && fol_ids.is_empty()
             && skin_ids.is_empty()
             && water_marker.is_none()
@@ -2439,6 +2665,7 @@ impl SceneRenderer {
         // casters can reuse the atlas. Any uncertainty fails open to a fresh
         // CSM draw. Keep the receiver uniform update above even on a hit.
         let cacheable_csm = cascade_count > 0
+            && self.forest.is_none()
             && frame_valid
             && shading_mode == ShadingMode::Shaded
             && !self.offline_probes
@@ -2503,7 +2730,7 @@ impl SceneRenderer {
                 timestamp_writes: None,
                 multiview_mask: None,
             });
-            if !prepared.is_empty() {
+            if !prepared.is_empty() || self.forest.is_some() {
                 shadow_pass.set_pipeline(&self.shadow_pipeline);
                 shadow_pass.set_vertex_buffer(1, instance_buffer.slice(..));
                 for tile in 0..cascade_count.max(1) {
@@ -2551,11 +2778,77 @@ impl SceneRenderer {
                         };
                         f.draw(&mut shadow_pass, kind, vp, &self.mesh_cache);
                     }
+                    if let Some(f) = &self.forest {
+                        let (vp, group) = if cascade_count > 0 {
+                            (self.cascades.view_proj(tile), 1 + tile)
+                        } else {
+                            (
+                                glam::Mat4::from_cols_array_2d(&cam_uniform.light_view_proj),
+                                0,
+                            )
+                        };
+                        f.draw(
+                            &mut shadow_pass,
+                            vp,
+                            group,
+                            None,
+                            false,
+                            self.cascades.texel_size_world[tile],
+                        );
+                    }
                 }
             }
         }
 
+        let cloud_frame = if draw_clouds {
+            use crate::next_04_cloud_volume::{CloudFrame, CloudVolumePass};
+            let time = self
+                .water_time_override
+                .unwrap_or_else(|| self.water_started.elapsed().as_secs_f64());
+            let frame = match scene.forest {
+                Some(f) => CloudFrame::woodland(self.cloud_quality, time, f),
+                None => CloudFrame::new(
+                    &crate::cloud_layer::CloudLayerParams::scattered_cumulus(),
+                    self.cloud_quality,
+                    time,
+                ),
+            };
+            if let Some(frame) = &frame {
+                let clouds = self.clouds.get_or_insert_with(|| {
+                    CloudVolumePass::new(device, profile.encoder(), &self.camera_buffer)
+                });
+                clouds.upload(queue, frame);
+                if let Some(forest) = &self.forest {
+                    clouds.project(device, &mut profile, forest.sunlight());
+                }
+            }
+            frame
+        } else {
+            self.clouds = None;
+            None
+        };
+        if let Some(forest) = &self.forest {
+            let enabled = shading_mode == ShadingMode::Shaded && cascade_count > 0 && !camera.is_2d;
+            forest.scatter(
+                &mut profile,
+                queue,
+                width,
+                height,
+                enabled,
+                cloud_frame.is_some(),
+            );
+            let diffuse = self.forest_bounce
+                && cascade_count > 0
+                && !camera.is_2d
+                && matches!(
+                    shading_mode,
+                    ShadingMode::Shaded | ShadingMode::IndirectDiffuse
+                );
+            forest.diffuse(&mut profile, queue, diffuse, self.forest_leaf_transmission);
+        }
+
         let mut mirrored_vp = None;
+        let mut reflected_rows = None;
         let reflection_marked = shading_mode == ShadingMode::Shaded
             && self.probes_enabled
             && self.probe_supported
@@ -2579,6 +2872,18 @@ impl SceneRenderer {
         } else {
             None
         };
+        // Keep authored surfaces, mirror selection and temporal policy intact.
+        // The procedural surface still supplies the exact wave phase to rain.
+        let hidden_river = water_marker.is_some()
+            && authored_water.is_none()
+            && mirror.is_none()
+            && shading_mode == ShadingMode::Shaded
+            && !camera.is_2d
+            && self
+                .forest
+                .as_ref()
+                .is_some_and(|forest| forest.river_hidden(camera.position, cluster_view_proj));
+        let water_y = water_y.filter(|_| !hidden_river);
         let optical_y = water_y.or_else(|| mirror.as_ref().map(|m| m.y));
         if authored.is_none() {
             self.probe_group = None;
@@ -2596,8 +2901,11 @@ impl SceneRenderer {
             use crate::scene_reflections::{MirroredDraw, View};
             let orbit = View {
                 device,
+                queue,
+                forest: self.forest.as_ref(),
                 layout: &self.capture_layout,
                 sky: &self.sky_pipeline,
+                native_sky: self.native_sky,
                 mesh: &self.capture_mesh,
                 world: &self.shadow_bind_group,
                 contact: self.contact.binding(),
@@ -2622,7 +2930,7 @@ impl SceneRenderer {
                     }
                 }
                 self.probe_group = None;
-                if let Some(atlas) = orbit.bake(profile.encoder(), &a.set, &draws) {
+                if let Some(atlas) = orbit.bake(&mut profile, &a.set, &draws) {
                     let mut e = vec![
                         wgpu::BindGroupEntry {
                             binding: 0,
@@ -2646,6 +2954,7 @@ impl SceneRenderer {
                     if let Some(local) = &self.local_shadows {
                         e.extend(local.entries());
                     }
+                    e.push(self.tiled_lights.entry());
                     e.extend(atlas.entries());
                     let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("Cairn captured reflection world"),
@@ -2682,12 +2991,33 @@ impl SceneRenderer {
                         material: &d.bindings,
                     })
                     .collect();
-                mirrored_vp = Some(orbit.planar(
-                    profile.encoder(),
+                let (vp, rows) = orbit.planar(
+                    &mut profile,
                     self.planar_surface.as_ref().unwrap(),
                     y,
                     &draws,
-                ));
+                    authored_water.is_none() && mirror.is_none(),
+                );
+                mirrored_vp = Some(vp);
+                reflected_rows = Some(rows);
+            }
+        }
+        if let Some(clouds) = &mut self.clouds {
+            if let (Some(_), Some(forest), Some(surface), Some(rows)) = (
+                &cloud_frame,
+                &self.forest,
+                &self.planar_surface,
+                reflected_rows.clone(),
+            ) {
+                clouds.compose(
+                    device,
+                    profile.encoder(),
+                    &surface.color,
+                    &surface.depth,
+                    Some((&forest.mirror_camera, rows)),
+                );
+            } else {
+                clouds.clear_mirror();
             }
         }
         let settings = if shading_mode == ShadingMode::Shaded {
@@ -2775,10 +3105,11 @@ impl SceneRenderer {
             (self.grain_frame + 1) % 1024
         };
         let grain_seed = self.grain_frame as f32;
-        self.post_fx.set_grade(
+        self.post_fx.set_scene_grade(
             device,
             post_volume
                 .and_then(|v| crate::experimental_postfx::Grade::from_volume(&v, grain_seed)),
+            self.forest.is_some() && shading_mode == ShadingMode::Shaded,
         );
         let previous_view = if self.offline_probes {
             None
@@ -2865,7 +3196,9 @@ impl SceneRenderer {
             multiview_mask: None,
         });
 
-        if !shading_mode.is_surface_debug() {
+        let draw_sky = !shading_mode.is_surface_debug();
+        let sky_last = self.native_sky && self.forest.is_some();
+        if draw_sky && !sky_last {
             pass.set_pipeline(sky_pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
             pass.draw(0..3, 0..1);
@@ -2958,6 +3291,20 @@ impl SceneRenderer {
             }
         }
 
+        if let Some(f) = &mut self.forest {
+            let world = self
+                .probe_group
+                .as_ref()
+                .map_or(&self.shadow_bind_group, |(_, g)| g);
+            f.stats = f.draw(
+                &mut pass,
+                glam::Mat4::from_cols_array_2d(&cam_uniform.view_proj),
+                0,
+                Some(world),
+                reflection_frame.is_some(),
+                0.,
+            );
+        }
         if let Some(f) = &self.stands
             && !f.authored.is_empty()
         {
@@ -2977,6 +3324,11 @@ impl SceneRenderer {
                 glam::Mat4::from_cols_array_2d(&cam_uniform.view_proj),
                 &self.mesh_cache,
             );
+        }
+        if draw_sky && sky_last {
+            pass.set_pipeline(sky_pipeline);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.draw(0..3, 0..1);
         }
         drop(pass);
         profile.finish();
@@ -3034,25 +3386,12 @@ impl SceneRenderer {
                 }),
             );
         }
-        if draw_clouds {
-            let time = self
-                .water_time_override
-                .unwrap_or_else(|| self.water_started.elapsed().as_secs_f64());
-            let layer = crate::cloud_layer::CloudLayerParams::scattered_cumulus();
-            if let Some(frame) =
-                crate::next_04_cloud_volume::CloudFrame::new(&layer, self.cloud_quality, time)
-            {
-                let pass = self.clouds.get_or_insert_with(|| {
-                    crate::next_04_cloud_volume::CloudVolumePass::new(
-                        device,
-                        encoder,
-                        &self.camera_buffer,
-                    )
-                });
-                pass.record(device, queue, encoder, scene_view, depth_view, &frame);
+        if !project_only && let (Some(frame), Some(clouds)) = (&cloud_frame, &mut self.clouds) {
+            if frame.distant(camera, aspect) {
+                clouds.distant_sky(device, encoder, scene_view, depth_view);
+            } else {
+                clouds.compose(device, encoder, scene_view, depth_view, None);
             }
-        } else {
-            self.clouds = None;
         }
         let local_mist = self.volume_enabled
             || scene.entities.iter().any(|e| {
@@ -3096,14 +3435,80 @@ impl SceneRenderer {
         } else {
             self.volume_lights = None;
         }
+        let mut rain_surface = None;
+        // Warm the river variant even if the opening camera faces away.
+        // Culling can then release frame resources without recompiling
+        // shaders when the river enters the frustum again.
+        if (water_marker.is_none() || hidden_river)
+            && shading_mode == ShadingMode::Shaded
+            && scene.forest.is_some_and(|f| f.river)
+        {
+            self.water_pipelines.prepare_river(
+                device,
+                scene_view.texture().format(),
+                self.planar_enabled && camera.position.y > cairn_scene::forest::RIVER_LEVEL + 0.02,
+            );
+        }
         if let Some(marker) = water_marker.filter(|_| shading_mode == ShadingMode::Shaded) {
+            // Axis-aligned authored footprint in world space. Parent scale/translation are respected.
+            let extent = [
+                marker.x_axis.x.abs() + marker.z_axis.x.abs(),
+                marker.x_axis.z.abs() + marker.z_axis.z.abs(),
+            ];
+            let (mut surface, mut settings) = crate::experimental_water::authored_patch(
+                marker.w_axis.y,
+                [marker.w_axis.x, marker.w_axis.z],
+                extent,
+            );
+            if authored_water.is_none() {
+                // The river occupies only a narrow channel within the water patch.
+                for wave in &mut surface.waves {
+                    wave.amplitude *= 0.26;
+                }
+                let f = scene.forest.unwrap().bounded();
+                settings.shore_foam = 0.018;
+                settings.shore_width = 0.075;
+                settings.scatter = [0.048, 0.085, 0.078];
+                settings.extinction = [0.51, 0.29, 0.23];
+                settings.ripple_strength = 0.22 + 0.36 * f.wind + 0.21 * f.rain;
+                settings.roughness = 0.19 + 0.09 * f.rain;
+            }
+            let time = self
+                .water_time_override
+                .unwrap_or_else(|| self.water_started.elapsed().as_secs_f64());
+            if let Some(vp) = mirrored_vp {
+                settings.reflection_view_proj = vp.to_cols_array_2d();
+            }
+            let mut water_uniform =
+                crate::experimental_water::WaterUniform::new(&surface, &settings, time);
+            if let Some(f) = scene.forest {
+                water_uniform.set_rain(f.rain, time);
+                if authored_water.is_none() {
+                    water_uniform.set_river(time, self.river_wakes);
+                    if self.river_parallax
+                        && let Some(rows) = reflected_rows
+                    {
+                        water_uniform.set_mirror_rows(rows);
+                    }
+                    if self.river_current {
+                        water_uniform.set_current(time);
+                    }
+                }
+            }
+            rain_surface = Some(water_uniform);
+        }
+        if let Some(water_uniform) = rain_surface.as_ref().filter(|_| !hidden_river) {
             let hdr = scene_view.texture();
-            if !self
-                .water
-                .as_ref()
-                .is_some_and(|(source, depth, _)| source == hdr && depth == depth_view)
-            {
-                let water = crate::experimental_water::WaterPass::new(
+            // An authored marker can replace the river on the same attachments.
+            // Drop the bindings to the previous forest on that transition.
+            let river = authored_water.is_none();
+            let lighting = self.forest.as_ref().filter(|_| river).map(|forest| {
+                forest.river_lighting(&self.cascades, &self.shadow_view, &self.shadow_sampler)
+            });
+            if !self.water.as_ref().is_some_and(|(source, depth, pass)| {
+                source == hdr && depth == depth_view && pass.is_river() == river
+            }) {
+                let water = crate::experimental_water::WaterPass::with_lighting(
                     device,
                     &self.camera_buffer,
                     depth_view,
@@ -3111,30 +3516,16 @@ impl SceneRenderer {
                         color: hdr,
                         planar: self.planar_surface.as_ref().map(|s| &s.color),
                     },
+                    lighting,
+                    self.planar_surface.as_ref().map(|s| &s.depth),
+                    &mut self.water_pipelines,
                 );
                 self.water = Some((hdr.clone(), depth_view.clone(), water));
-            }
-            // Axis-aligned authored footprint in world space. Parent scale/translation are respected.
-            let extent = [
-                marker.x_axis.x.abs() + marker.z_axis.x.abs(),
-                marker.x_axis.z.abs() + marker.z_axis.z.abs(),
-            ];
-            let (surface, mut settings) = crate::experimental_water::authored_patch(
-                marker.w_axis.y,
-                [marker.w_axis.x, marker.w_axis.z],
-                extent,
-            );
-            let time = self
-                .water_time_override
-                .unwrap_or_else(|| self.water_started.elapsed().as_secs_f64());
-            if let Some(vp) = mirrored_vp {
-                settings.reflection_view_proj = vp.to_cols_array_2d();
+            } else if let (Some((_, _, pass)), Some(light)) = (&mut self.water, lighting) {
+                pass.refresh_river(device, light);
             }
             let pass = &self.water.as_ref().expect("water pass initialized").2;
-            pass.update(
-                queue,
-                &crate::experimental_water::WaterUniform::new(&surface, &settings, time),
-            );
+            pass.update(queue, water_uniform);
             pass.record(encoder, scene_view);
         } else {
             // Release snapshot and old depth view outside authored water scenes.
@@ -3142,6 +3533,23 @@ impl SceneRenderer {
         }
         if blend_late {
             blend(encoder, scene_view);
+        }
+        if let Some(forest) = &self.forest
+            && shading_mode == ShadingMode::Shaded
+            && self.rain_particles
+        {
+            let spray = self.river_spray
+                && authored_water.is_none()
+                && (camera.position.y - cairn_scene::forest::RIVER_LEVEL).abs() < 12.
+                && cairn_scene::forest::bank(camera.position.x, camera.position.z) < 23.;
+            forest.rain(
+                queue,
+                encoder,
+                scene_view,
+                depth_view,
+                rain_surface.as_ref(),
+                spray,
+            );
         }
         // Effects are authored rather than injecting spray/motes in every scene. Sim once per view-frame.
         let mut emit: Vec<_> = scene

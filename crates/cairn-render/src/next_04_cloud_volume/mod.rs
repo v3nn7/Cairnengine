@@ -49,6 +49,8 @@ pub struct CloudFrame {
     march: [f32; 4],
     // The existing CPU profiles have breakpoints at integer percentages.
     profile: [[f32; 4]; 26],
+    // Landscape cloud profile, rain fraction, reserved.
+    landscape: [f32; 4],
 }
 
 impl CloudFrame {
@@ -124,7 +126,59 @@ impl CloudFrame {
                 light as f32,
             ],
             profile,
+            landscape: [0.; 4],
         })
+    }
+
+    /// Shallow convective layer. Keep primary samples closer together at
+    /// low elevations without increasing the selected quality budget.
+    pub(crate) fn woodland(
+        quality: CloudQuality,
+        seconds: f64,
+        forest: cairn_scene::ForestSettings,
+    ) -> Option<Self> {
+        let f = forest.bounded();
+        let mut layer = CloudLayerParams::scattered_cumulus();
+        layer.base_altitude = 1250.;
+        layer.top_altitude = 2170.;
+        layer.coverage = f.cloud_cover.unwrap_or_else(|| f.rain_cloud_cover());
+        layer.detail_erosion = 0.52;
+        layer.weather_scale = 6850.;
+        layer.density_multiplier = 0.096;
+        layer.wind_velocity *= f.wind;
+        let mut frame = Self::new(&layer, quality, seconds)?;
+        frame.landscape = [1., f.rain, 0., 0.];
+        Some(frame)
+    }
+
+    /// Only sky misses can see the layer if the entire frustum lies
+    /// inside the inner sphere. A bounding ball also covers camera pitch.
+    pub(crate) fn distant(&self, camera: &cairn_scene::FlyCamera, aspect: f32) -> bool {
+        if self.landscape[0] == 0.
+            || self.march[2] > 36.
+            || camera.is_2d
+            || self.layer[2] <= 0.
+            || camera.far <= 0.
+        {
+            return false;
+        }
+        let t = (0.5 * camera.fov_y_radians).tan();
+        let corner = camera.far * (1. + t * t * (1. + aspect * aspect)).sqrt();
+        let p = camera.position;
+        // Bound altitude without subtracting two large Earth radii.
+        let side = glam::vec2(p.x, p.z).length() + corner;
+        let height = p.y + corner;
+        let radius = self.layer[2] + height;
+        radius > 0. && height + side * side / (2. * radius) < self.march[0] - 1.
+    }
+
+    fn for_water(mut self) -> Self {
+        // Perturbed water normals and the reduced target already filter
+        // small billows. Keep the same wind, shape, opacity and lighting.
+        self.march[2] = (self.march[2] * 0.55).max(16.);
+        self.march[2] = self.march[2].round();
+        self.march[3] = (self.march[3] * 0.5).max(2.);
+        self
     }
 }
 

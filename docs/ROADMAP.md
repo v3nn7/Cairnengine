@@ -20,7 +20,8 @@ Status legend: `[x]` implemented & tested · `[~]` partial / foundational · `[ 
 - [x] Windowed & headless (`new_headless`, `render_to_png`, `readback_texture_rgba`)
 - [x] Cook-Torrance GGX PBR (`InstanceRaw` roughness/metallic/ao/normal_map)
 - [x] Directional sun shadow map (2048×2048 `Depth32Float`, 3×3 PCF)
-- [x] Local real-time Point/Spot lights (up to 4)
+- [x] Dynamic tiled Point/Spot lighting (GPU buffer grows on demand, first 4 eligible for atlas shadows and volumetrics)
+- [x] [Alder Vale](../examples/alder-vale/README.md) procedural woodland with instancing, three tree LODs, understory, wind, rain, terrain and river reflections
 - [x] Shading modes (`Shaded`, `Wireframe`, `Shaded+Wire`, `Unlit`, `Normals`)
 - [x] Atmospheric fullscreen sky (`sky.wgsl`) & ACES tone mapping
 - [x] `RenderGraph` (`render_graph.rs`) & `TransientImagePool` (`transient_pool.rs`)

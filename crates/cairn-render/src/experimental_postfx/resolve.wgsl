@@ -14,7 +14,7 @@ struct Grade {
     balance: vec4f,   // white balance * color filter; w = 1 when any grading is active
     color: vec4f,     // contrast, saturation, hue rotation in radians, tone curve
     tone: vec4f,      // lift, 1/gamma, gain, film grain
-    noise: vec4f,     // grain offset in x; yzw unused
+    noise: vec4f,     // grain offset in x, vegetation coverage filter in y
 }
 @group(1) @binding(0) var<uniform> grade: Grade;
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
@@ -205,6 +205,16 @@ fn spatial_aa(p: vec2i, center: vec3f) -> vec3f {
     let slope = 2.0 * min(t.x, t.y);
     let weight = mix(0.8, 0.5, smoothstep(0.5, 1.0, slope));
     let smoothed = mix(center, along, weight * edge * gate);
+    if grade.noise.y > 0.0 && params.gain > 0.0 {
+        // A blade or isolated leaf can occupy only a fraction of a sample.
+        // Estimate its coverage from the existing 3x3 neighbourhood. Reduce
+        // the extra blend at continuous edges with a coherent Sobel normal.
+        let ring=(2.0*(n+s+w+e)+a+b+c+d)/12.0;
+        let impulse=smoothstep(0.06,0.42,abs(ring-m)/span);
+        let coverage=gate*impulse*(1.0-edge);
+        let neighborhood=(mean*8.0+nw+ne+sw+se)/12.0;
+        return mix(smoothed,neighborhood,0.53*coverage);
+    }
     return mix(smoothed, mean, 0.14 * detail * gate);
 }
 

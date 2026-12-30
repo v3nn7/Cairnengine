@@ -90,6 +90,12 @@ pub fn source(probes: bool) -> String {
 /// old single-map path remains usable if a camera/atlas fit is unavailable.
 pub fn runtime_source(probes: bool, local: bool) -> String {
     let mut scene = source(probes);
+    scene.push_str(include_str!("tiled_lights.wgsl"));
+    patch(
+        &mut scene,
+        "var lit = sunlight + diffuse_indirect + ibl_spec;",
+        "var lit = sunlight + diffuse_indirect + ibl_spec + tiled_lighting(in.world_pos,n,v,base_color,metallic,roughness);",
+    );
     patch(
         &mut scene,
         "let map_shadow = transport_sun_shadow(in.light_clip_pos, camera.light_view_proj, cross(dx, dy), camera.sun_dir.w);",

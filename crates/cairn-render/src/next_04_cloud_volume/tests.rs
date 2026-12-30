@@ -27,6 +27,7 @@ fn validate_shaders_and_uniform_layout() {
             offset_of!(CloudFrame, weather),
             offset_of!(CloudFrame, march),
             offset_of!(CloudFrame, profile),
+            offset_of!(CloudFrame, landscape),
         ]
     );
 }
@@ -106,6 +107,76 @@ fn quality_changes_only_the_two_step_limits() {
         prev.march[2..].copy_from_slice(&next.march[2..]);
         assert_eq!(bytemuck::bytes_of(&prev), bytemuck::bytes_of(&next));
     }
+}
+
+#[test]
+fn woodland_preserves_cloud_shape_in_the_lower_cost_reflection() {
+    use cairn_scene::ForestSettings;
+    let mut f = ForestSettings::default();
+    let frame = |settings| CloudFrame::woodland(CloudQuality::Medium, 15., settings);
+    assert!(CloudFrame::woodland(CloudQuality::Off, 15., f).is_none());
+    let dry = frame(f).unwrap();
+    f.rain = 0.8;
+    let wet = frame(f).unwrap();
+    assert!(wet.shape[0] > dry.shape[0]);
+    assert_eq!(dry.landscape, [1., 0., 0., 0.]);
+    f.cloud_cover = Some(0.);
+    assert!(frame(f).is_none());
+    f.cloud_cover = Some(0.6);
+    f.wind = 0.;
+    let fixed = frame(f).unwrap();
+    assert_eq!(fixed.shape[0], 0.6);
+    assert_eq!(&fixed.weather[..2], &[0., 0.]);
+    for quality in [
+        CloudQuality::Low,
+        CloudQuality::Medium,
+        CloudQuality::High,
+        CloudQuality::Ultra,
+    ] {
+        let main = CloudFrame::woodland(quality, 2., f).unwrap();
+        let mut reflected = main.for_water();
+        assert!(reflected.march[2] < main.march[2]);
+        assert!(reflected.march[3] <= main.march[3]);
+        assert_eq!(reflected.march[2].fract(), 0.);
+        reflected.march = main.march;
+        assert_eq!(bytemuck::bytes_of(&main), bytemuck::bytes_of(&reflected));
+    }
+}
+
+#[test]
+fn reduced_clouds_require_all_visible_geometry_below_the_layer() {
+    use cairn_scene::FlyCamera;
+    let cam = FlyCamera::default();
+    let f = CloudFrame::woodland(CloudQuality::Medium, 0., Default::default()).unwrap();
+    assert!(f.distant(&cam, 1.78));
+    for miss in [
+        FlyCamera {
+            far: 1400.,
+            ..cam.clone()
+        },
+        FlyCamera {
+            position: glam::Vec3::Y * 800.,
+            ..cam.clone()
+        },
+        FlyCamera {
+            position: glam::Vec3::X * 100_000.,
+            ..cam.clone()
+        },
+        FlyCamera {
+            is_2d: true,
+            ..cam.clone()
+        },
+    ] {
+        assert!(!f.distant(&miss, 1.78));
+    }
+    assert!(!f.distant(&cam, 6.0));
+    let high = CloudFrame::woodland(CloudQuality::High, 0., Default::default()).unwrap();
+    assert!(!high.distant(&cam, 1.78));
+    assert!(
+        !CloudFrame::new(&CloudLayerParams::default(), CloudQuality::Medium, 0.)
+            .unwrap()
+            .distant(&cam, 1.78)
+    );
 }
 
 #[test]

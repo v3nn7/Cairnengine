@@ -87,9 +87,9 @@ pub struct CameraUniform {
     pub sky_color: [f32; 4],
     /// `[shading_mode, point_light_count, refl_box_count, show_grid]`
     pub debug_flags: [f32; 4],
-    /// Up to 4 active point/spot lights: `[world_x, world_y, world_z, range]`.
+    /// Primary point/spot slots `[world_x, world_y, world_z, range]`. Extras use tiled storage.
     pub point_light_pos: [[f32; 4]; 4],
-    /// Up to 4 active point/spot lights: `[r, g, b, intensity]`.
+    /// Colors for the primary point/spot slots `[r, g, b, intensity]`.
     pub point_light_color: [[f32; 4]; 4],
     /// Inverse model matrices for up to 16 scene reflector boxes (unit cube `[-0.5, 0.5]^3` in local space).
     pub refl_box_inv: [[[f32; 4]; 4]; 16],
@@ -137,7 +137,7 @@ impl CameraUniform {
             if light_count >= 4 {
                 break;
             }
-            if !scene.is_effectively_visible(ent.id) {
+            if ent.light.is_none() || !scene.is_effectively_visible(ent.id) {
                 continue;
             }
             if let Some(light) = &ent.light
@@ -159,8 +159,8 @@ impl CameraUniform {
         let mut refl_box_color = [[0.0_f32; 4]; 16];
         let mut refl_count = 0usize;
         for ent in &scene.entities {
-            if !scene.is_effectively_visible(ent.id) {
-                continue;
+            if refl_count >= 16 {
+                break;
             }
             if ent.has_mesh_renderer
                 && !ent.tag.eq_ignore_ascii_case("water")
@@ -171,8 +171,8 @@ impl CameraUniform {
                 && ent.mesh_path.as_deref().is_none_or(|path| path.trim().is_empty())
                 // Panes neither block light nor reflect as solid boxes.
                 && ent.opacity >= 1.0
-                && refl_count < 16
                 && ent.scale.y > 0.15
+                && scene.is_effectively_visible(ent.id)
             {
                 let model = scene.world_matrix(ent.id);
                 let inv = model.inverse();

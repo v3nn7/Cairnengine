@@ -295,6 +295,18 @@ fn headless_fast_approximate_aa() {
     let raw_checker = render_pattern(&mut fx, &checker, Settings::default());
     fx.set_spatial_aa_mode(SpatialAaMode::Tangent);
     let tangent = render_pattern(&mut fx, &diagonal, Settings::default());
+    let lit = Settings::filmic(0.);
+    let impulses = render_pattern(&mut fx, &checker, lit);
+    let lit_flat = render_pattern(&mut fx, &flat, lit);
+    let lit_edge = render_pattern(&mut fx, &straight, lit);
+    fx.set_scene_grade(&gpu.device, None, true);
+    let filtered = render_pattern(&mut fx, &checker, lit);
+    assert!(filtered[40][0] < impulses[40][0]);
+    assert!(filtered[41][0] > impulses[41][0]);
+    assert_eq!(lit_flat, render_pattern(&mut fx, &flat, lit));
+    assert_eq!(lit_edge, render_pattern(&mut fx, &straight, lit));
+    fx.set_grade(&gpu.device, None);
+    assert_eq!(impulses, render_pattern(&mut fx, &checker, lit));
     fx.set_spatial_aa_mode(SpatialAaMode::FastApproximate);
     let fast = render_pattern(&mut fx, &diagonal, Settings::default());
     println!(

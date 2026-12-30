@@ -1,0 +1,7 @@
+{
+  "name": "Alder Vale",
+  "engine_version": "0.1.5",
+  "version": "0.1.0",
+  "entry_scene": "valley.cairn",
+  "description": "A rolling river valley with windblown woodland and filtered sunlight."
+}

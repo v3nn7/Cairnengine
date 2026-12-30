@@ -1,6 +1,7 @@
 //! Standalone, above-water raster pass. See README.md for scheduling and costs.
 
 mod pass;
+pub(crate) use pass::{RiverLighting, WaterPipelines};
 pub use pass::{WaterInput, WaterPass};
 
 use crate::water_surface::WaterSurface;
@@ -9,8 +10,31 @@ use bytemuck::{Pod, Zeroable};
 pub const WATER_WGSL: &str = concat!(
     include_str!("../experimental_atmosphere/atmosphere.wgsl"),
     "\n",
+    include_str!("rain_grid.wgsl"),
+    "\n",
     include_str!("water.wgsl")
 );
+// Use the same receiver declaration and filtering functions as the forest.
+// Standalone and authored water retain their original bind group contract.
+fn river_source() -> String {
+    [
+        WATER_WGSL,
+        r#"
+@group(1) @binding(0) var shadow_map: texture_depth_2d;
+@group(1) @binding(1) var shadow_sampler: sampler_comparison;
+@group(1) @binding(4) var coverage_sampler: sampler;
+@group(1) @binding(5) var air_field: texture_3d<f32>;
+@group(1) @binding(6) var<uniform> mist_frame: MistFrame;
+@group(1) @binding(7) var sunlight_map: texture_2d<f32>;
+"#,
+        include_str!("../experimental_transport/sun.wgsl"),
+        crate::next_05_cascade_shadow::WGSL,
+        include_str!("../forest/light.wgsl"),
+        include_str!("current.wgsl"),
+        include_str!("river.wgsl"),
+    ]
+    .join("\n")
+}
 pub const GRID_SEGMENTS: u16 = 128;
 pub const MAX_WAVES: usize = 8;
 
@@ -89,7 +113,7 @@ pub(crate) fn authored_patch(
 struct Wave {
     // Direction XZ, wavenumber, angular phase at the origin.
     phase: [f32; 4],
-    // Vertical and horizontal amplitudes in meters, two unused lanes.
+    // Vertical and horizontal amplitudes in meters. Wave 0 packs rain in zw.
     amplitude: [f32; 4],
 }
 
@@ -119,6 +143,46 @@ fn finite(x: f32, fallback: f32) -> f32 {
 }
 
 impl WaterUniform {
+    /// Generated channel only. Pack flow and bend coefficients into spare
+    /// wave lanes so the authored water ABI and Gerstner phases stay intact.
+    pub(crate) fn set_river(&mut self, seconds: f64, wakes: bool) {
+        let time = if seconds.is_finite() { seconds } else { 0. };
+        self.waves[1].amplitude[2..].copy_from_slice(&[1., phase(time, 5.4, 0.)]);
+        self.waves[4].amplitude[2..].copy_from_slice(&[f32::from(wakes), phase(time, 2.15, 0.)]);
+        for (wave, bend) in self.waves[2..4]
+            .iter_mut()
+            .zip(cairn_scene::forest::RIVER_BENDS)
+        {
+            wave.amplitude[2..].copy_from_slice(&bend);
+        }
+    }
+    /// First row and exclusive end of the reflected strip in one exact f32
+    /// integer. The mirror is at most 1280 high. Zero selects the old lookup.
+    pub(crate) fn set_mirror_rows(&mut self, rows: std::ops::Range<u32>) {
+        if rows.start < rows.end && rows.end < 4096 {
+            self.waves[5].amplitude[3] = (rows.start + rows.end * 4096) as f32;
+        }
+    }
+
+    /// Overlapping phases restart at zero weight. Reduce time in f64
+    /// so slow river motion remains smooth after a long play session.
+    pub(crate) fn set_current(&mut self, seconds: f64) {
+        let t = if seconds.is_finite() { seconds } else { 0. };
+        self.waves[6].amplitude[2..].copy_from_slice(&[1., (t.rem_euclid(2.8) / 2.8) as f32]);
+        self.waves[7].amplitude[2..]
+            .copy_from_slice(&[(t.rem_euclid(1.7) / 1.7) as f32, phase(t, 1.3, 0.)]);
+    }
+    /// Keep a subcycle clock separate from the repeat index for stable precision.
+    pub(crate) fn set_rain(&mut self, rain: f32, seconds: f64) {
+        self.waves[0].amplitude[2] = finite(rain, 0.).clamp(0., 1.);
+        let cycles = if seconds.is_finite() {
+            seconds.rem_euclid(640.) * 1.6
+        } else {
+            0.
+        };
+        self.waves[0].amplitude[3] = cycles.fract() as f32;
+        self.waves[5].amplitude[2] = cycles.floor() as f32;
+    }
     /// Uploads the first eight valid waves in order. Caps total horizontal
     /// compression at 0.98 to avoid folds on a single-sided raster mesh.
     pub fn new(surface: &WaterSurface, settings: &WaterSettings, seconds: f64) -> Self {

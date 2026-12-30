@@ -2,6 +2,19 @@
 
 All notable changes to **Cairn Engine** will be documented in this file.
 
+## [0.1.5] - 2026-12-30
+
+### Forests and lighting
+- Create a forest landscape in the editor and adjust the terrain, tree density, undergrowth, river, rain and wind. Existing scenes keep their current settings until a forest is added.
+- Explore the [Alder Vale example](examples/alder-vale/README.md) with three tree families, layered grass, ferns, flowering shrubs and distant hills. The walking controller follows the terrain and checks nearby trunks.
+- Added wind-driven foliage, cloud shadows, light scattered through mist and leaves, and local diffuse lighting. The generated river follows the terrain and includes planar reflections, currents, wakes around rocks and rain impacts.
+- The main view grows its local light buffer with the scene and culls lights in screen and depth cells. The first four lights retain the dedicated shadow and volumetric slots. Mirror views still use those four lights.
+- Reduced the geometry used for reflections and shadow maps, simplified distant grass bends and changed the draw order of distant terrain to reduce overdraw. The forest example includes a six-route playback benchmark with per-frame GPU timings.
+
+### Notes
+- Distant hills are visual scenery. Their tree shadows are approximations. The playable forest does not add general rigid-body collision to every plant.
+- The procedural example and its capture tools are in the source distribution. The editor and runtime include the forest renderer and its materials.
+
 ## [0.1.4] - 2026-12-26
 
 ### Added and improved

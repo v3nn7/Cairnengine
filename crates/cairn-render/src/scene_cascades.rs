@@ -15,6 +15,7 @@ pub(crate) struct SceneCascades {
     pub receiver: wgpu::Buffer,
     tiles: Vec<AtlasRect>,
     frame_matrices: Vec<glam::Mat4>,
+    pub texel_size_world: [f32; csm::MAX_CASCADES],
     views: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     pub settings: csm::Settings,
     pub enabled: bool,
@@ -66,6 +67,7 @@ impl SceneCascades {
             .collect();
         Self {
             frame_matrices: Vec::new(),
+            texel_size_world: [0.; csm::MAX_CASCADES],
             tiles,
             views,
             receiver: buffer("Cairn cascade receiver", csm::UNIFORM_BYTES),
@@ -90,8 +92,10 @@ impl SceneCascades {
             })
             .flatten();
         self.frame_matrices.clear();
+        self.texel_size_world.fill(0.);
         if let Some(frame) = frame {
             for ((b, _), slice) in self.views.iter().zip(frame.cascades()) {
+                self.texel_size_world[slice.index] = slice.texel_size_world;
                 self.frame_matrices.push(slice.light_view_proj);
                 let mut c = *main;
                 c.light_view_proj = slice.light_view_proj.to_cols_array_2d();

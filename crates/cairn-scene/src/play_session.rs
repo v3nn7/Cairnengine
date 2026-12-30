@@ -544,7 +544,27 @@ fn resolve_player_collision_excluding(
     exclude: Option<u64>,
 ) -> Vec3 {
     let prev_feet = prev_y - eye_height;
-    let mut support_y = 0.0_f32;
+    // The tree jitter grid is also a broad phase. Only the nine neighbouring
+    // cells can touch the capsule, regardless of the total forest population.
+    if let Some(f) = scene.forest.map(|f| f.bounded()) {
+        let ix = (pos.x / 4.).floor() as i32;
+        let iz = (pos.z / 4.).floor() as i32;
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                if let Some([x, y, z, h]) = f.tree(ix.saturating_add(dx), iz.saturating_add(dz))
+                    && pos.y > y
+                    && pos.y - eye_height < y + h * 0.78
+                {
+                    let delta = Vec3::new(pos.x - x, 0., pos.z - z);
+                    let radius = PLAYER_HALF_W + 0.014 * h;
+                    if delta.length_squared() < radius * radius {
+                        pos += delta.try_normalize().unwrap_or(Vec3::X) * radius - delta;
+                    }
+                }
+            }
+        }
+    }
+    let mut support_y = scene.forest.map_or(0.0, |f| f.ground(pos.x, pos.z));
 
     for ent in &scene.entities {
         if Some(ent.id) == exclude || !scene.is_effectively_visible(ent.id) {
@@ -932,6 +952,34 @@ mod tests {
             },
         );
         assert!(player(&scene).position.distance(after) < 1e-4);
+    }
+
+    #[test]
+    fn forest_collision_follows_the_bed_and_pushes_out_of_trunks() {
+        let mut scene = Scene::default_demo();
+        scene.entities.clear();
+        let f = crate::ForestSettings::default();
+        scene.forest = Some(f);
+        let settle = |x: f32, z: f32| {
+            let y = f.ground(x, z) + 1.05;
+            let mut grounded = false;
+            let mut velocity = -2.;
+            let p = resolve_player_collision(
+                Vec3::new(x, y, z),
+                y + 0.1,
+                1.7,
+                &mut velocity,
+                &mut grounded,
+                &scene,
+            );
+            assert!(grounded && velocity == 0.);
+            assert!((p.y - f.ground(p.x, p.z) - 1.7).abs() < 1e-4);
+            p
+        };
+        assert!(settle(55., 0.).y < crate::forest::RIVER_LEVEL + 1.7);
+        let [x, _, z, _] = (5..40).find_map(|i| f.tree(i, 2)).unwrap();
+        let p = settle(x, z);
+        assert!((p.x - x).hypot(p.z - z) > PLAYER_HALF_W);
     }
 
     #[test]

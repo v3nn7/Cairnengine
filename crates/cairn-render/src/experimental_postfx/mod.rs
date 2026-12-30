@@ -281,7 +281,17 @@ impl PostFx {
 
     /// Affects the scene-linear filmic path only, like sharpening.
     pub fn set_grade(&mut self, device: &wgpu::Device, grade: Option<Grade>) {
-        let uniform = Grade::uniform(grade);
+        self.set_scene_grade(device, grade, false);
+    }
+
+    pub(crate) fn set_scene_grade(
+        &mut self,
+        device: &wgpu::Device,
+        grade: Option<Grade>,
+        vegetation: bool,
+    ) {
+        let mut uniform = Grade::uniform(grade);
+        uniform[3][1] = if vegetation { 1. } else { 0. };
         if self.grade.0 != uniform {
             self.grade = (uniform, Grade::bind(device, &self.pipeline, &uniform));
         }

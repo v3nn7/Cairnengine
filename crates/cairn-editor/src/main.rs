@@ -2515,7 +2515,10 @@ fn render_frame(state: &mut EditorState) {
             1.0
         };
         state.camera.update(&cam_input, dt * boost);
-        state.camera.position.y = state.camera.position.y.max(0.25);
+        let floor = state.scene.forest.map_or(0., |f| {
+            f.ground(state.camera.position.x, state.camera.position.z)
+        });
+        state.camera.position.y = state.camera.position.y.max(floor + 0.25);
     }
     state.mouse_delta = GVec2::ZERO;
 
@@ -2855,6 +2858,7 @@ fn build_editor_ui(state: &mut EditorState) {
     let mut inspector_drawn = false;
     let mut asset_drop_before = None;
     let mut scene_look: Option<(lookdev::Look, bool)> = None;
+    let mut forest_change = None;
     if !ctx.io.mouse_down[ImMouseButton::Left as usize] {
         state.lighting_drag = false;
     }
@@ -2972,6 +2976,20 @@ fn build_editor_ui(state: &mut EditorState) {
                 }
                 if menu_item(ctx, "Post-processing (whole scene)", false) {
                     action_post = true;
+                }
+                if menu_item(ctx, "Forest landscape...", state.scene.forest.is_some())
+                    && !state.is_playing
+                {
+                    state.lighting = true;
+                    if state.scene.forest.is_none() && state.document.active.is_some() {
+                        forest_change = Some(Some(cairn_scene::ForestSettings {
+                            horizon: true,
+                            cloud_cover: Some(
+                                cairn_scene::ForestSettings::default().rain_cloud_cover(),
+                            ),
+                            ..Default::default()
+                        }));
+                    }
                 }
                 if menu_item(ctx, "Procedural Cairn Stack", false) {
                     action_spawn_cairn = true;
@@ -4754,9 +4772,183 @@ fn build_editor_ui(state: &mut EditorState) {
             color_edit3(ctx, "Ambient", &mut next.ambient);
             color_edit3(ctx, "Sky / fog", &mut next.sky);
             ctx.spacing();
+            cairn_rimgui::eyebrow(ctx, "LOCAL LIGHTS", "Auto");
+            text_disabled(
+                ctx,
+                &format!(
+                    "{} GPU slots allocated",
+                    state.scene_renderer.dynamic_light_capacity()
+                ),
+            );
+            text_disabled(ctx, "First 4 eligible for shadows");
+            ctx.spacing();
             cairn_rimgui::eyebrow(ctx, "POST-PROCESSING", "Whole scene");
             if button(ctx, "Edit look and presets") {
                 action_post = true;
+            }
+            ctx.spacing();
+            cairn_rimgui::eyebrow(ctx, "FOREST", "768 m");
+            if let Some(mut f) = state.scene.forest {
+                text_disabled(ctx, "Preview in Scene view");
+                let grove_y = f.ground(-13.5, -13.) + 1.58;
+                let mut view = None;
+                if small_button(ctx, "Ridge") {
+                    view = Some((Vec3::new(8., 23., 9.), Vec3::new(-41., -1., -116.), 43_f32));
+                }
+                ctx.same_line();
+                if small_button(ctx, "Grove") {
+                    view = Some((
+                        Vec3::new(-13.5, grove_y, -13.),
+                        Vec3::new(-4., grove_y - 3.8, -34.),
+                        63.,
+                    ));
+                }
+                if f.river {
+                    ctx.same_line();
+                    if small_button(ctx, "River") {
+                        view = Some((Vec3::new(55., -3.2, 67.), Vec3::new(59., -10., 21.), 48.));
+                    }
+                }
+                ctx.same_line();
+                if small_button(ctx, "Woodland") {
+                    let y = f.ground(-31., -19.) + 1.58;
+                    view = Some((
+                        Vec3::new(-31., y, -19.),
+                        Vec3::new(-10., y - 1.8, -13.),
+                        58.,
+                    ));
+                }
+                if small_button(ctx, "Valley") {
+                    view = Some((Vec3::new(8., 52., 9.), Vec3::new(-41., 23., -160.), 39.));
+                }
+                if f.river {
+                    ctx.same_line();
+                    if small_button(ctx, "Shallows") {
+                        let level = cairn_scene::forest::RIVER_LEVEL;
+                        let eye_y = f.ground(54., 7.).max(level) + 1.3;
+                        view = Some((Vec3::new(54., eye_y, 7.), Vec3::new(53., level, 0.), 55.));
+                    }
+                    ctx.same_line();
+                    if small_button(ctx, "Golden bend") {
+                        use cairn_render::forest::sun_shower::{GOLDEN_BEND, river_flight};
+                        let (eye, aim, fov) = river_flight(GOLDEN_BEND);
+                        view = Some((Vec3::from(eye), Vec3::from(aim), fov));
+                    }
+                }
+                if let Some((eye, aim, fov)) = view {
+                    let forward = (aim - eye).normalize();
+                    state.center_tab = CenterTab::Scene;
+                    state.camera.is_2d = false;
+                    state.camera.position = eye;
+                    state.camera.yaw = forward.z.atan2(forward.x);
+                    state.camera.pitch = forward.y.asin();
+                    state.camera.fov_y_radians = fov.to_radians();
+                }
+                if let Some(s) = state.scene_renderer.forest_stats() {
+                    text_disabled(
+                        ctx,
+                        &format!("{} / {} trees in view", s.visible_trees, s.trees),
+                    );
+                    if s.outline_trees > 0 {
+                        text_disabled(ctx, &format!("{} distant silhouettes", s.outline_trees));
+                    }
+                    text_disabled(
+                        ctx,
+                        &format!("{} young shrub clumps in view", s.visible_thickets),
+                    );
+                    text_disabled(
+                        ctx,
+                        &format!("{} ferns ({} close)", s.visible_ferns, s.detailed_ferns),
+                    );
+                    text_disabled(
+                        ctx,
+                        &format!(
+                            "{} brambles ({} close)",
+                            s.visible_brambles, s.detailed_brambles
+                        ),
+                    );
+                    text_disabled(
+                        ctx,
+                        &format!(
+                            "{} grass patches ({} distant)",
+                            s.grass_patches.iter().sum::<u32>(),
+                            s.grass_patches[0]
+                        ),
+                    );
+                    text_disabled(
+                        ctx,
+                        &format!("{} draws, {} triangles", s.draws, s.triangles),
+                    );
+                }
+                text(ctx, &format!("Seed {}", f.seed));
+                if small_button(ctx, "New seed") {
+                    f.seed = f.seed.wrapping_add(1);
+                }
+                ctx.same_line();
+                if small_button(ctx, "River on/off") {
+                    f.river = !f.river;
+                }
+                for (field, label, max) in [
+                    (&mut f.density, "Trees", 1.),
+                    (&mut f.understory, "Ground cover", 1.),
+                    (&mut f.relief, "Hills", 1.6),
+                ] {
+                    if small_button(ctx, &format!("-##{label}")) {
+                        *field = (*field - 0.1).max(0.);
+                    }
+                    ctx.same_line();
+                    if small_button(ctx, &format!("+##{label}")) {
+                        *field = (*field + 0.1).min(max);
+                    }
+                    ctx.same_line();
+                    text(ctx, &format!("{label}  {:.0}%", *field * 100.));
+                }
+                slider_float(ctx, "Wind", &mut f.wind, 0., 1.5);
+                slider_float(ctx, "Rain", &mut f.rain, 0., 1.);
+                slider_float(ctx, "Canopy mist", &mut f.mist, 0., 2.);
+                if let Some(cover) = &mut f.cloud_cover {
+                    slider_float(ctx, "Cloud cover", cover, 0., 1.);
+                    if small_button(ctx, "Follow CloudLayer marker") {
+                        f.cloud_cover = None;
+                    }
+                } else if small_button(ctx, "Set cloud cover") {
+                    f.cloud_cover = Some(f.rain_cloud_cover());
+                }
+                let range_label = if f.horizon {
+                    "Detail distance"
+                } else {
+                    "Distance"
+                };
+                slider_float(ctx, range_label, &mut f.view_distance, 48., 500.);
+                let hills_label = if f.horizon {
+                    "Hide distant hills"
+                } else {
+                    "Show distant hills"
+                };
+                if small_button(ctx, hills_label) {
+                    f.horizon = !f.horizon;
+                }
+                if small_button(ctx, "Apply sun shower") {
+                    use cairn_render::forest::sun_shower;
+                    next.direction = sun_shower::direction();
+                    next.sun = sun_shower::SUN;
+                    next.ambient = sun_shower::AMBIENT;
+                    next.sky = sun_shower::SKY;
+                    sun_shower::weather(&mut f);
+                    preset = true;
+                }
+                if Some(f) != state.scene.forest {
+                    forest_change = Some(Some(f));
+                }
+                if button(ctx, "Remove forest") {
+                    forest_change = Some(None);
+                }
+            } else if button(ctx, "Create forest landscape") {
+                forest_change = Some(Some(cairn_scene::ForestSettings {
+                    horizon: true,
+                    cloud_cover: Some(cairn_scene::ForestSettings::default().rain_cloud_cover()),
+                    ..Default::default()
+                }));
             }
             ctx.end_disabled();
             if !editable {
@@ -5711,6 +5903,20 @@ fn build_editor_ui(state: &mut EditorState) {
             LogLevel::Info,
             "Model assets scheduled to reload from disk.",
         );
+    }
+    if let Some(forest) = forest_change
+        && !state.is_playing
+        && state.document.active.is_some()
+    {
+        if !state.lighting_drag {
+            state.push_undo();
+        }
+        state.lighting_drag = state.im_ctx.io.mouse_down[ImMouseButton::Left as usize];
+        state.scene.forest = forest;
+        // A weather preset changes the sun and precipitation as one edit.
+        if let Some((look, _)) = scene_look.take() {
+            look.write(&mut state.scene);
+        }
     }
     if let Some((look, preset)) = scene_look {
         if !state.lighting_drag || preset {

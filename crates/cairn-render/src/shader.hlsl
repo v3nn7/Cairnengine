@@ -294,7 +294,7 @@ float4 fs_main(VertexOutput input) : SV_Target0
         + specular * direct_radiance
         + ibl_spec;
 
-    // Real-time local Point / Spot lights (up to 4)
+    // The four legacy slots. Additional lights use the runtime WGSL pipeline.
     int pl_count = (int)(debug_flags.y + 0.5);
     [unroll]
     for (int i = 0; i < 4; i++)

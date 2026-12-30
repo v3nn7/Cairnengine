@@ -281,6 +281,8 @@ fn default_sky_color() -> [f32; 3] {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Scene {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forest: Option<crate::ForestSettings>,
     pub entities: Vec<Entity>,
     pub sun_direction: Vec3,
     pub sun_color: [f32; 3],
@@ -306,6 +308,7 @@ impl Scene {
     pub fn default_demo() -> Self {
         Self {
             name: "Main Scene".to_string(),
+            forest: None,
             sun_direction: Vec3::new(-0.5, -1.0, -0.35).normalize(),
             sun_color: [1.0, 0.96, 0.90],
             ambient_color: [0.14, 0.17, 0.22],

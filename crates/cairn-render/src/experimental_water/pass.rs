@@ -14,6 +14,102 @@ pub enum WaterInput<'a> {
     },
 }
 
+/// Persistent inputs from the woodland pass. No extra shadow render or copy.
+pub(crate) struct RiverLighting<'a> {
+    pub shadow: &'a wgpu::TextureView,
+    pub comparison: &'a wgpu::Sampler,
+    pub cascades: &'a wgpu::Buffer,
+    pub frame: &'a wgpu::Buffer,
+    pub sunlight: &'a wgpu::TextureView,
+    pub air: &'a wgpu::TextureView,
+    pub contacts: &'a wgpu::Buffer,
+    pub current: &'a crate::forest::RiverCurrent,
+}
+
+struct RiverBindings {
+    group: wgpu::BindGroup,
+    contacts: wgpu::Buffer,
+    flow: wgpu::TextureView,
+    slopes: wgpu::TextureView,
+}
+
+impl RiverLighting<'_> {
+    fn bind(self, device: &wgpu::Device, pipeline: &wgpu::RenderPipeline) -> RiverBindings {
+        use wgpu::{BindGroupEntry as Entry, BindingResource as Resource};
+        let filter = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("River cloud and mist filter"),
+            min_filter: wgpu::FilterMode::Linear,
+            mag_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let repeat = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("River slope filtering"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            min_filter: wgpu::FilterMode::Linear,
+            mag_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("River illumination"),
+            layout: &pipeline.get_bind_group_layout(1),
+            entries: &[
+                Entry {
+                    binding: 0,
+                    resource: Resource::TextureView(self.shadow),
+                },
+                Entry {
+                    binding: 1,
+                    resource: Resource::Sampler(self.comparison),
+                },
+                Entry {
+                    binding: 3,
+                    resource: self.cascades.as_entire_binding(),
+                },
+                Entry {
+                    binding: 4,
+                    resource: Resource::Sampler(&filter),
+                },
+                Entry {
+                    binding: 5,
+                    resource: Resource::TextureView(self.air),
+                },
+                Entry {
+                    binding: 6,
+                    resource: self.frame.as_entire_binding(),
+                },
+                Entry {
+                    binding: 7,
+                    resource: Resource::TextureView(self.sunlight),
+                },
+                Entry {
+                    binding: 8,
+                    resource: self.contacts.as_entire_binding(),
+                },
+                Entry {
+                    binding: 9,
+                    resource: Resource::TextureView(&self.current.flow),
+                },
+                Entry {
+                    binding: 10,
+                    resource: Resource::TextureView(&self.current.slopes),
+                },
+                Entry {
+                    binding: 11,
+                    resource: Resource::Sampler(&repeat),
+                },
+            ],
+        });
+        RiverBindings {
+            group,
+            contacts: self.contacts.clone(),
+            flow: self.current.flow.clone(),
+            slopes: self.current.slopes.clone(),
+        }
+    }
+}
+
 struct Snapshot {
     source: wgpu::Texture,
     copy: wgpu::Texture,
@@ -23,6 +119,7 @@ struct Snapshot {
 pub struct WaterPass {
     pipeline: wgpu::RenderPipeline,
     bindings: wgpu::BindGroup,
+    lighting: Option<RiverBindings>,
     uniform: wgpu::Buffer,
     indices: wgpu::Buffer,
     depth: wgpu::TextureView,
@@ -43,49 +140,42 @@ pub(super) fn grid_indices() -> Vec<u16> {
     indices
 }
 
-impl WaterPass {
-    /// Camera is the renderer's existing CameraUniform buffer. The opaque depth
-    /// view is read-only and must have TEXTURE_BINDING in Scene mode.
-    pub fn new(
-        device: &wgpu::Device,
-        camera: &wgpu::Buffer,
-        depth: &wgpu::TextureView,
-        input: WaterInput<'_>,
-    ) -> Self {
-        let (format, entry_point, snapshot, planar) = match input {
-            WaterInput::Deep { format } => (format, "fs_deep", None, None),
-            WaterInput::Scene { color, planar } => {
-                let copy = device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("Water opaque color snapshot"),
-                    size: color.size(),
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: color.format(),
-                    usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                });
-                let entry = if planar.is_some() {
-                    "fs_planar"
-                } else {
-                    "fs_scene"
-                };
-                (
-                    color.format(),
-                    entry,
-                    Some(Snapshot {
-                        source: color.clone(),
-                        copy,
-                    }),
-                    planar,
-                )
-            }
+// A renderer is tied to one device. Keep compiled code for the five
+// entry points, never their snapshots, attachment views or bind groups.
+#[derive(Clone, Copy)]
+enum Variant {
+    Deep,
+    Scene,
+    Planar,
+    River,
+    RiverPlanar,
+}
+impl Variant {
+    fn scene(river: bool, planar: bool) -> Self {
+        match (river, planar) {
+            (false, false) => Self::Scene,
+            (false, true) => Self::Planar,
+            (true, false) => Self::River,
+            (true, true) => Self::RiverPlanar,
+        }
+    }
+    fn compile(self, device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+        let entry_point = match self {
+            Self::Deep => "fs_deep",
+            Self::Scene => "fs_scene",
+            Self::Planar => "fs_planar",
+            Self::River => "fs_river",
+            Self::RiverPlanar => "fs_river_planar",
         };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Cairn water surface"),
-            source: wgpu::ShaderSource::Wgsl(WATER_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(if matches!(self, Self::River | Self::RiverPlanar) {
+                super::river_source().into()
+            } else {
+                WATER_WGSL.into()
+            }),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Cairn water surface"),
             // Infer only the resources statically used by this entry point.
             layout: None,
@@ -119,7 +209,117 @@ impl WaterPass {
             multisample: Default::default(),
             multiview_mask: None,
             cache: None,
-        });
+        })
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct WaterPipelines {
+    variants: [Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>; 5],
+    #[cfg(test)]
+    pub(super) builds: usize,
+}
+
+impl WaterPipelines {
+    fn get(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        variant: Variant,
+    ) -> &wgpu::RenderPipeline {
+        let slot = &mut self.variants[variant as usize];
+        if slot.as_ref().is_none_or(|(old, _)| *old != format) {
+            *slot = Some((format, variant.compile(device, format)));
+            #[cfg(test)]
+            {
+                self.builds += 1;
+            }
+        }
+        &slot.as_ref().unwrap().1
+    }
+    pub(crate) fn prepare_river(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        planar: bool,
+    ) {
+        self.get(device, format, Variant::scene(true, planar));
+    }
+}
+
+impl WaterPass {
+    /// Camera is the renderer's existing CameraUniform buffer. The opaque depth
+    /// view is read-only and must have TEXTURE_BINDING in Scene mode.
+    pub fn new(
+        device: &wgpu::Device,
+        camera: &wgpu::Buffer,
+        depth: &wgpu::TextureView,
+        input: WaterInput<'_>,
+    ) -> Self {
+        Self::with_lighting(
+            device,
+            camera,
+            depth,
+            input,
+            None,
+            None,
+            &mut WaterPipelines::default(),
+        )
+    }
+
+    pub(crate) fn is_river(&self) -> bool {
+        self.lighting.is_some()
+    }
+
+    // A changed landscape can replace the contact buffer without a
+    // resize. Keep the existing pipeline and opaque scene snapshot.
+    pub(crate) fn refresh_river(&mut self, device: &wgpu::Device, light: RiverLighting<'_>) {
+        if self.lighting.as_ref().is_some_and(|old| {
+            &old.contacts != light.contacts
+                || old.flow != light.current.flow
+                || old.slopes != light.current.slopes
+        }) {
+            self.lighting = Some(light.bind(device, &self.pipeline));
+        }
+    }
+
+    pub(crate) fn with_lighting(
+        device: &wgpu::Device,
+        camera: &wgpu::Buffer,
+        depth: &wgpu::TextureView,
+        input: WaterInput<'_>,
+        lighting: Option<RiverLighting<'_>>,
+        mirror_depth: Option<&wgpu::TextureView>,
+        pipelines: &mut WaterPipelines,
+    ) -> Self {
+        let (format, variant, snapshot, planar) = match input {
+            WaterInput::Deep { format } => {
+                assert!(lighting.is_none());
+                (format, Variant::Deep, None, None)
+            }
+            WaterInput::Scene { color, planar } => {
+                let copy = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("Water opaque color snapshot"),
+                    size: color.size(),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: color.format(),
+                    usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+                (
+                    color.format(),
+                    Variant::scene(lighting.is_some(), planar.is_some()),
+                    Some(Snapshot {
+                        source: color.clone(),
+                        copy,
+                    }),
+                    planar,
+                )
+            }
+        };
+        let pipeline = pipelines.get(device, format, variant).clone();
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Water parameters"),
             size: size_of::<WaterUniform>() as u64,
@@ -170,6 +370,14 @@ impl WaterPass {
                     binding: 5,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 });
+                if lighting.is_some() {
+                    let z = mirror_depth.expect("generated river mirror needs its paired depth");
+                    debug_assert_eq!(mirror.texture().size(), z.texture().size());
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(z),
+                    });
+                }
             }
         }
         let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -178,6 +386,7 @@ impl WaterPass {
             entries: &entries,
         });
         Self {
+            lighting: lighting.map(|light| light.bind(device, &pipeline)),
             pipeline,
             bindings,
             uniform,
@@ -224,6 +433,9 @@ impl WaterPass {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings, &[]);
+        if let Some(light) = &self.lighting {
+            pass.set_bind_group(1, &light.group, &[]);
+        }
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
         pass.draw_indexed(0..6 * u32::from(GRID_SEGMENTS).pow(2), 0, 0..1);
     }

@@ -1,0 +1,98 @@
+{
+  "name": "Alder Vale",
+  "forest": {
+    "seed": 31415,
+    "density": 0.83,
+    "relief": 0.65,
+    "wind": 0.55,
+    "mist": 1.0,
+    "understory": 0.92,
+    "river": true,
+    "horizon": true,
+    "view_distance": 430
+  },
+  "sun_direction": [
+    -0.88,
+    -0.54,
+    -0.27
+  ],
+  "sun_color": [
+    1.65,
+    1.46,
+    1.14
+  ],
+  "ambient_color": [
+    0.115,
+    0.15,
+    0.19
+  ],
+  "sky_color": [
+    0.52,
+    0.68,
+    0.84
+  ],
+  "next_id": 3,
+  "entities": [
+    {
+      "position": [
+        0,
+        1.7,
+        0
+      ],
+      "rotation_deg": [
+        -7,
+        -90,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "id": 1,
+      "name": "Valley path",
+      "camera_component": {
+        "is_main": true,
+        "near": 0.1,
+        "far": 500,
+        "fov_deg": 58
+      }
+    },
+    {
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "id": 2,
+      "name": "High cumulus",
+      "tag": "CloudLayer"
+    }
+  ]
+}
