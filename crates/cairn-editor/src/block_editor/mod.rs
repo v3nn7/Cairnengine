@@ -2,29 +2,40 @@
 //! snap them together, drop them back on the palette to delete them.
 mod layout;
 mod program;
+mod skin;
 
 use cairn_components::comp_blocks::{
     Arg, Block, BlocksComponent, Category, KEYS, Op, Shape, Slot, Stack, TARGETS,
 };
-use layout::{BACKGROUND, GLOW, Scene, Zone};
+use layout::{Scene, Zone};
 use program::{Path, Step};
 use rimgui::{
     ButtonFlags, Context, DrawFlags, DrawList, FocusedFlags, HoveredFlags, InputTextFlags, Key,
     MouseButton, Rect, Vec2, button, im_col32, input_text_ex, invisible_button, menu_item,
     selectable, small_button, text_disabled,
 };
+use std::borrow::Cow;
 
 pub use program::example;
+use skin::{BACKGROUND, GLOW};
 
-const CATEGORIES: f32 = 92.0;
-const PALETTE: f32 = 232.0;
+const CATEGORIES: f32 = 84.0;
+const PALETTE: f32 = 264.0;
+/// The palette shows its blocks a little smaller than the board at 100 %.
+const SHELF: f32 = 0.86;
+const SHELF_X: f32 = 14.0;
+const SHELF_TOP: f32 = 44.0;
+const SHELF_GAP: f32 = 14.0;
 const SNAP: f32 = 30.0;
 const MIN_ZOOM: f32 = 0.4;
 const MAX_ZOOM: f32 = 1.6;
 /// Pointer travel that still counts as a click.
 const CLICK: f32 = 4.0;
-const PANEL: u32 = im_col32(29, 33, 42, 255);
-const LINE: u32 = im_col32(52, 60, 74, 255);
+const RAIL: u32 = im_col32(26, 31, 40, 255);
+const PANEL: u32 = im_col32(32, 38, 49, 255);
+const LINE: u32 = im_col32(48, 56, 70, 255);
+const LABEL: u32 = im_col32(226, 232, 242, 255);
+const HOVER: u32 = im_col32(255, 255, 255, 120);
 const MUTED: u32 = im_col32(167, 180, 199, 255);
 const MENU: &str = "##block_menu";
 const PICK: &str = "##block_pick";
@@ -196,29 +207,47 @@ impl BlockEditor {
 
         // Layout of what is visible now, including a drag in progress.
         let drop = self.drop_at(ctx, origin, palette.contains(mouse), point);
-        let shown = match &self.gesture {
-            Gesture::Drag { rest, .. } => rest,
-            _ => &*stacks,
+        let mut ghost = None;
+        let shown = match (&self.gesture, &drop) {
+            (Gesture::Drag { rest, held, .. }, Some(Drop::Gap(path))) => {
+                // Make room and show where the blocks in hand would land.
+                let mut with = rest.clone();
+                program::insert(&mut with, path, held.clone());
+                ghost = Some((path.clone(), held.len()));
+                Cow::Owned(with)
+            }
+            (Gesture::Drag { rest, .. }, _) => Cow::Borrowed(rest),
+            _ => Cow::Borrowed(&*stacks),
         };
         let list = ctx.current_window().draw_list_idx;
         let fonts = &ctx.fonts;
         let mut scene = Scene::new(fonts);
+        scene.ghost = ghost;
         for (i, stack) in shown.iter().enumerate() {
             scene.stack(&stack.blocks, origin + Vec2::from(stack.at), Some(i));
         }
-        let mut shelf = Scene::new(fonts);
-        let mut items = Vec::new();
-        let mut y = area.min.y + 12.0 - self.scroll;
-        for op in self.shelf_ops() {
-            let block = Block::new(op);
-            let at = Vec2::new(list_x + 12.0, y);
-            let size = shelf.size(&block);
-            shelf.stack(std::slice::from_ref(&block), at, None);
-            items.push((Rect::from_pos_size(at, size), op));
-            y += size.y + 12.0;
+        let corner = Vec2::new(list_x, area.min.y);
+        let ops = self.shelf_ops();
+        let shelf = |scroll: f32| {
+            let mut scene = Scene::new(fonts);
+            let mut items = Vec::new();
+            let mut y = (SHELF_TOP - scroll) / SHELF;
+            for &op in &ops {
+                let block = Block::new(op);
+                let at = Vec2::new(SHELF_X / SHELF, y);
+                let size = scene.size(&block);
+                scene.stack(std::slice::from_ref(&block), corner + at, None);
+                items.push((Rect::from_pos_size(corner + at * SHELF, size * SHELF), op));
+                y += size.y + SHELF_GAP;
+            }
+            (scene, items, y * SHELF + scroll)
+        };
+        let (mut goods, mut items, height) = shelf(self.scroll);
+        let overflow = (height - area.size().y).max(0.0);
+        if self.scroll > overflow {
+            self.scroll = overflow;
+            (goods, items, _) = shelf(overflow);
         }
-        let overflow = (y + self.scroll - area.min.y - area.size().y).max(0.0);
-        self.scroll = self.scroll.min(overflow);
 
         // Boards first, then the palette, then the blocks in hand on top.
         let dl = &mut ctx.draw_lists[list];
@@ -232,80 +261,141 @@ impl BlockEditor {
         while dot.y < board.max.y {
             let mut x = dot.x;
             while x < board.max.x {
-                dl.add_rect_filled(
-                    Vec2::new(x, dot.y),
-                    Vec2::new(x + 2.0, dot.y + 2.0),
-                    im_col32(44, 50, 62, 255),
-                );
+                let at = Vec2::new(x, dot.y);
+                dl.add_rect_filled(at, at + Vec2::new(2.0, 2.0), im_col32(45, 52, 66, 255));
                 x += grid;
             }
             dot.y += grid;
         }
         let first = dl.vtx_buffer.len();
         scene.paint(dl);
-        if let Some(selected) = &self.selected
-            && let Some(r) = outline(&scene.zones, selected)
+        let edge_of = |path: &Path| {
+            let found = scene.outlines.iter().find(|(p, _)| p == path);
+            found.map(|(_, edge)| edge.as_slice())
+        };
+        if matches!(self.gesture, Gesture::None)
+            && board.contains(mouse)
+            && let Some((_, Zone::Block(path) | Zone::Slot(path, ..))) = scene.hit(point)
+            && let Some(edge) = edge_of(path)
         {
-            let r = r.expand(2.0);
-            dl.add_rect_ex(r.min, r.max, GLOW, 6.0, DrawFlags::NONE, 2.0);
+            dl.add_polyline(edge, HOVER, DrawFlags::CLOSED, 1.5);
         }
-        match &drop {
-            Some(Drop::Gap(path)) => {
-                if let Some(gap) = scene.gaps.iter().find(|g| g.path == *path) {
-                    let end = gap.at + Vec2::new(120.0, 4.0);
-                    dl.add_rect_filled(gap.at - Vec2::new(0.0, 2.0), end, GLOW);
-                }
+        if let Some(edge) = self.selected.as_ref().and_then(edge_of) {
+            dl.add_polyline(edge, GLOW, DrawFlags::CLOSED, 2.5);
+        }
+        if let Some(Drop::Slot(path, i)) = &drop {
+            let same = |z: &Zone| matches!(z, Zone::Slot(p, n, _) if p == path && n == i);
+            if let Some((r, Zone::Slot(.., slot))) = scene.zones.iter().find(|(_, z)| same(z)) {
+                let edge = layout::slot_edge(*slot, r.expand(2.0));
+                dl.add_polyline(&edge, GLOW, DrawFlags::CLOSED, 3.0);
             }
-            Some(Drop::Slot(path, i)) => {
-                let same = |z: &Zone| matches!(z, Zone::Slot(p, n, _) if p == path && n == i);
-                if let Some((r, _)) = scene.zones.iter().find(|(_, z)| same(z)) {
-                    let r = r.expand(2.0);
-                    dl.add_rect_ex(r.min, r.max, GLOW, r.size().y * 0.5, DrawFlags::NONE, 3.0);
-                }
-            }
-            None => {}
         }
         scale(dl, first, board.min, zoom);
         if shown.is_empty() && !matches!(self.gesture, Gesture::Drag { .. }) {
-            let at = board.min + Vec2::new(24.0, 24.0);
-            let hint = "Click or drag a block to start. Scripts begin with a yellow Events block.";
-            dl.add_text_with_atlas(fonts, at, MUTED, hint);
+            let lines = [
+                (LABEL, "Drag a block here to start"),
+                (MUTED, "Scripts begin with a yellow Events block."),
+            ];
+            let mut at = board.center() - Vec2::new(0.0, 24.0);
+            for (color, text) in lines {
+                let size = fonts.calc_text_size(text);
+                let left = Vec2::new(at.x - size.x * 0.5, at.y);
+                dl.add_text_with_atlas(fonts, left, color, text);
+                at.y += size.y + 8.0;
+            }
         }
         dl.pop_clip_rect();
 
+        let searching = !self.search.trim().is_empty();
+        let on_shelf = palette.contains(mouse) && mouse.y > area.min.y + SHELF_TOP - 8.0;
+        let pointed = items.iter().find(|(r, _)| on_shelf && r.contains(mouse));
         dl.push_clip_rect(palette.min, palette.max, true);
         dl.add_rect_filled(palette.min, palette.max, PANEL);
-        shelf.paint(dl);
+        let first = dl.vtx_buffer.len();
+        goods.paint(dl);
+        scale(dl, first, corner, SHELF);
         if items.is_empty() {
-            let at = Vec2::new(list_x + 12.0, area.min.y + 12.0);
+            let at = corner + Vec2::new(SHELF_X, SHELF_TOP);
             dl.add_text_with_atlas(fonts, at, MUTED, "No block matches.");
         }
-        // The category column covers blocks that are wider than the shelf.
-        let column = Rect::new(area.min, Vec2::new(list_x, area.max.y));
-        dl.add_rect_filled(column.min, column.max, PANEL);
-        let edge = [Vec2::new(list_x, area.min.y), Vec2::new(list_x, area.max.y)];
-        dl.add_line(edge[0], edge[1], LINE, 1.0);
-        let row = ((area.size().y - 8.0) / Category::ALL.len() as f32).min(44.0);
-        let tab = |i: usize| {
-            let at = area.min + Vec2::new(4.0, 4.0 + i as f32 * row);
-            Rect::from_pos_size(at, Vec2::new(CATEGORIES - 8.0, row - 2.0))
+        // The title stays while the blocks scroll below it.
+        let title = Rect::from_pos_size(corner, Vec2::new(PALETTE, SHELF_TOP - 8.0));
+        dl.add_rect_filled(title.min, title.max, PANEL);
+        let category = Category::ALL[self.category];
+        let text = if searching {
+            "Found blocks"
+        } else {
+            category.label()
         };
-        let searching = !self.search.trim().is_empty();
+        let at = Vec2::new(
+            corner.x + SHELF_X,
+            title.center().y - fonts.calc_text_size(text).y * 0.5,
+        );
+        dl.add_text_with_atlas(fonts, at, LABEL, text);
+        dl.pop_clip_rect();
+        if let Some((r, op)) = pointed
+            && matches!(self.gesture, Gesture::None)
+            && r.max.x > palette.max.x - 4.0
+        {
+            // A wide block shows its end while the pointer is on it.
+            let mut whole = Scene::new(fonts);
+            whole.stack(
+                &[Block::new(*op)],
+                corner + (r.min - corner) * (1.0 / SHELF),
+                None,
+            );
+            let clip = Vec2::new(corner.x, area.min.y + SHELF_TOP - 8.0);
+            dl.push_clip_rect(clip, area.max, true);
+            let first = dl.vtx_buffer.len();
+            whole.paint(dl);
+            scale(dl, first, corner, SHELF);
+            dl.pop_clip_rect();
+        }
+
+        // Categories: a round icon over its name, or beside it where there is little height.
+        let column = Rect::new(area.min, Vec2::new(list_x, area.max.y));
+        dl.push_clip_rect(column.min, column.max, true);
+        dl.add_rect_filled(column.min, column.max, RAIL);
+        let row = ((area.size().y - 8.0) / Category::ALL.len() as f32).min(62.0);
+        let tab = |i: usize| {
+            let at = area.min + Vec2::new(0.0, 4.0 + i as f32 * row);
+            Rect::from_pos_size(at, Vec2::new(CATEGORIES, row))
+        };
         for (i, c) in Category::ALL.into_iter().enumerate() {
             let r = tab(i);
-            if i == self.category && !searching {
-                dl.add_rect_filled_ex(r.min, r.max, LINE, 5.0, DrawFlags::NONE);
+            let active = i == self.category && !searching;
+            let over = r.contains(mouse) && matches!(self.gesture, Gesture::None);
+            let color = skin::color(c.rgb(), if over && !active { 1.12 } else { 1.0 });
+            if active {
+                dl.add_rect_filled(r.min, r.max, PANEL);
+                dl.add_rect_filled(r.min, Vec2::new(r.min.x + 3.0, r.max.y), color);
             }
-            let [red, green, blue] = c.rgb();
-            let mid = r.center().y;
-            let dot = Vec2::new(r.min.x + 10.0, mid);
-            dl.add_circle_filled_ex(dot, 5.0, im_col32(red, green, blue, 255), 20);
-            let text = Vec2::new(r.min.x + 20.0, mid - fonts.calc_text_size("A").y * 0.5);
-            dl.add_text_with_atlas(fonts, text, im_col32(232, 237, 246, 255), c.label());
+            let ink = if active || over { LABEL } else { MUTED };
+            let size = fonts.calc_text_size(c.label());
+            let tall = row >= 46.0;
+            let (dot, text) = if tall {
+                let dot = Vec2::new(r.center().x, r.min.y + row * 0.5 - 9.0);
+                (dot, Vec2::new(r.center().x - size.x * 0.44, dot.y + 15.0))
+            } else {
+                let mid = r.center().y;
+                (
+                    Vec2::new(r.min.x + 14.0, mid),
+                    Vec2::new(r.min.x + 24.0, mid - size.y * 0.42),
+                )
+            };
+            let radius = if tall { 13.0 } else { 6.0 };
+            dl.add_circle_filled_ex(dot, radius, color, 32);
+            if tall {
+                skin::icon(dl, c, dot);
+            }
+            // Slightly smaller than the rest of the editor, so long names fit.
+            let first = dl.vtx_buffer.len();
+            dl.add_text_with_atlas(fonts, text, ink, c.label());
+            scale(dl, first, text, if tall { 0.88 } else { 0.8 });
         }
+        dl.pop_clip_rect();
         let edge = Vec2::new(palette.max.x, area.min.y);
         dl.add_line(edge, palette.max, LINE, 1.0);
-        dl.pop_clip_rect();
         if let Gesture::Drag { held, grab, .. } = &self.gesture {
             let mut hand = Scene::new(fonts);
             hand.stack(held, point - *grab, None);
@@ -317,7 +407,7 @@ impl BlockEditor {
         }
         let hit = scene.hit(point).filter(|_| board.contains(mouse)).cloned();
         let zones = std::mem::take(&mut scene.zones);
-        let shelf_hit = items.iter().find(|(r, _)| r.contains(mouse)).copied();
+        let shelf_hit = pointed.copied();
 
         // The text field is submitted before the canvas button, so it gets the clicks.
         let was_busy = self.busy;
@@ -383,7 +473,7 @@ impl BlockEditor {
                         self.gesture = Gesture::Drag {
                             rest: stacks.clone(),
                             held: vec![Block::new(op)],
-                            grab: mouse - r.min,
+                            grab: (mouse - r.min) * (1.0 / SHELF),
                             clicked: Some(mouse),
                         };
                     }

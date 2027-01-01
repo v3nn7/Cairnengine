@@ -13,6 +13,59 @@ fn rain_seed(i:u32)->vec3f {
 }
 
 @group(1) @binding(17) var<uniform> rain_water: Water;
+// Highest surface of the objects around the viewer. A corner texel holds the grid:
+// center x and z, size of a cell, number of cells.
+@group(1) @binding(18) var rain_cover: texture_2d<f32>;
+
+fn rain_roof(xz:vec2f)->f32 {
+    let frame=vec4f(textureLoad(rain_cover,vec2i(0,0),0).r,textureLoad(rain_cover,vec2i(1,0),0).r,
+                    textureLoad(rain_cover,vec2i(2,0),0).r,textureLoad(rain_cover,vec2i(3,0),0).r);
+    if frame.w<1.0 {return -1e9;}
+    let cell=floor((xz-frame.xy)/frame.z+0.5*frame.w);
+    if any(cell<vec2f(1.0)) || any(cell>=vec2f(frame.w-1.0)) {return -1e9;}
+    return textureLoad(rain_cover,vec2i(cell),0).r;
+}
+
+fn rain_lamps(world:vec3f,view:vec3f)->vec3f {
+    var sum=vec3f(0);
+    for(var i=0;i<min(i32(camera.debug_flags.y+0.5),4);i++){
+        // Drops between the viewer and a lamp refract most of its light forward.
+        let forward=pow(max(0.,dot(power_dir(i,world),view)),6.);
+        sum+=lamp_power(i,world)*(0.16+1.5*forward);
+    }
+    return sum;
+}
+
+// Drops that burst on the roofs, hoods and roads below the rain: three beads per impact.
+fn rain_burst(vertex:u32,index:u32)->DropVertex {
+    let site=index/3u;
+    let bead=f32(index%3u);
+    let eye=camera.camera_pos.xyz;
+    let fixed=rain_seed(site+700000u);
+    let life=0.13+0.09*fixed.x;
+    let clock=weather.x/life+fixed.y*97.0;
+    let here=rain_seed(site*7u+u32(floor(clock))*131u+900000u);
+    let age=fract(clock)*life;
+    let near=site%2u==0u;
+    let span=select(26.0,11.0,near);
+    let xz=eye.xz+(fract(here.xy-eye.xz/span)-0.5)*span;
+    let roof=rain_roof(xz);
+    if roof<-1e8 {return rain_hidden();}
+    let d=distance(vec3f(xz.x,roof,xz.y),eye);
+    let fade=smoothstep(0.4,1.2,d)*(1.0-smoothstep(0.32*span,0.5*span,d));
+    if fade<=0.0 {return rain_hidden();}
+    let angle=6.2831853*(fixed.z+bead*0.37+here.z);
+    let out=vec2f(cos(angle),sin(angle))*(0.28+0.5*fract(here.z*7.0+bead*0.31));
+    let lift=0.75+0.75*fract(here.x*11.0+bead*0.43);
+    let p=vec3f(xz.x+out.x*age,roof+0.006+age*(lift-4.905*age),xz.y+out.y*age);
+    if p.y<roof {return rain_hidden();}
+    let center=camera.view_proj*vec4f(p,1);
+    if center.w<0.3 || any(abs(center.xy)>vec2f(center.w*1.04)) {return rain_hidden();}
+    let light=camera.sky_color.rgb*0.55+camera.sun_color.rgb*0.12+1.3*rain_lamps(p,(p-eye)/max(d,0.001));
+    let radius=0.62+min(2.4,0.0013/(d*mist_frame.viewport.y));
+    let motion=vec3f(out.x,lift-9.81*age,out.y)*0.011;
+    return rain_quad(vertex,center,motion,radius,vec4f(light,fade*0.42*(1.0-age/life)));
+}
 
 fn rain_hidden()->DropVertex {
     return DropVertex(vec4f(0,0,-1,1),vec2f(0),vec4f(0));
@@ -118,6 +171,7 @@ fn rain_spray(vertex:u32,index:u32)->DropVertex {
 }
 
 @vertex fn rain_vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) index:u32)->DropVertex {
+    if index>=200000u {return rain_burst(vertex,index-200000u);}
     if index>=100000u {return rain_spray(vertex,index-100000u);}
     let seed=rain_seed(index);
     let params=rain_seed(index+100000u);
@@ -145,6 +199,10 @@ fn rain_spray(vertex:u32,index:u32)->DropVertex {
         wet=smoothstep(0.0,speed*shutter,above);
         if wet<=0.0 {return rain_hidden();}
     }
+    // Nothing falls through a car. Its roof also stops what would fall behind it.
+    let over=world.y-rain_roof(world.xz);
+    wet*=smoothstep(0.0,speed*shutter,over);
+    if wet<=0.0 {return rain_hidden();}
     let intercept=world.xz-velocity.xz*(8.0/speed);
     let column_uv=intercept/f32(textureDimensions(crown_columns).x)+0.5;
     let col=textureSampleLevel(crown_columns,coverage_sampler,column_uv,0.0);
@@ -155,11 +213,7 @@ fn rain_spray(vertex:u32,index:u32)->DropVertex {
     let glint=pow(max(0.0,dot(sun,delta/max(d,0.001))),5.0);
     let direct=cloud_sunlight(world,sun)*canopy_visibility(world,false);
     var radiance=camera.sky_color.rgb*0.42+camera.sun_color.rgb*(0.092+glint*0.44)*direct;
-    for(var i=0;i<min(i32(camera.debug_flags.y+0.5),4);i++){
-        // Drops between the viewer and a lamp refract most of its light forward.
-        let forward=pow(max(0.,dot(power_dir(i,world),delta/max(d,0.001))),6.);
-        radiance+=lamp_power(i,world)*(0.16+1.5*forward);
-    }
+    radiance+=rain_lamps(world,delta/max(d,0.001));
     let radius=0.78+min(1.94,(0.00055+params.x*0.0012)/(center.w*mist_frame.viewport.y));
     let alpha=fade*wet*(0.064+0.127*params.x*params.x)*(1.0-0.89*shelter);
     return rain_quad(vertex,center,velocity*shutter*wet,radius,vec4f(radiance,alpha));

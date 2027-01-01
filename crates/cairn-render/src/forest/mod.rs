@@ -10,7 +10,7 @@ mod geometry;
 mod horizon;
 mod mist;
 mod occlusion;
-mod rain;
+pub(crate) mod rain;
 mod wake;
 use crate::{instancing::CullingFrustum, scene_cascades::SceneCascades};
 use bytemuck::{Pod, Zeroable};
@@ -789,6 +789,11 @@ impl Forest {
             });
             self.mist.dispatch(&mut pass);
         }
+    }
+
+    /// The map of objects that stop the rain.
+    pub fn rain_cover(&mut self) -> &mut rain::Rain {
+        &mut self.rain
     }
 
     pub fn rain(

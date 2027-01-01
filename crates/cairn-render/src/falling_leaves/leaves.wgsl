@@ -8,7 +8,10 @@ struct LeafBox {
     motion: vec4f,   // fall speed, share on the ground
 }
 @group(2) @binding(0) var<uniform> leaf_box: LeafBox;
+// Height now, height before the last change, time of that change and of the one before.
 @group(2) @binding(1) var leaf_ground: texture_2d<f32>;
+// Way that leaves were swept in x and z, unrest, and the terrain without objects.
+@group(2) @binding(2) var leaf_wake: texture_2d<f32>;
 
 struct LeafOut {
     @builtin(position) clip: vec4f,
@@ -37,6 +40,36 @@ fn leaf_floor(xz: vec2f) -> f32 {
     }
     return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
 }
+fn leaf_cell(xz: vec2f) -> vec2i {
+    let side = vec2f(textureDimensions(leaf_ground));
+    return vec2i(clamp(((xz - leaf_box.center.xz) / leaf_box.size.xz + 0.5) * side, vec2f(0.0), side - 1.0));
+}
+fn leaf_wake_at(xz: vec2f) -> vec4f {
+    let side = vec2f(textureDimensions(leaf_wake));
+    let g = clamp(((xz - leaf_box.center.xz) / leaf_box.size.xz + 0.5) * side - 0.5, vec2f(0.0), side - 1.001);
+    let i = vec2i(g);
+    let f = fract(g);
+    return mix(mix(textureLoad(leaf_wake, i, 0), textureLoad(leaf_wake, i + vec2i(1, 0), 0), f.x),
+               mix(textureLoad(leaf_wake, i + vec2i(0, 1), 0), textureLoad(leaf_wake, i + vec2i(1, 1), 0), f.x), f.y);
+}
+// Seconds since a moment on the clock, which starts over every hour.
+fn leaf_since(moment: f32, time: f32) -> f32 {
+    let d = time - moment;
+    return select(d, 1e6, d < -0.5);
+}
+// Where a piece released `age` seconds ago lies. An object that moved below or above it since
+// then changes what it lies on: it drops from a roof that left and stays under one that came.
+fn leaf_level(xz: vec2f, time: f32, age: f32, speed: f32) -> f32 {
+    let h = leaf_floor(xz);
+    let past = textureLoad(leaf_ground, leaf_cell(xz), 0);
+    let top = leaf_box.center.y + leaf_box.size.y;
+    let since = leaf_since(past.z, time);
+    let lain = age - (top - past.y) / speed;
+    if lain < since { return h; }
+    var old = past.y;
+    if lain > leaf_since(past.w, time) { old = min(past.y, past.x); }
+    return select(old, max(h, old - (0.4 + 1.3 * speed) * since), old > h);
+}
 // Gusts travel over the box along the wind.
 fn leaf_gust(xz: vec2f, time: f32) -> f32 {
     let s = dot(xz, vec2f(0.935, 0.355));
@@ -58,28 +91,41 @@ fn leaf_turn(v: vec3f, axis: vec3f, angle: f32) -> vec3f {
     let age = fract(clock) * (fall + rest);
     let wind = leaf_box.center.w;
     let heading = vec2f(0.935, 0.355);
-    var xz = leaf_box.center.xz + (life.xy - 0.5) * leaf_box.size.xz;
+    let start = leaf_box.center.xz + (life.xy - 0.5) * leaf_box.size.xz;
+    let drift = heading * (wind * (0.75 + 0.5 * fixed.z));
+    let ground = leaf_wake_at(start).w;
+    // Height in the air, and the drift that is left until the terrain. An object in the way
+    // ends the fall early.
+    let air = leaf_box.center.y + leaf_box.size.y - speed * age;
+    var xz = start - drift * (max(air - ground, 0.0) / speed);
+    var level = leaf_level(xz, time, age, speed);
     var y: f32;
     var tumble = 0.0;
-    if age < fall {
-        // Count down to the landing point, so a path always ends on the ground.
-        let left = fall - age;
-        let calm = smoothstep(0.0, 0.8, left);
+    if air > level {
+        let calm = smoothstep(0.0, 0.8, (air - level) / speed);
         let phase = time * (1.9 + 1.6 * fixed.z) + fixed.w * 40.0;
-        y = leaf_floor(xz) + speed * left + 0.10 * calm * sin(phase * 2.0);
-        xz -= heading * (wind * (0.75 + 0.5 * fixed.z) * left);
+        y = air + 0.10 * calm * sin(phase * 2.0);
         xz += calm * (0.34 * vec2f(sin(phase), cos(phase * 0.83 + 1.0))
             + heading * (wind * 1.1 * (leaf_gust(xz, time) - 0.3)));
         tumble = calm;
     } else {
+        xz = start - drift * (max(level - ground, 0.0) / speed);
         // Gusts push settled pieces along. The slide only ever grows.
-        let lying = age - fall;
+        let lying = (level - air) / speed;
         let light = fixed.z * fixed.z;
         let slide = wind * 0.20 * light * (lying + 0.9 * sin(lying * 0.7 + fixed.w * 6.0) - 0.9 * sin(fixed.w * 6.0));
         xz += heading * slide + vec2f(-0.355, 0.935) * (0.25 * slide * sin(lying * 0.31 + fixed.w * 9.0));
+        // A passing object sweeps pieces along and whirls them up.
+        let wake = leaf_wake_at(xz);
+        let whirl = wake.z * wake.z * (3.0 - 2.0 * wake.z);
+        let turn = time * (3.0 + 3.0 * fixed.x) + fixed.w * 50.0;
+        xz += wake.xy * (0.5 + 0.8 * fixed.x) + 0.14 * whirl * vec2f(sin(turn), cos(turn));
+        level = leaf_level(xz, time, age, speed);
+        let dropping = smoothstep(0.0, 0.25, level - leaf_floor(xz));
         let gust = leaf_gust(xz, time) * wind * light;
-        y = leaf_floor(xz) + 0.03 * gust * (1.0 + sin(time * 9.0 + fixed.w * 50.0));
-        tumble = 0.25 * min(1.0, gust);
+        y = level + 0.03 * gust * (1.0 + sin(time * 9.0 + fixed.w * 50.0))
+            + whirl * (0.06 + 0.34 * fixed.y) * (0.6 + 0.4 * sin(turn * 1.7));
+        tumble = max(max(0.25 * min(1.0, gust), 0.8 * whirl), dropping);
     }
     let edge = smoothstep(0.0, 0.6, age) * (1.0 - smoothstep(rest - 0.7, rest, age - fall));
     let length_m = leaf_box.size.w * (0.65 + 0.7 * life.w) * edge;

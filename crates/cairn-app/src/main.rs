@@ -13,6 +13,7 @@ use cairn_scene::{CameraInput, FlyCamera, PlayInput, Scene};
 use cairn_tools::project_settings::{ProjectSettings, Snapshot};
 use cairn_tools::{CarinProjectBundle, CepakArchive, ProjectManifest};
 
+use cairn_render::loading::Loader;
 use cairn_render::{DepthTexture, GpuContext, SceneRenderer, ShadingMode};
 use glam::Vec2;
 use std::collections::HashSet;
@@ -407,34 +408,49 @@ struct CairnApp {
     project_root: PathBuf,
     title: String,
     scene: Scene,
+    opening: Option<Opening>,
     state: Option<AppState>,
     network: Option<net_play::NetPlay>,
     play: Option<local_play::LocalPlay>,
 }
 
-impl ApplicationHandler for CairnApp {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.state.is_some() {
-            return;
+/// The window while its scene loads.
+struct Opening {
+    window: Arc<Window>,
+    gpu: GpuContext,
+    loader: Loader,
+    percent: u32,
+}
+
+impl CairnApp {
+    fn first_camera(&self) -> FlyCamera {
+        let mut camera = if self.network.is_some() {
+            net_play::camera_for_playground()
+        } else {
+            FlyCamera::default()
+        };
+        if let Some(play) = &self.play {
+            play.sync_camera(&self.scene, &mut camera);
         }
+        camera
+    }
 
-        let attrs = Window::default_attributes()
-            .with_title(&self.title)
-            .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0));
-        let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
-
-        let gpu = GpuContext::new(window.clone()).expect("init GPU context");
+    fn open(&mut self, opening: Opening) {
+        let Opening {
+            window,
+            gpu,
+            loader,
+            ..
+        } = opening;
+        window.set_title(&self.title);
+        log::info!("Scene ready after {:.1} s", loader.elapsed().as_secs_f32());
+        let renderer = loader.finish();
         let depth = DepthTexture::new(
             &gpu.device,
             gpu.surface_config.width,
             gpu.surface_config.height,
             "Cairn App Depth",
         );
-        let mut renderer = SceneRenderer::new(&gpu.device, gpu.surface_format());
-        renderer.configure_adapter(&gpu.adapter);
-        renderer.set_project_root(&self.project_root);
-        apply_project_render_settings(&mut renderer, &self.project_settings);
-        renderer.set_show_grid(false);
         let upscaling = &self.project_settings.neural_upscaling;
         let upscaler = upscaling
             .enabled
@@ -483,14 +499,7 @@ impl ApplicationHandler for CairnApp {
             None
         };
 
-        let mut camera = if self.network.is_some() {
-            net_play::camera_for_playground()
-        } else {
-            FlyCamera::default()
-        };
-        if let Some(play) = &self.play {
-            play.sync_camera(&self.scene, &mut camera);
-        }
+        let camera = self.first_camera();
         // A camera tag is an explicit opt-in.
         let first_person_cursor = self
             .play
@@ -515,6 +524,38 @@ impl ApplicationHandler for CairnApp {
             state.focus_changed(state.window.has_focus());
         }
     }
+}
+
+impl ApplicationHandler for CairnApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.state.is_some() || self.opening.is_some() {
+            return;
+        }
+
+        let attrs = Window::default_attributes()
+            .with_title(&self.title)
+            // Shown with its first picture, so that it does not flash white.
+            .with_visible(false)
+            .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0));
+        let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+
+        let gpu = GpuContext::new(window.clone()).expect("init GPU context");
+        let settings = self.project_settings.clone();
+        let root = self.project_root.clone();
+        let mut loader = Loader::start(&gpu, &self.scene, self.first_camera(), move |renderer| {
+            renderer.set_project_root(&root);
+            apply_project_render_settings(renderer, &settings);
+            renderer.set_show_grid(false);
+        });
+        loader.draw(&gpu, |_, _| {});
+        window.set_visible(true);
+        self.opening = Some(Opening {
+            window,
+            gpu,
+            loader,
+            percent: u32::MAX,
+        });
+    }
 
     fn device_event(
         &mut self,
@@ -536,6 +577,27 @@ impl ApplicationHandler for CairnApp {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
+        if let Some(opening) = &mut self.opening {
+            match event {
+                WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::Resized(size) => opening.gpu.resize(size.width, size.height),
+                WindowEvent::RedrawRequested if opening.loader.is_finished() => {
+                    let opening = self.opening.take().expect("checked above");
+                    self.open(opening);
+                }
+                WindowEvent::RedrawRequested => {
+                    let percent = (opening.loader.step().done * 100.0) as u32;
+                    if opening.percent != percent {
+                        opening.percent = percent;
+                        let title = format!("{} - loading {percent} %", self.title);
+                        opening.window.set_title(&title);
+                    }
+                    opening.loader.draw(&opening.gpu, |_, _| {});
+                }
+                _ => {}
+            }
+            return;
+        }
         let Some(state) = &mut self.state else {
             return;
         };
@@ -743,6 +805,11 @@ impl ApplicationHandler for CairnApp {
     }
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(opening) = &self.opening {
+            opening.window.request_redraw();
+            // A covered window does not wait for the screen. Leave the CPU to the worker.
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
         if let Some(state) = &self.state {
             state.window.request_redraw();
         }
@@ -954,6 +1021,7 @@ fn run_windowed(
         project_root,
         title,
         scene,
+        opening: None,
         state: None,
         network,
         play,

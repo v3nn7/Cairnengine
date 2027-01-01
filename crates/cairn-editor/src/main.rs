@@ -61,6 +61,7 @@ use cairn_tools::{
     CarinProjectBundle, CepakArchive, Profiler, ProjectManifest, ScriptLanguage, managed_authoring,
 };
 
+use cairn_render::loading::Loader;
 use cairn_render::{
     GpuContext, OffscreenTarget, SceneRenderer, ShadingMode, readback_texture_rgba,
 };
@@ -1677,117 +1678,93 @@ struct CairnEditorApp {
     collab_addr: Option<String>,
     collab_room: Option<String>,
     collab_name: Option<String>,
+    /// The window before its contents are ready.
+    opening: Option<Opening>,
     state: Option<EditorState>,
 }
 
-impl ApplicationHandler for CairnEditorApp {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.state.is_some() {
+/// Everything of the editor that does not wait for the scene.
+struct Opening {
+    console: Vec<ConsoleEntry>,
+    project: Option<LoadedProject>,
+    document: documents::Document,
+    scene: Scene,
+    initial_collab_peers: Vec<CollabPeerCamera>,
+    window: Arc<Window>,
+    gpu: GpuContext,
+    im_ctx: Context,
+    im_platform: WinitPlatform,
+    im_renderer: ImRenderer,
+    personal: personal_preferences::Profile,
+    personal_problem: Option<String>,
+    /// Absent in hidden screenshot runs, which load at once.
+    loader: Option<Loader>,
+}
+
+impl Opening {
+    /// Draws the loading screen with the current step and its share.
+    fn draw(&mut self) {
+        let Some(loader) = &mut self.loader else {
             return;
-        }
-        let mut console = vec![ConsoleEntry {
-            level: LogLevel::Info,
-            message: format!("Cairn Editor {} initialized.", env!("CARGO_PKG_VERSION")),
-        }];
-        let (project, (document, scene), title) = if let Some(path) = &self.project_arg {
-            match ProjectManifest::load(path) {
-                Ok(manifest) => {
-                    let root_dir = if path.is_dir() {
-                        path.clone()
-                    } else {
-                        path.parent()
-                            .filter(|p| !p.as_os_str().is_empty())
-                            .unwrap_or(Path::new("."))
-                            .to_path_buf()
-                    };
-                    let entry_scene = PathBuf::from(manifest.entry_scene);
-                    let initial = self.scene_arg.as_deref().unwrap_or(&entry_scene);
-                    let doc = documents::Document::from_open(documents::project_scene(
-                        &root_dir, initial,
-                    ));
-                    (
-                        Some(LoadedProject {
-                            root_dir,
-                            entry_scene,
-                            script_language: manifest.script_language,
-                        }),
-                        doc,
-                        format!("Cairn Editor - {}", manifest.name),
-                    )
-                }
-                Err(err) => (
-                    None,
-                    documents::Document::from_open(Err(err)),
-                    "Cairn Editor - Project unavailable".to_string(),
-                ),
-            }
-        } else if self.scene_arg.is_some() {
-            (
-                None,
-                documents::Document::from_open(Err(anyhow::anyhow!(
-                    "--scene requires --project and a relative scene path."
-                ))),
-                "Cairn Editor".into(),
-            )
-        } else {
-            (
-                None,
-                documents::Document::standalone(Path::new("MainScene.cairn")),
-                "Cairn Editor - Standalone".into(),
-            )
         };
-        if let Some(issue) = &document.issue {
-            log::warn!("Scene unavailable: {issue}");
-            console.push(ConsoleEntry {
-                level: LogLevel::Warn,
-                message: format!("Scene unavailable; saving is locked. {issue}"),
-            });
-        } else {
-            console.push(ConsoleEntry {
-                level: LogLevel::Ok,
-                message: format!("Loaded {} ({} objects).", scene.name, scene.entities.len()),
-            });
+        let step = loader.step();
+        self.im_platform
+            .prepare_frame(&mut self.im_ctx, &self.window);
+        self.im_ctx.new_frame();
+        let size = self.im_ctx.io.display_size;
+        // The same design units as the shader: 720 high, origin in the center.
+        let unit = size.y.min(size.x * 0.8) / 720.0;
+        let center = size * 0.5;
+        let title = format!("Cairn Engine {}", env!("CARGO_PKG_VERSION"));
+        let percent = format!("{:.0} %", step.done * 100.0);
+        let lines = [
+            (
+                152.0,
+                rimgui::im_col32(196, 208, 222, 255),
+                step.label.as_str(),
+            ),
+            (
+                178.0,
+                rimgui::im_col32(112, 124, 142, 255),
+                percent.as_str(),
+            ),
+            (290.0, rimgui::im_col32(88, 98, 114, 255), title.as_str()),
+        ];
+        let fonts = &self.im_ctx.fonts;
+        for (y, color, text) in lines {
+            let half = fonts.calc_text_size(text).x * 0.5;
+            let at = Vec2::new((center.x - half).round(), (center.y + y * unit).round());
+            let list = &mut self.im_ctx.foreground_draw_list;
+            list.add_text_with_atlas(fonts, at, color, text);
         }
-        let mut initial_collab_peers = Vec::new();
-        if let Some(addr) = &self.collab_addr {
-            let room = self.collab_room.as_deref().unwrap_or("default");
-            let user = self.collab_name.as_deref().unwrap_or("Guest");
-            console.push(ConsoleEntry {
-                level: LogLevel::Ok,
-                message: format!(
-                    "Collab session requested: {addr} (room='{room}', user='{user}')."
-                ),
-            });
-            initial_collab_peers.push(CollabPeerCamera {
-                name: format!("Host ({room})"),
-                position: Vec3::new(4.0, 3.0, 6.0),
-                yaw_rad: -2.4,
-                pitch_rad: -0.25,
-                color: [82, 198, 250],
-            });
-        }
+        self.im_platform.prepare_render(&self.im_ctx, &self.window);
+        let data = self.im_ctx.render();
+        let (gpu, renderer) = (&self.gpu, &mut self.im_renderer);
+        loader.draw(gpu, |pass, [w, h]| {
+            renderer.render(&gpu.device, &gpu.queue, pass, &data, w, h);
+        });
+    }
+}
 
-        let attrs = Window::default_attributes()
-            .with_title(title)
-            .with_visible(self.screenshot_arg.is_none())
-            .with_active(self.screenshot_arg.is_none())
-            .with_inner_size(winit::dpi::LogicalSize::new(1480.0, 900.0));
-        let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
-        let gpu = GpuContext::new(window.clone()).expect("init GPU");
+impl CairnEditorApp {
+    /// Shows the editor once its renderer is ready.
+    fn open(&mut self, opening: Opening, scene_renderer: SceneRenderer) {
+        let Opening {
+            console,
+            project,
+            document,
+            scene,
+            initial_collab_peers,
+            window,
+            gpu,
+            im_ctx,
+            im_platform,
+            mut im_renderer,
+            personal,
+            personal_problem,
+            loader: _,
+        } = opening;
         let offscreen = OffscreenTarget::new(&gpu.device, 960, 540, gpu.surface_config.format);
-        let mut scene_renderer = SceneRenderer::new(&gpu.device, gpu.surface_config.format);
-        scene_renderer.configure_adapter(&gpu.adapter);
-        if let Some(proj) = &project {
-            scene_renderer.set_project_root(&proj.root_dir);
-        }
-
-        let mut im_ctx = Context::new();
-        let (personal, personal_problem) = personal_preferences::Profile::startup();
-        personal.appearance.apply(&mut im_ctx);
-        let mut im_platform = WinitPlatform::new();
-        im_platform.attach_window(&mut im_ctx, &window);
-        let mut im_renderer = ImRenderer::new(&gpu.device, &gpu.queue, gpu.surface_config.format);
-        load_editor_font(&mut im_ctx, &mut im_renderer, &gpu);
         im_renderer.register_texture_view(&gpu.device, TEX_ID_VIEWPORT, &offscreen.view, true);
 
         let selected_entity_id = scene
@@ -1994,6 +1971,149 @@ impl ApplicationHandler for CairnEditorApp {
             state.log(LogLevel::Warn, warning);
         }
     }
+}
+
+impl ApplicationHandler for CairnEditorApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.state.is_some() || self.opening.is_some() {
+            return;
+        }
+        let mut console = vec![ConsoleEntry {
+            level: LogLevel::Info,
+            message: format!("Cairn Editor {} initialized.", env!("CARGO_PKG_VERSION")),
+        }];
+        let (project, (document, scene), title) = if let Some(path) = &self.project_arg {
+            match ProjectManifest::load(path) {
+                Ok(manifest) => {
+                    let root_dir = if path.is_dir() {
+                        path.clone()
+                    } else {
+                        path.parent()
+                            .filter(|p| !p.as_os_str().is_empty())
+                            .unwrap_or(Path::new("."))
+                            .to_path_buf()
+                    };
+                    let entry_scene = PathBuf::from(manifest.entry_scene);
+                    let initial = self.scene_arg.as_deref().unwrap_or(&entry_scene);
+                    let doc = documents::Document::from_open(documents::project_scene(
+                        &root_dir, initial,
+                    ));
+                    (
+                        Some(LoadedProject {
+                            root_dir,
+                            entry_scene,
+                            script_language: manifest.script_language,
+                        }),
+                        doc,
+                        format!("Cairn Editor - {}", manifest.name),
+                    )
+                }
+                Err(err) => (
+                    None,
+                    documents::Document::from_open(Err(err)),
+                    "Cairn Editor - Project unavailable".to_string(),
+                ),
+            }
+        } else if self.scene_arg.is_some() {
+            (
+                None,
+                documents::Document::from_open(Err(anyhow::anyhow!(
+                    "--scene requires --project and a relative scene path."
+                ))),
+                "Cairn Editor".into(),
+            )
+        } else {
+            (
+                None,
+                documents::Document::standalone(Path::new("MainScene.cairn")),
+                "Cairn Editor - Standalone".into(),
+            )
+        };
+        if let Some(issue) = &document.issue {
+            log::warn!("Scene unavailable: {issue}");
+            console.push(ConsoleEntry {
+                level: LogLevel::Warn,
+                message: format!("Scene unavailable; saving is locked. {issue}"),
+            });
+        } else {
+            console.push(ConsoleEntry {
+                level: LogLevel::Ok,
+                message: format!("Loaded {} ({} objects).", scene.name, scene.entities.len()),
+            });
+        }
+        let mut initial_collab_peers = Vec::new();
+        if let Some(addr) = &self.collab_addr {
+            let room = self.collab_room.as_deref().unwrap_or("default");
+            let user = self.collab_name.as_deref().unwrap_or("Guest");
+            console.push(ConsoleEntry {
+                level: LogLevel::Ok,
+                message: format!(
+                    "Collab session requested: {addr} (room='{room}', user='{user}')."
+                ),
+            });
+            initial_collab_peers.push(CollabPeerCamera {
+                name: format!("Host ({room})"),
+                position: Vec3::new(4.0, 3.0, 6.0),
+                yaw_rad: -2.4,
+                pitch_rad: -0.25,
+                color: [82, 198, 250],
+            });
+        }
+
+        let attrs = Window::default_attributes()
+            .with_title(title)
+            // Shown with its first picture, so that it does not flash white.
+            .with_visible(false)
+            .with_active(self.screenshot_arg.is_none())
+            .with_inner_size(winit::dpi::LogicalSize::new(1480.0, 900.0));
+        let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+        let gpu = GpuContext::new(window.clone()).expect("init GPU");
+        let mut im_ctx = Context::new();
+        let (personal, personal_problem) = personal_preferences::Profile::startup();
+        personal.appearance.apply(&mut im_ctx);
+        let mut im_platform = WinitPlatform::new();
+        im_platform.attach_window(&mut im_ctx, &window);
+        let mut im_renderer = ImRenderer::new(&gpu.device, &gpu.queue, gpu.surface_config.format);
+        load_editor_font(&mut im_ctx, &mut im_renderer, &gpu);
+        let root = project.as_ref().map(|p| p.root_dir.clone());
+        let loader = self.screenshot_arg.is_none().then(|| {
+            let root = root.clone();
+            Loader::start(&gpu, &scene, FlyCamera::default(), move |renderer| {
+                if let Some(root) = &root {
+                    renderer.set_project_root(root);
+                }
+            })
+        });
+        let opening = Opening {
+            console,
+            project,
+            document,
+            scene,
+            initial_collab_peers,
+            window,
+            gpu,
+            im_ctx,
+            im_platform,
+            im_renderer,
+            personal,
+            personal_problem,
+            loader,
+        };
+        if opening.loader.is_some() {
+            let mut opening = opening;
+            opening.draw();
+            opening.window.set_visible(true);
+            self.opening = Some(opening);
+        } else {
+            let format = opening.gpu.surface_config.format;
+            let mut renderer = SceneRenderer::new(&opening.gpu.device, format);
+            renderer.configure_adapter(&opening.gpu.adapter);
+            if let Some(root) = &root {
+                renderer.set_project_root(root);
+            }
+            self.open(opening, renderer);
+        }
+    }
 
     fn device_event(
         &mut self,
@@ -2014,6 +2134,24 @@ impl ApplicationHandler for CairnEditorApp {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
+        if let Some(opening) = &mut self.opening {
+            match event {
+                WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::Resized(size) => opening.gpu.resize(size.width, size.height),
+                WindowEvent::RedrawRequested => {
+                    if opening.loader.as_ref().is_some_and(Loader::is_finished) {
+                        let mut opening = self.opening.take().expect("checked above");
+                        let loader = opening.loader.take().expect("checked above");
+                        log::info!("Scene ready after {:.1} s", loader.elapsed().as_secs_f32());
+                        self.open(opening, loader.finish());
+                    } else {
+                        opening.draw();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         let Some(state) = &mut self.state else {
             return;
         };
@@ -2310,6 +2448,12 @@ impl ApplicationHandler for CairnEditorApp {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         // Hidden windows need not receive OS paint events. The screenshot path already draws
         // to an offscreen texture; pump it without focusing or covering the user's editor.
+        if let Some(opening) = &self.opening {
+            opening.window.request_redraw();
+            // A minimized window gets no paint events and has nothing to wait for.
+            let next = std::time::Instant::now() + std::time::Duration::from_millis(12);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(next));
+        }
         if let Some(state) = self.state.as_ref() {
             if state.screenshot_path.is_some() {
                 let id = state.window.id();
@@ -6258,6 +6402,7 @@ fn main() -> Result<()> {
         collab_addr: cli.collab_addr,
         collab_room: cli.collab_room,
         collab_name: cli.collab_name,
+        opening: None,
         state: None,
     };
     event_loop.run_app(&mut app)?;

@@ -289,6 +289,9 @@ pub struct SceneRenderer {
     mesh_cache: HashMap<String, Option<GpuMesh>>,
     /// Imported models kept for work on the CPU, filled on demand.
     cpu_meshes: HashMap<String, Option<std::sync::Arc<crate::gltf_import::ImportedMesh>>>,
+    /// Triangles of models for height maps, without their textures.
+    shapes: HashMap<String, std::sync::Arc<crate::gltf_import::ImportedMesh>>,
+    target_format: wgpu::TextureFormat,
     path_tracer: Option<Box<crate::path_tracer::PathTracer>>,
     /// The current frame shows the traced picture instead of drawing meshes.
     path_frame: bool,
@@ -298,7 +301,8 @@ pub struct SceneRenderer {
     path_samples: u32,
     falling_leaves: Option<crate::falling_leaves::FallingLeaves>,
     /// Terrain heights of one leaf box, reused while objects move over it.
-    leaf_ground: HashMap<u64, (u64, Vec<f32>)>,
+    leaf_ground: HashMap<u64, crate::falling_leaves::Ground>,
+    covers: crate::cover::Covers,
     transport: Option<crate::scene_transport_runtime::SceneTransportRuntime>,
     paged: Option<crate::scene_paged_transport::Paged>,
     snapshot_enabled: bool,
@@ -1620,6 +1624,8 @@ impl SceneRenderer {
             project_root: Default::default(),
             mesh_cache: HashMap::new(),
             cpu_meshes: HashMap::new(),
+            shapes: HashMap::new(),
+            target_format,
             path_tracer: None,
             path_frame: false,
             path_idle: 0,
@@ -1627,6 +1633,7 @@ impl SceneRenderer {
             path_samples: 64,
             falling_leaves: None,
             leaf_ground: HashMap::new(),
+            covers: Default::default(),
             transport,
             paged,
             snapshot_enabled: false,
@@ -1766,6 +1773,7 @@ impl SceneRenderer {
         self.apply_project_sky();
         self.mesh_cache.clear();
         self.cpu_meshes.clear();
+        self.shapes.clear();
         self.lod_view.reset();
         if let Some(st) = &mut self.texture_streams {
             *st = Default::default();
@@ -1790,111 +1798,114 @@ impl SceneRenderer {
             .clone()
     }
 
+    /// Positions and indices of a model, or of the unit cube, for height maps.
+    fn cover_mesh(&mut self, path: Option<&str>) -> Option<crate::cover::Mesh> {
+        let Some(path) = path else {
+            let (vertices, indices) = crate::mesh::unit_cube_geometry();
+            let points = vertices.iter().map(|v| v.position.into()).collect();
+            return Some(
+                (
+                    points,
+                    indices.iter().map(|&i| u32::from(i)).collect::<Vec<_>>(),
+                )
+                    .into(),
+            );
+        };
+        let mesh = match self.shapes.get(path) {
+            Some(mesh) => mesh.clone(),
+            None => self.cpu_mesh(path)?,
+        };
+        let points = mesh.vertices.iter().map(|v| v.position.into()).collect();
+        Some((points, mesh.indices.clone()).into())
+    }
+
     /// Keeps the height maps below falling leaves up to date.
+    #[allow(clippy::too_many_arguments)]
     fn prepare_falling_leaves(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         scene: &Scene,
         emitters: &[crate::falling_leaves::Emitter],
-        visible: impl Fn(u64) -> bool,
-        world: impl Fn(u64) -> glam::Mat4,
+        solids: &[crate::cover::Solid],
+        time: f32,
     ) {
-        use crate::falling_leaves::{FallingLeaves, Surface, height_map};
+        use crate::{
+            cover,
+            falling_leaves::{FallingLeaves, Ground},
+        };
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut leaves = self.falling_leaves.take().unwrap_or_else(|| {
             FallingLeaves::new(device, &self.capture_layout, &self.world_layout)
         });
         self.leaf_ground
             .retain(|id, _| emitters.iter().any(|e| e.id == *id));
+        let mut covers = std::mem::take(&mut self.covers);
+        let epoch = self.asset_epoch;
         let forest = scene.forest.map(|f| f.bounded());
         for e in emitters {
-            let (lo, hi) = (e.center - e.size * 0.5, e.center + e.size * 0.5);
-            // Objects driven by physics would rebuild the map every frame.
-            let solids: Vec<_> = scene
-                .entities
-                .iter()
-                .filter(|o| o.has_mesh_renderer && o.opacity > 0.5 && visible(o.id))
-                .filter(|o| o.rigidbody.as_ref().is_none_or(|b| b.is_kinematic))
-                .filter(|o| {
-                    !o.tag.eq_ignore_ascii_case("water")
-                        && !crate::scene_transport_bridge::is_proxy(o)
-                })
-                .map(|o| (o, world(o.id)))
-                .filter(|(_, m)| {
-                    let reach = m.x_axis.length() + m.y_axis.length() + m.z_axis.length() + 8.0;
-                    let p = m.w_axis;
-                    p.x + reach > lo.x
-                        && p.x - reach < hi.x
-                        && p.z + reach > lo.z
-                        && p.z - reach < hi.z
-                })
-                .collect();
+            let grid = Ground::grid(e);
             let mut key = DefaultHasher::new();
-            let bits =
-                |h: &mut DefaultHasher, v: &[f32]| v.iter().for_each(|v| v.to_bits().hash(h));
-            bits(&mut key, &e.center.to_array());
-            bits(&mut key, &e.size.to_array());
+            let place = [e.center, e.size].map(|v| v.to_array().map(f32::to_bits));
+            place.hash(&mut key);
             if let Some(f) = forest {
                 (f.seed, f.river, f.relief.to_bits(), f.landform as u32).hash(&mut key);
             }
-            let ground_key = key.finish();
-            self.asset_epoch.hash(&mut key);
-            for (o, m) in &solids {
-                o.mesh_path.hash(&mut key);
-                bits(&mut key, &m.to_cols_array());
-            }
-            let revision = key.finish();
-            if !leaves.is_stale(e.id, revision) {
-                continue;
-            }
-            let cube = crate::mesh::unit_cube_geometry();
-            let cube = (
-                cube.0
-                    .iter()
-                    .map(|v| v.position.into())
-                    .collect::<Vec<glam::Vec3>>(),
-                cube.1.iter().map(|&i| u32::from(i)).collect::<Vec<u32>>(),
-            );
-            let meshes: Vec<_> = solids
-                .iter()
-                .filter_map(|(o, m)| {
-                    let path = o
-                        .mesh_path
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|p| !p.is_empty());
-                    let Some(path) = path else {
-                        return Some((cube.clone(), *m));
+            let terrain = key.finish();
+            let mut ground = match self.leaf_ground.remove(&e.id) {
+                Some(g) if g.terrain.0 == terrain => g,
+                _ => {
+                    let height = |i: usize| {
+                        let p = grid.middle(i % grid.side, i / grid.side);
+                        forest.map_or(e.center.y, |f| f.ground(p.x, p.y))
                     };
-                    let mesh = self.cpu_mesh(path)?;
-                    let positions = mesh.vertices.iter().map(|v| v.position.into()).collect();
-                    Some(((positions, mesh.indices.clone()), *m))
-                })
-                .collect();
-            let surfaces: Vec<_> = meshes
-                .iter()
-                .map(|((positions, indices), model)| Surface {
-                    model: *model,
-                    positions,
-                    indices,
-                })
-                .collect();
-            let slot = self.leaf_ground.entry(e.id).or_default();
-            if slot.0 != ground_key || slot.1.is_empty() {
-                let floor = |x: f32, z: f32| forest.map_or(e.center.y, |f| f.ground(x, z));
-                *slot = (ground_key, height_map(e.center, e.size, floor, &[]));
-            }
-            let side = (slot.1.len() as f32).sqrt();
-            let ground = |x: f32, z: f32| {
-                let i = |v: f32, c: f32, s: f32| (((v - c) / s + 0.5) * side) as usize;
-                slot.1[i(z, e.center.z, e.size.z) * side as usize + i(x, e.center.x, e.size.x)]
+                    let map = (0..grid.side * grid.side).map(height).collect();
+                    Ground::new((terrain, map))
+                }
             };
-            let map = height_map(e.center, e.size, ground, &surfaces);
-            leaves.place(device, queue, e.id, revision, &map);
+            let mut changed = ground.settle(time);
+            let objects = cover::fingerprint(&grid, solids, epoch).max(1);
+            if ground.objects != objects {
+                let mut map = ground.terrain.1.clone();
+                let mesh = |path: Option<&str>| self.cover_mesh(path);
+                covers.raise(e.id, &grid, solids, epoch, mesh, &mut map);
+                let origins = solids.iter().map(|s| (s.id, s.world.w_axis.truncate()));
+                ground.change(&map, origins, grid.cell, time);
+                ground.objects = objects;
+                changed = true;
+            }
+            if changed {
+                leaves.place(device, queue, e.id, &ground);
+            }
+            self.leaf_ground.insert(e.id, ground);
         }
+        self.covers = covers;
         leaves.update(queue, emitters, forest.map_or(0.0, |f| f.wind));
         self.falling_leaves = Some(leaves);
+    }
+
+    /// Tells the rain where objects stop it.
+    fn prepare_rain_cover(
+        &mut self,
+        queue: &wgpu::Queue,
+        solids: &[crate::cover::Solid],
+        eye: glam::Vec3,
+    ) {
+        use crate::{cover, forest::rain::Rain};
+        let grid = Rain::grid(eye);
+        let epoch = self.asset_epoch;
+        let key = cover::fingerprint(&grid, solids, epoch);
+        let Some(mut forest) = self.forest.take() else {
+            return;
+        };
+        let mut covers = std::mem::take(&mut self.covers);
+        forest.rain_cover().shelter(queue, &grid, key, |map| {
+            // Boxes of leaves use the ids of entities, which start at one.
+            let mesh = |path: Option<&str>| self.cover_mesh(path);
+            covers.raise(0, &grid, solids, epoch, mesh, map);
+        });
+        self.covers = covers;
+        self.forest = Some(forest);
     }
 
     /// Returns the model-space bounds of an uploaded project model.
@@ -1917,7 +1928,113 @@ impl SceneRenderer {
         if self.mesh_cache.contains_key(path) {
             return;
         }
-        let loaded = match import_gltf_file(&self.project_root.join(path)) {
+        let imported = import_gltf_file(&self.project_root.join(path));
+        self.install_mesh(device, queue, path, imported);
+    }
+
+    /// Loads everything that the first frames of `scene` need, so that they do not stall.
+    /// `report` receives the finished share and a description.
+    pub fn preload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &Scene,
+        camera: &FlyCamera,
+        report: impl Fn(f32, &str) + Sync,
+    ) {
+        let tagged = |tag: &str| {
+            let mut all = scene.entities.iter();
+            all.any(|e| e.tag.eq_ignore_ascii_case(tag))
+        };
+        self.snapshot_enabled |= tagged("IrradianceVolume") || tagged("StreamedIrradiance");
+        let weather = scene.forest.is_some_and(|f| f.bounded().rain > 0.0)
+            || scene.entities.iter().any(|e| e.falling_leaves.is_some());
+        let mut paths: Vec<&str> = Vec::new();
+        for e in scene.entities.iter().filter(|e| e.has_mesh_renderer) {
+            let path = e.mesh_path.as_deref().map_or("", str::trim);
+            if !path.is_empty() && !paths.contains(&path) && !self.mesh_cache.contains_key(path) {
+                paths.push(path);
+            }
+        }
+        let name = |path: &str| {
+            let file = Path::new(path).file_name().unwrap_or_default();
+            file.to_string_lossy().into_owned()
+        };
+        // Models share the first 70 percent by their size on disk.
+        let size = |path: &&str| {
+            std::fs::metadata(self.project_root.join(path)).map_or(1, |m| m.len().max(1))
+        };
+        let total = paths.iter().map(size).sum::<u64>().max(1);
+        if let Some(first) = paths.first() {
+            report(0.0, &format!("Loading {}", name(first)));
+        }
+        let done = std::sync::atomic::AtomicU64::new(0);
+        let imported = crate::parallel::map(&paths, 3, |path| {
+            let mesh = import_gltf_file(&self.project_root.join(path));
+            let add = size(path);
+            let sum = add + done.fetch_add(add, std::sync::atomic::Ordering::Relaxed);
+            report(
+                0.55 * sum as f32 / total as f32,
+                &format!("Loaded {}", name(path)),
+            );
+            mesh
+        });
+        let count = paths.len().max(1) as f32;
+        for (i, (path, mesh)) in paths.iter().zip(imported).enumerate() {
+            let share = 0.55 + 0.15 * (i + 1) as f32 / count;
+            report(share, &format!("Uploading {}", name(path)));
+            if weather && let Ok(mesh) = &mesh {
+                // Rain and leaves need the triangles on the CPU, too.
+                let copy = crate::gltf_import::ImportedMesh {
+                    images: Default::default(),
+                    vertices: mesh.vertices.clone(),
+                    indices: mesh.indices.clone(),
+                    uvs: Vec::new(),
+                    tangents: Vec::new(),
+                    parts: Vec::new(),
+                    warnings: Vec::new(),
+                };
+                self.shapes.insert((*path).to_owned(), copy.into());
+            }
+            self.install_mesh(device, queue, path, mesh);
+        }
+        report(
+            0.72,
+            if scene.forest.is_some() {
+                "Growing the forest"
+            } else {
+                "Preparing the scene"
+            },
+        );
+        let size = [320, 180];
+        let format = self.target_format;
+        let target = crate::OffscreenTarget::new(device, size[0], size[1], format);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        self.render_to_view(
+            device,
+            queue,
+            &mut encoder,
+            &target.view,
+            &target.depth.view,
+            size[0],
+            size[1],
+            camera,
+            scene,
+        );
+        queue.submit([encoder.finish()]);
+        report(0.95, "Almost there");
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        report(1.0, "Ready");
+    }
+
+    fn install_mesh(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        path: &str,
+        imported: Result<crate::gltf_import::ImportedMesh>,
+    ) {
+        let loaded = match imported {
             Ok(mesh) if !mesh.vertices.is_empty() && !mesh.indices.is_empty() => {
                 let max_size = device.limits().max_texture_dimension_2d;
                 if mesh
@@ -2611,18 +2728,22 @@ impl SceneRenderer {
         } else {
             Vec::new()
         };
+        let raining = scene.forest.is_some_and(|f| f.bounded().rain > 0.0);
+        let solids = if raining || !emitters.is_empty() {
+            crate::cover::solids(scene, frame_visible, frame_world)
+        } else {
+            self.covers.clear();
+            Vec::new()
+        };
         if emitters.is_empty() {
             self.falling_leaves = None;
             self.leaf_ground.clear();
         } else {
-            self.prepare_falling_leaves(
-                device,
-                queue,
-                scene,
-                &emitters,
-                frame_visible,
-                frame_world,
-            );
+            let time = cam_uniform.weather[0];
+            self.prepare_falling_leaves(device, queue, scene, &emitters, &solids, time);
+        }
+        if raining {
+            self.prepare_rain_cover(queue, &solids, camera.position);
         }
         let temporal_frame = if use_temporal {
             let temporal = self.temporal.get_or_insert_with(|| {

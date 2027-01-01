@@ -143,13 +143,13 @@ impl Category {
     }
     pub fn rgb(self) -> [u8; 3] {
         match self {
-            Self::Events => [224, 172, 0],
-            Self::Motion => [76, 151, 255],
-            Self::Looks => [153, 102, 255],
-            Self::Control => [240, 148, 26],
-            Self::Sensing => [64, 160, 196],
-            Self::Operators => [72, 174, 78],
-            Self::Variables => [240, 122, 20],
+            Self::Events => [221, 157, 18],
+            Self::Motion => [66, 133, 244],
+            Self::Looks => [142, 98, 245],
+            Self::Control => [236, 122, 44],
+            Self::Sensing => [24, 160, 186],
+            Self::Operators => [43, 162, 94],
+            Self::Variables => [225, 78, 122],
         }
     }
 }

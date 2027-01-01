@@ -12,6 +12,8 @@ use serde::Deserialize;
 
 use crate::mesh::Vertex;
 
+/// Images decoded at once. Each needs its full size in memory for a moment.
+const DECODERS: usize = 8;
 const GL_FLOAT: u32 = 5126;
 const GL_UNSIGNED_SHORT: u32 = 5123;
 const GL_UNSIGNED_INT: u32 = 5125;
@@ -522,7 +524,7 @@ fn reduce_material_image(source: &image::RgbaImage, shifts: u8, srgb: bool) -> i
 
 /// Plan all active material images before allocating their pixel data.
 /// Aliases share a canonical image ID; samplers and per-part map slots are
-/// untouched. Decode one source at a time with the original hard decode cap.
+/// untouched. A few sources are decoded at a time, each with the original hard decode cap.
 fn decode_material_images(
     out: &mut ImportedMesh,
     doc: &Doc,
@@ -569,7 +571,9 @@ fn decode_material_images(
     let mut next_slot = doc.images.len();
     let mut retained_bytes = 0u64;
     let mut reduced_count = 0;
-    for (((&id, &flags), source), &shift) in unique.iter().zip(&sources).zip(&plan.shifts) {
+    let jobs: Vec<_> = unique.iter().zip(&sources).zip(&plan.shifts).collect();
+    // The image in its final size, and its color version if both kinds of slots use it.
+    let decode = |&(((&id, &flags), source), &shift): &((_, &texture_budget::Source), _)| {
         let (_, data, format) = embedded_image(doc, buffers, id)?;
         let decoded = bounded_image_reader(data, format)
             .decode()
@@ -580,23 +584,25 @@ fn decode_material_images(
             "image header changed during decoding"
         );
         if shift == 0 {
-            retained_bytes += decoded.as_raw().len() as u64;
-            out.images.insert(id, decoded);
-            continue;
+            return Ok((decoded, None));
         }
-        reduced_count += 1;
-        if flags == 3 {
-            // Distinct reduction filters are necessary for the same encoded
-            // image used in both sRGB and linear slots. Source is decoded once.
-            let srgb = reduce_material_image(&decoded, shift, true);
-            retained_bytes += srgb.as_raw().len() as u64;
-            out.images.insert(next_slot, srgb);
+        // Distinct reduction filters are necessary for the same encoded
+        // image used in both sRGB and linear slots. Source is decoded once.
+        let color = (flags == 3).then(|| reduce_material_image(&decoded, shift, true));
+        Ok((reduce_material_image(&decoded, shift, flags == 1), color))
+    };
+    let images = crate::parallel::map(&jobs, DECODERS, decode);
+    for (result, &(((&id, _), _), &shift)) in images.into_iter().zip(&jobs) {
+        let (image, color) = result?;
+        reduced_count += usize::from(shift != 0);
+        retained_bytes += image.as_raw().len() as u64;
+        out.images.insert(id, image);
+        if let Some(color) = color {
+            retained_bytes += color.as_raw().len() as u64;
+            out.images.insert(next_slot, color);
             srgb_aliases.insert(id, next_slot);
             next_slot = next_slot.checked_add(1).context("image index overflow")?;
         }
-        let reduced = reduce_material_image(&decoded, shift, flags == 1);
-        retained_bytes += reduced.as_raw().len() as u64;
-        out.images.insert(id, reduced);
     }
     ensure!(
         retained_bytes <= plan.rgba8_with_mips,

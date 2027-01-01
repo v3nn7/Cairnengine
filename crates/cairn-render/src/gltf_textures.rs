@@ -291,7 +291,20 @@ impl Materials {
                 Some((map.image, slot == 0))
             })
             .collect();
-        let mut views = HashMap::new();
+        let mut needed: Vec<_> = mesh
+            .parts
+            .iter()
+            .flat_map(|part| part.maps.into_iter().enumerate())
+            .filter_map(|(slot, map)| Some((map?.image, slot == 0)))
+            .collect();
+        needed.sort_unstable();
+        needed.dedup();
+        // Most of the time goes into the mipmaps.
+        let uploaded = crate::parallel::map(&needed, 8, |key| {
+            let image = &mesh.images[&key.0];
+            upload_image(device, queue, image, key.1, mipmapped.contains(key))
+        });
+        let views: HashMap<_, _> = needed.into_iter().zip(uploaded).collect();
         let mut samplers = HashMap::new();
         let mut groups = HashMap::new();
         mesh.parts
@@ -315,17 +328,7 @@ impl Materials {
                                 return (self.dummy.clone(), sampler);
                             };
                             params[i] = 1.;
-                            let srgb = i == 0;
-                            let key = (map.image, srgb);
-                            let view = views.entry(key).or_insert_with(|| {
-                                upload_image(
-                                    device,
-                                    queue,
-                                    &mesh.images[&map.image],
-                                    srgb,
-                                    mipmapped.contains(&key),
-                                )
-                            });
+                            let view = &views[&(map.image, i == 0)];
                             (view.clone(), sampler)
                         });
                         bind(

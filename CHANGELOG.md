@@ -4,10 +4,16 @@ All notable changes to **Cairn Engine** will be documented in this file.
 
 ## [0.1.6] - 2027-01-01
 
+### Editor
+- The editor and the player open at once with a loading screen that shows the current step and the progress. Scenes load in the background.
+- Models with many textures load about three times faster, because their images are decoded on several CPU cores.
+- Block scripts have a new look: smooth shapes with shadows, clearer colors, category icons, and a preview of the place where dragged blocks will land. Long blocks in the palette show their end when the pointer is on them.
+
 ### Landscapes and night
 - Added a highland landscape: a hillside meadow with long grass above a wooded gorge, a rock wall and distant hills with pastures. Choose **GameObject > Scene -> Highland meadow** or switch the landform in the Lighting panel. See the [example](examples/highland-meadow/README.md).
 - Added night scenes with a street lamp in fog, headlights, a wet car and puddles. **GameObject > Scene -> Rainy night with a car** builds one in any project. See the [example](examples/rainy-night/README.md).
 - Leaves and petals fall with the wind, react to lamps and settle on the ground and on objects. They are a component with a live inspector.
+- Objects can be moved in rain and leaves: leaves drop from a roof that leaves, stay below a car that arrives and are swept along its edges. Raindrops stop at the object and burst on it. This also works for objects with a Rigidbody during Play.
 - Rain wets every mesh: beads, running drops, a water film and puddles with true mirrored reflections and drop rings.
 - Lamps light the surrounding woodland once more from the ground, cast shadows of objects onto the forest floor and light the falling rain.
 - A forest can have a level clearing without plants for roads and buildings.

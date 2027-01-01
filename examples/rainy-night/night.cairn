@@ -318,13 +318,13 @@
       "id": 9,
       "name": "Headlight left",
       "position": [
-        -2.475,
-        0.965,
-        -0.056
+        -0.745,
+        0.905,
+        2.085
       ],
       "rotation_deg": [
         0,
-        -115,
+        0,
         0
       ],
       "scale": [
@@ -341,19 +341,20 @@
       "visible": true,
       "has_mesh_renderer": true,
       "is_static": true,
-      "mesh_path": "assets/light_ring.glb"
+      "mesh_path": "assets/light_ring.glb",
+      "parent_id": 3
     },
     {
       "id": 10,
       "name": "Headlight beam left",
       "position": [
-        -2.584,
-        0.965,
-        -0.107
+        -0.745,
+        0.905,
+        2.205
       ],
       "rotation_deg": [
         -9,
-        65,
+        -180,
         0
       ],
       "scale": [
@@ -378,19 +379,20 @@
         ],
         "intensity": 26.0,
         "range": 11.0
-      }
+      },
+      "parent_id": 3
     },
     {
       "id": 11,
       "name": "Headlight right",
       "position": [
-        -3.105,
-        0.965,
-        1.294
+        0.745,
+        0.905,
+        2.085
       ],
       "rotation_deg": [
         0,
-        -115,
+        0,
         0
       ],
       "scale": [
@@ -407,19 +409,20 @@
       "visible": true,
       "has_mesh_renderer": true,
       "is_static": true,
-      "mesh_path": "assets/light_ring.glb"
+      "mesh_path": "assets/light_ring.glb",
+      "parent_id": 3
     },
     {
       "id": 12,
       "name": "Headlight beam right",
       "position": [
-        -3.213,
-        0.965,
-        1.243
+        0.745,
+        0.905,
+        2.205
       ],
       "rotation_deg": [
         -9,
-        65,
+        -180,
         0
       ],
       "scale": [
@@ -444,7 +447,8 @@
         ],
         "intensity": 26.0,
         "range": 11.0
-      }
+      },
+      "parent_id": 3
     },
     {
       "id": 13,
