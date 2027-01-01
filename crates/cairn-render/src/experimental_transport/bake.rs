@@ -35,6 +35,11 @@ pub trait Scene {
             .is_some_and(|hit| hit.distance < distance)
     }
 
+    /// Diffuse light (irradiance divided by pi) that earlier bounces bring to a surface.
+    fn bounced(&self, _position: Vec3, _normal: Vec3) -> Vec3 {
+        Vec3::ZERO
+    }
+
     /// Override for closed geometry. Open surfaces can use the default.
     fn inside_solid(&self, _origin: Vec3) -> bool {
         false
@@ -180,10 +185,10 @@ impl Baker {
         origin: Vec3,
         ray: &Ray,
         step: f32,
-    ) -> Option<(Vec3, f32)> {
+    ) -> Option<(Vec3, f32, bool)> {
         let dir = ray.dir;
         let Some(hit) = scene.trace(origin, dir) else {
-            return Some((scene.sky(dir), 1.0));
+            return Some((scene.sky(dir), 1.0, false));
         };
         if !hit.distance.is_finite()
             || hit.distance <= 0.0
@@ -196,7 +201,7 @@ impl Baker {
         let depth = (0.5 * hit.distance / step).min(1.0);
         if n.dot(dir) >= 0.0 {
             // An opaque backface still blocks light and contributes depth.
-            return Some((Vec3::ZERO, depth));
+            return Some((Vec3::ZERO, depth, true));
         }
         let p = origin + dir * hit.distance + n * (0.001 * step);
         if !p.is_finite() {
@@ -205,6 +210,7 @@ impl Baker {
         let mut reflected = Vec3::ZERO;
         let diffuse = hit.diffuse.clamp(Vec3::ZERO, Vec3::ONE);
         if diffuse != Vec3::ZERO {
+            reflected += scene.bounced(p, n).max(Vec3::ZERO);
             if self.sky_diffuse_bounce {
                 let (u, v) = n.any_orthonormal_pair();
                 let l = u * ray.sky_local.x + v * ray.sky_local.y + n * ray.sky_local.z;
@@ -240,7 +246,8 @@ impl Baker {
                 }
             }
         }
-        Some((hit.emission.max(Vec3::ZERO) + diffuse * reflected, depth))
+        let light = hit.emission.max(Vec3::ZERO) + diffuse * reflected;
+        Some((light, depth, false))
     }
 
     pub(super) fn capture(&self, scene: &impl Scene, origin: Vec3, step: f32) -> Option<Probe> {
@@ -250,11 +257,14 @@ impl Baker {
         let mut cube = [Vec3::ZERO; 6];
         let mut weights = [0.0; 6];
         let mut depth = [0; SIDE * SIDE];
+        let (mut behind, mut all) = (0.0, 0.0);
         let samples = self.rays.len() / depth.len();
         for (bin, rays) in self.rays.chunks_exact(samples).enumerate() {
             let mut moments = Vec3::ZERO;
             for ray in rays {
-                let (li, distance) = self.incoming(scene, origin, ray, step)?;
+                let (li, distance, back) = self.incoming(scene, origin, ray, step)?;
+                all += ray.area;
+                behind += if back { ray.area } else { 0.0 };
                 if !li.is_finite() {
                     return None;
                 }
@@ -279,7 +289,9 @@ impl Baker {
             }
             faces[i] = color.extend(0.0).to_array();
         }
-        faces[0][3] = 1.0;
+        // A probe behind a wall sees the backs of faces. It is ready, but hardly counts.
+        let hidden = ((behind / all - 0.1) / 0.25_f32).clamp(0.0, 1.0);
+        faces[0][3] = 1.0 - 0.49 * hidden;
         Some(Probe { faces, depth })
     }
 }

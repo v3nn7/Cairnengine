@@ -32,11 +32,11 @@ measurements, so the values are upper bounds:
 
 | Setting | Frame time |
 | --- | --- |
-| Street, full quality with bounced light and reflection probes | 44 ms |
-| Street without the rooms and lamps | 34 ms |
-| Inside the café, full quality | 42 ms |
-| Street at 960x540, upscaled with CuNNy fast | 28 ms |
-| Street at 960x540 | 26 ms |
+| Street, full quality | 47 ms |
+| Inside the café, full quality | 48 to 53 ms |
+
+Light bounces four times between about 4,000 probes. They need about 700 frames after the start or
+after a change of the lamps.
 
 Measured with the street only: path tracing of the same view with 128 samples per pixel takes 124 s, including loading. Blender
 Cycles takes 231 s for 64 samples on the same GPU. Add `--mode "Path traced" --samples 128` to the

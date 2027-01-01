@@ -126,8 +126,21 @@ fn route_rain_film(local: vec3<f32>, world: vec3<f32>, geo: vec3<f32>, mapped: v
     let open_ground = level * (1.0 - closed);
     let coarse = route_noise(world.xz * 0.9 + 5.0) * 0.6 + route_noise(world.xz * 4.3) * 0.4;
     let stones = route_hash(floor(world.xz * 95.0)).x * (1.0 - smoothstep(0.004, 0.012, size));
-    let grain = mix(1.0, (0.55 + 0.75 * coarse) * (0.86 + 0.5 * stones * stones), open_ground);
+    // Single stones blur with distance. Clusters of them still give the surface its texture there.
+    let seen = sqrt(length(du) * length(dv));
+    let near = 1.0 - smoothstep(0.009, 0.026, seen);
+    let mid = 1.0 - smoothstep(0.02, 0.07, seen);
+    var clusters = 0.0;
+    var relief = vec2<f32>(0.0);
+    if (open_ground * mid > 0.0) {
+        let q = world.xz * 38.0;
+        let here = route_noise(q);
+        relief = vec2<f32>(route_noise(q + vec2<f32>(0.5, 0.0)), route_noise(q + vec2<f32>(0.0, 0.5))) - here;
+        clusters = (here - 0.5) * 0.9 * near + (route_noise(world.xz * 13.0 + 2.0) - 0.5) * 0.75 * mid;
+        relief *= 0.55 * near * open_ground * (1.0 - pool);
+    }
+    let grain = mix(1.0, (0.55 + 0.75 * coarse) * (0.86 + 0.5 * stones * stones) * (1.0 + clusters), open_ground);
     let bump = (route_hash(floor(world.xz * 95.0)).yz - 0.5) * (0.34 * open_ground * (1.0 - pool) * (1.0 - smoothstep(0.003, 0.010, size)));
-    n = normalize(n + side * bump.x + up * bump.y);
-    return RainFilm(n, mix(roughness, roughness + 0.22 * (1.0 - coarse), open_ground * (1.0 - pool)), cover, grain);
+    n = normalize(n + side * (bump.x + relief.x) + up * (bump.y + relief.y));
+    return RainFilm(n, mix(roughness, roughness + 0.22 * (1.0 - coarse) - 0.16 * clusters, open_ground * (1.0 - pool)), cover, grain);
 }

@@ -43,7 +43,18 @@ pub(crate) fn shader(source: &str) -> Result<String> {
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let texel = textureSample(color_map, color_sampler, in.uv).a;
     let mapped = select(1.0, texel, maps.x > 0.5 && in.alpha < 0.0);
-    return vec4<f32>(opaque_surface(in).rgb, clamp(abs(in.alpha) * mapped, 0.0, 1.0));
+    let alpha = clamp(abs(in.alpha) * mapped, 0.0, 1.0);
+    // Clear glass: only the color of the body is thin, its surface reflects at full strength.
+    let glass = in.alpha < 0.0 && maps.x < 0.5 && maps.y < 0.5 && in.pbr.x < 0.3
+        && in.pbr.y < 0.1 && camera.debug_flags.x < 0.5;
+    var surface = in;
+    surface.color *= select(1.0, alpha, glass);
+    let lit = opaque_surface(surface).rgb;
+    let n = normalize(in.world_normal);
+    let facing = abs(dot(n, normalize(camera.camera_pos.xyz - in.world_pos)));
+    // What the surface reflects cannot pass through it as well.
+    let fresnel = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
+    return select(vec4<f32>(lit * alpha, alpha), vec4<f32>(lit, mix(alpha, 1.0, fresnel)), glass);
 }
 ",
     );

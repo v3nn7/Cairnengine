@@ -1250,7 +1250,7 @@ impl SceneRenderer {
             let blended = targets
                 .iter()
                 .flatten()
-                .any(|t| t.blend == Some(wgpu::BlendState::ALPHA_BLENDING));
+                .any(|t| t.blend == Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Cairn 3D Render Pipeline"),
                 layout: Some(layout),
@@ -1366,7 +1366,7 @@ impl SceneRenderer {
                 });
                 let targets = [Some(wgpu::ColorTargetState {
                     format: crate::experimental_postfx::SCENE_FORMAT,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })];
                 make_mesh(&pipeline_layout, &module, wgpu::FrontFace::Ccw, &targets)

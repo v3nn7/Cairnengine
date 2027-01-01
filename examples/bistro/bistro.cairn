@@ -20,7 +20,7 @@
     0.29,
     0.41
   ],
-  "next_id": 24,
+  "next_id": 27,
   "entities": [
     {
       "id": 1,
@@ -112,13 +112,14 @@
       "has_mesh_renderer": false,
       "post_process_volume": {
         "settings": {
-          "exposure": -0.35,
+          "exposure": 0.35,
           "contrast": 1.1,
-          "saturation": 1.0,
+          "saturation": 1.12,
           "bloom_intensity": 0.06,
           "bloom_threshold": 1.2,
           "sharpen": 0.1,
-          "neural_ao": true
+          "neural_ao": true,
+          "tone_curve": "AgX"
         }
       }
     },
@@ -156,9 +157,9 @@
       "id": 5,
       "name": "Bounce light volume",
       "position": [
-        -14,
-        8.5,
-        -14
+        -10,
+        6.2,
+        -10
       ],
       "rotation_deg": [
         0,
@@ -166,9 +167,9 @@
         0
       ],
       "scale": [
-        72,
-        19,
-        66
+        66,
+        14,
+        58
       ],
       "color": [
         1,
@@ -333,7 +334,7 @@
           0.72,
           0.44
         ],
-        "intensity": 34,
+        "intensity": 21,
         "range": 11
       }
     },
@@ -371,7 +372,7 @@
           0.72,
           0.44
         ],
-        "intensity": 34,
+        "intensity": 21,
         "range": 11
       }
     },
@@ -409,7 +410,7 @@
           0.72,
           0.44
         ],
-        "intensity": 34,
+        "intensity": 21,
         "range": 11
       }
     },
@@ -447,7 +448,7 @@
           0.72,
           0.44
         ],
-        "intensity": 34,
+        "intensity": 21,
         "range": 11
       }
     },
@@ -485,7 +486,7 @@
           0.72,
           0.44
         ],
-        "intensity": 9,
+        "intensity": 6,
         "range": 5
       }
     },
@@ -523,7 +524,7 @@
           0.72,
           0.44
         ],
-        "intensity": 9,
+        "intensity": 6,
         "range": 5
       }
     },
@@ -561,7 +562,7 @@
           0.72,
           0.44
         ],
-        "intensity": 9,
+        "intensity": 6,
         "range": 5
       }
     },
@@ -599,7 +600,7 @@
           0.72,
           0.44
         ],
-        "intensity": 9,
+        "intensity": 6,
         "range": 5
       }
     },
@@ -637,7 +638,7 @@
           0.72,
           0.44
         ],
-        "intensity": 7,
+        "intensity": 4.5,
         "range": 5
       }
     },
@@ -675,7 +676,7 @@
           0.72,
           0.44
         ],
-        "intensity": 7,
+        "intensity": 4.5,
         "range": 5
       }
     },
@@ -713,7 +714,7 @@
           0.72,
           0.44
         ],
-        "intensity": 7,
+        "intensity": 4.5,
         "range": 5
       }
     },
@@ -751,7 +752,7 @@
           0.72,
           0.44
         ],
-        "intensity": 7,
+        "intensity": 4.5,
         "range": 5
       }
     },
@@ -789,7 +790,7 @@
           0.72,
           0.44
         ],
-        "intensity": 7,
+        "intensity": 4.5,
         "range": 5
       }
     },
@@ -827,9 +828,93 @@
           0.72,
           0.44
         ],
-        "intensity": 7,
+        "intensity": 4.5,
         "range": 5
       }
+    },
+    {
+      "id": 24,
+      "name": "Dining room reflections",
+      "position": [
+        7.2,
+        2.9,
+        0.2
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        13.5,
+        5.6,
+        12.6
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "ReflectionProbe"
+    },
+    {
+      "id": 25,
+      "name": "Bar reflections",
+      "position": [
+        8.4,
+        2.9,
+        -11.6
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        13,
+        5.6,
+        10.6
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "ReflectionProbe"
+    },
+    {
+      "id": 26,
+      "name": "Clouds",
+      "position": [
+        -10.5,
+        2.6,
+        1.5
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        22,
+        5.2,
+        22
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "CloudLayer"
     }
   ],
   "night": 0.75,

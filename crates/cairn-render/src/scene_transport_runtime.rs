@@ -14,8 +14,10 @@ use crate::{
 use cairn_scene::{LightKind, Scene};
 use glam::{UVec3, Vec3};
 
-const MAX_PROBES: usize = 2048;
-const PROBES_PER_FRAME: usize = 4;
+const MAX_PROBES: usize = 4096;
+const PROBES_PER_FRAME: usize = 4 * transport::BAKE_THREADS;
+/// Bounces after the first one. Three more leave about a tenth of the light in a bright room.
+const MORE_BOUNCES: usize = 3;
 const DEFAULT_STEP: f32 = 2.0;
 /// Average radiance of the clear sky per unit of sun color, as drawn by `atmosphere.wgsl`.
 const SCATTERED_SUN: Vec3 = Vec3::new(0.018, 0.032, 0.061);
@@ -357,7 +359,8 @@ impl SceneTransportRuntime {
                 self.rejected = Some(request);
                 return TransportUpdate::default();
             };
-            let mut cache = StaticSceneTransport::new(cpu_grid, Quality::Preview);
+            let mut cache =
+                StaticSceneTransport::new(cpu_grid, Quality::Preview).with_bounces(MORE_BOUNCES);
             cache.set_sky_diffuse_bounce(self.sky_diffuse_bounce);
             self.active = Some(Active { spec: grid, cache });
             // Header with correct positive spacing + cleared whole active
@@ -389,7 +392,15 @@ impl SceneTransportRuntime {
             TransportBakeMode::Incremental => PROBES_PER_FRAME,
             TransportBakeMode::FullForScreenshot => self.max_probes,
         };
-        let Ok(dirty) = active.cache.tick(budget) else {
+        let mut result = active.cache.tick(budget);
+        // A still needs all bounces at once. Every sweep then covers the whole grid.
+        while mode == TransportBakeMode::FullForScreenshot
+            && result.is_ok()
+            && active.cache.remaining() > 0
+        {
+            result = active.cache.tick(budget);
+        }
+        let Ok(dirty) = result else {
             self.rejected = Some(request);
             return self.deactivate(queue);
         };

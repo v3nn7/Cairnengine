@@ -1557,7 +1557,8 @@ fn forest_color(t:TreeOutput, reflected:bool, materials:u32, local:bool)->SsrSur
                 // Leave the shadow test in charge of direct light. The
                 // access lobes estimate how many blades that light crosses.
                 let reach=t.tint.z;
-                ao*=0.49+0.99*t.tint.y;
+                // Leaves deep in the crown see little sky, which gives the crown its volume.
+                ao*=0.20+1.42*t.tint.y*(0.35+0.90*t.tint.y);
                 light*=0.76+0.44*reach;
                 thin_light=vis*(0.23+1.23*reach)*(0.45+0.69*edge+0.44*scatter)*through;
             }else{

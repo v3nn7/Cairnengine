@@ -950,10 +950,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         hemi,
         mat_ao * contact_ao,
     );
-    let ibl_strength = mix(0.28, 1.0, metallic) * (1.0 - roughness * roughness * 0.35);
+    var ibl_strength = mix(0.28, 1.0, metallic) * (1.0 - roughness * roughness * 0.35);
     // Boost neutral Fresnel rim on polished metals so mirror reflections pop crisply
     let mirror_clear = smoothstep(0.75, 1.0, metallic) * smoothstep(0.25, 0.04, roughness);
-    let mirror_fresnel = mix(fresnel_v, mix(fresnel_v, vec3<f32>(1.0), 0.25 + 0.55 * pow(1.0 - ndotv, 3.0)), mirror_clear);
+    var mirror_fresnel = mix(fresnel_v, mix(fresnel_v, vec3<f32>(1.0), 0.25 + 0.55 * pow(1.0 - ndotv, 3.0)), mirror_clear);
     let ibl_ao = mat_ao * mix(1.0, contact_ao, mix(0.85, 0.35, metallic));
     env_radiance += lamp_environment(in.world_pos, refl, roughness) * (1.0 - camera.weather.w);
     let ibl_spec = env_radiance * mirror_fresnel * ibl_strength * ibl_ao;

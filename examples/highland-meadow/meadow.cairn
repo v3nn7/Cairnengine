@@ -96,12 +96,13 @@
       "name": "Look",
       "post_process_volume": {
         "settings": {
-          "exposure": -0.1,
-          "contrast": 1.14,
+          "exposure": 0.25,
+          "contrast": 1.22,
           "saturation": 0.94,
           "bloom_intensity": 0.05,
           "bloom_threshold": 1.2,
-          "sharpen": 0.25
+          "sharpen": 0.25,
+          "tone_curve": "AgX"
         }
       }
     }

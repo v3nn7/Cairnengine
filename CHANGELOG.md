@@ -17,6 +17,8 @@ All notable changes to **Cairn Engine** will be documented in this file.
 - Rain wets every mesh: beads, running drops, a water film and puddles with true mirrored reflections and drop rings.
 - Lamps light the surrounding woodland once more from the ground, cast shadows of objects onto the forest floor and light the falling rain.
 - Forests flicker less: frames are now combined over time in forests and above water, and trees change between detail levels over a longer distance without visible grain. Fine grass reaches about 40 % further, and tree stands differ in tone.
+- Tree crowns have dark insides and bright edges, asphalt shows its grain at a distance, and the beam of a street lamp leaves the whole lamp head.
+- The Alder Vale, Highland meadow and Bistro examples use the AgX tone curve, which keeps skies and bright colors natural.
 - A forest can have a level clearing without plants for roads and buildings.
 - Trees bend from a fixed foot with a swing that depends on their size, and branches and leaf edges move separately.
 
@@ -24,12 +26,14 @@ All notable changes to **Cairn Engine** will be documented in this file.
 - Added neural network ambient occlusion (NNAO) as an option in post-process volumes. It runs in two ordinary fragment passes.
 - The desktop player can render at half resolution and enlarge the picture with a CuNNy network (`--neural-upscale` or Project Settings). The LGPL model files are separate from the engine.
 - glTF: added emissive factors with `KHR_materials_emissive_strength`, `KHR_materials_diffuse_transmission` for leaves and paper, and double-sided materials. A texture on a second UV set no longer rejects the whole model.
-- Scenes can set how much bounced light an irradiance volume adds (**Lighting > Bounce light**). Volumes hold up to 2048 probes instead of 512. An entity tagged `GiProxy` with a simplified model provides the geometry for bounced light in scenes above 120,000 triangles.
+- Scenes can set how much bounced light an irradiance volume adds (**Lighting > Bounce light**). Volumes hold up to 4096 probes instead of 512. An entity tagged `GiProxy` with a simplified model provides the geometry for bounced light in scenes above 120,000 triangles.
 - Added path tracing as a view mode (**Render Debugger > Path traced**) for meshes, lamps, sun and sky. It runs on every GPU with compute shaders and refines while the view stands still. Procedural forests are not supported yet. See [path tracing](docs/PATH-TRACING.md).
 - **Lighting > Clear air** removes the ground mist, which also greyed the shadows of towns and interiors.
 - Scenes with bounced light draw their depth first and light only visible pixels. That saves a third of the frame time in the Bistro benchmark.
 - Models get up to two simplified versions in the background and change between them gradually. This now includes models with hard edges and texture seams and up to a million triangles. The car of the night example drops from 183,000 to 98,000 triangles in the distance.
-- Point and spot lights also light a scene through bounced light where an irradiance volume is present.
+- Point and spot lights also light a scene through bounced light where an irradiance volume is present. Bounced light now includes four bounces instead of one and is traced on several CPU cores.
+- Clear glass and liquids reflect at full strength with bright highlights and edges, while their body stays thin. This applies to glossy `alphaMode: BLEND` materials without a base color texture.
+- A scene can have up to eight reflection probes instead of two. Captured reflections now follow the response of the material, so silver, varnish and glass look right indoors.
 - Reflection probes are captured again when the bounced light is complete.
 - Surfaces that bounced light leaves dark no longer reflect an open sky.
 - Textures stay sharp at shallow angles through anisotropic filtering, and polished edges no longer sparkle.
@@ -39,6 +43,7 @@ All notable changes to **Cairn Engine** will be documented in this file.
 - Added the `vista` example, which renders one still of a scene file and measures frame times.
 
 ### Changed behaviour
+- Clear glass reflects more than before, and scenes with reflection probes or an irradiance volume look brighter in the shade.
 - Imported models no longer get the bright edge tint that was meant for built-in cubes, so dark materials look darker.
 - glTF models with emissive factors now glow and double-sided surfaces are visible from behind. Both were ignored before.
 - Trees in existing forests sway further than before. Lower the wind to get the earlier motion.

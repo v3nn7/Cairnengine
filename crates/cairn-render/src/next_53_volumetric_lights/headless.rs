@@ -57,7 +57,16 @@ fn reference(extinction: f64, spot: Option<(f64, f64)>) -> f64 {
     let dt = 8.0 / 16384.0;
     for i in 0..16384 {
         let t = (f64::from(i) + 0.5) * dt;
-        let d2 = 1.0 + (4.0 - t).powi(2);
+        // A beam leaves a plate of 0.28 m, as if it came from a point behind it.
+        let head = 0.28;
+        let back = spot.map_or(0.0, |(_, outer)| {
+            head * outer.cos() / (1.0 - outer.cos().powi(2)).max(0.01).sqrt()
+        });
+        let d2 = (1.0 + back).powi(2) + (4.0 - t).powi(2);
+        let fall = match spot {
+            Some(_) => 1.0 + (4.0 - t).powi(2) + head * head,
+            None => d2,
+        };
         let d = d2.sqrt();
         let mu = (4.0 - t) / d;
         let hg = |g: f64| {
@@ -66,10 +75,10 @@ fn reference(extinction: f64, spot: Option<(f64, f64)>) -> f64 {
         let sigma = 5.8e-6 * 0.0596831 * (1.0 + mu * mu)
             + 1.6e-5 * 0.90 * hg(0.76)
             + extinction * 0.97 * hg(0.62);
-        let attenuation = (1.0 - (d2 / 9.0).powi(2)).max(0.0).powi(2) / d2;
+        let attenuation = (1.0 - (fall / 9.0).powi(2)).max(0.0).powi(2) / fall;
         let cone = spot.map_or(1.0, |(_, outer)| {
             // Air blurs the beam, so it fades over the whole cone instead of from `inner`.
-            let f = ((1.0 / d - outer.cos()) / (1.0 - outer.cos())).clamp(0.0, 1.0);
+            let f = (((1.0 + back) / d - outer.cos()) / (1.0 - outer.cos())).clamp(0.0, 1.0);
             f * f * (3.0 - 2.0 * f)
         });
         sum += cone

@@ -109,7 +109,9 @@ fn stand_color(t:TreeOutput,reflected:bool,local:bool,dx:vec2f,dy:vec2f)->SsrSur
     let through=leaf*(max(0.,-facing)*(0.29+0.17*edge)+scatter*(0.38+0.48*edge));
     let direct=0.74*vis*(0.16*leaf+0.76*max(facing,0.)+through);
     let thin=select(0.,through*vis*(0.28+0.59*edge),bounce_grid.eye.w>0.5);
-    let ao=0.37+0.62*h;
+    // Gaps between the boughs are dark in the capture and see little sky.
+    let hollow=smoothstep(0.035,0.19,tex.g);
+    let ao=(0.37+0.62*h)*mix(1.,0.50+0.72*hollow,leaf);
     let ambient=(camera.ambient_color.rgb+vec3f(0.032,0.049,0.052)*camera.weather.w)*ao;
     let sky=camera.sky_color.rgb*(0.15+0.12*n.y)*leaf*ao;
     var lit=albedo*(1.-0.10*weather.w)*(ambient+sky+camera.sun_color.rgb*(direct+thin*vec3f(1.23,0.68,0.095)));
