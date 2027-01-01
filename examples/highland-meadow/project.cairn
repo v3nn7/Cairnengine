@@ -1,0 +1,7 @@
+{
+  "name": "Highland Meadow",
+  "engine_version": "0.1.6",
+  "version": "0.1.0",
+  "entry_scene": "meadow.cairn",
+  "description": "An open hillside above a gorge with a rock wall."
+}

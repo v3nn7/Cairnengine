@@ -209,7 +209,7 @@ pub(super) fn inspect(glb: Container<'_>, out: &mut Report) -> Result<()> {
             let count = plan.shifts.iter().filter(|&&s| s != 0).count();
             if count > 0 {
                 out.warnings.push(format!(
-                    "Texture budget: up to {count} source image(s) will be reduced during static import to fit 256 MiB including mipmaps (planned {} MiB); original asset unchanged",
+                    "Texture budget: up to {count} source image(s) will be reduced during static import to fit 512 MiB including mipmaps (planned {} MiB); original asset unchanged",
                     plan.rgba8_with_mips.div_ceil(1 << 20)
                 ));
             }

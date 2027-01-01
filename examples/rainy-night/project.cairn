@@ -1,0 +1,7 @@
+{
+  "name": "Rainy Night",
+  "engine_version": "0.1.6",
+  "version": "0.1.0",
+  "entry_scene": "night.cairn",
+  "description": "A wet off-roader under a street lamp in the woods."
+}

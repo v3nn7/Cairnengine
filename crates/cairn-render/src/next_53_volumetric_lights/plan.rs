@@ -119,6 +119,20 @@ impl Frame {
     }
 
     /// No allocation or GPU work for a disabled view, invalid input or empty budget.
+    /// Denser air than the clear-weather default, for example fog during rain.
+    pub fn with_density(mut self, factor: f32) -> Self {
+        let factor = if factor.is_finite() {
+            factor.clamp(0., 20.)
+        } else {
+            1.
+        };
+        for lamp in &mut self.uniform.lamps {
+            for c in &mut lamp.power_inner[..3] {
+                *c *= factor;
+            }
+        }
+        self
+    }
     pub fn plan(
         camera: &CameraUniform,
         shapes: [Shape; SLOTS],

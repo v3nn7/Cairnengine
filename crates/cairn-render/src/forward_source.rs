@@ -23,8 +23,8 @@ pub fn source(probes: bool) -> String {
     );
     patch(
         &mut scene,
-        "let roughness = clamp(in.pbr.x * mr.y",
-        "var roughness = clamp(in.pbr.x * mr.y",
+        "let roughness = pow(saturate(",
+        "var roughness = pow(saturate(",
     );
     patch(
         &mut scene,
@@ -34,7 +34,7 @@ pub fn source(probes: bool) -> String {
     patch(
         &mut scene,
         "let v = normalize(camera.camera_pos.xyz - in.world_pos);\n    let ndotl",
-        "let v = normalize(camera.camera_pos.xyz - in.world_pos);\n    let wet_route = route_wet_rock(in.pbr.w, metallic);\n    if (wet_route) {\n        let surface = route_wet_surface(albedo, roughness, geo_n, n, v);\n        n = surface.n;\n        roughness = surface.roughness;\n        albedo = surface.reflected;\n    }\n    let ndotl",
+        "let v = normalize(camera.camera_pos.xyz - in.world_pos);\n    let wet_route = route_wet_rock(in.pbr.w, metallic);\n    if (wet_route) {\n        let surface = route_wet_surface(albedo, roughness, geo_n, n, v);\n        n = surface.n;\n        roughness = surface.roughness;\n        albedo = surface.reflected;\n    }\n    let wetness = route_wetness(in.pbr.w, camera.weather.z);\n    if (wetness > 0.0) {\n        let film = route_rain_film(in.local_pos, in.world_pos, geo_n, n, in.pbr.w, wetness, camera.weather.x, roughness);\n        n = film.n;\n        roughness = mix(roughness, film.roughness, film.cover);\n        albedo *= film.grain;\n        albedo *= mix(1.0, 0.62, wetness * (1.0 - metallic) * smoothstep(0.25, 0.7, roughness));\n    }\n    let ndotl",
     );
     patch(
         &mut scene,
@@ -59,7 +59,7 @@ pub fn source(probes: bool) -> String {
         patch(
             &mut scene,
             "let ambient = compute_shadow_ambient(\n        camera.ambient_color.rgb,\n        sky_fill,\n        shadow,\n        ndotl,\n        hemi,\n        mat_ao * contact_ao,\n    );",
-            "var ambient = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, shadow, ndotl, hemi, mat_ao * contact_ao);\n    if (camera.sky_color.w > 0.0) {\n        let fallback = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, shadow, ndotl, hemi, 1.0);\n        let solved = transport_diffuse(in.world_pos, geo_n, n, fallback) * mat_ao * contact_ao;\n        ambient = mix(ambient, solved, clamp(camera.sky_color.w, 0.0, 1.0));\n    }",
+            "var ambient = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, shadow, ndotl, hemi, mat_ao * contact_ao);\n    if (camera.sky_color.w > 0.0) {\n        let fallback = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, shadow, ndotl, hemi, 1.0);\n        let solved = transport_diffuse(in.world_pos, geo_n, n, fallback) * mat_ao * contact_ao;\n        ambient = mix(ambient, solved, clamp(camera.sky_color.w, 0.0, 1.0));\n        // A surface that receives little sky light does not mirror an open sky either.\n        let luma = vec3f(0.2126, 0.7152, 0.0722);\n        let seen = saturate(dot(solved, luma) / max(dot(fallback, luma) * mat_ao * contact_ao, 1e-5));\n        env_radiance *= mix(1.0, seen, clamp(camera.sky_color.w, 0.0, 1.0));\n    }",
         );
     }
     // Physical aerial perspective replaces the legacy distance fog. Real
@@ -79,6 +79,11 @@ pub fn source(probes: bool) -> String {
         scene.push('\n');
         scene.push_str(extension);
     }
+    patch(
+        &mut scene,
+        "let visibility = ca_path_visibility(eye, delta, d);",
+        "air.mist = 1.0 - camera.bounce_color[0].w;\n    let visibility = ca_path_visibility(eye, delta, d);",
+    );
     if probes {
         scene.push('\n');
         scene.push_str(include_str!("experimental_transport/transport.wgsl"));

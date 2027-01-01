@@ -1,0 +1,76 @@
+namespace cairn_blood
+
+const FIXED_ONE: i64 = 65536
+const DETAIL_SEED: u64 = 0x517cc1b727220a95
+
+/// Integer lattice hash in -128..=127. Must match `lattice` in voxel_terrain.rs.
+@inline
+@overflow(wrap)
+priv fn lattice(seed: u64, x: i64, z: i64) -> i32 {
+    let v = seed ^ (x.to_u64() * 0x9e3779b97f4a7c15) ^ (z.to_u64() * 0x6eed0e9da4d94a4f)
+    v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9
+    v = (v ^ (v >> 27)) * 0x94d049bb133111eb
+    ((v ^ (v >> 31)) >> 56).to_i32() - 128
+}
+
+@inline
+@overflow(wrap)
+priv fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if a % b < 0 { q - 1 } else { q }
+}
+
+/// Smoothstep of `t / period` in 16.16 fixed point.
+@inline
+@overflow(wrap)
+priv fn fade(t: i64, period: i64) -> i32 {
+    (t * t * (3 * period - 2 * t) * FIXED_ONE / (period * period * period)).to_i32()
+}
+
+/// Adds one noise octave, divided by `divisor` and rounded down, to every cell.
+/// The four lattice corners are hashed once per lattice cell and row.
+@overflow(wrap)
+priv fn add_octave(seed: u64, ox: i64, oz: i64, width: u64, period: i64, divisor: i32, mut out: [i32]) {
+    let fades: [i32; 64] = [0; 64]
+    for t in 0..period.to_u64() { fades[t] = fade(t.to_i64(), period) }
+    let rows = out.len() / width
+    for row in 0..rows {
+        let z = oz + row.to_i64()
+        let j = floor_div(z, period)
+        let tz = fades[(z - j * period).to_u64()]
+        let base = row * width
+        let col: u64 = 0
+        while col < width {
+            let x = ox + col.to_i64()
+            let i = floor_div(x, period)
+            let first = (x - i * period).to_u64()
+            let count = std.num.min(period.to_u64() - first, width - col)
+            let a = lattice(seed, i, j)
+            let b = lattice(seed, i + 1, j) - a
+            let c = lattice(seed, i, j + 1)
+            let d = lattice(seed, i + 1, j + 1) - c
+            for k in 0..count {
+                let tx = fades[first + k]
+                let near = a + b * tx / 65536
+                let far = c + d * tx / 65536
+                let v = near + (far - near) * tz / 65536
+                // v is at least -128, so this bias keeps the dividend positive and
+                // truncation rounds down.
+                out[base + col + k] += (v + 32 * divisor) / divisor - 32
+            }
+            col += count
+        }
+    }
+}
+
+/// Surface heights of a `width`-wide block of terrain columns, row-major in Z.
+/// Bit-identical to `surface_height` in cairn-procedural.
+@export("cairn_blood_terrain_heights")
+pub fn terrain_heights(seed: u64, ox: i32, oz: i32, width: u32, mut out: [i32]) -> i32 {
+    let w = width.to_u64()
+    if w == 0 || out.len() % w != 0 { return 0 }
+    for i in 0..out.len() { out[i] = 16 }
+    add_octave(seed, ox.to_i64(), oz.to_i64(), w, 64, 5, mut out)
+    add_octave(seed ^ DETAIL_SEED, ox.to_i64(), oz.to_i64(), w, 16, 20, mut out)
+    1
+}

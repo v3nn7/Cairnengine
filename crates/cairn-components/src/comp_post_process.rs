@@ -77,6 +77,8 @@ pub struct PostProcessSettings {
     pub contrast: f32,
     /// Ambient occlusion blend factor in `[0.0, 1.0]`.
     pub ao_blend: f32,
+    /// Neural network ambient occlusion instead of the horizon search.
+    pub neural_ao: bool,
     /// Share of the wide bloom scales in `[0.0, 1.0]`.
     pub bloom_scatter: f32,
     /// Adapts exposure to the image; `exposure` then acts as compensation.
@@ -128,6 +130,7 @@ impl Default for PostProcessSettings {
             saturation: 1.0,
             contrast: 1.0,
             ao_blend: 1.0,
+            neural_ao: false,
             bloom_scatter: 0.7,
             auto_exposure: false,
             tone_curve: ToneCurve::Filmic,
@@ -184,6 +187,7 @@ impl PostProcessSettings {
             ao_blend: mix(self.ao_blend, other.ao_blend),
             bloom_scatter: mix(self.bloom_scatter, other.bloom_scatter),
             auto_exposure: nearest.auto_exposure,
+            neural_ao: nearest.neural_ao,
             tone_curve: nearest.tone_curve,
             temperature: mix(self.temperature, other.temperature),
             tint: mix(self.tint, other.tint),

@@ -1,5 +1,14 @@
 # Woodland materials
 
+## Wind
+
+Trees bend after "Vegetation Procedural Animation and Shading in Crysis" by Tiago Sousa
+([GPU Gems 3, chapter 16](https://developer.nvidia.com/gpugems/gpugems3/part-iii-rendering/chapter-16-vegetation-procedural-animation-and-shading-crysis)):
+smoothed triangle waves, a stiff foot and a constant stem length. The slower swing of heavy trees
+follows the trunk motion of [tuxalin/vegetation-shader](https://github.com/tuxalin/vegetation-shader) (MIT).
+
+## Textures and models
+
 The following maps and cutouts use assets distributed by [Poly Haven under CC0](https://polyhaven.com/license).
 
 | Asset | Maps |

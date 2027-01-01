@@ -1,5 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 use cairn_scene::{FlyCamera, Scene};
+use glam::Vec3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ShadingMode {
@@ -12,6 +13,8 @@ pub enum ShadingMode {
     ViewDepth,
     IndirectDiffuse,
     SunVisibility,
+    /// Progressive path tracing of meshes. See [`crate::path_tracer`].
+    PathTraced,
 }
 
 impl ShadingMode {
@@ -23,7 +26,7 @@ impl ShadingMode {
         )
     }
 
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Shaded,
         Self::Wireframe,
         Self::ShadedWire,
@@ -32,6 +35,7 @@ impl ShadingMode {
         Self::ViewDepth,
         Self::IndirectDiffuse,
         Self::SunVisibility,
+        Self::PathTraced,
     ];
 
     pub fn next(self) -> Self {
@@ -43,7 +47,8 @@ impl ShadingMode {
             Self::Normals => Self::ViewDepth,
             Self::ViewDepth => Self::IndirectDiffuse,
             Self::IndirectDiffuse => Self::SunVisibility,
-            Self::SunVisibility => Self::Shaded,
+            Self::SunVisibility => Self::PathTraced,
+            Self::PathTraced => Self::Shaded,
         }
     }
 
@@ -57,12 +62,13 @@ impl ShadingMode {
             Self::ViewDepth => "View depth",
             Self::IndirectDiffuse => "Diffuse GI",
             Self::SunVisibility => "Sun visibility",
+            Self::PathTraced => "Path traced",
         }
     }
 
     pub fn as_f32(self) -> f32 {
         match self {
-            Self::Shaded => 0.0,
+            Self::Shaded | Self::PathTraced => 0.0,
             Self::Wireframe => 1.0,
             Self::ShadedWire => 2.0,
             Self::Unlit => 3.0,
@@ -95,6 +101,41 @@ pub struct CameraUniform {
     pub refl_box_inv: [[[f32; 4]; 4]; 16],
     /// Albedo RGB + roughness in W for each reflector box.
     pub refl_box_color: [[f32; 4]; 16],
+    /// `[seconds, wind, rain, daylight floor]`
+    pub weather: [f32; 4],
+    /// Direction of the primary slots, `w = 1` for spotlights.
+    pub lamp_axis: [[f32; 4]; 4],
+    /// Ground lit by each primary slot `[x, y, z, radius]` and its radiosity. See `lamp_bounce`.
+    pub bounce_center: [[f32; 4]; 4],
+    /// The first `w` is the share of ground mist to remove.
+    pub bounce_color: [[f32; 4]; 4],
+}
+
+/// Diffuse albedo of damp ground for light reflected from below a lamp.
+const GROUND_ALBEDO: [f32; 3] = [0.17, 0.155, 0.11];
+
+/// One diffuse bounce: the spot that a lamp lights on forest ground becomes an emitting disc.
+fn ground_bounce(
+    scene: &Scene,
+    lamp: Vec3,
+    axis: Option<Vec3>,
+    range: f32,
+) -> Option<([f32; 4], f32)> {
+    let forest = scene.forest?;
+    let dir = axis.unwrap_or(Vec3::NEG_Y);
+    // March down the axis until the terrain is reached.
+    let steps = 48;
+    let hit = (1..=steps).find_map(|i| {
+        let d = range * i as f32 / steps as f32;
+        let p = lamp + dir * d;
+        (p.y <= forest.ground(p.x, p.z)).then_some((d, p))
+    })?;
+    let (distance, mut p) = hit;
+    p.y = forest.ground(p.x, p.z);
+    let relative = (distance / range).powi(2);
+    let falloff = (1. - relative * relative).max(0.).powi(2) / (distance * distance).max(0.01);
+    let radius = distance * if axis.is_some() { 0.55 } else { 0.9 };
+    Some(([p.x, p.y, p.z, radius], falloff * (-dir.y).max(0.05)))
 }
 
 impl CameraUniform {
@@ -132,6 +173,9 @@ impl CameraUniform {
         let light_vp = light_proj * light_view;
         let mut point_light_pos = [[0.0_f32; 4]; 4];
         let mut point_light_color = [[0.0_f32; 4]; 4];
+        let mut lamp_axis = [[0.0_f32; 4]; 4];
+        let mut bounce_center = [[0.0_f32; 4]; 4];
+        let mut bounce_color = [[0.0_f32; 4]; 4];
         let mut light_count = 0usize;
         for ent in &scene.entities {
             if light_count >= 4 {
@@ -151,6 +195,24 @@ impl CameraUniform {
                     light.color[2],
                     light.intensity.max(0.0),
                 ];
+                let axis = (light.kind == cairn_scene::LightKind::Spot).then(|| {
+                    scene
+                        .world_matrix(ent.id)
+                        .transform_vector3(Vec3::NEG_Z)
+                        .normalize_or(Vec3::NEG_Y)
+                });
+                if let Some(a) = axis {
+                    lamp_axis[light_count] = a.extend(1.0).to_array();
+                }
+                if let Some((center, falloff)) =
+                    ground_bounce(scene, wp, axis, light.range.max(0.1))
+                {
+                    bounce_center[light_count] = center;
+                    for (i, albedo) in GROUND_ALBEDO.iter().enumerate() {
+                        bounce_color[light_count][i] =
+                            light.color[i].max(0.0) * light.intensity.max(0.0) * falloff * albedo;
+                    }
+                }
                 light_count += 1;
             }
         }
@@ -223,6 +285,18 @@ impl CameraUniform {
             point_light_color,
             refl_box_inv,
             refl_box_color,
+            weather: [
+                0.0,
+                scene.forest.map_or(0.0, |f| f.bounded().wind),
+                scene.forest.map_or(0.0, |f| f.bounded().rain),
+                1.0 - scene.night.clamp(0.0, 1.0),
+            ],
+            lamp_axis,
+            bounce_center,
+            bounce_color: {
+                bounce_color[0][3] = scene.clear_air.clamp(0.0, 1.0);
+                bounce_color
+            },
         }
     }
 }
@@ -272,8 +346,10 @@ mod tests {
         for (index, expected) in ShadingMode::ALL.into_iter().enumerate() {
             assert_eq!(current, expected);
             let u = CameraUniform::from_camera_and_scene_with_mode(&cam, &scene, 1.0, current);
-            assert_eq!(u.debug_flags[0], index as f32);
-            assert_eq!(current.is_surface_debug(), index >= 4);
+            // Around the traced picture everything is shaded as usual.
+            let traced = current == ShadingMode::PathTraced;
+            assert_eq!(u.debug_flags[0], if traced { 0.0 } else { index as f32 });
+            assert_eq!(current.is_surface_debug(), index >= 4 && !traced);
             current = current.next();
         }
         assert_eq!(current, ShadingMode::Shaded);

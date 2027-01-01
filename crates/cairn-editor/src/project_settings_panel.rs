@@ -188,6 +188,30 @@ pub(super) fn show(state: &mut EditorState) {
                 ctx,
                 "Next desktop launch only. Editor view and captures stay native. Unsupported GPU timing falls back to native; this is spatial upscaling, not FSR.",
             );
+            separator(ctx);
+            text(ctx, "Desktop Player / Neural upscaling (CuNNy)");
+            let neural = &mut panel.draft.neural_upscaling;
+            checkbox(
+                ctx,
+                "Render at half resolution and upscale",
+                &mut neural.enabled,
+            );
+            for (label, model) in [
+                ("Fastest", "CuNNy-veryfast-SOFT.glsl"),
+                ("Fast (default)", ""),
+                ("Quality", "CuNNy-3x12-SOFT.glsl"),
+            ] {
+                let mut chosen = neural.model == model;
+                if checkbox(ctx, label, &mut chosen) && chosen {
+                    neural.model = model.to_owned();
+                }
+                ctx.same_line();
+            }
+            ctx.new_line();
+            rimgui::text_wrapped(
+                ctx,
+                "Next desktop launch only, replaces dynamic resolution. Needs the model files from third_party/cunny (LGPL v3) next to the player.",
+            );
             panel.draft.prepare_schema();
             separator(ctx);
             text(ctx, "Rigid-body physics");

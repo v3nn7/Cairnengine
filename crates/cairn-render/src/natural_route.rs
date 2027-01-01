@@ -4,6 +4,16 @@
 /// Reserve bit 1 for the wet-rock route; values stay exactly representable.
 /// Only builtin geometry is accepted until glTF import preserves alpha mode
 /// and double-sided metadata through to draw preparation.
+///
+/// Bit 2 adds rain water and bit 3 marks imported geometry, whose local positions are in meters.
+pub fn rain_flags(flags: f32, wet: bool, imported: bool) -> f32 {
+    if wet {
+        flags + 4.0 + 8.0 * f32::from(u8::from(imported))
+    } else {
+        flags
+    }
+}
+
 pub fn instance_flags(tag: &str, procedural_relief: bool, imported: bool) -> f32 {
     let relief = u8::from(procedural_relief);
     let wet = !imported && tag.trim().eq_ignore_ascii_case("wet-rock");

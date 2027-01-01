@@ -6,6 +6,8 @@ pub(crate) struct Patch {
     pub y: f32,
     rect: [f32; 4],
     tint: [f32; 4],
+    /// Wet ground with puddles instead of one polished plate.
+    pub wet: bool,
 }
 pub(crate) fn authored(scene: &Scene, eye: Vec3) -> Option<Patch> {
     scene.entities.iter().find_map(|e| {
@@ -29,7 +31,12 @@ pub(crate) fn authored(scene: &Scene, eye: Vec3) -> Option<Patch> {
             return None;
         }
         let c = e.color;
+        let wet = e
+            .extra_components
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case("Wet Surface"));
         Some(Patch {
+            wet,
             y: ctr.y,
             rect: [ctr.x, ctr.z, x.x.abs() * 0.5, z.z.abs() * 0.5],
             tint: [
@@ -89,7 +96,7 @@ impl Mirror {
         let ub = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Cairn planar mirror constants"),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            contents: &[0u8; 176],
+            contents: &[0u8; 192],
         });
         Self {
             pipe,
@@ -107,7 +114,7 @@ impl Mirror {
         mirrored: Mat4,
         patch: &Patch,
     ) {
-        let mut params = [[0.; 4]; 11];
+        let mut params = [[0.; 4]; 12];
         params[..4].copy_from_slice(&cam.inv_view_proj);
         params[4..8].copy_from_slice(&mirrored.to_cols_array_2d());
         params[8] = patch.rect;
@@ -118,6 +125,8 @@ impl Mirror {
             patch.y,
         ];
         params[10] = patch.tint;
+        let [time, _, rain, _] = cam.weather;
+        params[11] = [f32::from(u8::from(patch.wet)), time, rain, 0.];
         q.write_buffer(&self.ub, 0, bytemuck::cast_slice(&params));
         if self
             .group

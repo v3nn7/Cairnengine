@@ -2,6 +2,41 @@
 
 All notable changes to **Cairn Engine** will be documented in this file.
 
+## [0.1.6] - 2027-01-01
+
+### Landscapes and night
+- Added a highland landscape: a hillside meadow with long grass above a wooded gorge, a rock wall and distant hills with pastures. Choose **GameObject > Scene -> Highland meadow** or switch the landform in the Lighting panel. See the [example](examples/highland-meadow/README.md).
+- Added night scenes with a street lamp in fog, headlights, a wet car and puddles. **GameObject > Scene -> Rainy night with a car** builds one in any project. See the [example](examples/rainy-night/README.md).
+- Leaves and petals fall with the wind, react to lamps and settle on the ground and on objects. They are a component with a live inspector.
+- Rain wets every mesh: beads, running drops, a water film and puddles with true mirrored reflections and drop rings.
+- Lamps light the surrounding woodland once more from the ground, cast shadows of objects onto the forest floor and light the falling rain.
+- A forest can have a level clearing without plants for roads and buildings.
+- Trees bend from a fixed foot with a swing that depends on their size, and branches and leaf edges move separately.
+
+### Rendering
+- Added neural network ambient occlusion (NNAO) as an option in post-process volumes. It runs in two ordinary fragment passes.
+- The desktop player can render at half resolution and enlarge the picture with a CuNNy network (`--neural-upscale` or Project Settings). The LGPL model files are separate from the engine.
+- glTF: added emissive factors with `KHR_materials_emissive_strength`, `KHR_materials_diffuse_transmission` for leaves and paper, and double-sided materials. A texture on a second UV set no longer rejects the whole model.
+- Scenes can set how much bounced light an irradiance volume adds (**Lighting > Bounce light**). Volumes hold up to 2048 probes instead of 512. An entity tagged `GiProxy` with a simplified model provides the geometry for bounced light in scenes above 120,000 triangles.
+- Added path tracing as a view mode (**Render Debugger > Path traced**) for meshes, lamps, sun and sky. It runs on every GPU with compute shaders and refines while the view stands still. Procedural forests are not supported yet. See [path tracing](docs/PATH-TRACING.md).
+- **Lighting > Clear air** removes the ground mist, which also greyed the shadows of towns and interiors.
+- Scenes with bounced light draw their depth first and light only visible pixels. That saves a third of the frame time in the Bistro benchmark.
+- Reflection probes are captured again when the bounced light is complete.
+- Surfaces that bounced light leaves dark no longer reflect an open sky.
+- Textures stay sharp at shallow angles through anisotropic filtering, and polished edges no longer sparkle.
+- glTF alpha cutouts (`alphaMode: MASK`) are drawn with their holes. They cast sun shadows and contact shading of the same shape. Lamp shadows still use the whole surface.
+- Large models keep more texture detail. The budget is 512 MiB instead of 256 MiB, and the import now uses what is left of it for the largest images.
+- Added [Amazon Lumberyard Bistro](examples/bistro/README.md) as a benchmark with conversion scripts and a path-traced reference. The model is a separate download.
+- Added the `vista` example, which renders one still of a scene file and measures frame times.
+
+### Changed behaviour
+- Imported models no longer get the bright edge tint that was meant for built-in cubes, so dark materials look darker.
+- glTF models with emissive factors now glow and double-sided surfaces are visible from behind. Both were ignored before.
+- Trees in existing forests sway further than before. Lower the wind to get the earlier motion.
+
+### Compute kernels
+- Optional compute kernels written in [Blood](https://blood-lang.org) speed up voxel terrain heights, glTF mipmaps, normal maps and the SPH fluid. Run `scripts/build-blood.ps1` or `scripts/build-blood.sh` to build them. Without the library the engine runs its Rust code as before. See `crates/cairn-blood/README.md`.
+
 ## [0.1.5] - 2026-12-30
 
 ### Forests and lighting

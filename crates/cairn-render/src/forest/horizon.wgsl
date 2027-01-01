@@ -151,6 +151,30 @@ fn ridge_shelter(axis:vec4f,diagonal:vec4f,sun:vec3f,slope:vec3f)->f32 {
     let elevation=dot(slope,sun);
     return smoothstep(limit-0.18,limit+0.18,elevation);
 }
+// Exposed rock of a cliff. Joints run down the face and bedding planes cross it.
+// XYZ perturbs the normal, W is the albedo scale before weathering.
+struct Cliff { tilt:vec3f, shade:f32, pale:f32, lichen:f32 }
+fn cliff_rock(p:vec3f,n:vec3f,footprint:f32)->Cliff {
+    // Stretch the coordinates vertically along the face, whichever way it turns.
+    let side=normalize(vec2f(-n.z,n.x)+vec2f(1e-5,0.));
+    let u=dot(p.xz,side);
+    let q=vec2f(u,p.y);
+    let warp=forest_noise(q*vec2f(0.035,0.021)+4.7)-0.5;
+    let broad=forest_noise(q*vec2f(0.052,0.011)+warp*1.3);
+    let joint=forest_noise(q*vec2f(0.21,0.027)+vec2f(warp*3.,17.));
+    let fine_weight=1.-smoothstep(0.5,2.6,footprint);
+    let fine=mix(0.5,forest_noise(q*vec2f(0.93,0.16)+31.),fine_weight);
+    let grit=mix(0.5,forest_noise(q*vec2f(3.1,1.4)+53.),1.-smoothstep(0.12,0.7,footprint));
+    let bedding=sin(p.y*0.43+warp*9.+1.7*broad);
+    let crack=(1.-smoothstep(0.04,0.24,abs(joint-0.5)*2.))*0.6+(1.-smoothstep(0.,0.20,abs(fine-0.5)*2.))*0.28*fine_weight;
+    let relief=(joint-0.5)*1.15+(fine-0.5)*0.75*fine_weight;
+    var c:Cliff;
+    c.tilt=vec3f(side.x*relief,0.16*bedding,side.y*relief);
+    c.shade=(0.30+0.92*broad+0.44*(fine-0.5)+0.42*(grit-0.5)+0.09*bedding)*(1.-0.62*crack);
+    c.pale=smoothstep(0.63,0.83,broad*0.55+joint*0.33+0.24*forest_noise(q*vec2f(0.013,0.017)+9.));
+    c.lichen=smoothstep(0.50,0.80,fine*0.42+(1.-joint)*0.37+0.24*grit);
+    return c;
+}
 fn ridge_color(t:Ridge, mirror:bool)->vec4f {
     let delta=t.p-camera.camera_pos.xyz;
     let d=max(length(delta),1.);
@@ -187,7 +211,7 @@ fn ridge_color(t:Ridge, mirror:bool)->vec4f {
         n=normalize(side*tilt.x+vec3f(0.,tilt.y,0.)+facing*sqrt(max(0.06,1.-dot(tilt,tilt))));
         let tint=mix(vec3f(0.55,0.64,0.69),vec3f(1.14,0.98,0.57),tree);
         let leaf=mix(vec3f(0.61,0.94,0.22),vec3f(0.97,1.21,0.29),1.-t.uv.y);
-        albedo=tint*leaf*(max(0.032,crown.g-0.065)*0.76);
+        albedo=tint*leaf*(max(0.032,crown.g-0.065)*0.76)*mix(vec3f(1.),vec3f(0.56,0.70,0.62),weather.highland);
         let rim=1.-smoothstep(0.10,0.78,t.uv.y);
         sky=0.36+0.64*rim;
         let access=mix(t.relief.z,1.,0.17+0.65*rim);
@@ -198,7 +222,7 @@ fn ridge_color(t:Ridge, mirror:bool)->vec4f {
         let tips=forest_noise(t.p.xz*0.42+t.p.y*vec2f(0.17,-0.07));
         let stand=smoothstep(0.08,0.82,t.cover.x*(0.66+broad*0.68)+(tips-0.5)*0.14);
         let meadow=vec3f(0.093,0.124,0.038)*(0.61+0.42*broad+0.32*tips)*(1.-0.45*smoothstep(0.03,0.36,t.cover.x));
-        albedo=meadow;
+        albedo=meadow*mix(vec3f(1.),vec3f(1.05,1.20,0.74),weather.highland);
         // The large contour triangles cover many metres at a grazing
         // angle. Keep some directional detail across a narrow footprint,
         // and fade it when both axes approach a whole tuft group.
@@ -236,6 +260,18 @@ fn ridge_color(t:Ridge, mirror:bool)->vec4f {
             sky=mix(sky,sky_access,stand);
             let response=0.19+0.41*max(0.,dot(n,sun))+0.37*warm;
             exposure=mix(exposure,cloud*(0.23+0.77*sunlight)*response,stand);
+        }
+        let rock=(1.-smoothstep(0.58,0.86,slope.y+0.22*(tips-0.5)))*(1.-stand);
+        if rock>0.002 {
+            let footprint=max(length(dpdx(t.p)),length(dpdy(t.p)));
+            let c=cliff_rock(t.p,slope,footprint);
+            let face=normalize(slope+c.tilt);
+            let stone=mix(vec3f(0.105,0.112,0.122),vec3f(0.50,0.47,0.425),c.pale);
+            let weathered=mix(stone,vec3f(0.061,0.076,0.044),0.55*c.lichen*smoothstep(0.1,0.6,face.y+0.25));
+            albedo=mix(albedo,weathered*c.shade,rock);
+            n=normalize(mix(n,face,rock));
+            sky=mix(sky,(0.44+0.34*face.y)*(0.66+0.46*c.shade),rock);
+            exposure=mix(exposure,max(0.,dot(face,sun))*cloud,rock);
         }
         // Estimate the crown footprint above the receiver and along the
         // current sunlight direction. On rising ground the ray takes

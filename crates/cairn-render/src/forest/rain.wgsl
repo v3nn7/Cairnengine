@@ -154,7 +154,12 @@ fn rain_spray(vertex:u32,index:u32)->DropVertex {
     let sun=normalize(-camera.sun_dir.xyz);
     let glint=pow(max(0.0,dot(sun,delta/max(d,0.001))),5.0);
     let direct=cloud_sunlight(world,sun)*canopy_visibility(world,false);
-    let radiance=camera.sky_color.rgb*0.42+camera.sun_color.rgb*(0.092+glint*0.44)*direct;
+    var radiance=camera.sky_color.rgb*0.42+camera.sun_color.rgb*(0.092+glint*0.44)*direct;
+    for(var i=0;i<min(i32(camera.debug_flags.y+0.5),4);i++){
+        // Drops between the viewer and a lamp refract most of its light forward.
+        let forward=pow(max(0.,dot(power_dir(i,world),delta/max(d,0.001))),6.);
+        radiance+=lamp_power(i,world)*(0.16+1.5*forward);
+    }
     let radius=0.78+min(1.94,(0.00055+params.x*0.0012)/(center.w*mist_frame.viewport.y));
     let alpha=fade*wet*(0.064+0.127*params.x*params.x)*(1.0-0.89*shelter);
     return rain_quad(vertex,center,velocity*shutter*wet,radius,vec4f(radiance,alpha));

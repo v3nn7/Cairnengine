@@ -43,6 +43,19 @@ pub fn surface_height(seed: u64, x: i32, z: i32) -> i32 {
     (16 + noise(seed, x, z, 64).div_euclid(5)
         + noise(seed ^ 0x517cc1b727220a95, x, z, 16).div_euclid(20)) as i32
 }
+/// Surface heights of one chunk footprint, `x + z * CHUNK_SIZE`.
+fn chunk_heights(seed: u64, ox: i32, oz: i32) -> [i32; CHUNK_SIZE * CHUNK_SIZE] {
+    let mut heights = [0; CHUNK_SIZE * CHUNK_SIZE];
+    let done = cairn_blood::kernels()
+        .is_some_and(|k| k.terrain_heights(seed, [ox, oz], CHUNK_SIZE as u32, &mut heights));
+    if !done {
+        for (i, height) in heights.iter_mut().enumerate() {
+            let (x, z) = (i % CHUNK_SIZE, i / CHUNK_SIZE);
+            *height = surface_height(seed, ox + x as i32, oz + z as i32);
+        }
+    }
+    heights
+}
 #[inline]
 fn column(y: i32, height: i32) -> VoxelId {
     if y > height {
@@ -76,10 +89,11 @@ pub(crate) fn generate(seed: u64, [ox, oy, oz]: [i32; 3]) -> VoxelChunk {
         return VoxelChunk::filled(STONE);
     }
     let mut chunk = VoxelChunk::new();
+    // Compute height once per column, not once per voxel.
+    let heights = chunk_heights(seed, ox, oz);
     for z in 0..CHUNK_SIZE {
         for x in 0..CHUNK_SIZE {
-            // Compute height once per column, not once per voxel.
-            let h = surface_height(seed, ox + x as i32, oz + z as i32);
+            let h = heights[x + z * CHUNK_SIZE];
             for y in 0..CHUNK_SIZE {
                 let value = column(oy + y as i32, h);
                 if value == AIR_ID {
@@ -90,4 +104,65 @@ pub(crate) fn generate(seed: u64, [ox, oy, oz]: [i32; 3]) -> VoxelChunk {
         }
     }
     chunk
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{hint::black_box, time::Instant};
+
+    // Saves and multiplayer depend on every machine generating the same terrain.
+    #[test]
+    fn blood_heights_equal_rust_heights() {
+        let Some(blood) = cairn_blood::kernels() else {
+            return;
+        };
+        for seed in [0, 1, 42, u64::MAX, 0x0123_4567_89ab_cdef] {
+            for [ox, oz] in [
+                [0, 0],
+                [-16, 32],
+                [-1000, -777],
+                [i32::MIN, i32::MAX - 99],
+                [i32::MAX - 99, i32::MIN],
+            ] {
+                let mut heights = [0; 100 * 100];
+                assert!(blood.terrain_heights(seed, [ox, oz], 100, &mut heights));
+                for (i, &height) in heights.iter().enumerate() {
+                    let (x, z) = (ox + (i % 100) as i32, oz + (i / 100) as i32);
+                    assert_eq!(
+                        height,
+                        surface_height(seed, x, z),
+                        "seed {seed} at {x}, {z}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "prints timings; run in release"]
+    fn time_chunk_heights() {
+        let blood = cairn_blood::kernels().expect("run scripts/build-blood first");
+        let mut heights = [0; CHUNK_SIZE * CHUNK_SIZE];
+        for _ in 0..3 {
+            let start = Instant::now();
+            for i in 0..20_000 {
+                for (n, height) in heights.iter_mut().enumerate() {
+                    let (x, z) = (n % CHUNK_SIZE, n / CHUNK_SIZE);
+                    *height = surface_height(7, i * 16 + x as i32, z as i32);
+                }
+                black_box(&mut heights);
+            }
+            let rust = start.elapsed();
+            let start = Instant::now();
+            for i in 0..20_000 {
+                assert!(blood.terrain_heights(7, [i * 16, 0], CHUNK_SIZE as u32, &mut heights));
+                black_box(&mut heights);
+            }
+            println!(
+                "20000 chunk footprints: Rust {rust:?}, Blood {:?}",
+                start.elapsed()
+            );
+        }
+    }
 }

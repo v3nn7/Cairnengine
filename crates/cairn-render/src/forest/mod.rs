@@ -200,12 +200,12 @@ const THICKET_END: f32 = 44.;
 const SHRUB_END: f32 = 76.;
 fn source(local: bool) -> String {
     let cone = if local {
-        "local_light_cone(slot, ray)"
+        "local_shadow_factor(slot, ray, normal, shadow_sampler)"
     } else {
         "1.0"
     };
     format!(
-        "{}\n{}\nfn forest_lamp_cone(slot:u32,ray:vec3f)->f32{{return {cone};}}\nconst THICKET_END:f32={THICKET_END:?};\nconst SHRUB_END:f32={SHRUB_END:?};\nconst FOREST_RIVER_LEVEL:f32={:?};\nconst TREE_FADE=vec2f({:?},{:?});\nconst SHOOT_FADE=vec4f({:?},{:?},{:?},{:?});\nconst SHADE_FADE=vec4f({:?},{:?},{:?},{:?});\n{}",
+        "{}\n{}\nfn forest_lamp_cone(slot:u32,ray:vec3f,normal:vec3f)->f32{{return {cone};}}\nconst THICKET_END:f32={THICKET_END:?};\nconst SHRUB_END:f32={SHRUB_END:?};\nconst FOREST_RIVER_LEVEL:f32={:?};\nconst TREE_FADE=vec2f({:?},{:?});\nconst SHOOT_FADE=vec4f({:?},{:?},{:?},{:?});\nconst SHADE_FADE=vec4f({:?},{:?},{:?},{:?});\n{}",
         crate::forward_source::runtime_source(false, local),
         crate::next_07_screen_reflect::FORWARD_WGSL,
         cairn_scene::forest::RIVER_LEVEL,
@@ -875,6 +875,7 @@ impl Forest {
                 } else {
                     0.
                 },
+                u32::from(f.landform == cairn_scene::Landform::Highland) as f32,
             ]),
         );
     }

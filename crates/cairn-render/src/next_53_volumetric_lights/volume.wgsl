@@ -112,7 +112,9 @@ fn vl_integrate(lamp: VlLamp, ray: vec3f, end: f32) -> vec3f {
         let dir = from_light / d;
         var cone = 1.0;
         if (lamp.axis_outer.w >= 0.0) {
-            cone = smoothstep(lamp.axis_outer.w, lamp.power_inner.w, dot(dir, lamp.axis_outer.xyz));
+            // Air blurs the edge of a beam, which a surface does not.
+            let c = dot(dir, lamp.axis_outer.xyz);
+            cone = smoothstep(lamp.axis_outer.w, 1.0, c);
         }
         // Same finite-range inverse square as shader.wgsl::punctual_attenuation.
         let relative_sq = d2 / max(range * range, 1e-4);

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use cairn_components::comp_blocks::BlocksComponent;
 use cairn_components::comp_checkpoint::CheckpointComponent;
+use cairn_components::comp_falling_leaves::FallingLeavesComponent;
 use cairn_components::comp_health::HealthComponent;
 use cairn_components::comp_post_process::PostProcessVolumeComponent;
 use cairn_components::comp_spawner::SpawnerComponent;
@@ -218,6 +219,8 @@ pub struct Entity {
     pub spawner: Option<SpawnerComponent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_process_volume: Option<PostProcessVolumeComponent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub falling_leaves: Option<FallingLeavesComponent>,
     /// Visual block scripts, run during Play by the editor and the Player.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocks: Option<BlocksComponent>,
@@ -258,6 +261,7 @@ impl Entity {
             checkpoint: None,
             spawner: None,
             post_process_volume: None,
+            falling_leaves: None,
             blocks: None,
             extra_components: Vec::new(),
         }
@@ -272,6 +276,10 @@ impl Entity {
         );
         Mat4::from_scale_rotation_translation(self.scale, rot, self.position)
     }
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 fn default_sky_color() -> [f32; 3] {
@@ -289,6 +297,18 @@ pub struct Scene {
     pub ambient_color: [f32; 3],
     #[serde(default = "default_sky_color")]
     pub sky_color: [f32; 3],
+    /// Removes the minimum daylight of the shaders in `[0, 1]`. At `1` only the sun, the sky
+    /// color and lamps light the scene.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub night: f32,
+    /// Removes the ground mist that surfaces get with distance, in `[0, 1]`. Forests keep the
+    /// mist between their trees.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub clear_air: f32,
+    /// Share of the ambient light replaced by light that bounces inside an `IrradianceVolume`,
+    /// in `[0, 1]`. Without a value the renderer keeps its own mild default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounce_light: Option<f32>,
     /// Optional local transform animation played on a copy during Play Mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play_timeline: Option<crate::timeline::Timeline>,
@@ -313,6 +333,9 @@ impl Scene {
             sun_color: [1.0, 0.96, 0.90],
             ambient_color: [0.14, 0.17, 0.22],
             sky_color: default_sky_color(),
+            night: 0.0,
+            clear_air: 0.0,
+            bounce_light: None,
             play_timeline: None,
             play_animators: Vec::new(),
             next_id: 8,

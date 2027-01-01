@@ -39,6 +39,8 @@ struct CliArgs {
     report_bodies: bool,
     trust_project_scripts: bool,
     dynamic_resolution: Option<bool>,
+    /// Model name or path. An empty name selects the default model.
+    neural_upscale: Option<String>,
     audio_out: Option<PathBuf>,
     world_sim: Option<PathBuf>,
 }
@@ -59,6 +61,7 @@ where
         report_bodies: false,
         trust_project_scripts: false,
         dynamic_resolution: None,
+        neural_upscale: None,
         audio_out: None,
         world_sim: None,
     };
@@ -98,6 +101,10 @@ where
             out.dynamic_resolution = Some(true);
         } else if arg == "--native-resolution" {
             out.dynamic_resolution = Some(false);
+        } else if arg == "--neural-upscale" {
+            out.neural_upscale = Some(String::new());
+        } else if let Some(model) = arg.strip_prefix("--neural-upscale=") {
+            out.neural_upscale = Some(model.to_string());
         } else if arg == "--trust-project-scripts" {
             out.trust_project_scripts = true;
         } else if arg == "--report-bodies" {
@@ -308,6 +315,7 @@ struct AppState {
     depth: DepthTexture,
     renderer: SceneRenderer,
     dynamic_view: Option<dynamic_view::DynamicView>,
+    upscaler: Option<cairn_render::cunny::Upscaler>,
     camera: FlyCamera,
     scene: Scene,
     time: Time,
@@ -427,7 +435,28 @@ impl ApplicationHandler for CairnApp {
         renderer.set_project_root(&self.project_root);
         apply_project_render_settings(&mut renderer, &self.project_settings);
         renderer.set_show_grid(false);
-        let dynamic_view = if let Some(config) = self.dynamic_resolution {
+        let upscaling = &self.project_settings.neural_upscaling;
+        let upscaler = upscaling
+            .enabled
+            .then(|| {
+                use cairn_render::cunny;
+                let path = cunny::find_model(&upscaling.model, &self.project_root)
+                    .context("model file not found")?;
+                let model = cunny::Model::load(&path)?;
+                let upscaler = cunny::Upscaler::new(&gpu.device, &model, gpu.surface_format())?;
+                log::info!(
+                    "Neural upscaling from half resolution with {}",
+                    path.display()
+                );
+                anyhow::Ok(upscaler)
+            })
+            .and_then(|r| {
+                r.inspect_err(|e| log::warn!("Neural upscaling is off: {e:#}"))
+                    .ok()
+            });
+        let dynamic_view = if let Some(config) =
+            self.dynamic_resolution.filter(|_| upscaler.is_none())
+        {
             let extent = cairn_base::dynamic_resolution::Extent::new(
                 gpu.surface_config.width,
                 gpu.surface_config.height,
@@ -473,6 +502,7 @@ impl ApplicationHandler for CairnApp {
             depth,
             renderer,
             dynamic_view,
+            upscaler,
             camera,
             scene: self.scene.clone(),
             time: Time::new(),
@@ -661,7 +691,25 @@ impl ApplicationHandler for CairnApp {
                             label: Some("Cairn App Encoder"),
                         });
 
-                if let Some(drs) = &mut state.dynamic_view {
+                if let Some(upscaler) = &mut state.upscaler {
+                    let size = [
+                        state.gpu.surface_config.width,
+                        state.gpu.surface_config.height,
+                    ];
+                    let (color, depth, [w, h]) = upscaler.prepare(&state.gpu.device, size);
+                    state.renderer.render_to_view(
+                        &state.gpu.device,
+                        &state.gpu.queue,
+                        &mut encoder,
+                        color,
+                        &depth.view,
+                        w,
+                        h,
+                        &state.camera,
+                        &state.scene,
+                    );
+                    upscaler.encode(&mut encoder, &view);
+                } else if let Some(drs) = &mut state.dynamic_view {
                     drs.render(
                         &state.gpu,
                         &mut state.renderer,
@@ -856,6 +904,13 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    let mut project_settings = project_settings;
+    if let Some(model) = cli.neural_upscale {
+        project_settings.neural_upscaling = cairn_tools::project_settings::NeuralUpscaling {
+            enabled: true,
+            model,
+        };
+    }
     run_windowed(
         title,
         scene,

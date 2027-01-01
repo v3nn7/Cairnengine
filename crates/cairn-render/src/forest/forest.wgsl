@@ -12,6 +12,7 @@ struct ForestWeather {
     lamp_transmission:f32,
     meadow_end:f32,
     aux_flat:f32, // 0 for full quality, otherwise end of reflected crown relief
+    highland:f32, // 1 on open highland, with clear air and lush turf
 }
 @group(0) @binding(3) var<uniform> weather: ForestWeather;
 
@@ -40,6 +41,45 @@ struct TreeOutput {
 fn meadow_gust(pos:vec2f)->f32 {
     let swirl=sin(dot(pos,vec2f(-0.49,0.82))-weather.x*0.68);
     return sin(dot(pos,vec2f(0.94,0.41))-weather.x*3.1+swirl*1.35);
+}
+// Wind on trees, after "Vegetation Procedural Animation and Shading in
+// Crysis" (GPU Gems 3, chapter 16) and the MIT-licensed trunk motion of
+// github.com/tuxalin/vegetation-shader. See materials/README.md.
+fn smooth_triangle(x:vec4f)->vec4f {
+    let t=abs(fract(x+0.5)*2.-1.);
+    return t*t*(3.-2.*t);
+}
+const WIND_HEADING=vec2f(0.935,0.355);
+// Top displacement in metres. Heavy trees swing slowly and closer to a
+// single frequency. Steady load along the wind keeps them from rocking
+// symmetrically about the vertical. The length never exceeds 0.03 * size
+// per unit of wind, which plant_bounds relies on.
+fn tree_sway(root:vec2f,seed:f32,size:f32)->vec2f {
+    let mass=clamp((size-4.)/13.,0.,1.);
+    let front=dot(root,vec2f(0.047,0.018));
+    let t=weather.x*mix(1.45,0.83,mass)-front*2.1+seed*1.9;
+    let swing=cos(t)*cos(t*mix(2.3,1.,mass)+seed*3.);
+    let gust=sin(weather.x*0.61-front*3.7)*sin(weather.x*0.23-front);
+    let along=0.38+0.30*swing+0.26*gust;
+    let across=0.24*sin(t*1.31+seed*9.)*(0.6+0.4*gust);
+    return weather.y*0.03*size*(WIND_HEADING*along+vec2f(-WIND_HEADING.y,WIND_HEADING.x)*across);
+}
+// Stiff near the root, one at the top of the tree.
+fn bend_profile(h:f32)->f32 {
+    let a=1.+0.42*max(h,0.);
+    let b=a*a;
+    return (b*b-b)*0.48788;
+}
+// Move the tip sideways on an arc around the planted foot.
+fn bend_arm(arm:vec3f,push:vec2f)->vec3f {
+    let bent=arm+vec3f(push.x,0.,push.y);
+    return bent*sqrt(dot(arm,arm)/max(1e-8,dot(bent,bent)));
+}
+// Edge flutter in X and the vertical bob of whole branches in Y.
+fn leaf_waves(p:vec3f,branch:f32)->vec2f {
+    let phase=vec2f(dot(p,vec3f(5.7,3.1,4.9))+branch,branch);
+    let w=smooth_triangle((weather.x*0.9+phase.xxyy)*vec4f(1.975,0.793,0.375,0.193))-0.5;
+    return vec2f(w.x+w.y,w.z+w.w);
 }
 fn is_leaflet(kind:f32)->bool {return kind==41.0 || kind==42.0;}
 fn is_bramble(kind:f32)->bool {
@@ -395,7 +435,7 @@ fn forest_vertex(t:TreeInput,shadow:bool,woody:bool,herbs_only:bool,auxiliary:bo
         height-=push*push;
         bend=0.0;
     }
-    if tussock || panicle || rush {bend=0.0;}
+    if tussock || panicle || rush || tree {bend=0.0;}
     if sedge && t.uv_kind.z!= -0.75 {
         // Older leaves splay towards the water. Displace every vertex
         // on a cross-section together and leave the buried base fixed.
@@ -475,7 +515,7 @@ fn forest_vertex(t:TreeInput,shadow:bool,woody:bool,herbs_only:bool,auxiliary:bo
         let outer=min(weather.z,select(31.0,56.0,meadow));
         growth=1.0-smoothstep(outer*0.68,outer,root_distance+v.z*3.0);
         if t.uv_kind.z<0.0 && !shadow {
-            let scale=0.53+0.47*smoothstep(5.5,12.0,root_distance);
+            let scale=mix(0.53,1.05,weather.highland)+mix(0.47,-0.05,weather.highland)*smoothstep(5.5,12.0,root_distance);
             height*=scale;
             q=mix(foot,q,scale);
         }
@@ -505,9 +545,22 @@ fn forest_vertex(t:TreeInput,shadow:bool,woody:bool,herbs_only:bool,auxiliary:bo
         if wet_foot {q=mix(foot,q,sqrt(growth));}
     }
     let scale=select(growth,1.0,herb);
-    let p=t.root.xyz+vec3f(q.x*scale+(bend+lean.x)*growth,
+    var p=t.root.xyz+vec3f(q.x*scale+(bend+lean.x)*growth,
         slope+height*t.root.w*growth-0.085*(1.0-growth),
         q.y*scale+(0.38*bend+lean.y)*growth);
+    if tree && t.p.y>0. {
+        let push=tree_sway(t.root.xz,v.z,t.root.w);
+        p=t.root.xyz+bend_arm(p-t.root.xyz,push*bend_profile(t.p.y));
+        if !woody && t.uv_kind.z>=0. {
+            // Side branches have a longer lever than leaves at the stem.
+            let reach=smoothstep(0.03,0.34,length(t.p.xz));
+            let waves=leaf_waves(t.p*t.root.w,abs(t.tint.x)*23.+v.z*41.);
+            let edge=min(1.,2.*abs(t.uv_kind.x-0.5))*(1.-0.6*t.uv_kind.y);
+            let size=weather.y*t.root.w;
+            p+=vec3f(nn.x,0.,nn.y)*(waves.x*edge*0.0042*size);
+            p.y-=waves.y*reach*0.0065*size;
+        }
+    }
     var out:TreeOutput;
     out.clip=camera.view_proj*vec4f(p,1);
     if shadow {out.clip=camera.light_view_proj*vec4f(p,1);}
@@ -978,7 +1031,8 @@ fn forest_lamps(p:vec3f,normal:vec3f,v:vec3f,albedo:vec3f,rough:f32,leaf:f32)->v
         if d2>=pos.w*pos.w || (sheet<=0. && dot(delta,n)<=0.) {continue;}
         let dir=delta*inverseSqrt(max(d2,1e-10));
         let power=camera.point_light_color[i];
-        let cone=forest_lamp_cone(i,-delta);
+        // Leaves receive light from both sides, so only their cone matters here.
+        let cone=forest_lamp_cone(i,-delta,select(n,dir,leaf>0.));
         if cone<=0. {continue;}
         primary+=punctual_surface(n,v,dir,albedo,0.,rough,sheet)*power.rgb*
             (power.w*cone*punctual_attenuation(d2,pos.w));
@@ -1667,6 +1721,22 @@ fn forest_color(t:TreeOutput, reflected:bool, materials:u32, local:bool)->SsrSur
             }
         }
     }
+    if weather.highland>0. && kind> -2.5 && (materials==LAND || (kind<0. && kind> -0.5) ||
+        kind==14. || kind==17. || kind==24. || kind==25. || kind==29. || kind==30.) {
+        // Alpine turf instead of the mossy floor below the canopy. Broad
+        // patches differ in moisture, and the lower leaves lose the light.
+        let moisture=forest_noise(p.xz*0.031)*0.6+forest_noise(p.xz*0.14+7.)*0.4;
+        albedo*=mix(vec3f(0.56,0.68,0.37),vec3f(0.76,0.82,0.45),moisture);
+        if materials==LAND {
+            // Moss and ivy cover the soil below the trees.
+            let floor_tone=vec3f(0.62,0.80,0.46)*dot(albedo,vec3f(0.4,0.5,0.1));
+            albedo=mix(floor_tone,albedo,smoothstep(0.25,0.95,t.tint.x));
+            albedo*=mix(vec3f(0.52,0.60,0.44),vec3f(0.94),smoothstep(3.,26.,d));
+        }
+    }else if weather.highland>0. && kind>=0. {
+        // Mixed beech and oak, cooler than the riverside birches.
+        albedo*=vec3f(0.60,0.74,0.64);
+    }
     let rain=weather.w;
     let wet=select(0.10,0.38-0.28*sward,kind<= -1.0 || kind==11.5)*rain;
     let covered=t.irradiance.w;
@@ -1674,7 +1744,7 @@ fn forest_color(t:TreeOutput, reflected:bool, materials:u32, local:bool)->SsrSur
     // leaves. Deep shade exchanges part of the blue sky for canopy light.
     let coupling=select(0.48-0.25*n.y,0.84-0.16*n.y,kind> -1.0);
     let diffuse_return=t.irradiance.rgb*coupling*(0.33+0.67*ao);
-    let ambient=(camera.ambient_color.rgb+vec3f(0.032,0.049,0.052))*ao*
+    let ambient=(camera.ambient_color.rgb+vec3f(0.032,0.049,0.052)*camera.weather.w)*ao*
         (vec3f(1)-covered*vec3f(0.21,0.25,0.44))+diffuse_return;
     let direct=vec3f(light*0.74)+vec3f(1.23,0.68,0.095)*thin_light;
     var lit=albedo*(1.0-wet)*(ambient+camera.sun_color.rgb*direct);
@@ -1723,6 +1793,7 @@ fn forest_color(t:TreeOutput, reflected:bool, materials:u32, local:bool)->SsrSur
     lit+=sky*gain;
     if local && camera.debug_flags.y>0.0{
         lit+=forest_lamps(p,n,v,albedo,roughness,sheet);
+        lit+=albedo*lamp_bounce(p,n)*ao;
     }
     if brambles && !reflected && rain>0.0 && is_leaflet(kind) && d<4.0 {
         var bead=leaf_bead(t.uv,t.seed,rain,uv_x,uv_y);

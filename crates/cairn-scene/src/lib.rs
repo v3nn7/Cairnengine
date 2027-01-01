@@ -4,7 +4,7 @@ pub mod camera;
 pub mod ecs;
 pub mod ecs_query;
 pub mod forest;
-pub use forest::ForestSettings;
+pub use forest::{ForestSettings, Landform};
 pub mod hierarchy_ops;
 pub mod material_graph;
 pub mod multi_scene;

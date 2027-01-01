@@ -12,6 +12,21 @@ struct CameraUniform {
     point_light_color: array<vec4<f32>, 4>,
     refl_box_inv: array<mat4x4<f32>, 16>,
     refl_box_color: array<vec4<f32>, 16>,
+    weather: vec4<f32>,
+    lamp_axis: array<vec4<f32>, 4>,
+    bounce_center: array<vec4<f32>, 4>,
+    bounce_color: array<vec4<f32>, 4>,
+};
+
+// glTF map flags and normal scale, emitted radiance with the alpha cutoff, and diffuse
+// transmission color with its factor (KHR_materials_diffuse_transmission).
+struct MaterialMaps {
+    x: f32,
+    y: f32,
+    z: f32,
+    w: f32,
+    emission: vec4<f32>,
+    transmission: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -29,7 +44,7 @@ var shadow_sampler: sampler_comparison;
 @group(2) @binding(4) var mr_sampler: sampler;
 @group(2) @binding(5) var normal_sampler: sampler;
 // xyz indicate present maps, w is normalTexture.scale.
-@group(2) @binding(6) var<uniform> maps: vec4<f32>;
+@group(2) @binding(6) var<uniform> maps: MaterialMaps;
 
 @group(3) @binding(0) var contact_visibility: texture_2d<f32>;
 
@@ -68,6 +83,59 @@ fn vs_shadow(vert: VertexInput, inst: InstanceInput) -> @builtin(position) vec4<
         inst.model_3,
     );
     return camera.light_view_proj * model * vec4<f32>(vert.position, 1.0);
+}
+
+struct DepthOnly {
+    // Bit-identical to vs_main, so the lit pass can reject everything behind it.
+    @builtin(position) @invariant clip_position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_depth(vert: VertexInput, inst: InstanceInput, @location(8) uv: vec2<f32>) -> DepthOnly {
+    let model = mat4x4<f32>(
+        inst.model_0,
+        inst.model_1,
+        inst.model_2,
+        inst.model_3,
+    );
+    let world_pos4 = model * vec4<f32>(vert.position, 1.0);
+    return DepthOnly(camera.view_proj * world_pos4, uv);
+}
+
+@fragment
+fn fs_depth_cutout(in: DepthOnly) {
+    if (is_cut_out(in.uv)) { discard; }
+}
+
+struct CutoutShadow {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_shadow_cutout(vert: VertexInput, inst: InstanceInput, @location(8) uv: vec2<f32>) -> CutoutShadow {
+    let model = mat4x4<f32>(
+        inst.model_0,
+        inst.model_1,
+        inst.model_2,
+        inst.model_3,
+    );
+    return CutoutShadow(camera.light_view_proj * model * vec4<f32>(vert.position, 1.0), uv);
+}
+
+@fragment
+fn fs_shadow_cutout(in: CutoutShadow) {
+    if (is_cut_out(in.uv)) { discard; }
+}
+
+// glTF alphaMode MASK. Distant mips average leaves with the gaps between them, so ask for
+// less coverage there or a tree thins out.
+fn is_cut_out(uv: vec2<f32>) -> bool {
+    let texels = vec2<f32>(textureDimensions(color_map));
+    let level = max(0.0, log2(max(length(dpdx(uv) * texels), length(dpdy(uv) * texels))));
+    let coverage = textureSample(color_map, color_sampler, uv).a;
+    return coverage < maps.emission.w * mix(1.0, 0.5, clamp(level * 0.25, 0.0, 1.0));
 }
 
 @vertex
@@ -177,7 +245,7 @@ fn eval_sky_env(
     roughness: f32,
 ) -> vec3<f32> {
     let sky_t = pow(clamp(rd.y * 1.6, 0.0, 1.0), 0.58);
-    let deep_zenith = vec3<f32>(0.05, 0.14, 0.34);
+    let deep_zenith = vec3<f32>(0.05, 0.14, 0.34) * camera.weather.w;
     let upper_env = mix(horizon_col * 1.12, deep_zenith, sky_t);
     // Crisp high-contrast studio/sky reflection wisps so mirror faces feel genuinely glossy
     let cloud_u = rd.x / max(rd.y + 0.16, 0.16);
@@ -190,7 +258,7 @@ fn eval_sky_env(
     let sun_halo = pow(refl_sun_cos, mix(42.0, 4.0, roughness)) * 0.55;
     let env_sharp = select(
         mix(horizon_col * 1.12, ground_bounce, clamp(-rd.y * 2.4, 0.0, 1.0)),
-        upper_env + vec3<f32>(0.34, 0.38, 0.44) * clouds,
+        upper_env + vec3<f32>(0.34, 0.38, 0.44) * clouds * camera.weather.w,
         rd.y >= 0.0,
     ) + camera.sun_color.rgb * (sun_disc + sun_sharp + sun_halo);
     let env_blur = mix(ground_bounce, (deep_zenith + horizon_col) * 0.5, 0.5 + 0.5 * rd.y);
@@ -426,7 +494,7 @@ fn compute_shadow_ambient(
 ) -> vec3<f32> {
     let lit_factor = clamp(shadow * smoothstep(0.0, 0.28, ndotl), 0.0, 1.0);
     let shadow_mask = 1.0 - lit_factor;
-    let cool_sky = camera.sky_color.rgb * vec3<f32>(0.58, 0.88, 1.48) + vec3<f32>(0.04, 0.09, 0.19);
+    let cool_sky = camera.sky_color.rgb * vec3<f32>(0.58, 0.88, 1.48) + vec3<f32>(0.04, 0.09, 0.19) * camera.weather.w;
     let sky_weight = mix(0.28, 1.0, hemi);
     let tinted = mix(
         base_ambient,
@@ -443,6 +511,68 @@ fn punctual_attenuation(distance_sq: f32, range: f32) -> f32 {
     let relative_sq = distance_sq / max(range * range, 1e-4);
     let window = clamp(1.0 - relative_sq * relative_sq, 0.0, 1.0);
     return window * window / max(distance_sq, 0.01);
+}
+
+// Incident light of one primary slot, with its cone and without shadows.
+fn power_dir(i: i32, p: vec3<f32>) -> vec3<f32> {
+    let d = camera.point_light_pos[i].xyz - p;
+    return d * inverseSqrt(max(dot(d, d), 1e-10));
+}
+fn lamp_power(i: i32, p: vec3<f32>) -> vec3<f32> {
+    let pos = camera.point_light_pos[i];
+    let d = pos.xyz - p;
+    let d2 = dot(d, d);
+    if (d2 >= pos.w * pos.w) { return vec3<f32>(0.0); }
+    let axis = camera.lamp_axis[i];
+    let cone = smoothstep(0.819152, 0.906308, dot(-power_dir(i, p), axis.xyz));
+    let color = camera.point_light_color[i];
+    return color.rgb * (color.w * punctual_attenuation(d2, pos.w) * select(1.0, cone, axis.w > 0.5));
+}
+// One diffuse bounce of lamp light from the ground, divided by pi. Every lit
+// spot is a Lambertian disc, which needs no probes, rays or extra passes.
+fn lamp_bounce(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    for (var i = 0; i < min(i32(camera.debug_flags.y + 0.5), 4); i = i + 1) {
+        let disc = camera.bounce_center[i];
+        if (disc.w <= 0.0) { continue; }
+        // Aim at the nearest part of the disc rather than its center.
+        let flat_delta = p.xz - disc.xz;
+        let inside = min(1.0, 0.7 * disc.w / max(length(flat_delta), 1e-3));
+        let source = vec3<f32>(disc.x + flat_delta.x * inside, disc.y, disc.z + flat_delta.y * inside);
+        let delta = source - p;
+        let d2 = dot(delta, delta);
+        let dir = delta * inverseSqrt(max(d2, 1e-6));
+        let facing = 0.12 + 0.88 * max(dot(n, dir), 0.0);
+        let leaving = clamp(0.15 - dir.y, 0.0, 1.0);
+        let form = disc.w * disc.w / (disc.w * disc.w + d2);
+        sum += camera.bounce_color[i].rgb * (facing * leaving * form / 3.14159265);
+    }
+    return sum;
+}
+
+// Radiance arriving from a direction at night: lit ground, glowing air around
+// every lamp and the dark treeline. Gives paint, glass and puddles something
+// to mirror where neither probes nor screen-space hits exist.
+fn lamp_environment(p: vec3<f32>, r: vec3<f32>, roughness: f32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    for (var i = 0; i < min(i32(camera.debug_flags.y + 0.5), 4); i = i + 1) {
+        let pos = camera.point_light_pos[i];
+        let color = camera.point_light_color[i];
+        let d = pos.xyz - p;
+        let d2 = max(dot(d, d), 0.25);
+        let reach = clamp(1.0 - d2 / (pos.w * pos.w * 2.2), 0.0, 1.0);
+        let c = dot(r, d * inverseSqrt(d2));
+        let glow = exp((c - 1.0) * mix(26.0, 5.0, roughness)) + 0.16 * exp((c - 1.0) * 2.4);
+        sum += color.rgb * (color.w * reach * glow * 0.0042);
+        let disc = camera.bounce_center[i];
+        if (disc.w > 0.0 && r.y < -0.02) {
+            let t = (disc.y - p.y) / r.y;
+            let hit = p.xz + r.xz * max(t, 0.0) - disc.xz;
+            let e = dot(hit, hit) / (disc.w * disc.w * mix(1.0, 2.5, roughness));
+            sum += camera.bounce_color[i].rgb * (exp(-1.4 * e) * step(0.0, t) / 3.14159265);
+        }
+    }
+    return sum;
 }
 
 // Lambert + isotropic GGX with height-correlated Smith visibility. Return f_r * N.L,
@@ -548,7 +678,7 @@ fn trace_scene_reflection_single(
         let hv = normalize(sun_l - rd);
         let spec = pow(max(dot(hit_n, hv), 0.0), mix(128.0, 8.0, box_rough)) * (1.0 - box_rough) * 0.85 * sh;
         let hemi_b = 0.5 * hit_n.y + 0.5;
-        let box_sky = mix(vec3<f32>(0.06, 0.075, 0.10), horizon_col + vec3<f32>(0.12, 0.16, 0.24), hemi_b);
+        let box_sky = mix(vec3<f32>(0.06, 0.075, 0.10) * camera.weather.w, horizon_col + vec3<f32>(0.12, 0.16, 0.24) * camera.weather.w, hemi_b);
         let box_amb = compute_shadow_ambient(camera.ambient_color.rgb, box_sky, sh, box_ndotl, hemi_b, refl_ao);
         let base_lit = albedo * (camera.sun_color.rgb * box_ndotl * sh + box_amb)
             + eval_local_lights_simple(hit_p, hit_n, albedo)
@@ -680,10 +810,19 @@ fn trace_scene_reflection(
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let geo_n = normalize(in.world_normal);
+    let normal_dx = dpdx(geo_n);
+    let normal_dy = dpdy(geo_n);
     var n = geo_n;
+    if (maps.emission.w > 0.0) {
+        if (is_cut_out(in.uv)) { discard; }
+    }
     let albedo = in.color * select(vec3<f32>(1.0), textureSample(color_map, color_sampler, in.uv).rgb, maps.x > 0.5);
     let mr = select(vec2<f32>(1.0), textureSample(mr_map, mr_sampler, in.uv).bg, maps.y > 0.5);
-    let roughness = clamp(in.pbr.x * mr.y, 0.04, 1.0);
+    // A pixel on a thin polished edge covers many normals, which sparkles without this
+    // (Tokuyoshi and Kaplanyan, "Improved Geometric Specular Antialiasing").
+    let bend = dot(normal_dx, normal_dx) + dot(normal_dy, normal_dy);
+    let smooth_roughness = clamp(in.pbr.x * mr.y, 0.04, 1.0);
+    let roughness = pow(saturate(pow(smooth_roughness, 4.0) + min(0.5 * bend, 0.18)), 0.25);
     let metallic = clamp(in.pbr.y * mr.x, 0.0, 1.0);
     let sampled = textureSample(normal_map, normal_sampler, in.uv).xyz * 2.0 - 1.0;
     let dx = dpdx(in.world_pos);
@@ -711,6 +850,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
     let mat_ao = clamp(in.pbr.z, 0.0, 1.0);
+    let glow = maps.emission.rgb;
+    let sheet = maps.transmission;
     let use_normal_map = in.pbr.w > 0.5;
 
     if (use_normal_map && maps.z < 0.5) {
@@ -731,17 +872,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Hemisphere sky/ground irradiance
     let hemi = 0.5 * n.y + 0.5;
-    let horizon_col = camera.sky_color.rgb * 2.2 + vec3<f32>(0.16, 0.21, 0.30);
-    let sky_fill = mix(vec3<f32>(0.06, 0.075, 0.10), horizon_col + vec3<f32>(0.12, 0.16, 0.24), hemi);
+    let horizon_col = camera.sky_color.rgb * 2.2 + vec3<f32>(0.16, 0.21, 0.30) * camera.weather.w;
+    let sky_fill = mix(vec3<f32>(0.06, 0.075, 0.10) * camera.weather.w, horizon_col + vec3<f32>(0.12, 0.16, 0.24) * camera.weather.w, hemi);
 
     var base_color = albedo;
     let is_ground = abs(in.world_normal.y) > 0.95 && abs(in.world_pos.y) < 0.15;
 
     if (!is_ground) {
         // Subtle architectural edge bevel (fades out on smooth/metallic mirrors)
+        // Only built-in unit cubes have edges at 0.5; models use the same coordinates in meters.
         let ap = abs(in.local_pos);
         let edge_dist = max(max(min(ap.x, ap.y), min(ap.y, ap.z)), min(ap.x, ap.z));
-        let edge_glow = smoothstep(0.46, 0.498, edge_dist);
+        let edge_glow = smoothstep(0.46, 0.498, edge_dist) * step(max(ap.x, max(ap.y, ap.z)), 0.501);
         let bevel_strength = 0.35 * (1.0 - metallic * 0.85) * (0.35 + roughness * 0.65);
         base_color = mix(base_color, base_color * 1.16 + vec3<f32>(0.03), edge_glow * bevel_strength);
     }
@@ -753,8 +895,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Analytical sky + sun + ground reflection for true mirror / chrome metallic look
     let refl = reflect(-v, n);
-    let zenith_col = camera.sky_color.rgb * vec3<f32>(0.72, 0.90, 1.38) + vec3<f32>(0.04, 0.08, 0.16);
-    let ground_bounce = camera.ambient_color.rgb * 0.42 + vec3<f32>(0.04, 0.045, 0.055);
+    let zenith_col = camera.sky_color.rgb * vec3<f32>(0.72, 0.90, 1.38) + vec3<f32>(0.04, 0.08, 0.16) * camera.weather.w;
+    let ground_bounce = camera.ambient_color.rgb * 0.42 + vec3<f32>(0.04, 0.045, 0.055) * camera.weather.w;
     var env_radiance = eval_sky_env(refl, l, horizon_col, zenith_col, ground_bounce, roughness);
 
     // Real-time raytraced reflections of scene blocks & ground plane (2-bounce for mirror-to-mirror + shadows + point lights)
@@ -798,6 +940,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let mirror_clear = smoothstep(0.75, 1.0, metallic) * smoothstep(0.25, 0.04, roughness);
     let mirror_fresnel = mix(fresnel_v, mix(fresnel_v, vec3<f32>(1.0), 0.25 + 0.55 * pow(1.0 - ndotv, 3.0)), mirror_clear);
     let ibl_ao = mat_ao * mix(1.0, contact_ao, mix(0.85, 0.35, metallic));
+    env_radiance += lamp_environment(in.world_pos, refl, roughness) * (1.0 - camera.weather.w);
     let ibl_spec = env_radiance * mirror_fresnel * ibl_strength * ibl_ao;
     let diffuse_indirect = base_color * ambient * (1.0 - metallic);
     var lit = sunlight + diffuse_indirect + ibl_spec;
@@ -818,6 +961,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let pl_l = to_light * inverseSqrt(max(d2, 1e-10));
             let incoming = pl_col * (pl_intensity * punctual_attenuation(d2, pl_range));
             lit += direct_ggx(n, v, pl_l, base_color, metallic, roughness) * incoming;
+        }
+    }
+
+    lit += base_color * (1.0 - metallic) * lamp_bounce(in.world_pos, n) * (mat_ao * contact_ao);
+    lit += glow;
+    let thin = sheet.w * (1.0 - metallic);
+    if (thin > 0.0) {
+        // The transmitted share leaves the reflected lobe and appears on the far side.
+        let through = sheet.rgb * (max(-dot(n, l), 0.0) * map_shadow) - base_color * (ndotl * direct_shadow);
+        lit += thin * (through * camera.sun_color.rgb / 3.14159265 + (0.9 * sheet.rgb - base_color) * ambient);
+        for (var i = 0; i < min(pl_count, 4); i = i + 1) {
+            let power = lamp_power(i, in.world_pos);
+            lit += thin * sheet.rgb * power.rgb * (max(-dot(n, power_dir(i, in.world_pos)), 0.0) / 3.14159265);
         }
     }
 

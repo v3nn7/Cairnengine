@@ -159,6 +159,9 @@ impl Mesh {
                         + 0.16 * (v * 1.57 - u * 0.45).sin())
                     .clamp(0., 1.);
                     let chance = f.understory * (shade * 3.4).min(1.) * (0.21 + 0.92 * pocket);
+                    if f.is_cleared(u, v, 0.7) {
+                        continue;
+                    }
                     if r(834) > chance || (f.river && bank(u, v) < 7.5) {
                         continue;
                     }

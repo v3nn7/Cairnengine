@@ -1,6 +1,8 @@
 //! Texture bindings for the opaque scene pass. Missing maps use identity factors.
 use crate::gltf_import::{ImportedMesh, MeshPart, TextureSampler};
+use cairn_blood::SrgbTables;
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 use wgpu::util::DeviceExt;
 
 pub(crate) struct Materials {
@@ -29,11 +31,18 @@ pub(crate) fn sampler(device: &wgpu::Device, settings: TextureSampler) -> wgpu::
         _ => wgpu::FilterMode::Linear,
     };
     let mip = mip_filter(settings.min_filter);
+    let (min_filter, mag_filter) = (filter(settings.min_filter), filter(settings.mag_filter));
+    // Streets and walls seen at a shallow angle blur without this. wgpu accepts it only
+    // for fully linear filtering and ignores it where the GPU has none.
+    let linear = min_filter == wgpu::FilterMode::Linear
+        && mag_filter == wgpu::FilterMode::Linear
+        && mip == Some(wgpu::MipmapFilterMode::Linear);
     device.create_sampler(&wgpu::SamplerDescriptor {
+        anisotropy_clamp: if linear { 8 } else { 1 },
         address_mode_u: address(settings.wrap_s),
         address_mode_v: address(settings.wrap_t),
-        min_filter: filter(settings.min_filter),
-        mag_filter: filter(settings.mag_filter),
+        min_filter,
+        mag_filter,
         mipmap_filter: mip.unwrap_or(wgpu::MipmapFilterMode::Nearest),
         lod_max_clamp: if mip.is_some() { 32.0 } else { 0.0 },
         ..Default::default()
@@ -66,31 +75,57 @@ fn texture(
     }
 }
 
+fn srgb_to_linear(byte: u8) -> f32 {
+    let v = byte as f32 / 255.0;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(value: f32) -> u8 {
+    let v = if value <= 0.0031308 {
+        value * 12.92
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    };
+    (v * 255.0).round() as u8
+}
+
 pub(crate) fn downsample(source: &image::RgbaImage, srgb: bool) -> image::RgbaImage {
+    downsample_blood(source, srgb).unwrap_or_else(|| downsample_rust(source, srgb))
+}
+
+/// Even-sided images through the optional Blood kernel; same bytes as the Rust path.
+fn downsample_blood(source: &image::RgbaImage, srgb: bool) -> Option<image::RgbaImage> {
+    static TABLES: OnceLock<SrgbTables> = OnceLock::new();
+    let kernels = cairn_blood::kernels()?;
+    let (width, height) = source.dimensions();
+    let tables =
+        srgb.then(|| TABLES.get_or_init(|| SrgbTables::new(srgb_to_linear, linear_to_srgb)));
+    let texels = kernels.halve_rgba8(source.as_raw(), [width, height], tables)?;
+    image::RgbaImage::from_raw(width / 2, height / 2, texels)
+}
+
+fn downsample_rust(source: &image::RgbaImage, srgb: bool) -> image::RgbaImage {
     let width = (source.width() / 2).max(1);
     let height = (source.height() / 2).max(1);
     let scale_x = source.width() as f32 / width as f32;
     let scale_y = source.height() as f32 / height as f32;
     let decode: [f32; 256] = std::array::from_fn(|byte| {
-        let v = byte as f32 / 255.0;
-        if !srgb {
-            byte as f32
-        } else if v <= 0.04045 {
-            v / 12.92
+        if srgb {
+            srgb_to_linear(byte as u8)
         } else {
-            ((v + 0.055) / 1.055).powf(2.4)
+            byte as f32
         }
     });
     let encode = |value: f32| -> u8 {
-        if !srgb {
-            return value.round() as u8;
-        }
-        let v = if value <= 0.0031308 {
-            value * 12.92
+        if srgb {
+            linear_to_srgb(value)
         } else {
-            1.055 * value.powf(1.0 / 2.4) - 0.055
-        };
-        (v * 255.0).round() as u8
+            value.round() as u8
+        }
     };
     image::RgbaImage::from_fn(width, height, |x, y| {
         // Weight partial texels so odd dimensions keep the edges at every level.
@@ -168,10 +203,18 @@ pub(crate) fn bind(
     views: [&wgpu::TextureView; 3],
     samplers: [&wgpu::Sampler; 3],
     params: [f32; 4],
+    part: Option<&MeshPart>,
 ) -> wgpu::BindGroup {
+    // MaterialMaps in shader.wgsl.
+    let mut contents = [params, [0.; 4], [0.; 4]];
+    if let Some(part) = part {
+        contents[1][..3].copy_from_slice(&part.emission);
+        contents[1][3] = part.cutoff;
+        contents[2] = part.transmission;
+    }
     let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("glTF map flags and normal scale"),
-        contents: bytemuck::bytes_of(&params),
+        contents: bytemuck::bytes_of(&contents),
         usage: wgpu::BufferUsages::UNIFORM,
     });
     let entries: [_; 7] = std::array::from_fn(|i| wgpu::BindGroupEntry {
@@ -217,7 +260,14 @@ impl Materials {
             .create_texture(&texture(1, 1, false, 1))
             .create_view(&Default::default());
         let default_sampler = sampler(device, TextureSampler::default());
-        let plain = bind(device, &layout, [&dummy; 3], [&default_sampler; 3], [0.; 4]);
+        let plain = bind(
+            device,
+            &layout,
+            [&dummy; 3],
+            [&default_sampler; 3],
+            [0.; 4],
+            None,
+        );
         Self {
             layout,
             dummy,
@@ -247,11 +297,11 @@ impl Materials {
         mesh.parts
             .iter()
             .map(|part: &MeshPart| {
-                if part.maps == [None; 3] {
+                if part.is_plain() {
                     return self.plain.clone();
                 }
                 groups
-                    .entry((part.maps, part.normal_scale.to_bits()))
+                    .entry(part.binding_key())
                     .or_insert_with(|| {
                         let mut params = [0., 0., 0., part.normal_scale];
                         let maps: [_; 3] = std::array::from_fn(|i| {
@@ -284,6 +334,7 @@ impl Materials {
                             std::array::from_fn(|i| &maps[i].0),
                             std::array::from_fn(|i| &maps[i].1),
                             params,
+                            Some(part),
                         )
                     })
                     .clone()
@@ -305,6 +356,48 @@ mod tests {
             [188, 188, 188, 128]
         );
         assert_eq!(downsample(&source, false).get_pixel(0, 0).0, [128; 4]);
+    }
+
+    // Compares the two paths only where the Blood library has been built.
+    #[test]
+    fn blood_mips_equal_rust_mips() {
+        let mut state = 0x9e37_79b9_u32;
+        let mut noise = image::RgbaImage::new(256, 128);
+        for byte in noise.iter_mut() {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            *byte = (state >> 24) as u8;
+        }
+        // Flat blocks visit every byte value; noise visits sums between them.
+        let ramp = image::RgbaImage::from_fn(512, 2, |x, _| image::Rgba([(x / 2) as u8; 4]));
+        for source in [noise, ramp] {
+            for srgb in [false, true] {
+                if let Some(fast) = downsample_blood(&source, srgb) {
+                    assert_eq!(fast, downsample_rust(&source, srgb));
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "prints timings; run in release"]
+    fn time_mips() {
+        cairn_blood::kernels().expect("run scripts/build-blood first");
+        let source = image::RgbaImage::from_fn(2048, 2048, |x, y| {
+            image::Rgba([x as u8, y as u8, (x * y) as u8, (x ^ y) as u8])
+        });
+        for srgb in [true, false, true, false] {
+            let start = std::time::Instant::now();
+            std::hint::black_box(downsample_rust(&source, srgb));
+            let rust = start.elapsed();
+            let start = std::time::Instant::now();
+            std::hint::black_box(downsample_blood(&source, srgb).unwrap());
+            println!(
+                "2048x2048 mip, srgb {srgb}: Rust {rust:?}, Blood {:?}",
+                start.elapsed()
+            );
+        }
     }
 
     #[test]

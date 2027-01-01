@@ -39,6 +39,7 @@ mod prefs_scripting;
 mod prefs_store;
 mod project_settings_panel;
 mod render_debugger;
+mod scene_presets;
 mod script_runtime;
 mod script_workbench;
 
@@ -2843,6 +2844,7 @@ fn build_editor_ui(state: &mut EditorState) {
     let mut action_step = false;
     let mut action_toggle_pause = false;
     let mut action_post = false;
+    let mut action_preset = None;
     let mut play_here = false;
     let mut open_blocks = false;
     let mut action_frame_scene = false;
@@ -2989,6 +2991,11 @@ fn build_editor_ui(state: &mut EditorState) {
                             ),
                             ..Default::default()
                         }));
+                    }
+                }
+                for (preset, label) in scene_presets::Preset::ALL {
+                    if menu_item(ctx, label, false) && !state.is_playing {
+                        action_preset = Some(preset);
                     }
                 }
                 if menu_item(ctx, "Procedural Cairn Stack", false) {
@@ -4536,6 +4543,12 @@ fn build_editor_ui(state: &mut EditorState) {
                     {
                         ent.post_process_volume = change;
                     }
+                    if !state.is_playing
+                        && let Some(leaves) = &ent.falling_leaves
+                        && let Some(change) = scene_presets::inspect_leaves(ctx, leaves)
+                    {
+                        ent.falling_leaves = change;
+                    }
                     for (idx, comp_name) in ent.extra_components.iter().enumerate() {
                         separator(ctx);
                         let mut keep = true;
@@ -4771,6 +4784,14 @@ fn build_editor_ui(state: &mut EditorState) {
             color_edit3(ctx, "Sun", &mut next.sun);
             color_edit3(ctx, "Ambient", &mut next.ambient);
             color_edit3(ctx, "Sky / fog", &mut next.sky);
+            slider_float(ctx, "Night", &mut next.night, 0., 1.);
+            slider_float(ctx, "Clear air", &mut next.clear_air, 0., 1.);
+            let mut bounce = next
+                .bounce_light
+                .unwrap_or(cairn_render::renderer::DEFAULT_BOUNCE_LIGHT);
+            if slider_float(ctx, "Bounce light", &mut bounce, 0., 1.) {
+                next.bounce_light = Some(bounce);
+            }
             ctx.spacing();
             cairn_rimgui::eyebrow(ctx, "LOCAL LIGHTS", "Auto");
             text_disabled(
@@ -4803,7 +4824,7 @@ fn build_editor_ui(state: &mut EditorState) {
                         63.,
                     ));
                 }
-                if f.river {
+                if f.has_river() {
                     ctx.same_line();
                     if small_button(ctx, "River") {
                         view = Some((Vec3::new(55., -3.2, 67.), Vec3::new(59., -10., 21.), 48.));
@@ -4821,7 +4842,7 @@ fn build_editor_ui(state: &mut EditorState) {
                 if small_button(ctx, "Valley") {
                     view = Some((Vec3::new(8., 52., 9.), Vec3::new(-41., 23., -160.), 39.));
                 }
-                if f.river {
+                if f.has_river() {
                     ctx.same_line();
                     if small_button(ctx, "Shallows") {
                         let level = cairn_scene::forest::RIVER_LEVEL;
@@ -4903,6 +4924,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     ctx.same_line();
                     text(ctx, &format!("{label}  {:.0}%", *field * 100.));
                 }
+                scene_presets::forest_controls(ctx, &mut f);
                 slider_float(ctx, "Wind", &mut f.wind, 0., 1.5);
                 slider_float(ctx, "Rain", &mut f.rain, 0., 1.);
                 slider_float(ctx, "Canopy mist", &mut f.mist, 0., 2.);
@@ -5079,6 +5101,8 @@ fn build_editor_ui(state: &mut EditorState) {
                                 ("Line Renderer", "Line Renderer"),
                                 ("Beam Effect", "Beam Effect"),
                                 ("Lens Flare", "Lens Flare"),
+                                ("Falling Leaves", "Falling Leaves"),
+                                ("Wet Surface", "Wet Surface"),
                                 ("Contrast Sharpen", "Contrast Sharpen"),
                                 ("Fast Approximate AA", "Fast Approximate AA"),
                                 ("Sun Contact Shadows", "Sun Contact Shadows"),
@@ -5133,6 +5157,8 @@ fn build_editor_ui(state: &mut EditorState) {
                                 ("Line Renderer", "Line Renderer"),
                                 ("Beam Effect", "Beam Effect"),
                                 ("Lens Flare", "Lens Flare"),
+                                ("Falling Leaves", "Falling Leaves"),
+                                ("Wet Surface", "Wet Surface"),
                                 ("Contrast Sharpen", "Contrast Sharpen"),
                                 ("Fast Approximate AA", "Fast Approximate AA"),
                                 ("Sun Contact Shadows", "Sun Contact Shadows"),
@@ -6105,6 +6131,30 @@ fn build_editor_ui(state: &mut EditorState) {
         state.selected_entity_id = Some(id);
         state.lighting = false;
     }
+    if let Some(preset) = action_preset {
+        let root = state.project_root();
+        // Single effects land a few steps in front of the editor camera.
+        let focus = state.camera.position + state.camera.forward() * 8.0;
+        state.push_undo();
+        match scene_presets::add(&mut state.scene, preset, &root, focus) {
+            Ok(id) => {
+                state.selected_entity_id = id;
+                let view = id.and_then(|id| state.scene.entities.iter().find(|e| e.id == id));
+                if let Some((e, lens)) = view.and_then(|e| Some((e, e.camera_component.as_ref()?)))
+                {
+                    // Show a new landscape from its own viewpoint.
+                    state.camera.is_2d = false;
+                    state.camera.position = e.position;
+                    state.camera.pitch = e.rotation_deg.x.to_radians();
+                    state.camera.yaw = e.rotation_deg.y.to_radians();
+                    state.camera.fov_y_radians = lens.fov_deg.to_radians();
+                    state.center_tab = CenterTab::Scene;
+                }
+                state.log(LogLevel::Ok, "Added the preset. Undo removes it.");
+            }
+            Err(e) => state.log(LogLevel::Warn, format!("Could not add the preset: {e:#}")),
+        }
+    }
     if play_here {
         state.play_from_view();
     }
@@ -6166,6 +6216,9 @@ fn build_editor_ui(state: &mut EditorState) {
                         ent.post_process_volume.get_or_insert_with(Default::default);
                         ent.extra_components
                             .retain(|name| name != "Post Process Volume");
+                    }
+                    "Falling Leaves" => {
+                        ent.falling_leaves.get_or_insert_with(Default::default);
                     }
                     "Spawner" => {
                         let origin = ent.position;

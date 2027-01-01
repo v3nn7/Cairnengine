@@ -1216,7 +1216,7 @@ fn tool_definitions() -> Value {
                     "output_path": { "type": "string" },
                     "shading_mode": {
                         "type": "string",
-                        "enum": ["shaded", "wireframe", "shaded_wire", "unlit", "normals", "depth", "indirect_diffuse", "sun_visibility"],
+                        "enum": ["shaded", "wireframe", "shaded_wire", "unlit", "normals", "depth", "indirect_diffuse", "sun_visibility", "path_traced"],
                         "description": "Optional shading mode (defaults to shaded)"
                     }
                 },
@@ -1610,8 +1610,9 @@ fn parse_shading_mode(raw: Option<&str>) -> Result<ShadingMode> {
         "depth" => Ok(ShadingMode::ViewDepth),
         "indirect_diffuse" => Ok(ShadingMode::IndirectDiffuse),
         "sun_visibility" => Ok(ShadingMode::SunVisibility),
+        "path_traced" => Ok(ShadingMode::PathTraced),
         other => Err(anyhow!(
-            "Invalid shading_mode '{other}' (expected shaded, wireframe, shaded_wire, unlit, normals, depth, indirect_diffuse, or sun_visibility)"
+            "Invalid shading_mode '{other}' (expected shaded, wireframe, shaded_wire, unlit, normals, depth, indirect_diffuse, sun_visibility, or path_traced)"
         )),
     }
 }

@@ -295,6 +295,8 @@ fn integrate_clouds(ndc:vec2f,pixel:vec2u,depth:f32)->vec4f {
                 let rain = cloud.landscape.y;
                 light = fill + solar*(direct + scatter)*(1.0 - 0.31*rain);
                 light = mix(light, 0.71*sky + 0.081*solar, 0.64*smoothstep(3800.0,22000.0,t));
+                // Fair weather: multiple scattering fills the shaded undersides.
+                light = mix(light, 0.62*sky + 0.36*solar, 0.55*cloud.landscape.z);
             }
         }
 

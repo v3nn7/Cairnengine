@@ -339,22 +339,45 @@ pub fn generate_normal_map(
 ) -> Result<NormalMap, NormalMapError> {
     validate_inputs(heights.len(), width, height, config.strength)?;
 
+    let data = normal_data_blood(heights, width, config)
+        .unwrap_or_else(|| normal_data_rust(heights, width, height, config));
+    Ok(NormalMap {
+        width,
+        height,
+        data,
+    })
+}
+
+/// Same bytes as [`normal_data_rust`], from the optional Blood kernel.
+fn normal_data_blood(heights: &[f32], width: u32, config: &NormalMapConfig) -> Option<Vec<u8>> {
+    let flip_y = (config.convention == NormalConvention::DirectX) != config.invert_y;
+    let signed = |flip: bool| {
+        if flip {
+            -config.strength
+        } else {
+            config.strength
+        }
+    };
+    cairn_blood::kernels()?.normal_map(
+        heights,
+        width,
+        config.kernel == FilterKernel::Scharr,
+        config.wrap == WrapMode::Repeat,
+        [signed(config.invert_x), signed(flip_y)],
+    )
+}
+
+fn normal_data_rust(heights: &[f32], width: u32, height: u32, config: &NormalMapConfig) -> Vec<u8> {
     let w = width as usize;
     let h = height as usize;
     let mut data = Vec::with_capacity(w * h * 4);
-
     for y in 0..h {
         for x in 0..w {
             let normal = evaluate_normal(heights, w, h, x, y, config);
             data.extend_from_slice(&encode_normal_rgba8(normal));
         }
     }
-
-    Ok(NormalMap {
-        width,
-        height,
-        data,
-    })
+    data
 }
 
 /// Generates a tangent-space RGBA8 normal map from a row-major `u8` grayscale
@@ -622,6 +645,69 @@ mod tests {
             ),
             Err(NormalMapError::InvalidStrength(f32::INFINITY))
         );
+    }
+
+    fn bumpy_heights(len: usize) -> Vec<f32> {
+        let mut state = 0x2545_f491_u32;
+        std::iter::repeat_with(|| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as f32 / u32::MAX as f32
+        })
+        .take(len)
+        .collect()
+    }
+
+    // Compares the two paths only where the Blood library has been built.
+    #[test]
+    fn blood_normals_equal_rust_normals() {
+        for (width, height) in [(1, 1), (2, 3), (9, 1), (10, 4), (33, 7), (128, 64)] {
+            let mut heights = bumpy_heights((width * height) as usize);
+            for broken in [false, true] {
+                if broken {
+                    let last = heights.len() - 1;
+                    heights[last / 2] = f32::NAN;
+                    heights[last / 3] = f32::INFINITY;
+                    heights[last] = 1.0e30;
+                }
+                for bits in 0..32 {
+                    let flag = |bit: u32| bits >> bit & 1 == 1;
+                    let config = NormalMapConfig {
+                        kernel: [FilterKernel::Sobel, FilterKernel::Scharr][usize::from(flag(0))],
+                        wrap: [WrapMode::Clamp, WrapMode::Repeat][usize::from(flag(1))],
+                        convention: [NormalConvention::OpenGL, NormalConvention::DirectX]
+                            [usize::from(flag(2))],
+                        invert_x: flag(3),
+                        invert_y: flag(4),
+                        strength: [0.0, 0.7, 40.0][bits as usize % 3],
+                    };
+                    if let Some(fast) = normal_data_blood(&heights, width, &config) {
+                        let slow = normal_data_rust(&heights, width, height, &config);
+                        assert!(fast == slow, "{width}x{height} {config:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "prints timings; run in release"]
+    fn time_normal_map() {
+        cairn_blood::kernels().expect("run scripts/build-blood first");
+        let heights = bumpy_heights(2048 * 2048);
+        let config = NormalMapConfig::default();
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            std::hint::black_box(normal_data_rust(&heights, 2048, 2048, &config));
+            let rust = start.elapsed();
+            let start = std::time::Instant::now();
+            std::hint::black_box(normal_data_blood(&heights, 2048, &config).unwrap());
+            println!(
+                "2048x2048 normal map: Rust {rust:?}, Blood {:?}",
+                start.elapsed()
+            );
+        }
     }
 
     #[test]

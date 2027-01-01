@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 
 pub const MAX_EDGE: u32 = 8192;
 pub const MAX_IMAGES: usize = 16_384;
-pub const MODEL_BUDGET: u64 = 256 << 20;
+pub const MODEL_BUDGET: u64 = 512 << 20;
 pub const DECODE_BUDGET: u64 = 256 << 20;
 
 #[derive(Clone, Copy, Debug)]
@@ -52,8 +52,9 @@ fn sizing(s: Source, edge: u32) -> (u8, u64) {
     (shift, mip_bytes(w, h) * u64::from(s.variants))
 }
 
-/// Largest common edge ceiling fitting the full worst-case RGBA8 mip chain.
-/// Small images are untouched; there is no order-dependent first-come budget.
+/// Largest common edge ceiling fitting the full worst-case RGBA8 mip chain. The memory left
+/// by that ceiling then returns single levels, starting with the largest sources.
+/// Small images are untouched. Only equal sources depend on their order.
 /// Work and arithmetic are bounded by MAX_IMAGES and MAX_EDGE.
 pub fn plan(sources: &[Source]) -> Result<Plan> {
     ensure!(sources.len() <= MAX_IMAGES, "too many referenced images");
@@ -76,9 +77,39 @@ pub fn plan(sources: &[Source]) -> Result<Plan> {
             high = middle - 1;
         }
     }
+    let mut shifts: Vec<u8> = sources.iter().map(|&s| sizing(s, low).0).collect();
+    let mut total = bytes(low);
+    // One shared ceiling moves in powers of two and can leave most of the budget unused.
+    let mut order: Vec<usize> = (0..sources.len()).filter(|&i| shifts[i] > 0).collect();
+    order.sort_by_key(|&i| {
+        let s = sources[i];
+        let pixels = u64::from(s.width) * u64::from(s.height);
+        (std::cmp::Reverse(pixels), s.variants, s.width, i)
+    });
+    loop {
+        let before = total;
+        for &i in &order {
+            if shifts[i] == 0 {
+                continue;
+            }
+            let s = sources[i];
+            let size = |shift| {
+                let (w, h) = dimensions(s.width, s.height, shift);
+                mip_bytes(w, h) * u64::from(s.variants)
+            };
+            let grown = total - size(shifts[i]) + size(shifts[i] - 1);
+            if grown <= MODEL_BUDGET {
+                shifts[i] -= 1;
+                total = grown;
+            }
+        }
+        if total == before {
+            break;
+        }
+    }
     Ok(Plan {
-        shifts: sources.iter().map(|&s| sizing(s, low).0).collect(),
-        rgba8_with_mips: bytes(low),
+        shifts,
+        rgba8_with_mips: total,
     })
 }
 
@@ -111,6 +142,26 @@ mod tests {
         let q = plan(&reversed).unwrap();
         assert_eq!(q.rgba8_with_mips, p.rgba8_with_mips);
         assert!(p.shifts.into_iter().eq(q.shifts.into_iter().rev()));
+    }
+
+    #[test]
+    fn leftover_memory_returns_detail_to_the_largest_sources() {
+        // A common ceiling of 512 is slightly too much, 256 leaves most of it unused.
+        let mut sources = vec![s(1024, 1024, 1); 100];
+        sources.extend(vec![s(512, 512, 1); 300]);
+        let p = plan(&sources).unwrap();
+        assert!(p.rgba8_with_mips <= MODEL_BUDGET);
+        assert!(p.rgba8_with_mips > MODEL_BUDGET * 9 / 10);
+        assert!(p.shifts[..100].iter().all(|&shift| shift <= 1));
+        let exact: u64 = sources
+            .iter()
+            .zip(&p.shifts)
+            .map(|(s, &shift)| {
+                let (w, h) = dimensions(s.width, s.height, shift);
+                mip_bytes(w, h)
+            })
+            .sum();
+        assert_eq!(exact, p.rgba8_with_mips);
     }
 
     #[test]

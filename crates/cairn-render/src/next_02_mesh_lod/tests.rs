@@ -15,6 +15,9 @@ fn part(indices: Range<u32>) -> MeshPart {
         maps: [None; 3],
         normal_scale: 1.0,
         blend: false,
+        emission: [0.; 3],
+        transmission: [0.; 4],
+        cutoff: 0.,
     }
 }
 

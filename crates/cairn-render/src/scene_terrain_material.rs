@@ -22,7 +22,7 @@ pub(super) fn shader(source: &str) -> Result<String> {
         + src[lo..]
             .find("let l = normalize(-camera.sun_dir.xyz);")
             .context("terrain light start")?;
-    src.replace_range(lo..hi,"let dx=dpdx(in.world_pos); let dy=dpdy(in.world_pos);\n    let s=terrain_surface(in.world_pos,in.world_normal,dx,dy); let geo_n=s.geo;var n=s.geo;var albedo=s.albedo;var roughness=s.roughness;let metallic=0.0;let mat_ao=clamp(in.pbr.z,0.,1.);\n    ");
+    src.replace_range(lo..hi,"let dx=dpdx(in.world_pos); let dy=dpdy(in.world_pos);\n    let s=terrain_surface(in.world_pos,in.world_normal,dx,dy); let geo_n=s.geo;var n=s.geo;var albedo=s.albedo;var roughness=s.roughness;let metallic=0.0;let glow=vec3f(0.);let sheet=vec4f(0.);let mat_ao=clamp(in.pbr.z,0.,1.);\n    ");
     let anchor = "if (!is_ground && !wet_route)";
     ensure!(src.matches(anchor).count() == 1, "terrain bevel anchor");
     src = src.replacen(anchor, "if (false)", 1);

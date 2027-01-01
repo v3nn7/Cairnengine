@@ -1,0 +1,6 @@
+namespace cairn_blood
+
+/// Bump together with `ABI_VERSION` in `crates/cairn-blood/src/lib.rs` whenever
+/// an exported signature or the meaning of a parameter changes.
+@export("cairn_blood_abi_version")
+pub fn abi_version() -> i32 { 1 }

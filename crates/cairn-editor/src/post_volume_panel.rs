@@ -269,6 +269,11 @@ fn effects(ctx: &mut Context, s: &mut PostProcessSettings) {
             0.,
             1.,
         );
+        checkbox(
+            ctx,
+            "Neural ambient occlusion##post_volume",
+            &mut s.neural_ao,
+        );
     }
 }
 

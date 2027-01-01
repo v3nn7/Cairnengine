@@ -1,7 +1,7 @@
 //! Visual terrain outside the playable square. Nested contours share the
 //! last depth sample before sky. Submit the nearest covering surface first.
 use super::*;
-use cairn_scene::forest::{HALF_SIZE, noise};
+use cairn_scene::forest::{HALF_SIZE, Landform, highland, noise};
 use glam::{Vec2, vec2};
 
 #[cfg(test)]
@@ -68,6 +68,54 @@ fn field(p: Vec2, scale: f32, seed: u32) -> f32 {
     v + (blend(1) - v) * smooth(f.y)
 }
 
+/// Rows up to the foot of the far slope, then across it.
+const FOOT_ROW: usize = 7;
+const TOP_ROW: usize = FOOT_ROW + 12;
+
+/// The rows follow both edges of the rock wall. Every other landform bends a regular grid.
+fn highland_sample(f: ForestSettings, rim: Vec2, row: usize) -> Sample {
+    let dir = rim.normalize();
+    let scarp = highland::scarp(f.seed, rim.x, rim.y);
+    // Start below the edge of the playable terrain, which always covers the overlap.
+    let start = rim.length() - 5.;
+    let t = |from: usize, to: usize| (row - from) as f32 / (to - from) as f32;
+    let (r, y) = if row < FOOT_ROW {
+        let r = start + (scarp.foot - start) * t(0, FOOT_ROW);
+        let p = dir * r;
+        (
+            r,
+            highland::lowland(f.seed, p.x, p.y) - if row == 0 { 0.6 } else { 0. },
+        )
+    } else if row < TOP_ROW {
+        let t = t(FOOT_ROW, TOP_ROW);
+        let p = dir * (scarp.foot + (scarp.top - scarp.foot) * t);
+        // Chip the face, but keep its rows in order.
+        let chip = 0.55 * (field(dir * 520. + vec2(t * 61., t * 37.), 9., f.seed ^ 905) - 0.5);
+        let r = p.length() + chip * scarp.rock * (scarp.top - scarp.foot) / 12.;
+        (r, highland::climb(f.seed, dir.x, dir.y, scarp, t))
+    } else {
+        let u = t(TOP_ROW, ROWS);
+        let base = scarp.top + (2580. - scarp.top) * u * (0.24 + 0.76 * u);
+        let p = dir * base;
+        let wiggle = field(p, 84., f.seed ^ 811) - 0.5;
+        let step = (2580. - scarp.top) * (0.24 + 1.52 * u) / (ROWS - TOP_ROW) as f32;
+        let edge = smooth(u * 12.) * smooth((1. - u) * 12.);
+        let r = base + 0.7 * wiggle * step * edge;
+        let p = dir * r;
+        (r, highland::upland(f.seed, p.x, p.y))
+    };
+    let p = dir * r;
+    let n = |scale, salt| field(p, scale, f.seed ^ salt);
+    let cover = f.density * highland::cover(f.seed, p.x, p.y);
+    let canopy = cover * (2.8 + 1.8 * n(53., 82) + 1.9 * n(13., 54)) * smooth(row as f32 / 2.);
+    Sample {
+        p: [p.x, y * f.relief.min(1.1) + canopy, p.y],
+        cover,
+        normal: Vec3::Y.to_array(),
+        hue: n(53., 82),
+    }
+}
+
 fn sample(f: ForestSettings, col: usize, row: usize) -> Sample {
     let t = (col % SIDE) as f32 * (2. * EDGE / SIDE as f32) - EDGE;
     let rim = match col / SIDE {
@@ -76,6 +124,9 @@ fn sample(f: ForestSettings, col: usize, row: usize) -> Sample {
         2 => vec2(-EDGE, -t),
         _ => vec2(t, -EDGE),
     };
+    if f.landform == Landform::Highland {
+        return highland_sample(f, rim, row);
+    }
     // Small steps beside the playable square, increasing with distance.
     // The last contour is round so diagonal views have equal atmospheric depth.
     let u = row as f32 / ROWS as f32;

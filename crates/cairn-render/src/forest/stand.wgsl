@@ -58,11 +58,10 @@ fn stand_vertex(t:TreeInput,shadow:bool,auxiliary:bool)->TreeOutput {
         let height=local.y+crown*rake+arch*((fract(seed*7.31)-0.5)*0.096+0.124*(v.y-0.44));
         let width=v.w*(1.0+(0.08-0.30*v.y)*crown)*mix(1.,breadth,crown);
         let lean=gap*(0.117*h*h+0.04*crown)+h*0.021*vec2f(sin(h*9.0+seed*23.0),cos(h*7.0));
-        let phase=dot(t.root.xz,vec2f(0.23,0.11))+weather.x*1.6;
-        let bend=weather.y*min(h,1.)*h*(0.14*sin(phase)+0.045*sin(3.2*phase+seed*19.));
         let relief=frame.z*crown*(1.-2.*abs(uv.x-0.5))*(0.19-0.15*smoothstep(0.70,1.1,h));
-        let offset=(lean+width*(right*local.x+front*relief))*t.root.w+vec2f(bend,0.38*bend);
+        let offset=(lean+width*(right*local.x+front*relief))*t.root.w;
         position=vec3f(offset.x,height*t.root.w,offset.y);
+        position=bend_arm(position,tree_sway(t.root.xz,seed,t.root.w)*bend_profile(h));
     }
     if amount>0. {
         let tip=gap*0.157+0.021*vec2f(sin(9.+seed*23.),cos(7.));
@@ -103,7 +102,7 @@ fn stand_color(t:TreeOutput,reflected:bool,local:bool,dx:vec2f,dy:vec2f)->SsrSur
     let pigment=mix(vec3f(0.61,0.94,0.22),vec3f(0.97,1.21,0.29),h);
     let leaves=pigment*tint*max(0.027,(tex.g-0.07)*0.76);
     let bark=vec3f(0.075,0.055,0.034)+vec3f(0.09,0.085,0.079)*step(0.5,t.tint.z);
-    let albedo=mix(bark,leaves,leaf);
+    let albedo=mix(bark,leaves,leaf)*mix(vec3f(1.),vec3f(0.60,0.74,0.64),weather.highland);
     let facing=dot(n,sun);
     let scatter=pow(max(0.,dot(-v,sun)),3.);
     let edge=1.-smoothstep(0.48,1.,tex.a);
@@ -111,11 +110,12 @@ fn stand_color(t:TreeOutput,reflected:bool,local:bool,dx:vec2f,dy:vec2f)->SsrSur
     let direct=0.74*vis*(0.16*leaf+0.76*max(facing,0.)+through);
     let thin=select(0.,through*vis*(0.28+0.59*edge),bounce_grid.eye.w>0.5);
     let ao=0.37+0.62*h;
-    let ambient=(camera.ambient_color.rgb+vec3f(0.032,0.049,0.052))*ao;
+    let ambient=(camera.ambient_color.rgb+vec3f(0.032,0.049,0.052)*camera.weather.w)*ao;
     let sky=camera.sky_color.rgb*(0.15+0.12*n.y)*leaf*ao;
     var lit=albedo*(1.-0.10*weather.w)*(ambient+sky+camera.sun_color.rgb*(direct+thin*vec3f(1.23,0.68,0.095)));
     if local && camera.debug_flags.y>0.0 {
         lit+=forest_lamps(p,n,v,albedo,0.76,leaf*(0.29+0.29*edge));
+        lit+=albedo*lamp_bounce(p,n)*ao;
     }
     return forest_finish(t,reflected,lit,albedo,n,ambient,vis,0.76,vec3f(0),0.,v,d);
 }

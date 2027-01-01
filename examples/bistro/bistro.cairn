@@ -1,0 +1,243 @@
+{
+  "name": "Bistro",
+  "sun_direction": [
+    0.2106,
+    -0.788,
+    -0.5785
+  ],
+  "sun_color": [
+    9.5,
+    8.5,
+    6.9
+  ],
+  "ambient_color": [
+    0.05,
+    0.056,
+    0.066
+  ],
+  "sky_color": [
+    0.21,
+    0.29,
+    0.41
+  ],
+  "next_id": 8,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Cafe corner",
+      "position": [
+        -14.5,
+        2.6,
+        4.6
+      ],
+      "rotation_deg": [
+        2.55,
+        -36.17,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "camera_component": {
+        "is_main": true,
+        "near": 0.1,
+        "far": 400,
+        "fov_deg": 52
+      }
+    },
+    {
+      "id": 2,
+      "name": "Bistro exterior",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "is_static": true,
+      "mesh_path": "local/exterior.glb"
+    },
+    {
+      "id": 3,
+      "name": "Look",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "post_process_volume": {
+        "settings": {
+          "exposure": -0.35,
+          "contrast": 1.1,
+          "saturation": 1.0,
+          "bloom_intensity": 0.06,
+          "bloom_threshold": 1.2,
+          "sharpen": 0.1,
+          "neural_ao": true
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "Bounce light geometry",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "tag": "GiProxy",
+      "is_static": true,
+      "mesh_path": "local/gi_proxy.glb"
+    },
+    {
+      "id": 5,
+      "name": "Bounce light volume",
+      "position": [
+        -17,
+        8.5,
+        -14
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        62,
+        19,
+        66
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "IrradianceVolume"
+    },
+    {
+      "id": 6,
+      "name": "Street reflections",
+      "position": [
+        -10.5,
+        2.6,
+        1.5
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        22,
+        5.2,
+        22
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "ReflectionProbe"
+    },
+    {
+      "id": 7,
+      "name": "Side street reflections",
+      "position": [
+        -14,
+        2.6,
+        -14
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        20,
+        5.2,
+        26
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "ReflectionProbe"
+    }
+  ],
+  "night": 0.75,
+  "bounce_light": 1.0,
+  "clear_air": 1.0
+}

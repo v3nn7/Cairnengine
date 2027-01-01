@@ -66,6 +66,26 @@ pub struct MeshPart {
     pub normal_scale: f32,
     /// glTF `alphaMode: BLEND`.
     pub blend: bool,
+    /// Emitted linear radiance.
+    pub emission: [f32; 3],
+    /// Color and factor of `KHR_materials_diffuse_transmission`.
+    pub transmission: [f32; 4],
+    /// glTF `alphaMode: MASK`. Zero draws the whole surface.
+    pub cutoff: f32,
+}
+
+impl MeshPart {
+    /// Needs no material bindings of its own.
+    pub(crate) fn is_plain(&self) -> bool {
+        self.maps == [None; 3] && self.emission == [0.; 3] && self.transmission[3] == 0.
+    }
+    /// Everything that distinguishes two material bindings.
+    pub(crate) fn binding_key(&self) -> ([Option<TextureRef>; 3], [u32; 9]) {
+        let [a, b, c] = self.emission;
+        let [r, g, t, f] = self.transmission;
+        let values = [self.normal_scale, a, b, c, r, g, t, f, self.cutoff];
+        (self.maps, values.map(f32::to_bits))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -269,10 +289,12 @@ fn decode_mesh(
     if doc.scenes.len() > 1 {
         warnings.push("Only the active glTF scene is imported".into());
     }
-    if doc.materials.iter().any(|m| {
-        m.alpha_mode == GltfAlphaMode::Mask || m.double_sided || m.emissive_factor != [0.; 3]
-    }) {
-        warnings.push("Alpha MASK, double-sided and emissive materials are ignored".into());
+    if doc
+        .materials
+        .iter()
+        .any(|m| m.alpha_mode == GltfAlphaMode::Mask)
+    {
+        warnings.push("Lamps see alpha MASK cutouts as whole surfaces in their shadows".into());
     }
     let mut buffers: Vec<Option<Vec<u8>>> = Vec::with_capacity(doc.buffers.len());
     ensure!(
@@ -416,7 +438,14 @@ fn resolve_map(
         ));
         return Ok(None);
     }
-    ensure!(info.tex_coord == 0, "only TEXCOORD_0 is supported");
+    if info.tex_coord != 0 {
+        // Meshes carry one set of coordinates. Showing the map with the wrong one is worse.
+        out.warnings.push(format!(
+            "Skipped texture {}: only TEXCOORD_0 is supported, using material factors",
+            info.index
+        ));
+        return Ok(None);
+    }
     let sampler = match texture.sampler {
         Some(i) => *doc.samplers.get(i).context("missing sampler")?,
         None => TextureSampler::default(),
@@ -587,7 +616,7 @@ fn decode_material_images(
     }
     if reduced_count != 0 {
         out.warnings.push(format!(
-            "Texture budget: reduced {reduced_count} source image(s) to fit 256 MiB including mipmaps (planned {} MiB); original asset unchanged",
+            "Texture budget: reduced {reduced_count} source image(s) to fit 512 MiB including mipmaps (planned {} MiB); original asset unchanged",
             plan.rgba8_with_mips.div_ceil(1 << 20)
         ));
     }
@@ -754,7 +783,41 @@ fn append_primitive(
         }
         out.indices.extend(base..base + count as u32);
     }
+    let source = prim.material.map(|id| &doc.materials[id]);
+    let (emission, transmission) =
+        source.map_or(([0.; 3], [0.; 4]), |m| (m.emission(), m.transmission()));
+    if source
+        .and_then(|m| m.extensions.diffuse_transmission.as_ref())
+        .is_some_and(|t| {
+            t.diffuse_transmission_texture.is_some()
+                || t.diffuse_transmission_color_texture.is_some()
+        })
+    {
+        out.warnings
+            .push("Diffuse transmission textures are ignored, using the factors".into());
+    }
+    if source.is_some_and(|m| m.double_sided) || transmission[3] > 0. {
+        // Back faces are culled, so surfaces visible from both sides get their own.
+        let first = out.vertices.len() as u32;
+        let front = out.indices[start as usize..].to_vec();
+        for i in base as usize..first as usize {
+            let mut vertex = out.vertices[i];
+            vertex.normal = vertex.normal.map(|v| -v);
+            out.vertices.push(vertex);
+            out.uvs.push(out.uvs[i]);
+            out.tangents.push(out.tangents[i]);
+        }
+        for t in front.as_chunks::<3>().0 {
+            out.indices
+                .extend([t[0], t[2], t[1]].map(|i| i - base + first));
+        }
+    }
     out.parts.push(MeshPart {
+        emission,
+        transmission,
+        cutoff: source
+            .filter(|m| m.alpha_mode == GltfAlphaMode::Mask && maps[0].is_some())
+            .map_or(0., |m| m.alpha_cutoff.clamp(0.001, 1.)),
         indices: start..out.indices.len() as u32,
         material,
         maps,
@@ -1068,6 +1131,9 @@ mod tests {
                 material: GltfPbrMetallicRoughness::default(),
                 normal_scale: 1.0,
                 blend: false,
+                emission: [0.; 3],
+                transmission: [0.; 4],
+                cutoff: 0.,
                 maps: [
                     Some(TextureRef {
                         image: 0,
@@ -1125,11 +1191,6 @@ mod tests {
                 "PNG or JPEG",
             ),
             (
-                "/materials/0/normalTexture",
-                serde_json::json!({"index":2,"texCoord":1}),
-                "only TEXCOORD_0",
-            ),
-            (
                 "/meshes/0/primitives/0/attributes",
                 serde_json::json!({"POSITION":0}),
                 "requires TEXCOORD_0",
@@ -1148,6 +1209,18 @@ mod tests {
         bin[offset] = 0;
         let err = decode_mesh(&json, None, Some(&bin)).unwrap_err();
         assert!(format!("{err:#}").contains("image header"));
+    }
+
+    #[test]
+    fn second_uv_set_drops_only_its_texture() {
+        let (json, bin) = parse_glb(ARCH).unwrap();
+        let mut doc: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        doc["materials"][0]["normalTexture"] = serde_json::json!({"index":2,"texCoord":1});
+        let model = decode_mesh(&serde_json::to_vec(&doc).unwrap(), None, Some(&bin)).unwrap();
+        let part = &model.parts[0];
+        assert!(part.maps[0].is_some() && part.maps[1].is_some());
+        assert!(part.maps[2].is_none());
+        assert!(model.warnings.iter().any(|w| w.contains("TEXCOORD_0")));
     }
 
     #[test]

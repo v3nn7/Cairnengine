@@ -287,6 +287,7 @@ impl Mesh {
                         let v = iz as f32 + 0.08 + 0.84 * r(18892);
                         let patch = runners(u, v, f.seed);
                         if r(18893) > f.understory * light * (0.045 + 0.89 * patch * patch)
+                            || f.is_cleared(u, v, 1.1)
                             || (f.river && bank(u, v) < 8.5)
                         {
                             continue;

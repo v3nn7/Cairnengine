@@ -412,9 +412,52 @@ impl SphSimulation {
         if !dt.is_finite() || dt <= 0.0 {
             return;
         }
-        self.compute_density_and_pressure();
-        self.compute_forces();
+        if !self.solve_blood() {
+            self.compute_density_and_pressure();
+            self.compute_forces();
+        }
         self.integrate(dt);
+    }
+
+    /// Fills density, pressure and force from the optional Blood kernel, which
+    /// visits only nearby particles. Sums run in another order than in the Rust
+    /// solver, so results agree to rounding error rather than bit for bit.
+    fn solve_blood(&mut self) -> bool {
+        let Some(blood) = cairn_blood::kernels() else {
+            return false;
+        };
+        let n = self.particles.len();
+        let mut state = vec![0.0; 6 * n];
+        for (i, p) in self.particles.iter().enumerate() {
+            let values = p
+                .position
+                .to_array()
+                .into_iter()
+                .chain(p.velocity.to_array());
+            for (block, value) in values.enumerate() {
+                state[block * n + i] = value;
+            }
+        }
+        let params = cairn_blood::FluidParams {
+            smoothing_radius: self.kernels.h,
+            particle_mass: self.config.particle_mass,
+            rest_density: self.config.rest_density,
+            gas_constant: self.config.gas_constant,
+            viscosity: self.config.viscosity,
+            gravity: self.config.gravity.to_array(),
+            poly6: self.kernels.poly6_coeff,
+            spiky_gradient: self.kernels.spiky_grad_coeff,
+            viscosity_laplacian: self.kernels.viscosity_laplacian_coeff,
+        };
+        let Some(solved) = blood.sph_solve(&params, &state) else {
+            return false;
+        };
+        for (i, p) in self.particles.iter_mut().enumerate() {
+            p.density = solved[i];
+            p.pressure = solved[n + i];
+            p.force = Vec3::new(solved[2 * n + i], solved[3 * n + i], solved[4 * n + i]);
+        }
+        true
     }
 
     /// Computes total kinetic energy `∑ 0.5 * m * |v|²` across all particles.
@@ -665,6 +708,77 @@ mod tests {
             assert!(p.position.x >= config.bounds_min.x && p.position.x <= config.bounds_max.x);
             assert!(p.position.y >= config.bounds_min.y && p.position.y <= config.bounds_max.y);
             assert!(p.position.z >= config.bounds_min.z && p.position.z <= config.bounds_max.z);
+        }
+    }
+
+    fn splash(counts: [usize; 3]) -> SphSimulation {
+        let mut sim = SphSimulation::new(SphConfig::default());
+        sim.spawn_grid(Vec3::new(-0.9, 0.05, -0.9), counts, 0.09);
+        for (i, p) in sim.particles.iter_mut().enumerate() {
+            let t = i as f32;
+            p.position += Vec3::new((t * 1.7).sin(), (t * 2.3).cos(), (t * 3.1).sin()) * 0.03;
+            p.velocity = Vec3::new((t * 0.9).cos(), (t * 1.3).sin(), (t * 0.7).cos());
+        }
+        sim
+    }
+
+    // Compares the two solvers only where the Blood library has been built.
+    #[test]
+    fn blood_fluid_agrees_with_rust_fluid() {
+        for counts in [[1, 1, 1], [3, 2, 1], [12, 10, 12]] {
+            let mut rust = splash(counts);
+            // Two particles in one spot, and one far outside the others.
+            rust.add_particle(SphParticle::new(Vec3::new(0.0, 0.5, 0.0)));
+            rust.add_particle(SphParticle::new(Vec3::new(0.0, 0.5, 0.0)));
+            rust.add_particle(SphParticle::new(Vec3::new(5.0e4, -3.0e4, 1.0e4)));
+            let mut blood = rust.clone();
+            if !blood.solve_blood() {
+                return;
+            }
+            rust.compute_density_and_pressure();
+            rust.compute_forces();
+            let largest = rust
+                .particles
+                .iter()
+                .map(|p| p.force.length())
+                .fold(0.0, f32::max);
+            for (a, b) in rust.particles.iter().zip(&blood.particles) {
+                assert!(approx_eq(a.density, b.density, 1e-5 * a.density));
+                assert!(approx_eq(a.pressure, b.pressure, 2000.0 * 1e-5 * a.density));
+                assert!(
+                    (a.force - b.force).length() <= 1e-4 * largest,
+                    "{a:?} {b:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn blood_refuses_broken_particles() {
+        let mut sim = splash([2, 2, 2]);
+        sim.particles[3].position.x = f32::NAN;
+        assert!(!sim.solve_blood());
+    }
+
+    #[test]
+    #[ignore = "prints timings; run in release"]
+    fn time_fluid() {
+        for counts in [[10, 10, 10], [20, 10, 20], [20, 20, 20]] {
+            let mut rust = splash(counts);
+            let mut blood = rust.clone();
+            for _ in 0..2 {
+                let start = std::time::Instant::now();
+                rust.compute_density_and_pressure();
+                rust.compute_forces();
+                let slow = start.elapsed();
+                let start = std::time::Instant::now();
+                assert!(blood.solve_blood(), "run scripts/build-blood first");
+                let count = rust.particles.len();
+                println!(
+                    "{count} particles: Rust {slow:?}, Blood {:?}",
+                    start.elapsed()
+                );
+            }
         }
     }
 
