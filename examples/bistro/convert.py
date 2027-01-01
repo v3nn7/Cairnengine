@@ -1,6 +1,6 @@
-"""Converts the exterior of Amazon Lumberyard Bistro into a GLB for Cairn Engine.
+"""Converts Amazon Lumberyard Bistro into GLB files for Cairn Engine.
 
-    blender --background --factory-startup --python convert.py -- <Bistro_v5_2 folder> <out folder>
+    blender --background --factory-startup --python convert.py -- <Bistro_v5_2 folder> <out folder> [exterior|interior]
 
 Download the scene from https://developer.nvidia.com/orca/amazon-lumberyard-bistro (CC-BY 4.0).
 Meshes are joined by material, textures are scaled down and DirectX normal maps are flipped.
@@ -8,9 +8,11 @@ Meshes are joined by material, textures are scaled down and DirectX normal maps 
 import json, os, re, struct, sys, time
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
-src, out = map(os.path.abspath, sys.argv[sys.argv.index("--") + 1:][:2])
+args = sys.argv[sys.argv.index("--") + 1:]
+src, out = map(os.path.abspath, args[:2])
+part = args[2] if len(args) > 2 else "exterior"
 started = time.time()
 tex, png = os.path.join(src, "Textures"), os.path.join(out, "tex")
 os.makedirs(png, exist_ok=True)
@@ -55,7 +57,34 @@ def save(name, kind, data, colors):
 
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.wm.fbx_import(filepath=os.path.join(src, "BistroExterior.fbx"))
+bpy.ops.wm.fbx_import(filepath=os.path.join(src, "BistroExterior.fbx" if part == "exterior" else "BistroInterior_Wine.fbx"))
+if part == "interior":
+    # This file is smaller than the exterior and repeats its front. The doors, which are in both,
+    # give the scale and the offset.
+    for o in [o for o in bpy.data.objects if "Research_Exterior" in o.name]:
+        bpy.data.objects.remove(o)
+    fit = Matrix.Translation((-0.0711841, 0.0229976, 0.0361399)) @ Matrix.Scale(1.0951404, 4)
+    # Joining trusts the parents, which use other units here, so the meshes take their place now.
+    places = [(o, fit @ o.matrix_world) for o in bpy.data.objects]
+    for o, place in places:
+        o.parent = None
+        if o.type == "MESH":
+            o.data = o.data.copy()
+            o.data.transform(place)
+            if place.determinant() < 0:
+                o.data.flip_normals()
+            place = Matrix.Identity(4)
+        o.matrix_world = place
+    bpy.context.view_layer.update()
+else:
+    # The windows of the café show its rooms; all other rooms are empty.
+    window = bpy.data.materials["MASTER_Glass_Exterior"].copy()
+    window.name = "Bistro_Window_Glass"
+    for o in bpy.data.objects:
+        if "Paris_Building_01_paris_building_01_bottom" in o.name:
+            for slot in o.material_slots:
+                if slot.material and slot.material.name == "MASTER_Glass_Exterior":
+                    slot.link, slot.material = "OBJECT", window
 view = {}
 for o in bpy.data.objects:
     if o.type in ("CAMERA", "LIGHT"):
@@ -65,6 +94,12 @@ for o in bpy.data.objects:
         if o.type == "CAMERA":
             view[o.type]["fov_y"] = o.data.angle_y
 modes = {}
+# Color and opacity of see-through materials; the first name that fits counts.
+CLEAR = [("Beertap", None), ("Bistro_Window", (0.9, 0.95, 0.93, 0.05)), ("Red_Wine", (0.12, 0.004, 0.01, 0.93)),
+         ("White_Wine", (0.75, 0.6, 0.22, 0.4)), ("Beer", (0.7, 0.33, 0.04, 0.72)), ("Water", (0.85, 0.93, 0.95, 0.12)),
+         ("Ice", (0.9, 0.95, 1.0, 0.3)), ("Glass_Wine", (0.03, 0.07, 0.02, 0.85)), ("GlassWine", (0.03, 0.07, 0.02, 0.85)),
+         ("TransparentGlass", (0.9, 0.95, 0.94, 0.1)), ("Paintings_Glass", (1.0, 1.0, 1.0, 0.04)),
+         ("Cashregister_Glass", (0.8, 0.9, 0.85, 0.15))]
 for m in bpy.data.materials:
     tree = m.node_tree
     used = [n.image.name for n in tree.nodes if n.type == "TEX_IMAGE" and n.image]
@@ -79,7 +114,8 @@ for m in bpy.data.materials:
         return n
 
     base = load(base_name, "BaseColor")
-    glass = "Glass" in m.name and "Frosted" not in m.name
+    clear = next((c for n, c in CLEAR if n in m.name), None) if part == "interior" or "Bistro_Window" in m.name else None
+    glass = clear or ("Glass" in m.name and "Frosted" not in m.name and "Frozen" not in m.name)
     if base is not None:
         alpha = base[..., 3]
         if not glass and (alpha < 0.5).mean() > 0.005:
@@ -112,7 +148,7 @@ for m in bpy.data.materials:
         shader.inputs["Emission Color"].default_value = (*map(float, lit), 1)
         shader.inputs["Emission Strength"].default_value = 3.0 if glow[..., :3].mean() > 0.2 else 0.0
     if glass:
-        modes[m.name] = "BLEND"
+        modes[m.name] = ("BLEND", clear or (0.012, 0.014, 0.016, 0.98))
     m.use_backface_culling = not m.name.endswith("DoubleSided")
 say(len(bpy.data.materials), "materials,", list(modes.values()).count("MASK"), "with cutouts")
 
@@ -128,6 +164,8 @@ for m in bpy.data.materials:
         bpy.ops.mesh.select_all(action="SELECT")
         bpy.ops.mesh.separate(type="MATERIAL")
         bpy.ops.object.mode_set(mode="OBJECT")
+corners = [o.matrix_world @ Vector(c) for o in bpy.data.objects if o.type == "MESH" for c in o.bound_box]
+say("bounds", [[round(f(c[i] for c in corners), 2) for i in range(3)] for f in (min, max)])
 triangles = 0
 for m in bpy.data.materials:
     group = [o for o in bpy.data.objects if o.type == "MESH" and o.active_material == m]
@@ -149,7 +187,7 @@ for m in bpy.data.materials:
     bpy.context.object.name = m.name
     triangles += sum(len(p.vertices) - 2 for p in bpy.context.object.data.polygons)
 say(triangles, "triangles joined by material")
-target = os.path.join(out, "exterior.glb")
+target = os.path.join(out, f"{part}.glb")
 bpy.ops.export_scene.gltf(filepath=target, export_format="GLB", export_image_format="AUTO", export_animations=False,
                           export_cameras=False, export_lights=False, export_vertex_color="NONE")
 # The exporter has no direct switch for these two alpha modes.
@@ -159,17 +197,21 @@ doc = json.loads(blob[20 : 20 + size])
 for m in doc["materials"]:
     mode = modes.get(m["name"])
     if mode:
-        m["alphaMode"] = mode
+        m["alphaMode"] = mode if mode == "MASK" else "BLEND"
     if mode == "MASK":
         m["alphaCutoff"] = 0.5
-    if mode == "BLEND":
-        m.setdefault("pbrMetallicRoughness", {})
-        # Most rooms behind the panes are empty, and glass looks dark by day anyway.
-        m["pbrMetallicRoughness"]["baseColorFactor"] = [0.012, 0.014, 0.016, 0.98]
+    if mode and mode != "MASK":
+        pbr = m.setdefault("pbrMetallicRoughness", {})
+        # Empty rooms look dark through their windows by day.
+        pbr["baseColorFactor"] = list(mode[1])
+        if mode[1][3] < 0.95:
+            for key in ("baseColorTexture", "metallicRoughnessTexture"):
+                pbr.pop(key, None)
+            pbr["metallicFactor"], pbr["roughnessFactor"] = 0.0, 0.03
 text = json.dumps(doc, separators=(",", ":")).encode()
 text += b" " * (-len(text) % 4)
 rest = blob[20 + size :]
 with open(target, "wb") as f:
     f.write(b"glTF" + struct.pack("<II", 2, 20 + len(text) + len(rest)) + struct.pack("<I", len(text)) + b"JSON" + text + rest)
-json.dump(view, open(os.path.join(out, "view.json"), "w"), indent=1)
+json.dump(view, open(os.path.join(out, f"view-{part}.json"), "w"), indent=1)
 say("wrote", os.path.getsize(target) >> 20, "MiB", view)

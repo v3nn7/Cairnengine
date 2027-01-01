@@ -468,12 +468,14 @@ fn forest_vertex(t:TreeInput,shadow:bool,woody:bool,herbs_only:bool,auxiliary:bo
     let root_delta=camera.camera_pos.xyz-t.root.xyz;
     let root_distance=length(vec3f(root_delta.x,select(0.0,root_delta.y,herb || sedge),root_delta.z));
     var growth=1.0;
+    let fine_end=select(GRASS_ENDS.x,GRASS_ENDS.y,shadow || auxiliary);
+    let medium_end=select(GRASS_ENDS.z,GRASS_ENDS.w,shadow || auxiliary);
     if sedge {
         let fine=t.uv_kind.z== -0.875;
         // Two potential flowering stalks per clump. Keep the same choice
         // in shadow and mirror views, independent of the leaf fade.
         let flowering=t.uv_kind.z!= -0.75 || fract(v.z+0.46*t.tint.y)>0.42;
-        let outer=select(select(56.0,31.0,shadow),14.5,fine);
+        let outer=select(select(56.0,31.0,shadow),fine_end,fine);
         growth=select(0.0,1.0-smoothstep(0.69*outer,outer,root_distance+v.z*1.6),flowering);
     }else if !woody && t.uv_kind.z== -0.4375 {
         // Keep the folded leaves connected to their roots through the fade.
@@ -487,12 +489,12 @@ fn forest_vertex(t:TreeInput,shadow:bool,woody:bool,herbs_only:bool,auxiliary:bo
         growth=1.0-smoothstep(end-3.2,end,root_distance);
         q=mix(foot,q,growth);
     }else if rush {
-        let outer=min(weather.z,select(56.0,31.0,shadow || t.tint.z>0.5));
+        let outer=min(weather.z,select(56.0,medium_end,shadow || t.tint.z>0.5));
         growth=1.0-smoothstep(0.69*outer,outer,root_distance+v.z*2.7);
         q=mix(foot,q,growth);
     }else if panicle {
         let tall=t.tint.z>=1.0 && !shadow;
-        let outer=min(weather.z,select(31.0,56.0,tall));
+        let outer=min(weather.z,select(medium_end,56.0,tall));
         let end=outer-3.8*fract(t.tint.z+v.z);
         growth=1.0-smoothstep(0.69*end,end,root_distance);
         q=mix(foot,q,growth);
@@ -507,12 +509,12 @@ fn forest_vertex(t:TreeInput,shadow:bool,woody:bool,herbs_only:bool,auxiliary:bo
         q=mix(foot,q,growth);
     }else if short_grass {
         let tall=t.tint.z>=1.0;
-        let outer=select(14.5,31.0,tall);
-        let fade=select(9.0,17.0,tall);
+        let outer=select(fine_end,medium_end,tall);
+        let fade=outer*select(0.62,0.55,tall);
         growth=1.0-smoothstep(fade,outer,root_distance+fract(t.tint.z)*2.8);
     }else if herb {
         let meadow=t.uv_kind.z== -0.125 && !shadow;
-        let outer=min(weather.z,select(31.0,56.0,meadow));
+        let outer=min(weather.z,select(medium_end,56.0,meadow));
         growth=1.0-smoothstep(outer*0.68,outer,root_distance+v.z*3.0);
         if t.uv_kind.z<0.0 && !shadow {
             let scale=mix(0.53,1.05,weather.highland)+mix(0.47,-0.05,weather.highland)*smoothstep(5.5,12.0,root_distance);
@@ -737,7 +739,8 @@ fn plant_phase(seed:f32)->u32 {
 fn lod_reject(pixel:vec2f,phase:u32,fade:f32)->bool {
     let xy=(vec2u(pixel)+vec2u(phase,phase>>7u))&vec2u(127u);
     let rank=textureLoad(coverage_ranks,vec2i(xy),0).r;
-    let threshold=(f32(rank)+0.5)/16384.;
+    // With temporal antialiasing every frame takes other pixels, which blends the two levels.
+    let threshold=fract((f32(rank)+0.5)/16384.+camera.bounce_color[1].w);
     return (fade > 0. && threshold < fade) || (fade < 0. && threshold >= 1. + fade);
 }
 // The low byte selects the texture, bit 8 the distant silhouette cutoff.
@@ -896,6 +899,13 @@ fn forest_noise(p:vec2f)->f32{
 @group(0) @binding(16) var root_shade:texture_2d<f32>;
 @group(0) @binding(17) var bank_shade:texture_2d_array<f32>;
 
+// Leaf pigment of one tree. Neighbours share a cooler or warmer tone, and single trees are
+// lighter or darker. All detail levels use this, so the handoff keeps the color.
+fn crown_tint(seed:f32,site:vec2f)->vec3f {
+    let own=mix(vec3f(0.55,0.64,0.69),vec3f(1.14,0.98,0.57),seed);
+    let warmth=0.58*smoothstep(0.25,0.75,forest_noise(site*0.019+31.))+0.42*fract(seed*13.7);
+    return own*mix(vec3f(0.74,0.90,1.02),vec3f(1.30,1.12,0.72),warmth)*(0.80+0.40*fract(seed*29.3));
+}
 fn crown_depth(p:vec3f)->f32 {
     let uv=p.xz/f32(textureDimensions(crown_columns).x)+0.5;
     let col=textureSampleLevel(crown_columns,coverage_sampler,uv,0.0);
@@ -1398,7 +1408,7 @@ fn forest_color(t:TreeOutput, reflected:bool, materials:u32, local:bool)->SsrSur
     }else{
         let uv=t.uv;
         let falloff=clamp(1.0-uv.y,0.0,1.0);
-        let tint=mix(vec3f(0.55,0.64,0.69),vec3f(1.14,0.98,0.57),t.seed);
+        let tint=crown_tint(t.seed,t.p.xz);
         albedo*=tint;
 
         if !woody && (kind==14.0) {

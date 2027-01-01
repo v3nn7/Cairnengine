@@ -6,7 +6,7 @@ mod cache;
 pub use cache::{CacheError, StaticSceneTransport};
 mod gpu;
 mod triangles;
-pub use bake::{Baker, Hit, Quality, Scene, Sun};
+pub use bake::{Baker, Hit, Lamp, Quality, Scene, Sun};
 pub use gpu::layout_entry;
 pub use triangles::{Triangle, TriangleScene};
 

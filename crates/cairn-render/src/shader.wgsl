@@ -71,6 +71,8 @@ struct VertexOutput {
     @location(4) light_clip_pos: vec4<f32>,
     @location(5) pbr: vec4<f32>,
     @location(6) uv: vec2<f32>,
+    // Share of the pixels that this level of detail covers, as 256ths: start + 1000 * end.
+    @location(9) @interpolate(flat) coverage: f32,
     @location(7) tangent: vec4<f32>,
 };
 
@@ -159,6 +161,7 @@ fn vs_main(vert: VertexInput, inst: InstanceInput, @location(8) uv: vec2<f32>, @
     out.world_normal = world_normal;
     out.local_pos = vert.position;
     out.color = inst.color.rgb;
+    out.coverage = inst.color.w;
     out.light_clip_pos = camera.light_view_proj * world_pos4;
     out.pbr = inst.pbr;
     out.uv = uv;
@@ -807,8 +810,20 @@ fn trace_scene_reflection(
     return vec4<f32>(col, 1.0);
 }
 
+// Two levels of detail of a model share the pixels while one fades into the other. Opaque
+// instances carry their share in the alpha of the instance color, starting at 1000.
+fn fades_out(pixel: vec2<f32>, coverage: f32) -> bool {
+    if (coverage < 1000.0) { return false; }
+    // Interleaved gradient noise. Temporal antialiasing moves it every frame.
+    let noise = fract(52.9829189 * fract(dot(floor(pixel), vec2<f32>(0.06711056, 0.00583715))) + camera.bounce_color[1].w);
+    let high = floor(coverage / 1000.0);
+    let low = coverage - high * 1000.0;
+    return noise * 256.0 < low || noise * 256.0 >= high;
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    if (fades_out(in.clip_position.xy, in.coverage)) { discard; }
     let geo_n = normalize(in.world_normal);
     let normal_dx = dpdx(geo_n);
     let normal_dy = dpdy(geo_n);

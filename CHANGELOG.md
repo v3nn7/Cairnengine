@@ -16,6 +16,7 @@ All notable changes to **Cairn Engine** will be documented in this file.
 - Objects can be moved in rain and leaves: leaves drop from a roof that leaves, stay below a car that arrives and are swept along its edges. Raindrops stop at the object and burst on it. This also works for objects with a Rigidbody during Play.
 - Rain wets every mesh: beads, running drops, a water film and puddles with true mirrored reflections and drop rings.
 - Lamps light the surrounding woodland once more from the ground, cast shadows of objects onto the forest floor and light the falling rain.
+- Forests flicker less: frames are now combined over time in forests and above water, and trees change between detail levels over a longer distance without visible grain. Fine grass reaches about 40 % further, and tree stands differ in tone.
 - A forest can have a level clearing without plants for roads and buildings.
 - Trees bend from a fixed foot with a swing that depends on their size, and branches and leaf edges move separately.
 
@@ -27,12 +28,14 @@ All notable changes to **Cairn Engine** will be documented in this file.
 - Added path tracing as a view mode (**Render Debugger > Path traced**) for meshes, lamps, sun and sky. It runs on every GPU with compute shaders and refines while the view stands still. Procedural forests are not supported yet. See [path tracing](docs/PATH-TRACING.md).
 - **Lighting > Clear air** removes the ground mist, which also greyed the shadows of towns and interiors.
 - Scenes with bounced light draw their depth first and light only visible pixels. That saves a third of the frame time in the Bistro benchmark.
+- Models get up to two simplified versions in the background and change between them gradually. This now includes models with hard edges and texture seams and up to a million triangles. The car of the night example drops from 183,000 to 98,000 triangles in the distance.
+- Point and spot lights also light a scene through bounced light where an irradiance volume is present.
 - Reflection probes are captured again when the bounced light is complete.
 - Surfaces that bounced light leaves dark no longer reflect an open sky.
 - Textures stay sharp at shallow angles through anisotropic filtering, and polished edges no longer sparkle.
 - glTF alpha cutouts (`alphaMode: MASK`) are drawn with their holes. They cast sun shadows and contact shading of the same shape. Lamp shadows still use the whole surface.
 - Large models keep more texture detail. The budget is 512 MiB instead of 256 MiB, and the import now uses what is left of it for the largest images.
-- Added [Amazon Lumberyard Bistro](examples/bistro/README.md) as a benchmark with conversion scripts and a path-traced reference. The model is a separate download.
+- Added [Amazon Lumberyard Bistro](examples/bistro/README.md) with its street and its furnished rooms as a benchmark with conversion scripts and a path-traced reference. The model is a separate download.
 - Added the `vista` example, which renders one still of a scene file and measures frame times.
 
 ### Changed behaviour

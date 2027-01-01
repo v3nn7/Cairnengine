@@ -33,7 +33,7 @@ This is an original stylized optical model: a localized halo, subtle veiling gla
 
 | Feature | Actual viewport status | Work remaining |
 | --- | --- | --- |
-| TAA | Native temporal resolve with depth + motion history, active when enabled and shaded; skips unsuitable editor/grid or offline views | Moving/skinned and alpha-displaced coverage differs from rigid-surface history; review in game before tuning. |
+| TAA | Native temporal resolve with depth + motion history, active when enabled and shaded; uses a softer mode for forests, water, clouds and skinned meshes, and skips offline views | Moving/skinned and alpha-displaced coverage differs from rigid-surface history; review in game before tuning. |
 | Spatial AA | Native 1/5/9-tap current-frame tangent filter in final resolve, fallback when temporal is disabled | This is an original spatial anti-aliasing filter, not branded FXAA/SMAA. |
 | TAAU | Not hooked up. Current history/input/output dimensions are the same. | Separate render/output resolution and history ownership before reconstruction. |
 | FXAA | Original 5-tap Fast Approximate AA wired into renderer/editor as a selectable alternative. Exact-source staged module CPU/GPU tests pass; newest integrated build pending. It is FXAA-inspired, not NVIDIA FXAA reference code. | Validate selected views and measure performance on real content. |

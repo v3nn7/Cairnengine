@@ -2,7 +2,9 @@
 //! `vista <scene.cairn> <out.png> [--eye x,y,z] [--look x,y,z] [--fov deg] [--size WxH] [--frames n] [--time s]
 //! [--root dir] [--no-lamp-shadows] [--no-ao] [--no-ssr]
 //! [--mode name] [--upscale model] [--warmup n] [--samples n] [--bounces n] [--turn degrees]
-//! [--push name:x,y,z]`. The last one moves an object every measured frame, at 60 frames a second.
+//! [--push name:x,y,z] [--fly x,y,z] [--keep n] [--no-taa]`.
+//! `--push` moves an object and `--fly` the camera in every measured frame, at 60 frames a
+//! second. `--keep` also saves the last n frames.
 //! Without `--eye` the scene's main camera is used. `--frames` also reports GPU frame times.
 use anyhow::{Context, Result};
 use cairn_render::{
@@ -133,6 +135,16 @@ fn main() -> Result<()> {
             Ok::<_, anyhow::Error>((name.to_owned(), Vec3::new(by[0], by[1], by[2])))
         })
         .transpose()?;
+    let fly = option("--fly").map_or(Ok(vec![0.; 3]), |v| {
+        v.split(',')
+            .map(str::parse)
+            .collect::<Result<Vec<f32>, _>>()
+    })?;
+    anyhow::ensure!(fly.len() == 3, "--fly needs three numbers");
+    let keep = option("--keep").map_or(Ok(0), |v| v.parse::<usize>())?;
+    if has("--no-taa") {
+        renderer.set_temporal_aa(false);
+    }
     let orbit = option("--turn").map_or(Ok(0.0), |v| v.parse::<f32>())?;
     if mode == ShadingMode::PathTraced && frames == 0 {
         let samples = option("--samples").map_or(Ok(64), |v| v.parse::<u32>())?;
@@ -183,11 +195,12 @@ fn main() -> Result<()> {
             );
             gpu.queue.submit([encoder.finish()]);
         }
-        if let Some((name, by)) = &push {
+        if push.is_some() || option("--fly").is_some() {
             let second = clock + i as f64 / 60.;
             renderer.set_water_time(Some(second));
             renderer.set_pose_time(Some(second));
             if i >= warmup
+                && let Some((name, by)) = &push
                 && let Some(e) = scene.entities.iter_mut().find(|e| e.name == *name)
             {
                 e.position += *by;
@@ -195,6 +208,7 @@ fn main() -> Result<()> {
         }
         if i >= warmup {
             camera.yaw += orbit.to_radians();
+            camera.position += Vec3::new(fly[0], fly[1], fly[2]);
         }
         let start = std::time::Instant::now();
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -223,6 +237,12 @@ fn main() -> Result<()> {
             let [gpu, renderer, frame] =
                 [gpu_ready, renderer_ready, started.elapsed()].map(|t| t.as_secs_f32());
             println!("start: GPU {gpu:.2} s, renderer {renderer:.2} s, first frame {frame:.2} s");
+        }
+        let left = warmup + frames - i;
+        if left <= keep {
+            let rgba = readback_texture_rgba(&gpu.device, &gpu.queue, &target.texture, w, h);
+            let path = output.replace(".png", &format!("-{}.png", keep - left));
+            image::save_buffer(path, &rgba, w, h, image::ColorType::Rgba8)?;
         }
         if i >= warmup {
             times.push(start.elapsed().as_secs_f32() * 1000.);

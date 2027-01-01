@@ -1,5 +1,7 @@
 //! Budgeted, CPU-side cache for a fixed world-space probe grid.
-use super::{Baker, Grid, GridError, Hit, Probe, Quality, Scene, Sun, Triangle, TriangleScene};
+use super::{
+    Baker, Grid, GridError, Hit, Lamp, Probe, Quality, Scene, Sun, Triangle, TriangleScene,
+};
 use bytemuck::Zeroable;
 use glam::Vec3;
 use std::ops::Range;
@@ -41,6 +43,10 @@ impl Scene for Snapshot {
         self.geometry.occluded(p, d)
     }
 
+    fn blocked(&self, p: Vec3, d: Vec3, distance: f32) -> bool {
+        self.geometry.blocked(p, d, distance)
+    }
+
     fn inside_solid(&self, p: Vec3) -> bool {
         self.geometry.inside_solid(p)
     }
@@ -57,6 +63,7 @@ pub struct StaticSceneTransport {
     grid: Grid,
     quality: Quality,
     sky_diffuse_bounce: bool,
+    lamps: Vec<Lamp>,
     snapshot: Option<Snapshot>,
     // Keep the cursor under lighting edits. Never rewind until geometry changes.
     next: usize,
@@ -75,6 +82,7 @@ impl StaticSceneTransport {
             grid,
             quality,
             sky_diffuse_bounce: false,
+            lamps: Vec::new(),
             snapshot: None,
             next: 0,
             pending: 0,
@@ -101,6 +109,19 @@ impl StaticSceneTransport {
         if let Some(snapshot) = &mut self.snapshot {
             snapshot.baker.set_sky_diffuse_bounce(enabled);
             self.invalidate_initialized();
+            self.pending = self.grid.probe_count();
+        }
+    }
+
+    /// Replaces the point and spot lights. Like an edit of the sun, this keeps the old estimate
+    /// until the new one is ready.
+    pub fn set_lamps(&mut self, lamps: Vec<Lamp>) {
+        if lamps == self.lamps {
+            return;
+        }
+        self.lamps = lamps;
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.baker.set_lamps(&self.lamps);
             self.pending = self.grid.probe_count();
         }
     }
@@ -136,6 +157,7 @@ impl StaticSceneTransport {
             if old.sun.map(key) != sun.map(key) {
                 old.baker = Baker::new(self.quality, sun)
                     .ok_or(CacheError::InvalidSun)?
+                    .with_lamps(&self.lamps)
                     .with_sky_diffuse_bounce(self.sky_diffuse_bounce);
             }
             old.sky = sky;
@@ -143,6 +165,7 @@ impl StaticSceneTransport {
         } else {
             let baker = Baker::new(self.quality, sun)
                 .ok_or(CacheError::InvalidSun)?
+                .with_lamps(&self.lamps)
                 .with_sky_diffuse_bounce(self.sky_diffuse_bounce);
             let triangles = build().ok_or(CacheError::MissingGeometry)?;
             self.snapshot = Some(Snapshot {

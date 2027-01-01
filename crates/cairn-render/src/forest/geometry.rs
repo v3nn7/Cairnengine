@@ -3025,11 +3025,11 @@ mod tests {
                             if !auxiliary {
                                 let distance = (instance.base[0] - camera.position.x)
                                     .hypot(instance.base[2] - camera.position.z);
-                                let expected =
-                                    usize::from(distance >= 42.) + usize::from(distance >= 106.);
+                                let expected = usize::from(distance >= TREE_FADE[0].1)
+                                    + usize::from(distance >= TREE_FADE[1].1);
                                 if tier != expected {
                                     assert_eq!(tier, expected + 1);
-                                    assert!(distance >= [36., 94.][expected]);
+                                    assert!(distance >= TREE_FADE[expected].0);
                                     fades[expected] += 1;
                                     continue;
                                 }
@@ -3051,10 +3051,10 @@ mod tests {
                 }
                 let d = (t.base[0] - camera.position.x).hypot(t.base[2] - camera.position.z);
                 assert_eq!(detail, !auxiliary && d < SHOOT_FADE.1);
-                if !auxiliary && (36.0..42.0).contains(&d) {
+                if !auxiliary && (TREE_FADE[0].0..TREE_FADE[0].1).contains(&d) {
                     assert_eq!(mask, 0b011);
                     expected[0] += 1;
-                } else if !auxiliary && (94.0..106.0).contains(&d) {
+                } else if !auxiliary && (TREE_FADE[1].0..TREE_FADE[1].1).contains(&d) {
                     assert_eq!(mask, 0b110);
                     expected[1] += 1;
                 } else {

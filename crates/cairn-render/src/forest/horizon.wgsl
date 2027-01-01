@@ -209,7 +209,7 @@ fn ridge_color(t:Ridge, mirror:bool)->vec4f {
         let facing=cross(side,vec3f(0.,1.,0.));
         let tilt=crown.rb/0.48;
         n=normalize(side*tilt.x+vec3f(0.,tilt.y,0.)+facing*sqrt(max(0.06,1.-dot(tilt,tilt))));
-        let tint=mix(vec3f(0.55,0.64,0.69),vec3f(1.14,0.98,0.57),tree);
+        let tint=crown_tint(tree,t.p.xz);
         let leaf=mix(vec3f(0.61,0.94,0.22),vec3f(0.97,1.21,0.29),1.-t.uv.y);
         albedo=tint*leaf*(max(0.032,crown.g-0.065)*0.76)*mix(vec3f(1.),vec3f(0.56,0.70,0.62),weather.highland);
         let rim=1.-smoothstep(0.10,0.78,t.uv.y);

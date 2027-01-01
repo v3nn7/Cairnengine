@@ -19,6 +19,7 @@ struct LeafOut {
     @location(1) n: vec3f,
     @location(2) uv: vec2f,
     @location(3) @interpolate(flat) seed: vec2f,
+    @location(4) @interpolate(flat) moving: f32,
 }
 fn leaf_hash(a: u32, b: u32) -> vec4f {
     var v = vec4u(a, b, a ^ 0x9e3779b9u, b + 0x85ebca6bu) * 1664525u + 1013904223u;
@@ -150,6 +151,7 @@ fn leaf_turn(v: vec3f, axis: vec3f, angle: f32) -> vec3f {
     out.n = n;
     out.uv = vec2f(u, v);
     out.seed = life.zw;
+    out.moving = min(tumble, 1.0);
     return out;
 }
 @fragment fn leaf_fs(in: LeafOut) -> @location(0) vec4f {
@@ -185,5 +187,6 @@ fn leaf_turn(v: vec3f, axis: vec3f, angle: f32) -> vec3f {
     }
     let ambient = camera.ambient_color.rgb + camera.sky_color.rgb * 0.25 * (0.6 + 0.4 * n.y);
     light += albedo * (ambient + lamp_bounce(in.p, n) + 0.5 * lamp_bounce(in.p, -n));
-    return vec4f(cairn_aerial_perspective(light + spec, in.p, 0.0), 1.0);
+    // Alpha tells the temporal antialiasing how steady a piece is.
+    return vec4f(cairn_aerial_perspective(light + spec, in.p, 0.0), 1.0 - 0.55 * in.moving);
 }

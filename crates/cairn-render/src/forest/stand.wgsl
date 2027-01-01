@@ -98,7 +98,7 @@ fn stand_color(t:TreeOutput,reflected:bool,local:bool,dx:vec2f,dy:vec2f)->SsrSur
     let n=normalize(side*slope.x+vec3f(0.,slope.y,0.)+t.n*sqrt(max(0.045,1.-dot(slope,slope))));
     let leaf=smoothstep(0.017,0.078,tex.g);
     let h=1.-t.uv.y;
-    let tint=mix(vec3f(0.55,0.64,0.69),vec3f(1.14,0.98,0.57),t.seed);
+    let tint=crown_tint(t.seed,t.p.xz);
     let pigment=mix(vec3f(0.61,0.94,0.22),vec3f(0.97,1.21,0.29),h);
     let leaves=pigment*tint*max(0.027,(tex.g-0.07)*0.76);
     let bark=vec3f(0.075,0.055,0.034)+vec3f(0.09,0.085,0.079)*step(0.5,t.tint.z);

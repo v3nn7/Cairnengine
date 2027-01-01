@@ -295,6 +295,9 @@ pub struct SceneRenderer {
     path_tracer: Option<Box<crate::path_tracer::PathTracer>>,
     /// The current frame shows the traced picture instead of drawing meshes.
     path_frame: bool,
+    /// The camera without the jitter of temporal antialiasing.
+    steady_camera: (wgpu::Buffer, wgpu::BindGroup),
+    temporal_phase: u32,
     /// Frames since the tracer was last needed.
     path_idle: u32,
     path_bounces: u32,
@@ -1018,6 +1021,20 @@ impl SceneRenderer {
                 resource: camera_buffer.as_entire_binding(),
             }],
         });
+        let steady_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Cairn steady camera"),
+            size: std::mem::size_of::<CameraUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let steady_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Cairn Camera Bind Group"),
+            layout: &camera_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: steady_buffer.as_entire_binding(),
+            }],
+        });
 
         let sky_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Cairn Sky/Shadow Pipeline Layout"),
@@ -1628,6 +1645,8 @@ impl SceneRenderer {
             target_format,
             path_tracer: None,
             path_frame: false,
+            steady_camera: (steady_buffer, steady_group),
+            temporal_phase: 0,
             path_idle: 0,
             path_bounces: 6,
             path_samples: 64,
@@ -2092,7 +2111,7 @@ impl SceneRenderer {
                     centers: mesh.part_centers(),
                 };
                 // An oversized import or a full queue keeps full detail, never blocks rendering.
-                if (900..=500_000).contains(&mesh.indices.len()) {
+                if (900..=3_000_000).contains(&mesh.indices.len()) {
                     if self.lod_worker.is_none() {
                         self.lod_worker = crate::scene_lods::Cook::new();
                     }
@@ -2715,14 +2734,14 @@ impl SceneRenderer {
         let use_temporal = self.temporal_enabled
             && !self.path_frame
             && shading_mode == ShadingMode::Shaded
-            && !self.show_grid
             && !self.offline_probes
-            && self.forest.is_none()
-            && fol_ids.is_empty()
-            && skin_ids.is_empty()
-            && water_marker.is_none()
-            && !draw_clouds
             && self.spatial_aa > 0.0;
+        // Surfaces that move without motion vectors, or that are drawn over the opaque scene.
+        let soft_temporal = self.forest.is_some()
+            || !fol_ids.is_empty()
+            || !skin_ids.is_empty()
+            || water_marker.is_some()
+            || draw_clouds;
         let emitters = if shading_mode == ShadingMode::Shaded {
             crate::falling_leaves::emitters(scene, frame_visible, frame_world)
         } else {
@@ -2745,7 +2764,7 @@ impl SceneRenderer {
         if raining {
             self.prepare_rain_cover(queue, &solids, camera.position);
         }
-        let temporal_frame = if use_temporal {
+        let mut temporal_frame = if use_temporal {
             let temporal = self.temporal.get_or_insert_with(|| {
                 crate::next_08_temporal_aa::TemporalAa::new(device, Default::default())
             });
@@ -2772,8 +2791,16 @@ impl SceneRenderer {
             self.previous_eye = None;
             None
         };
-        if let Some(f) = &temporal_frame {
+        // The editor grid is drawn after the antialiasing and must not shake with the camera.
+        queue.write_buffer(&self.steady_camera.0, 0, bytemuck::bytes_of(&cam_uniform));
+        if let Some(f) = &mut temporal_frame {
             f.apply_camera(&mut cam_uniform);
+            if soft_temporal {
+                f.soften();
+            }
+            self.temporal_phase = (self.temporal_phase + 1) % 1024;
+            // Golden ratio steps spread the patterns of fading details evenly over time.
+            cam_uniform.bounce_color[1][3] = (self.temporal_phase as f32 * 0.618_034).fract();
         }
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&cam_uniform));
 
@@ -2849,6 +2876,7 @@ impl SceneRenderer {
         };
         let can_blend = self.blend_pipeline.is_some();
         let mut blended: Vec<BlendedDraw> = Vec::new();
+        let mut lod_fading = false;
         let mut instances = Vec::new();
         let mut packed_ids = Vec::new();
         // One accepted upload per frame. Original index ranges are an exact prefix.
@@ -2957,23 +2985,34 @@ impl SceneRenderer {
                 }
                 let mut levels: [Vec<(u64, InstanceRaw)>; 3] = Default::default();
                 for (id, raw) in bucket {
-                    let level = if stable_objects.contains(&id)
+                    let choice = if stable_objects.contains(&id)
                         && !self.offline_probes
                         && let (Some(b), Some(r)) = (mesh.bounds, &mesh.lod)
                     {
-                        lod_frame
-                            .select(
-                                id,
-                                self.asset_epoch,
-                                r,
-                                glam::Mat4::from_cols_array_2d(&raw.model),
-                                b,
-                            )
-                            .dominant() as usize
+                        lod_frame.select(
+                            id,
+                            self.asset_epoch,
+                            r,
+                            glam::Mat4::from_cols_array_2d(&raw.model),
+                            b,
+                        )
                     } else {
-                        0
+                        crate::next_02_mesh_lod::LodChoice::FULL
                     };
-                    levels[level.min(2)].push((id, raw));
+                    // Foliage, terrain and panes have pipelines that do not fade.
+                    if foliage || terrain || raw.color[3] < 1.0 {
+                        levels[choice.dominant().min(2) as usize].push((id, raw));
+                        continue;
+                    }
+                    for draw in choice.draws() {
+                        let mut raw = raw;
+                        if draw.coverage != [0, 256] {
+                            lod_fading = true;
+                            raw.color[3] =
+                                draw.coverage[0] as f32 + 1000.0 * draw.coverage[1] as f32;
+                        }
+                        levels[draw.level.min(2) as usize].push((id, raw));
+                    }
                 }
                 for (pi, (part, binding)) in mesh.parts.iter().zip(&mesh.bindings).enumerate() {
                     for (level, bucket) in levels.iter().enumerate() {
@@ -3027,7 +3066,9 @@ impl SceneRenderer {
                         let start = instances.len() as u32;
                         packed_ids.extend(bucket.iter().map(|(id, _)| *id));
                         instances.extend(bucket.iter().copied().map(|(_, mut instance)| {
+                            let coverage = instance.color[3];
                             instance.color = part.material.base_color_factor;
+                            instance.color[3] = coverage;
                             instance.pbr[0] = part.material.roughness_factor;
                             instance.pbr[1] = part.material.metallic_factor;
                             instance
@@ -3707,6 +3748,12 @@ impl SceneRenderer {
             Some(v) if self.contrast_sharpen_override.is_none() => sharpen.max(v.sharpen),
             _ => sharpen,
         };
+        // Give back the fine contrast that averaging over frames takes from foliage.
+        let sharpen = if soft_temporal && temporal_frame.is_some() {
+            sharpen.max(0.3)
+        } else {
+            sharpen
+        };
         self.post_fx.set_contrast_sharpen(sharpen);
         // Stills stay reproducible: no moving grain and no camera motion.
         self.grain_frame = if self.offline_probes {
@@ -3764,6 +3811,8 @@ impl SceneRenderer {
         let depth_first = cam_uniform.sky_color[3] != 0.0
             && shading_mode == ShadingMode::Shaded
             && !use_decals
+            // The depth of a fading model is not known before its pattern.
+            && !lod_fading
             && !prepared.is_empty()
             && !prepared.iter().any(|d| d.terrain);
         let plain_mesh = if depth_first {
@@ -4016,7 +4065,15 @@ impl SceneRenderer {
         if !blend_late {
             blend(encoder, opaque_view);
         }
-        if let Some(f) = temporal_frame {
+        // Clouds, water and mist belong to the picture that is antialiased, if it is soft.
+        let mut resolve = temporal_frame;
+        let composed = match &resolve {
+            Some(f) if soft_temporal => f.scene_view().clone(),
+            _ => scene_view.clone(),
+        };
+        let composed = &composed;
+        let mut antialias = |encoder: &mut wgpu::CommandEncoder| {
+            let Some(f) = resolve.take() else { return };
             let draws: Vec<_> = prepared
                 .iter()
                 .map(|d| crate::next_08_temporal_aa::MotionDraw {
@@ -4038,12 +4095,15 @@ impl SceneRenderer {
                     draws: &draws,
                 }),
             );
+        };
+        if !soft_temporal {
+            antialias(encoder);
         }
         if !project_only && let (Some(frame), Some(clouds)) = (&cloud_frame, &mut self.clouds) {
             if frame.distant(camera, aspect) {
-                clouds.distant_sky(device, encoder, scene_view, depth_view);
+                clouds.distant_sky(device, encoder, composed, depth_view);
             } else {
-                clouds.compose(device, encoder, scene_view, depth_view, None);
+                clouds.compose(device, encoder, composed, depth_view, None);
             }
         }
         if let (Some(m), Some(vp), Some(s)) = (
@@ -4056,7 +4116,7 @@ impl SceneRenderer {
                 .record(
                     (device, queue),
                     encoder,
-                    [scene_view, depth_view, &s.color],
+                    [composed, depth_view, &s.color],
                     &cam_uniform,
                     vp,
                     m,
@@ -4066,7 +4126,7 @@ impl SceneRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Cairn falling leaves"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: scene_view,
+                    view: composed,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -4128,7 +4188,7 @@ impl SceneRenderer {
                     };
                 }
                 if let Some(v) = &mut self.volume_lights {
-                    let _ = v.record(device, queue, encoder, scene_view, depth_view, &frame);
+                    let _ = v.record(device, queue, encoder, composed, depth_view, &frame);
                 }
             }
         } else {
@@ -4144,7 +4204,7 @@ impl SceneRenderer {
         {
             self.water_pipelines.prepare_river(
                 device,
-                scene_view.texture().format(),
+                composed.texture().format(),
                 self.planar_enabled && camera.position.y > cairn_scene::forest::RIVER_LEVEL + 0.02,
             );
         }
@@ -4197,7 +4257,7 @@ impl SceneRenderer {
             rain_surface = Some(water_uniform);
         }
         if let Some(water_uniform) = rain_surface.as_ref().filter(|_| !hidden_river) {
-            let hdr = scene_view.texture();
+            let hdr = composed.texture();
             // An authored marker can replace the river on the same attachments.
             // Drop the bindings to the previous forest on that transition.
             let river = authored_water.is_none();
@@ -4225,13 +4285,16 @@ impl SceneRenderer {
             }
             let pass = &self.water.as_ref().expect("water pass initialized").2;
             pass.update(queue, water_uniform);
-            pass.record(encoder, scene_view);
+            pass.record(encoder, composed);
         } else {
             // Release snapshot and old depth view outside authored water scenes.
             self.water = None;
         }
         if blend_late {
-            blend(encoder, scene_view);
+            blend(encoder, composed);
+        }
+        if soft_temporal {
+            antialias(encoder);
         }
         if let Some(forest) = &self.forest
             && shading_mode == ShadingMode::Shaded
@@ -4564,7 +4627,7 @@ impl SceneRenderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.grid_pipeline);
-            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.set_bind_group(0, &self.steady_camera.1, &[]);
             pass.draw(0..3, 0..1);
         }
         self.scene_frame_cache = frame_cache;

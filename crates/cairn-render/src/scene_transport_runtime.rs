@@ -8,10 +8,10 @@
 //! Call update() before encoding draws, AFTER resolving imported model caches.
 //! A blank header always selects the original sky fallback in the transport WGSL.
 use crate::{
-    experimental_transport::{self as transport, Grid, Quality, StaticSceneTransport, Sun},
+    experimental_transport::{self as transport, Grid, Lamp, Quality, StaticSceneTransport, Sun},
     scene_transport_bridge::{self as bridge, ModelSnapshot},
 };
-use cairn_scene::Scene;
+use cairn_scene::{LightKind, Scene};
 use glam::{UVec3, Vec3};
 
 const MAX_PROBES: usize = 2048;
@@ -25,6 +25,39 @@ fn preferred_step(value: f32) -> Option<f32> {
     value
         .is_finite()
         .then(|| value.clamp(MIN_STEP, DEFAULT_STEP))
+}
+/// Brightest lamps whose bounced light is traced.
+const MAX_LAMPS: usize = 16;
+
+/// All visible point and spot lights with usable values.
+fn lamps(scene: &Scene) -> Vec<Lamp> {
+    let mut lamps: Vec<Lamp> = scene
+        .entities
+        .iter()
+        .filter_map(|e| {
+            let light = e.light.as_ref()?;
+            if light.kind == LightKind::Directional || !scene.is_effectively_visible(e.id) {
+                return None;
+            }
+            let lamp = Lamp {
+                position: scene.world_position(e.id),
+                power: Vec3::from_array(light.color).max(Vec3::ZERO) * light.intensity.max(0.0),
+                range: light.range.max(0.1),
+                axis: (light.kind == LightKind::Spot).then(|| {
+                    scene
+                        .world_matrix(e.id)
+                        .transform_vector3(Vec3::NEG_Z)
+                        .normalize_or(Vec3::NEG_Y)
+                }),
+            };
+            let usable =
+                lamp.position.is_finite() && lamp.power.is_finite() && lamp.range.is_finite();
+            (usable && lamp.power != Vec3::ZERO).then_some(lamp)
+        })
+        .collect();
+    lamps.sort_by(|a, b| b.power.element_sum().total_cmp(&a.power.element_sum()));
+    lamps.truncate(MAX_LAMPS);
+    lamps
 }
 const MAX_VOLUME_EXTENT: f32 = 1024.0;
 const MAX_COORDINATE: f32 = 1_000_000.0;
@@ -351,6 +384,7 @@ impl SceneTransportRuntime {
             self.rejected = Some(request);
             return self.deactivate(queue);
         }
+        active.cache.set_lamps(lamps(scene));
         let budget = match mode {
             TransportBakeMode::Incremental => PROBES_PER_FRAME,
             TransportBakeMode::FullForScreenshot => self.max_probes,

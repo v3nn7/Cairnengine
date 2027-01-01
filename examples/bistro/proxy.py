@@ -2,22 +2,36 @@
 
     blender --background --factory-startup --python proxy.py
 
-It keeps the surroundings of the café and gives every material the average color of its texture.
+It keeps the café with its rooms and surroundings, leaves out the café windows, and gives every material the average color of its texture.
 """
 import os
+import re
 import bmesh
 import bpy
 import numpy as np
 
 here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local")
-CENTER, RADIUS, LIMIT = np.array([-6.0, 2.0]), 46.0, 105_000
+CENTER, RADIUS = np.array([-6.0, 2.0]), 46.0
+LIMITS = {"exterior": 82_000, "interior": 24_000}
+# Light passes through these, or they are too small to matter.
+SKIP = re.compile(r"Bistro_Window|^(Beer|Water|Ice|Cookie|Cutlery|Plates|Toffee|Napkin|Lightbulb)|Wine|TransparentGlass|"
+                  r"Bottle|Coasters|Cashregister|Paintings_Glass|Bulb|Ceiling_Lamp|Lantern|CeilingFan|BarStool|Beertap")
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.gltf(filepath=os.path.join(here, "exterior.glb"))
-objects = [o for o in bpy.data.objects if o.type == "MESH"]
-for o in objects:
-    bpy.context.view_layer.objects.active = o
-    o.select_set(True)
-bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+objects, source = [], {}
+for name in LIMITS:
+    bpy.ops.import_scene.gltf(filepath=os.path.join(here, f"{name}.glb"))
+    for o in [o for o in bpy.data.objects if o.type == "MESH" and o not in source]:
+        if o.active_material and SKIP.search(o.active_material.name):
+            bpy.data.objects.remove(o)
+        else:
+            source[o] = name
+            objects.append(o)
+bpy.context.view_layer.update()
+places = [(o, o.matrix_world.copy()) for o in objects]
+for o, place in places:
+    o.parent = None
+    o.data.transform(place)
+    o.matrix_world.identity()
 kept = []
 for o in objects:
     bm = bmesh.new()
@@ -50,7 +64,7 @@ for o in objects:
         kept.append(o)
     else:
         bpy.data.objects.remove(o)
-total = sum(len(o.data.polygons) for o in kept)
+total = {name: sum(len(o.data.polygons) for o in kept if source[o] == name) for name in LIMITS}
 print("PROXY cropped to", total, flush=True)
 for o in kept:
     m = o.active_material
@@ -74,7 +88,7 @@ for o in kept:
     while o.data.uv_layers:
         o.data.uv_layers.remove(o.data.uv_layers[0])
     d = o.modifiers.new("Decimate", "DECIMATE")
-    d.ratio, d.use_collapse_triangulate = min(1.0, LIMIT / total), True
+    d.ratio, d.use_collapse_triangulate = min(1.0, LIMITS[source[o]] / total[source[o]]), True
 path = os.path.join(here, "gi_proxy.glb")
 bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_apply=True, export_texcoords=False, export_animations=False)
 dg = bpy.context.evaluated_depsgraph_get()
