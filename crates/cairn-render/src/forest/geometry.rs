@@ -147,10 +147,12 @@ impl Instance {
         } else {
             1.28
         };
+        // Trees sway in proportion to their height, short plants by a fixed amount.
+        let sway = if h > 2.6 { 0.085 * h } else { 0. };
         PlantBounds {
             root: glam::vec2(x, z),
             center_y: y + 0.55 * h,
-            radius: extent * h + 0.5,
+            radius: extent * h + 0.5 + sway,
         }
     }
 }
@@ -206,10 +208,18 @@ struct CrownBand {
     radius: f32,
 }
 
+/// See `bend_profile` in forest.wgsl.
+fn bend_profile(h: f32) -> f32 {
+    let b = (1. + 0.42 * h.max(0.)).powi(2);
+    (b * b - b) * 0.48788
+}
+
 impl CrownBand {
     fn bounds(&self, tree: &TreePose, plant: PlantBounds) -> (Vec3, Vec3) {
         // The fork displacement in forest_vertex is monotonic even for
         // maximum lean (its slope changes by at most 0.118 * 1.5 / 0.30).
+        // Bending along an arc lowers the tip, and branches bob.
+        let drop = tree.h * 1.5 * (0.0075 + 0.03 * bend_profile(self.top));
         let height = |y: f32| {
             let s = |t: f32| {
                 let a = t.clamp(0., 1.);
@@ -226,17 +236,17 @@ impl CrownBand {
         let slide = tree.opening * (0.117 * h * h + (0.27 * self.radius).min(0.07));
         let reach = self.radius * tree.span
             + tree.h * (h * 0.021 + slide)
-            + 1.5 * (0.185 * h.min(1.) * h + 0.024)
+            + 1.5 * (tree.h * (0.03 * bend_profile(h) + 0.0075) + 0.024)
             + 0.002;
         (
             Vec3::new(
                 plant.root.x - reach,
-                height(self.bottom) - rake - 0.002,
+                height(self.bottom) - rake - drop - 0.002,
                 plant.root.y - reach,
             ),
             Vec3::new(
                 plant.root.x + reach,
-                height(self.top) + rake + 0.002,
+                height(self.top) + rake + tree.h * 0.012 + 0.002,
                 plant.root.y + reach,
             ),
         )
@@ -362,7 +372,7 @@ fn patch_bounds(patch: &Instance) -> glam::Vec4 {
         // of the centre along each axis. Allow room for their moving tips.
         return glam::vec4(x, y, z, 1.65 + 0.125 * rise);
     }
-    glam::vec4(x, y, z, 2.50 + 1.6 * rise)
+    glam::vec4(x, y, z, 2.50 + 1.6 * rise + (patch.base[3] - 1.2).max(0.))
 }
 // Mud flats alternate with damp pockets over multiple terrain patches.
 // Keep the field continuous over cell boundaries and break up the 1 m
@@ -2083,6 +2093,7 @@ impl Mesh {
         m.place(Vec3::ZERO, 1., 0., 1.);
         let shingle = Shingle::generate(f);
         const SIZE: i32 = CELL;
+        let highland = f.landform == cairn_scene::Landform::Highland;
         // Terrain shading and instance placement use the exact same candidates.
         const N: i32 = HALF_SIZE / 4;
         let canopy: Vec<_> = (-N..N)
@@ -2333,6 +2344,9 @@ impl Mesh {
                             .clamp(0.08, 1.);
                             let chance =
                                 patch * (cover * 3.4).min(1.) * (1. - 0.65 * cover * cover);
+                            if f.is_cleared(u, v, 0.9) {
+                                continue;
+                            }
                             if r(971) >= chance * f.understory || (f.river && bank(u, v) < 7.) {
                                 continue;
                             }
@@ -2374,7 +2388,16 @@ impl Mesh {
                                     continue;
                                 }
                                 let rand = |s| noise(x, z, f.seed ^ s);
-                                if rand(125) > f.understory * if shrub { 0.31 } else { 1.6 } {
+                                // Highland meadows stay open. Bushes gather at the woods.
+                                let bushes = if highland {
+                                    let wood = cairn_scene::forest::highland::cover(
+                                        f.seed, x as f32, z as f32,
+                                    );
+                                    0.012 + 1.9 * wood * (1. - 0.7 * wood)
+                                } else {
+                                    0.31
+                                };
+                                if rand(125) > f.understory * if shrub { bushes } else { 1.6 } {
                                     continue;
                                 }
                                 let u = x as f32
@@ -2389,6 +2412,9 @@ impl Mesh {
                                     } else {
                                         step as f32 * 0.5
                                     };
+                                if f.is_cleared(u, v, if shrub { 1.3 } else { 0.6 }) {
+                                    continue;
+                                }
                                 if f.river && bank(u, v) < if shrub { 9.3 } else { 3.4 } {
                                     continue;
                                 }
@@ -2402,7 +2428,20 @@ impl Mesh {
                                     let spread = 1.28 + 0.48 * rand(359);
                                     m.place(Vec3::new(u, f.ground(u, v), v), h, rand(376), spread);
                                 } else {
-                                    let h = grass_height(&m, x, z, step, h);
+                                    let mut h = grass_height(&m, x, z, step, h);
+                                    if highland {
+                                        // Long grass in overlapping tufts of uneven height.
+                                        h = (1.3 + 0.75 * rand(85)) * (0.35 + 0.65 * h.min(1.));
+                                        let low = h * (0.55 + 0.3 * rand(86));
+                                        let seed = rand(377);
+                                        // Cover the seams of the two-metre grid.
+                                        let (u, v) = (x as f32 + 1., z as f32 + 1.);
+                                        let at = |a: f32, b: f32| f.ground(u + a, v + b);
+                                        let corners =
+                                            [at(0., 0.), at(2., 0.), at(0., 2.), at(2., 2.)];
+                                        m.instances
+                                            .push(grass_planes(u, v, 2., corners, low, seed));
+                                    }
                                     m.instances.push(ground_patch(f, x, z, h, rand(376), false));
                                 }
                             }
@@ -2986,11 +3025,11 @@ mod tests {
                             if !auxiliary {
                                 let distance = (instance.base[0] - camera.position.x)
                                     .hypot(instance.base[2] - camera.position.z);
-                                let expected =
-                                    usize::from(distance >= 42.) + usize::from(distance >= 106.);
+                                let expected = usize::from(distance >= TREE_FADE[0].1)
+                                    + usize::from(distance >= TREE_FADE[1].1);
                                 if tier != expected {
                                     assert_eq!(tier, expected + 1);
-                                    assert!(distance >= [36., 94.][expected]);
+                                    assert!(distance >= TREE_FADE[expected].0);
                                     fades[expected] += 1;
                                     continue;
                                 }
@@ -3012,10 +3051,10 @@ mod tests {
                 }
                 let d = (t.base[0] - camera.position.x).hypot(t.base[2] - camera.position.z);
                 assert_eq!(detail, !auxiliary && d < SHOOT_FADE.1);
-                if !auxiliary && (36.0..42.0).contains(&d) {
+                if !auxiliary && (TREE_FADE[0].0..TREE_FADE[0].1).contains(&d) {
                     assert_eq!(mask, 0b011);
                     expected[0] += 1;
-                } else if !auxiliary && (94.0..106.0).contains(&d) {
+                } else if !auxiliary && (TREE_FADE[1].0..TREE_FADE[1].1).contains(&d) {
                     assert_eq!(mask, 0b110);
                     expected[1] += 1;
                 } else {
@@ -3060,7 +3099,11 @@ mod tests {
                     } else {
                         0.
                     };
-                    let bend = 0.33 * top.min(1.) * top + 0.04;
+                    let bend = if crown {
+                        1.5 * h * (0.03 * bend_profile(top) + 0.0075) + 0.04
+                    } else {
+                        0.33 * top.min(1.) * top + 0.04
+                    };
                     let width_scale = if crown { 1.08 } else { 1. };
                     let reach = radial * width.abs() * width_scale * h + shift + bend;
                     let u = if y < 0.36 {

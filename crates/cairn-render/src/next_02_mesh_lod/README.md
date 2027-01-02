@@ -35,9 +35,12 @@
 The longest projected AABB dimension uses viewport height as its unit.
 Thresholds are 0.28 and 0.09. The component defaults give 0.02 hysteresis
 on either side and a 0.25 s fade.
-The last available level stays visible. Reduction targets half the previous
-triangle count with six bounded passes per level. Locked seams, open edges,
-discontinuous normals or non-manifold vertices can limit savings. Transitions
+The last available level stays visible. The levels aim for a half and an eighth
+of the triangles. The exact method in `chain.rs` runs first. It locks seams, open
+edges and discontinuous normals, so `welded.rs` continues from there: it joins
+faces by position and moves every corner to an original vertex with a similar
+normal on its side of a seam. It stops at a deviation of 0.3 % and 1 % of the
+model size, which is about one pixel where each level starts. Transitions
 use up to two draws, briefly three when redirected to a third level.
 
 `check.rs` is an isolated rustc test root against cached engine libraries.
@@ -61,7 +64,7 @@ ordinary full LOD draw if the query exceeds 256 visited nodes or 8 draw ranges,
 or if it can't eliminate at least 25% of submitted triangle indices. Small
 models, instanced batches, foliage, terrain, animated geometry and shadow/motion
 passes retain their existing paths. The original LOD selection is unchanged.
-The import worker retains its existing 500,000 source-index limit; alternate
+Clusters keep a limit of 500,000 source indices, simplification one of 3,000,000; alternate
 clustered index layouts use extra index storage, not extra vertex attributes.
 
 This is conventional indexed rasterization and CPU hierarchical culling: not

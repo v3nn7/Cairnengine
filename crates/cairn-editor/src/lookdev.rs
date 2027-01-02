@@ -8,6 +8,10 @@ pub struct Look {
     pub ambient: [f32; 3],
     pub sky: [f32; 3],
     pub direction: Vec3,
+    pub night: f32,
+    pub clear_air: f32,
+    pub bounce_light: Option<f32>,
+    pub snow: Option<cairn_scene::Snow>,
 }
 impl Look {
     pub fn from_scene(scene: &Scene) -> Self {
@@ -16,6 +20,10 @@ impl Look {
             ambient: scene.ambient_color,
             sky: scene.sky_color,
             direction: scene.sun_direction,
+            night: scene.night,
+            clear_air: scene.clear_air,
+            bounce_light: scene.bounce_light,
+            snow: scene.snow,
         }
     }
     pub fn write(self, scene: &mut Scene) {
@@ -23,6 +31,10 @@ impl Look {
         scene.ambient_color = self.ambient;
         scene.sky_color = self.sky;
         scene.sun_direction = self.direction;
+        scene.night = self.night;
+        scene.clear_air = self.clear_air;
+        scene.bounce_light = self.bounce_light;
+        scene.snow = self.snow;
     }
     pub fn angles(self) -> (f32, f32) {
         let dir = self.direction.try_normalize().unwrap_or(Vec3::NEG_Y);
@@ -60,6 +72,10 @@ impl Look {
             ),
         };
         let mut r = Self {
+            night: 0.,
+            clear_air: 0.,
+            bounce_light: None,
+            snow: None,
             sun,
             ambient,
             sky,

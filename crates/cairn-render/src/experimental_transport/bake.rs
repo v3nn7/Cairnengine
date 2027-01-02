@@ -2,6 +2,11 @@ use super::{Probe, SIDE};
 use glam::{Vec2, Vec3};
 use std::f32::consts::{FRAC_1_PI, FRAC_PI_2};
 
+/// Cosines of the inner and outer half angle of a spot light, as in `shader.wgsl`.
+const SPOT_CONE: (f32, f32) = (0.906_308, 0.819_152);
+/// Radius of the lamp bodies that do not shadow their own light, in meters.
+const LAMP_SHADE: f32 = 0.35;
+
 /// The nearest *opaque* hit on a unit-length world-space ray. The geometric
 /// normal points out of the surface, even when hit from the back.
 #[derive(Clone, Copy, Debug)]
@@ -24,6 +29,17 @@ pub trait Scene {
         self.trace(origin, direction).is_some()
     }
 
+    /// Whether something stands within `distance` along the unit-length direction.
+    fn blocked(&self, origin: Vec3, direction: Vec3, distance: f32) -> bool {
+        self.trace(origin, direction)
+            .is_some_and(|hit| hit.distance < distance)
+    }
+
+    /// Diffuse light (irradiance divided by pi) that earlier bounces bring to a surface.
+    fn bounced(&self, _position: Vec3, _normal: Vec3) -> Vec3 {
+        Vec3::ZERO
+    }
+
     /// Override for closed geometry. Open surfaces can use the default.
     fn inside_solid(&self, _origin: Vec3) -> bool {
         false
@@ -38,6 +54,32 @@ pub struct Sun {
     pub irradiance: Vec3,
     /// Apparent angular radius in radians. Zero selects a single hard ray.
     pub radius: f32,
+}
+
+/// A point or spot light with the falloff of the forward shader.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lamp {
+    pub position: Vec3,
+    /// Color times intensity.
+    pub power: Vec3,
+    pub range: f32,
+    /// Unit direction of a spot light.
+    pub axis: Option<Vec3>,
+}
+
+impl Lamp {
+    /// Irradiance of a surface that faces the lamp, without shadows.
+    fn irradiance(&self, to_lamp: Vec3, distance_sq: f32) -> Vec3 {
+        let relative = distance_sq / (self.range * self.range).max(1e-4);
+        let window = (1.0 - relative * relative).clamp(0.0, 1.0);
+        let cone = self.axis.map_or(1.0, |axis| {
+            let (inner, outer) = SPOT_CONE;
+            let t = ((-to_lamp.dot(axis) - outer) / (inner - outer)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        });
+        // Probes are far apart, so a surface right at a lamp must not dominate one of them.
+        self.power * (cone * window * window / distance_sq.max(0.25))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +99,7 @@ pub struct Baker {
     rays: Vec<Ray>,
     sun_rays: Vec<(Vec3, Vec3)>,
     sky_diffuse_bounce: bool,
+    lamps: Vec<Lamp>,
 }
 
 impl Baker {
@@ -104,7 +147,18 @@ impl Baker {
             rays,
             sun_rays,
             sky_diffuse_bounce: false,
+            lamps: Vec::new(),
         })
+    }
+
+    /// Lamps whose light bounces off the first surface that a probe sees.
+    pub fn with_lamps(mut self, lamps: &[Lamp]) -> Self {
+        self.set_lamps(lamps);
+        self
+    }
+
+    pub fn set_lamps(&mut self, lamps: &[Lamp]) {
+        self.lamps = lamps.to_vec();
     }
 
     /// Optional direct environment reflection at the first diffuse hit.
@@ -131,10 +185,10 @@ impl Baker {
         origin: Vec3,
         ray: &Ray,
         step: f32,
-    ) -> Option<(Vec3, f32)> {
+    ) -> Option<(Vec3, f32, bool)> {
         let dir = ray.dir;
         let Some(hit) = scene.trace(origin, dir) else {
-            return Some((scene.sky(dir), 1.0));
+            return Some((scene.sky(dir), 1.0, false));
         };
         if !hit.distance.is_finite()
             || hit.distance <= 0.0
@@ -147,7 +201,7 @@ impl Baker {
         let depth = (0.5 * hit.distance / step).min(1.0);
         if n.dot(dir) >= 0.0 {
             // An opaque backface still blocks light and contributes depth.
-            return Some((Vec3::ZERO, depth));
+            return Some((Vec3::ZERO, depth, true));
         }
         let p = origin + dir * hit.distance + n * (0.001 * step);
         if !p.is_finite() {
@@ -156,6 +210,7 @@ impl Baker {
         let mut reflected = Vec3::ZERO;
         let diffuse = hit.diffuse.clamp(Vec3::ZERO, Vec3::ONE);
         if diffuse != Vec3::ZERO {
+            reflected += scene.bounced(p, n).max(Vec3::ZERO);
             if self.sky_diffuse_bounce {
                 let (u, v) = n.any_orthonormal_pair();
                 let l = u * ray.sky_local.x + v * ray.sky_local.y + n * ray.sky_local.z;
@@ -176,8 +231,23 @@ impl Baker {
                     reflected += flux_over_pi * cosine;
                 }
             }
+            for lamp in &self.lamps {
+                let delta = lamp.position - p;
+                let distance_sq = delta.length_squared();
+                if distance_sq < 1e-6 || distance_sq >= lamp.range * lamp.range {
+                    continue;
+                }
+                let distance = distance_sq.sqrt();
+                let l = delta / distance;
+                let light = lamp.irradiance(l, distance_sq) * (n.dot(l) * FRAC_1_PI);
+                // The shade around a bulb would hide it from everything, so the ray ends before it.
+                if light.max_element() > 1e-5 && !scene.blocked(p, l, distance - LAMP_SHADE) {
+                    reflected += light;
+                }
+            }
         }
-        Some((hit.emission.max(Vec3::ZERO) + diffuse * reflected, depth))
+        let light = hit.emission.max(Vec3::ZERO) + diffuse * reflected;
+        Some((light, depth, false))
     }
 
     pub(super) fn capture(&self, scene: &impl Scene, origin: Vec3, step: f32) -> Option<Probe> {
@@ -187,11 +257,14 @@ impl Baker {
         let mut cube = [Vec3::ZERO; 6];
         let mut weights = [0.0; 6];
         let mut depth = [0; SIDE * SIDE];
+        let (mut behind, mut all) = (0.0, 0.0);
         let samples = self.rays.len() / depth.len();
         for (bin, rays) in self.rays.chunks_exact(samples).enumerate() {
             let mut moments = Vec3::ZERO;
             for ray in rays {
-                let (li, distance) = self.incoming(scene, origin, ray, step)?;
+                let (li, distance, back) = self.incoming(scene, origin, ray, step)?;
+                all += ray.area;
+                behind += if back { ray.area } else { 0.0 };
                 if !li.is_finite() {
                     return None;
                 }
@@ -216,7 +289,9 @@ impl Baker {
             }
             faces[i] = color.extend(0.0).to_array();
         }
-        faces[0][3] = 1.0;
+        // A probe behind a wall sees the backs of faces. It is ready, but hardly counts.
+        let hidden = ((behind / all - 0.1) / 0.25_f32).clamp(0.0, 1.0);
+        faces[0][3] = 1.0 - 0.49 * hidden;
         Some(Probe { faces, depth })
     }
 }

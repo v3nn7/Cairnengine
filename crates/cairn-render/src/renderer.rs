@@ -200,6 +200,9 @@ impl OffscreenTarget {
     }
 }
 
+/// Share of bounced light in the ambient light of scenes that do not set `bounce_light`.
+pub const DEFAULT_BOUNCE_LIGHT: f32 = 0.28;
+
 #[path = "scene_stands.rs"]
 mod scene_stands;
 /// Forward 3D scene renderer capable of targeting either a swapchain surface or an offscreen texture.
@@ -218,6 +221,10 @@ pub struct SceneRenderer {
     sky_layout: wgpu::PipelineLayout,
     sky_revision: u64,
     shadow_pipeline: wgpu::RenderPipeline,
+    cutout_shadow_pipeline: wgpu::RenderPipeline,
+    /// Depth of whole surfaces and of alpha cutouts, drawn before costly lighting.
+    depth_pipelines: [wgpu::RenderPipeline; 2],
+    known_depth_pipeline: wgpu::RenderPipeline,
     pipeline: wgpu::RenderPipeline,
     blend_pipeline: Option<wgpu::RenderPipeline>,
     grid_pipeline: wgpu::RenderPipeline,
@@ -246,6 +253,7 @@ pub struct SceneRenderer {
     forest_lamp_transmission: bool,
     contact: contact_visibility::ContactPass,
     contact_enabled: bool,
+    neural_occlusion: Option<bool>,
     direct_contact_override: Option<bool>,
     lod_worker: Option<crate::scene_lods::Cook>,
     lod_view: crate::next_02_mesh_lod::LodView,
@@ -279,10 +287,35 @@ pub struct SceneRenderer {
     cube_uv: wgpu::Buffer,
     project_root: std::path::PathBuf,
     mesh_cache: HashMap<String, Option<GpuMesh>>,
+    /// Imported models kept for work on the CPU, filled on demand.
+    cpu_meshes: HashMap<String, Option<std::sync::Arc<crate::gltf_import::ImportedMesh>>>,
+    /// Triangles of models for height maps, without their textures.
+    shapes: HashMap<String, std::sync::Arc<crate::gltf_import::ImportedMesh>>,
+    target_format: wgpu::TextureFormat,
+    path_tracer: Option<Box<crate::path_tracer::PathTracer>>,
+    /// The current frame shows the traced picture instead of drawing meshes.
+    path_frame: bool,
+    snow_caps: Option<crate::snow_caps::SnowCaps>,
+    snow_physics: Option<crate::cairn_physics::CairnPhysics>,
+    /// The scene of this frame already contains its snow.
+    snow_frame: bool,
+    /// The camera without the jitter of temporal antialiasing.
+    steady_camera: (wgpu::Buffer, wgpu::BindGroup),
+    temporal_phase: u32,
+    /// Frames since the tracer was last needed.
+    path_idle: u32,
+    path_bounces: u32,
+    path_samples: u32,
+    falling_leaves: Option<crate::falling_leaves::FallingLeaves>,
+    /// Terrain heights of one leaf box, reused while objects move over it.
+    leaf_ground: HashMap<u64, crate::falling_leaves::Ground>,
+    covers: crate::cover::Covers,
     transport: Option<crate::scene_transport_runtime::SceneTransportRuntime>,
     paged: Option<crate::scene_paged_transport::Paged>,
     snapshot_enabled: bool,
     asset_epoch: u64,
+    /// Changes only when all models load again, so levels on their way stay welcome.
+    lod_epoch: u64,
     offline_probes: bool,
     sun_angular_radius: f32,
     transport_strength: f32,
@@ -323,8 +356,10 @@ pub struct SceneRenderer {
     cascades: crate::scene_cascades::SceneCascades,
     clouds: Option<crate::next_04_cloud_volume::CloudVolumePass>,
     cloud_quality: crate::next_04_cloud_volume::CloudQuality,
+    /// The last pipeline needs the depth of the scene in the buffer.
     ssr: Option<(
         crate::next_07_screen_reflect::ScreenReflectPass,
+        wgpu::RenderPipeline,
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
     )>,
@@ -417,6 +452,17 @@ struct GpuMesh {
     parts: Vec<crate::gltf_import::MeshPart>,
     /// Model-space middle of each part, for depth sorting.
     centers: Vec<glam::Vec3>,
+}
+
+/// Texture coordinates and tangents, apart from the positions that depth passes read.
+const fn uv_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
+        wgpu::vertex_attr_array![8 => Float32x2, 9 => Float32x4];
+    wgpu::VertexBufferLayout {
+        array_stride: 24,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &ATTRIBUTES,
+    }
 }
 
 fn scene_sky_pipeline(
@@ -647,6 +693,104 @@ impl SceneRenderer {
         self.local_shadow_maps_enabled = enabled;
     }
     /// Diffuse source used by the last rendered view, not an estimate from scene tags.
+    /// State of [`ShadingMode::PathTraced`].
+    pub fn path_status(&self) -> crate::path_tracer::PathStatus {
+        self.path_tracer
+            .as_ref()
+            .map_or(crate::path_tracer::PathStatus::Idle, |p| p.status())
+    }
+
+    /// Reflections of light between surfaces that [`ShadingMode::PathTraced`] follows.
+    pub fn set_path_bounces(&mut self, bounces: u32) {
+        self.path_bounces = bounces.clamp(1, 16);
+    }
+
+    pub fn path_bounces(&self) -> u32 {
+        self.path_bounces
+    }
+
+    /// Samples per pixel of a path-traced still from [`Self::render_to_png`].
+    pub fn set_path_samples(&mut self, samples: u32) {
+        self.path_samples = samples.clamp(1, 65_536);
+    }
+
+    /// Traces a part of the picture. Returns what is left to draw around it, or `None` if the
+    /// view has to keep ordinary shading for now.
+    #[allow(clippy::too_many_arguments)]
+    fn trace_paths(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        size: [u32; 2],
+        camera: &FlyCamera,
+        scene: &Scene,
+        wait: bool,
+    ) -> Option<Scene> {
+        if scene.forest.is_some() || !crate::path_tracer::supported(device) {
+            self.path_tracer = None;
+            return None;
+        }
+        let tracer = self
+            .path_tracer
+            .get_or_insert_with(|| Box::new(crate::path_tracer::PathTracer::new(device)));
+        tracer.set_bounces(self.path_bounces);
+        let mut cache = std::mem::take(&mut self.scene_frame_cache);
+        let valid = cache.refresh(scene).is_ok();
+        let visible = |id| match valid {
+            true => cache.is_visible(id).unwrap_or(false),
+            false => scene.is_effectively_visible(id),
+        };
+        let world = |id| match valid {
+            true => cache.world_matrix(id).unwrap_or(glam::Mat4::IDENTITY),
+            false => scene.world_matrix(id),
+        };
+        let root = &self.project_root;
+        let epoch = self.asset_epoch;
+        let ready = tracer.load(device, queue, scene, root, epoch, wait, visible, world);
+        // Stills wait for their samples.
+        let mut show = wait;
+        if ready {
+            let aspect = size[0].max(1) as f32 / size[1].max(1) as f32;
+            let view = crate::path_tracer::View {
+                scene,
+                view_proj: camera.view_projection_matrix(aspect),
+                eye: camera.position,
+                fov_y: camera.fov_y_radians,
+                size,
+                sun_radius: self.sun_angular_radius,
+            };
+            show |= tracer.record(device, queue, encoder, &view, visible, world);
+        }
+        self.scene_frame_cache = cache;
+        (ready && show).then(|| crate::path_tracer::stage(scene))
+    }
+
+    /// Collects the samples of a still, one short submission at a time. That keeps the desktop
+    /// responsive and the driver patient.
+    fn trace_still(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: [u32; 2],
+        camera: &FlyCamera,
+        scene: &Scene,
+    ) -> Result<()> {
+        use crate::path_tracer::PathStatus::Tracing;
+        loop {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let traced = self.trace_paths(device, queue, &mut encoder, size, camera, scene, true);
+            queue.submit([encoder.finish()]);
+            device.poll(wgpu::PollType::wait_indefinitely())?;
+            // The count belongs to this view only after the first call.
+            let done = matches!(self.path_status(),
+                Tracing { samples, .. } if samples >= self.path_samples);
+            if done || traced.is_none() {
+                return Ok(());
+            }
+        }
+    }
+
     pub fn last_irradiance_source(&self) -> &'static str {
         if self.last_irradiance_weight > 0.0 {
             "Irradiance volume + ambient fallback"
@@ -796,6 +940,11 @@ impl SceneRenderer {
         self.contact_enabled = enabled;
     }
 
+    /// Uses the NNAO network for contact occlusion. `None` follows the post-process volume.
+    pub fn set_neural_occlusion(&mut self, enabled: Option<bool>) {
+        self.neural_occlusion = enabled;
+    }
+
     /// Optional direct-sun screen-space contact shadows; None respects authored
     /// Sun Contact Shadows markers and is OFF when no marker is present.
     /// Some(false) explicitly disables the direct layer, independently of AO.
@@ -876,6 +1025,20 @@ impl SceneRenderer {
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: camera_buffer.as_entire_binding(),
+            }],
+        });
+        let steady_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Cairn steady camera"),
+            size: std::mem::size_of::<CameraUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let steady_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Cairn Camera Bind Group"),
+            layout: &camera_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: steady_buffer.as_entire_binding(),
             }],
         });
 
@@ -993,7 +1156,11 @@ impl SceneRenderer {
             entries: &shadow_entries,
         });
         let materials = crate::gltf_textures::Materials::new(device);
-        let contact = contact_visibility::ContactPass::new(device, &camera_bind_group_layout);
+        let contact = contact_visibility::ContactPass::new(
+            device,
+            &camera_bind_group_layout,
+            &materials.layout,
+        );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Cairn 3D Pipeline Layout"),
             bind_group_layouts: &[
@@ -1009,50 +1176,87 @@ impl SceneRenderer {
             scene_sky_pipeline(device, true, &sky_pipeline_layout, &sky_shader, t)
         };
 
-        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Cairn Sun Shadow Pipeline"),
-            layout: Some(&sky_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_shadow"),
-                buffers: &[Some(Vertex::layout()), Some(InstanceRaw::layout())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: None,
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Back),
-                polygon_mode: wgpu::PolygonMode::Fill,
-                unclipped_depth: false,
-                conservative: false,
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DepthTexture::FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState {
-                    constant: 2,
-                    slope_scale: 2.0,
-                    clamp: 0.0,
+        let make_shadow = |layout: &wgpu::PipelineLayout,
+                           entry,
+                           buffers: &[Option<wgpu::VertexBufferLayout>],
+                           fragment: Option<wgpu::FragmentState>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Cairn Sun Shadow Pipeline"),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    buffers,
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
+                fragment,
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Back),
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DepthTexture::FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: 2,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let shadow_pipeline = make_shadow(
+            &sky_pipeline_layout,
+            "vs_shadow",
+            &[Some(Vertex::layout()), Some(InstanceRaw::layout())],
+            None,
+        );
+        let cutout_shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Cairn cutout depth layout"),
+            bind_group_layouts: &[
+                Some(&camera_bind_group_layout),
+                None,
+                Some(&materials.layout),
+            ],
+            immediate_size: 0,
         });
+        let cutout_shadow_pipeline = make_shadow(
+            &cutout_shadow_layout,
+            "vs_shadow_cutout",
+            &[
+                Some(Vertex::layout()),
+                Some(InstanceRaw::layout()),
+                Some(uv_layout()),
+            ],
+            Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_shadow_cutout"),
+                targets: &[],
+                compilation_options: Default::default(),
+            }),
+        );
 
-        let make_mesh = |layout: &wgpu::PipelineLayout,
-                         module: &wgpu::ShaderModule,
-                         front_face: wgpu::FrontFace,
-                         targets: &[Option<wgpu::ColorTargetState>]| {
+        // `known_depth`: the depth of every solid surface is already in the buffer.
+        let make_mesh_with = |layout: &wgpu::PipelineLayout,
+                              module: &wgpu::ShaderModule,
+                              front_face: wgpu::FrontFace,
+                              targets: &[Option<wgpu::ColorTargetState>],
+                              known_depth: bool| {
             // Blended surfaces must not hide what is drawn after them.
             let blended = targets
                 .iter()
                 .flatten()
-                .any(|t| t.blend == Some(wgpu::BlendState::ALPHA_BLENDING));
+                .any(|t| t.blend == Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Cairn 3D Render Pipeline"),
                 layout: Some(layout),
@@ -1062,11 +1266,7 @@ impl SceneRenderer {
                     buffers: &[
                         Some(Vertex::layout()),
                         Some(InstanceRaw::layout()),
-                        Some(wgpu::VertexBufferLayout {
-                            array_stride: 24,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &wgpu::vertex_attr_array![8=>Float32x2,9=>Float32x4],
-                        }),
+                        Some(uv_layout()),
                     ],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
@@ -1087,8 +1287,12 @@ impl SceneRenderer {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DepthTexture::FORMAT,
-                    depth_write_enabled: Some(!blended),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    depth_write_enabled: Some(!blended && !known_depth),
+                    depth_compare: Some(if known_depth {
+                        wgpu::CompareFunction::LessEqual
+                    } else {
+                        wgpu::CompareFunction::Less
+                    }),
                     stencil: wgpu::StencilState::default(),
                     bias: wgpu::DepthBiasState::default(),
                 }),
@@ -1096,6 +1300,12 @@ impl SceneRenderer {
                 multiview_mask: None,
                 cache: None,
             })
+        };
+        let make_mesh = |layout: &wgpu::PipelineLayout,
+                         module: &wgpu::ShaderModule,
+                         front_face: wgpu::FrontFace,
+                         targets: &[Option<wgpu::ColorTargetState>]| {
+            make_mesh_with(layout, module, front_face, targets, false)
         };
 
         let simple = [Some(wgpu::ColorTargetState {
@@ -1105,6 +1315,53 @@ impl SceneRenderer {
         })];
         let sky_pipeline = make_sky(&simple);
         let pipeline = make_mesh(&pipeline_layout, &shader, wgpu::FrontFace::Ccw, &simple);
+        let known_depth_pipeline = make_mesh_with(
+            &pipeline_layout,
+            &shader,
+            wgpu::FrontFace::Ccw,
+            &simple,
+            true,
+        );
+        let depth_pipelines = [false, true].map(|cutout| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Cairn scene depth"),
+                layout: Some(if cutout {
+                    &cutout_shadow_layout
+                } else {
+                    &sky_pipeline_layout
+                }),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_depth"),
+                    buffers: &[
+                        Some(Vertex::layout()),
+                        Some(InstanceRaw::layout()),
+                        Some(uv_layout()),
+                    ],
+                    compilation_options: Default::default(),
+                },
+                fragment: cutout.then_some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_depth_cutout"),
+                    targets: &[],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DepthTexture::FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
         let blend_pipeline = crate::scene_blend::shader(&source)
             .inspect_err(|e| log::warn!("Alpha blending unavailable: {e:#}"))
             .ok()
@@ -1115,7 +1372,7 @@ impl SceneRenderer {
                 });
                 let targets = [Some(wgpu::ColorTargetState {
                     format: crate::experimental_postfx::SCENE_FORMAT,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })];
                 make_mesh(&pipeline_layout, &module, wgpu::FrontFace::Ccw, &targets)
@@ -1233,6 +1490,13 @@ impl SceneRenderer {
                             wgpu::FrontFace::Ccw,
                             &crate::next_07_screen_reflect::color_targets(false),
                         ),
+                        make_mesh_with(
+                            &pipeline_layout,
+                            &reflective_shader,
+                            wgpu::FrontFace::Ccw,
+                            &crate::next_07_screen_reflect::color_targets(false),
+                            true,
+                        ),
                     ))
                 }
                 Err(err) => {
@@ -1342,6 +1606,9 @@ impl SceneRenderer {
             sky_layout: sky_pipeline_layout,
             sky_revision: 0,
             shadow_pipeline,
+            cutout_shadow_pipeline,
+            depth_pipelines,
+            known_depth_pipeline,
             pipeline,
             blend_pipeline,
             grid_pipeline,
@@ -1356,6 +1623,7 @@ impl SceneRenderer {
             scene_frame_cache: Default::default(),
             lod_clock: std::time::Instant::now(),
             contact_enabled: true,
+            neural_occlusion: None,
             direct_contact_override: None,
             decals,
             terrain_material,
@@ -1378,13 +1646,30 @@ impl SceneRenderer {
             cube_uv,
             project_root: Default::default(),
             mesh_cache: HashMap::new(),
+            cpu_meshes: HashMap::new(),
+            shapes: HashMap::new(),
+            target_format,
+            path_tracer: None,
+            path_frame: false,
+            snow_caps: None,
+            snow_physics: None,
+            snow_frame: false,
+            steady_camera: (steady_buffer, steady_group),
+            temporal_phase: 0,
+            path_idle: 0,
+            path_bounces: 6,
+            path_samples: 64,
+            falling_leaves: None,
+            leaf_ground: HashMap::new(),
+            covers: Default::default(),
             transport,
             paged,
             snapshot_enabled: false,
             asset_epoch: 0,
+            lod_epoch: 0,
             offline_probes: false,
             sun_angular_radius: 0.00465,
-            transport_strength: 0.28,
+            transport_strength: DEFAULT_BOUNCE_LIGHT,
             skins: HashMap::new(),
             skin_pipeline: None,
             pose_time: None,
@@ -1516,6 +1801,8 @@ impl SceneRenderer {
         self.cascades.invalidate_cache();
         self.apply_project_sky();
         self.mesh_cache.clear();
+        self.cpu_meshes.clear();
+        self.shapes.clear();
         self.lod_view.reset();
         if let Some(st) = &mut self.texture_streams {
             *st = Default::default();
@@ -1525,11 +1812,130 @@ impl SceneRenderer {
             t.attempted = false;
         }
         self.skins.clear();
+        self.lod_epoch = self.lod_epoch.wrapping_add(1);
         self.asset_epoch = self.asset_epoch.wrapping_add(1);
         if let Some(taa) = &mut self.temporal {
             taa.reset();
         }
         self.previous_eye = None;
+    }
+
+    fn cpu_mesh(&mut self, path: &str) -> Option<std::sync::Arc<crate::gltf_import::ImportedMesh>> {
+        let root = &self.project_root;
+        self.cpu_meshes
+            .entry(path.to_owned())
+            .or_insert_with(|| import_gltf_file(&root.join(path)).ok().map(Into::into))
+            .clone()
+    }
+
+    /// Positions and indices of a model, or of the unit cube, for height maps.
+    fn cover_mesh(&mut self, path: Option<&str>) -> Option<crate::cover::Mesh> {
+        let Some(path) = path else {
+            let (vertices, indices) = crate::mesh::unit_cube_geometry();
+            let points = vertices.iter().map(|v| v.position.into()).collect();
+            return Some(
+                (
+                    points,
+                    indices.iter().map(|&i| u32::from(i)).collect::<Vec<_>>(),
+                )
+                    .into(),
+            );
+        };
+        let mesh = match self.shapes.get(path) {
+            Some(mesh) => mesh.clone(),
+            None => self.cpu_mesh(path)?,
+        };
+        let points = mesh.vertices.iter().map(|v| v.position.into()).collect();
+        Some((points, mesh.indices.clone()).into())
+    }
+
+    /// Keeps the height maps below falling leaves up to date.
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_falling_leaves(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &Scene,
+        emitters: &[crate::falling_leaves::Emitter],
+        solids: &[crate::cover::Solid],
+        time: f32,
+    ) {
+        use crate::{
+            cover,
+            falling_leaves::{FallingLeaves, Ground},
+        };
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut leaves = self.falling_leaves.take().unwrap_or_else(|| {
+            FallingLeaves::new(device, &self.capture_layout, &self.world_layout)
+        });
+        self.leaf_ground
+            .retain(|id, _| emitters.iter().any(|e| e.id == *id));
+        let mut covers = std::mem::take(&mut self.covers);
+        let epoch = self.asset_epoch;
+        let forest = scene.forest.map(|f| f.bounded());
+        for e in emitters {
+            let grid = Ground::grid(e);
+            let mut key = DefaultHasher::new();
+            let place = [e.center, e.size].map(|v| v.to_array().map(f32::to_bits));
+            place.hash(&mut key);
+            if let Some(f) = forest {
+                (f.seed, f.river, f.relief.to_bits(), f.landform as u32).hash(&mut key);
+            }
+            let terrain = key.finish();
+            let mut ground = match self.leaf_ground.remove(&e.id) {
+                Some(g) if g.terrain.0 == terrain => g,
+                _ => {
+                    let height = |i: usize| {
+                        let p = grid.middle(i % grid.side, i / grid.side);
+                        forest.map_or(e.center.y, |f| f.ground(p.x, p.y))
+                    };
+                    let map = (0..grid.side * grid.side).map(height).collect();
+                    Ground::new((terrain, map))
+                }
+            };
+            let mut changed = ground.settle(time);
+            let objects = cover::fingerprint(&grid, solids, epoch).max(1);
+            if ground.objects != objects {
+                let mut map = ground.terrain.1.clone();
+                let mesh = |path: Option<&str>| self.cover_mesh(path);
+                covers.raise(e.id, &grid, solids, epoch, mesh, &mut map);
+                let origins = solids.iter().map(|s| (s.id, s.world.w_axis.truncate()));
+                ground.change(&map, origins, grid.cell, time);
+                ground.objects = objects;
+                changed = true;
+            }
+            if changed {
+                leaves.place(device, queue, e.id, &ground);
+            }
+            self.leaf_ground.insert(e.id, ground);
+        }
+        self.covers = covers;
+        leaves.update(queue, emitters, forest.map_or(0.0, |f| f.wind));
+        self.falling_leaves = Some(leaves);
+    }
+
+    /// Tells the rain where objects stop it.
+    fn prepare_rain_cover(
+        &mut self,
+        queue: &wgpu::Queue,
+        solids: &[crate::cover::Solid],
+        eye: glam::Vec3,
+    ) {
+        use crate::{cover, forest::rain::Rain};
+        let grid = Rain::grid(eye);
+        let epoch = self.asset_epoch;
+        let key = cover::fingerprint(&grid, solids, epoch);
+        let Some(mut forest) = self.forest.take() else {
+            return;
+        };
+        let mut covers = std::mem::take(&mut self.covers);
+        forest.rain_cover().shelter(queue, &grid, key, |map| {
+            // Boxes of leaves use the ids of entities, which start at one.
+            let mesh = |path: Option<&str>| self.cover_mesh(path);
+            covers.raise(0, &grid, solids, epoch, mesh, map);
+        });
+        self.covers = covers;
+        self.forest = Some(forest);
     }
 
     /// Returns the model-space bounds of an uploaded project model.
@@ -1552,7 +1958,142 @@ impl SceneRenderer {
         if self.mesh_cache.contains_key(path) {
             return;
         }
-        let loaded = match import_gltf_file(&self.project_root.join(path)) {
+        let imported = import_gltf_file(&self.project_root.join(path));
+        self.install_mesh(device, queue, path, imported);
+    }
+
+    /// Loads everything that the first frames of `scene` need, so that they do not stall.
+    /// `report` receives the finished share and a description.
+    pub fn preload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &Scene,
+        camera: &FlyCamera,
+        report: impl Fn(f32, &str) + Sync,
+    ) {
+        let tagged = |tag: &str| {
+            let mut all = scene.entities.iter();
+            all.any(|e| e.tag.eq_ignore_ascii_case(tag))
+        };
+        self.snapshot_enabled |= tagged("IrradianceVolume") || tagged("StreamedIrradiance");
+        let weather = scene.forest.is_some_and(|f| f.bounded().rain > 0.0)
+            || scene.entities.iter().any(|e| e.falling_leaves.is_some());
+        let mut paths: Vec<&str> = Vec::new();
+        for e in scene.entities.iter().filter(|e| e.has_mesh_renderer) {
+            let path = e.mesh_path.as_deref().map_or("", str::trim);
+            if !path.is_empty() && !paths.contains(&path) && !self.mesh_cache.contains_key(path) {
+                paths.push(path);
+            }
+        }
+        let name = |path: &str| {
+            let file = Path::new(path).file_name().unwrap_or_default();
+            file.to_string_lossy().into_owned()
+        };
+        // Models share the first 70 percent by their size on disk.
+        let size = |path: &&str| {
+            std::fs::metadata(self.project_root.join(path)).map_or(1, |m| m.len().max(1))
+        };
+        let total = paths.iter().map(size).sum::<u64>().max(1);
+        if let Some(first) = paths.first() {
+            report(0.0, &format!("Loading {}", name(first)));
+        }
+        let done = std::sync::atomic::AtomicU64::new(0);
+        let imported = crate::parallel::map(&paths, 3, |path| {
+            let mesh = import_gltf_file(&self.project_root.join(path));
+            let add = size(path);
+            let sum = add + done.fetch_add(add, std::sync::atomic::Ordering::Relaxed);
+            report(
+                0.55 * sum as f32 / total as f32,
+                &format!("Loaded {}", name(path)),
+            );
+            mesh
+        });
+        let count = paths.len().max(1) as f32;
+        for (i, (path, mesh)) in paths.iter().zip(imported).enumerate() {
+            let share = 0.55 + 0.15 * (i + 1) as f32 / count;
+            report(share, &format!("Uploading {}", name(path)));
+            if weather && let Ok(mesh) = &mesh {
+                // Rain and leaves need the triangles on the CPU, too.
+                let copy = crate::gltf_import::ImportedMesh {
+                    images: Default::default(),
+                    vertices: mesh.vertices.clone(),
+                    indices: mesh.indices.clone(),
+                    uvs: Vec::new(),
+                    tangents: Vec::new(),
+                    parts: Vec::new(),
+                    warnings: Vec::new(),
+                };
+                self.shapes.insert((*path).to_owned(), copy.into());
+            }
+            self.install_mesh(device, queue, path, mesh);
+        }
+        report(
+            0.72,
+            if scene.forest.is_some() {
+                "Growing the forest"
+            } else {
+                "Preparing the scene"
+            },
+        );
+        let size = [320, 180];
+        let format = self.target_format;
+        let target = crate::OffscreenTarget::new(device, size[0], size[1], format);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        self.render_to_view(
+            device,
+            queue,
+            &mut encoder,
+            &target.view,
+            &target.depth.view,
+            size[0],
+            size[1],
+            camera,
+            scene,
+        );
+        queue.submit([encoder.finish()]);
+        report(0.95, "Almost there");
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        report(1.0, "Ready");
+    }
+
+    /// Shows `mesh` wherever the scene uses `path`, without reading a file. A model that is
+    /// still growing is replaced many times, so only the `last` one gets simplified levels.
+    pub fn replace_mesh(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        path: &str,
+        mesh: crate::gltf_import::ImportedMesh,
+        last: bool,
+    ) {
+        self.cascades.invalidate_cache();
+        if last {
+            // Everything that remembers the shape looks again.
+            self.asset_epoch = self.asset_epoch.wrapping_add(1);
+        }
+        self.upload_mesh(device, queue, path, Ok(mesh), last);
+    }
+
+    fn install_mesh(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        path: &str,
+        imported: Result<crate::gltf_import::ImportedMesh>,
+    ) {
+        self.upload_mesh(device, queue, path, imported, true);
+    }
+
+    fn upload_mesh(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        path: &str,
+        imported: Result<crate::gltf_import::ImportedMesh>,
+        levels: bool,
+    ) {
+        let loaded = match imported {
             Ok(mesh) if !mesh.vertices.is_empty() && !mesh.indices.is_empty() => {
                 let max_size = device.limits().max_texture_dimension_2d;
                 if mesh
@@ -1569,10 +2110,16 @@ impl SceneRenderer {
                 for warning in &mesh.warnings {
                     log::warn!("{path}: {warning}");
                 }
+                let mut snow_usage = wgpu::BufferUsages::VERTEX;
+                if crate::cairn_physics::paths().iter().any(|p| p == path) {
+                    snow_usage |= wgpu::BufferUsages::STORAGE;
+                } else if path.starts_with("snow:") {
+                    snow_usage |= wgpu::BufferUsages::COPY_DST;
+                }
                 let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Cairn glTF Vertex Buffer"),
                     contents: bytemuck::cast_slice(&mesh.vertices),
-                    usage: wgpu::BufferUsages::VERTEX,
+                    usage: snow_usage,
                 });
                 let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Cairn glTF Index Buffer"),
@@ -1588,7 +2135,7 @@ impl SceneRenderer {
                 let uv = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("glTF UV and tangent"),
                     contents: bytemuck::cast_slice(&data),
-                    usage: wgpu::BufferUsages::VERTEX,
+                    usage: snow_usage,
                 });
                 let loaded = GpuMesh {
                     lod: None,
@@ -1596,7 +2143,9 @@ impl SceneRenderer {
                         .snapshot_enabled
                         .then(|| crate::scene_transport_bridge::ModelSnapshot::from_import(&mesh)),
                     bounds: mesh.bounds(),
-                    bindings: if let Some(s) = &mut self.texture_streams
+                    // A growing model changes its pictures, and streams keep the first ones.
+                    bindings: if levels
+                        && let Some(s) = &mut self.texture_streams
                         && s.register(device, path, &mesh)
                     {
                         s.groups(device, &self.materials, path, &mesh.parts)
@@ -1610,12 +2159,12 @@ impl SceneRenderer {
                     centers: mesh.part_centers(),
                 };
                 // An oversized import or a full queue keeps full detail, never blocks rendering.
-                if (900..=500_000).contains(&mesh.indices.len()) {
+                if levels && (900..=3_000_000).contains(&mesh.indices.len()) {
                     if self.lod_worker.is_none() {
                         self.lod_worker = crate::scene_lods::Cook::new();
                     }
                     if let Some(w) = &self.lod_worker {
-                        w.submit(path, self.asset_epoch, mesh);
+                        w.submit(path, self.lod_epoch, mesh);
                     }
                 }
                 Some(loaded)
@@ -1630,6 +2179,100 @@ impl SceneRenderer {
             }
         };
         self.mesh_cache.insert(path.to_string(), loaded);
+    }
+
+    /// Lets moving objects and the player press into the snow.
+    fn press_snow(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: &FlyCamera,
+        scene: &Scene,
+        covered: &mut Scene,
+    ) {
+        use crate::{cairn_physics as physics, snow_caps};
+        if scene.snow.is_none_or(|s| !s.physical) {
+            self.snow_physics = None;
+            return;
+        }
+        let Some(caps) = self.snow_caps.take() else {
+            return;
+        };
+        let mut snow = self.snow_physics.take().unwrap_or_default();
+        let grounds: Vec<u64> = caps.grounds().map(|(id, _)| id).collect();
+        let visible = |id| scene.is_effectively_visible(id);
+        let mut bodies: Vec<physics::Body> =
+            crate::cover::solids(scene, visible, |id| scene.world_matrix(id))
+                .into_iter()
+                .filter(|s| !grounds.contains(&s.id))
+                .filter_map(|s| {
+                    let half = (glam::Vec3::splat(-0.5), glam::Vec3::splat(0.5));
+                    let bounds = match &s.path {
+                        Some(path) => self.model_bounds(path)?,
+                        None => half,
+                    };
+                    Some(physics::Body {
+                        id: s.id,
+                        world: s.world,
+                        bounds,
+                        eyes: false,
+                    })
+                })
+                .collect();
+        let player = scene
+            .entities
+            .iter()
+            .find(|e| e.camera_component.as_ref().is_some_and(|c| c.is_main));
+        bodies.extend(player.map(|e| physics::Body {
+            id: e.id,
+            world: glam::Mat4::from_translation(scene.world_position(e.id)),
+            bounds: (glam::Vec3::splat(-0.1), glam::Vec3::splat(0.1)),
+            eyes: true,
+        }));
+        let (eye, ahead) = (camera.position, camera.forward());
+        let outcome = snow.step(
+            device,
+            queue,
+            encoder,
+            caps.grounds(),
+            &bodies,
+            eye,
+            ahead,
+            |device, queue| {
+                physics::paths().map(|path| {
+                    self.upload_mesh(device, queue, &path, Ok(physics::blank()), false);
+                    let mesh = self.mesh_cache[&path]
+                        .as_ref()
+                        .expect("a grid has triangles");
+                    [mesh.vertex_buffer.clone(), mesh.uv.clone()]
+                })
+            },
+        );
+        for (id, vertices) in &outcome.grounds {
+            if let Some(Some(mesh)) = self.mesh_cache.get(&snow_caps::path(*id))
+                && mesh.vertex_buffer.size() == size_of_val(vertices.as_slice()) as u64
+            {
+                queue.write_buffer(&mesh.vertex_buffer, 0, bytemuck::cast_slice(vertices));
+                self.cascades.invalidate_cache();
+            }
+        }
+        if let Some(bounds) = outcome.bounds {
+            for (path, b) in physics::paths().iter().zip(bounds) {
+                if let Some(Some(mesh)) = self.mesh_cache.get_mut(path) {
+                    mesh.bounds = Some(b);
+                }
+            }
+        }
+        if outcome.active {
+            for id in [snow_caps::NEAR_ID, snow_caps::MID_ID] {
+                covered
+                    .entities
+                    .push(snow_caps::piece(id, id, glam::Vec3::ZERO));
+            }
+        }
+        self.snow_caps = Some(caps);
+        self.snow_physics = Some(snow);
     }
 
     /// Controls whether the infinite anti-aliased editor grid is rendered
@@ -1682,8 +2325,68 @@ impl SceneRenderer {
         height: u32,
         camera: &FlyCamera,
         scene: &Scene,
-        shading_mode: ShadingMode,
+        mut shading_mode: ShadingMode,
     ) {
+        if scene.snow.is_none_or(|s| s.bounded().amount == 0.0) {
+            self.snow_caps = None;
+            self.snow_physics = None;
+        } else if !self.snow_frame {
+            let caps = self.snow_caps.get_or_insert_with(Default::default);
+            let (root, epoch) = (&self.project_root, self.asset_epoch);
+            let (meshes, mut covered) = caps.update(scene, root, epoch, self.offline_probes);
+            if !meshes.is_empty() {
+                self.cascades.invalidate_cache();
+            }
+            for (path, mesh) in meshes {
+                self.upload_mesh(device, queue, &path, Ok(mesh), true);
+            }
+            self.press_snow(device, queue, encoder, camera, scene, &mut covered);
+            self.snow_frame = true;
+            self.render_to_view_with_mode(
+                device,
+                queue,
+                encoder,
+                color_view,
+                depth_view,
+                width,
+                height,
+                camera,
+                &covered,
+                shading_mode,
+            );
+            self.snow_frame = false;
+            return;
+        }
+        if shading_mode == ShadingMode::PathTraced {
+            self.path_idle = 0;
+            shading_mode = ShadingMode::Shaded;
+            let size = [width, height];
+            let wait = self.offline_probes;
+            if let Some(stage) = self.trace_paths(device, queue, encoder, size, camera, scene, wait)
+            {
+                self.path_frame = true;
+                self.render_to_view_with_mode(
+                    device,
+                    queue,
+                    encoder,
+                    color_view,
+                    depth_view,
+                    width,
+                    height,
+                    camera,
+                    &stage,
+                    ShadingMode::Shaded,
+                );
+                self.path_frame = false;
+                return;
+            }
+        } else if !self.path_frame && self.path_tracer.is_some() {
+            // Keep the scene for a quick return, but not its memory forever.
+            self.path_idle += 1;
+            if self.path_idle > 600 {
+                self.path_tracer = None;
+            }
+        }
         // Acquire the persistent scene cache before doing any view work. A
         // full comparison against public entity fields catches script edits,
         // reparenting, scene reload, Play/Stop and Undo without an epoch API.
@@ -1805,14 +2508,18 @@ impl SceneRenderer {
         // cameras use positive alpha, and auxiliary captures reset it separately.
         cam_uniform.sun_color[3] = if direct_contacts { -1.0 } else { 1.0 };
         cam_uniform.sun_dir[3] = self.sun_angular_radius;
-        let has_volume = self.transport_strength > 0.0
+        let bounce_light = scene
+            .bounce_light
+            .filter(|v| v.is_finite())
+            .map_or(self.transport_strength, |v| v.clamp(0.0, 1.0));
+        let has_volume = bounce_light > 0.0
             && self.transport.is_some()
             && scene
                 .entities
                 .iter()
                 .any(|e| e.tag.eq_ignore_ascii_case("IrradianceVolume") && frame_visible(e.id));
         let has_pages = !has_volume
-            && self.transport_strength > 0.0
+            && bounce_light > 0.0
             && self.paged.is_some()
             && scene.entities.iter().any(|e| {
                 !e.has_mesh_renderer
@@ -1840,17 +2547,20 @@ impl SceneRenderer {
                 crate::instancing::CullingFrustum::from_view_proj(vp)
                     .intersects_aabb(glam::vec3(25., -10.5, -163.), glam::vec3(79., -9.5, 163.))
             };
-            scene.forest.filter(|f| f.river && bank_visible()).map(|_| {
-                glam::Mat4::from_scale_rotation_translation(
-                    glam::Vec3::new(54., 1., 326.),
-                    glam::Quat::IDENTITY,
-                    glam::Vec3::new(
-                        cairn_scene::forest::RIVER_AXIS_X,
-                        cairn_scene::forest::RIVER_LEVEL,
-                        0.,
-                    ),
-                )
-            })
+            scene
+                .forest
+                .filter(|f| f.has_river() && bank_visible())
+                .map(|_| {
+                    glam::Mat4::from_scale_rotation_translation(
+                        glam::Vec3::new(54., 1., 326.),
+                        glam::Quat::IDENTITY,
+                        glam::Vec3::new(
+                            cairn_scene::forest::RIVER_AXIS_X,
+                            cairn_scene::forest::RIVER_LEVEL,
+                            0.,
+                        ),
+                    )
+                })
         });
         let streaming = scene.entities.iter().any(|e| {
             !e.has_mesh_renderer
@@ -1885,12 +2595,16 @@ impl SceneRenderer {
         {
             t.prepare(device, queue, &self.project_root);
         }
+        let raining = scene.forest.is_some_and(|f| f.bounded().rain > 0.0);
+        let caps = self.snow_caps.as_ref();
+        let snow_flags = |e: &cairn_scene::Entity| caps.map_or(0.0, |c| c.flags(e));
         type MeshBucket = (Option<String>, Vec<(u64, InstanceRaw)>);
         let mut grouped: Vec<MeshBucket> = Vec::new();
         for entity in scene.entities.iter().filter(|e| {
             e.has_mesh_renderer
                 && !e.tag.eq_ignore_ascii_case("water")
                 && !e.tag.eq_ignore_ascii_case("IrradianceVolume")
+                && !crate::scene_transport_bridge::is_proxy(e)
                 && frame_visible(e.id)
         }) {
             let key = entity
@@ -1921,11 +2635,20 @@ impl SceneRenderer {
                     entity.roughness.clamp(0.04, 1.0),
                     entity.metallic.clamp(0.0, 1.0),
                     entity.ao.clamp(0.0, 1.0),
-                    crate::natural_route::instance_flags(
-                        &entity.tag,
-                        entity.normal_map,
-                        key.is_some(),
-                    ),
+                    snow_flags(entity)
+                        + crate::natural_route::rain_flags(
+                            crate::natural_route::instance_flags(
+                                &entity.tag,
+                                entity.normal_map,
+                                key.is_some(),
+                            ),
+                            raining
+                                || entity
+                                    .extra_components
+                                    .iter()
+                                    .any(|c| c.eq_ignore_ascii_case("Wet Surface")),
+                            key.is_some(),
+                        ),
                 ],
             };
             if let Some((_, bucket)) = grouped.iter_mut().find(|(k, b)| {
@@ -1944,6 +2667,15 @@ impl SceneRenderer {
         for (key, _) in &grouped {
             if let Some(path) = key {
                 self.ensure_mesh(device, queue, path);
+            }
+        }
+        if self.snapshot_enabled {
+            for e in &scene.entities {
+                if let Some(path) = e.mesh_path.as_deref()
+                    && crate::scene_transport_bridge::is_proxy(e)
+                {
+                    self.ensure_mesh(device, queue, path.trim());
+                }
             }
         }
 
@@ -2043,6 +2775,8 @@ impl SceneRenderer {
             }
         });
         cam_uniform.sky_color[3] = 0.0;
+        let mut light_settled = true;
+        cam_uniform.weather[0] = (pose_time % 3600.0) as f32;
         if let Some(runtime) = self.transport.as_mut().filter(|_| has_volume) {
             let mode = if self.offline_probes {
                 crate::scene_transport_runtime::TransportBakeMode::FullForScreenshot
@@ -2059,7 +2793,8 @@ impl SceneRenderer {
                 mode,
             );
             if update.active {
-                cam_uniform.sky_color[3] = self.transport_strength;
+                cam_uniform.sky_color[3] = bounce_light;
+                light_settled = update.remaining == 0;
             }
         }
         if has_pages && let Some(p) = &mut self.paged {
@@ -2072,7 +2807,7 @@ impl SceneRenderer {
                 self.sun_angular_radius,
                 |path| cache.get(path)?.as_ref()?.snapshot.as_ref(),
             ) {
-                cam_uniform.sky_color[3] = -self.transport_strength;
+                cam_uniform.sky_color[3] = -bounce_light;
             }
         }
         self.last_irradiance_weight = cam_uniform.sky_color[3];
@@ -2172,16 +2907,39 @@ impl SceneRenderer {
                     |cover| cover > 0.,
                 );
         let use_temporal = self.temporal_enabled
+            && !self.path_frame
             && shading_mode == ShadingMode::Shaded
-            && !self.show_grid
             && !self.offline_probes
-            && self.forest.is_none()
-            && fol_ids.is_empty()
-            && skin_ids.is_empty()
-            && water_marker.is_none()
-            && !draw_clouds
             && self.spatial_aa > 0.0;
-        let temporal_frame = if use_temporal {
+        // Surfaces that move without motion vectors, or that are drawn over the opaque scene.
+        let soft_temporal = self.forest.is_some()
+            || !fol_ids.is_empty()
+            || !skin_ids.is_empty()
+            || water_marker.is_some()
+            || draw_clouds;
+        let emitters = if shading_mode == ShadingMode::Shaded {
+            crate::falling_leaves::emitters(scene, frame_visible, frame_world)
+        } else {
+            Vec::new()
+        };
+        let raining = scene.forest.is_some_and(|f| f.bounded().rain > 0.0);
+        let solids = if raining || !emitters.is_empty() {
+            crate::cover::solids(scene, frame_visible, frame_world)
+        } else {
+            self.covers.clear();
+            Vec::new()
+        };
+        if emitters.is_empty() {
+            self.falling_leaves = None;
+            self.leaf_ground.clear();
+        } else {
+            let time = cam_uniform.weather[0];
+            self.prepare_falling_leaves(device, queue, scene, &emitters, &solids, time);
+        }
+        if raining {
+            self.prepare_rain_cover(queue, &solids, camera.position);
+        }
+        let mut temporal_frame = if use_temporal {
             let temporal = self.temporal.get_or_insert_with(|| {
                 crate::next_08_temporal_aa::TemporalAa::new(device, Default::default())
             });
@@ -2208,14 +2966,26 @@ impl SceneRenderer {
             self.previous_eye = None;
             None
         };
-        if let Some(f) = &temporal_frame {
+        // The editor grid is drawn after the antialiasing and must not shake with the camera.
+        queue.write_buffer(&self.steady_camera.0, 0, bytemuck::bytes_of(&cam_uniform));
+        if let Some(f) = &mut temporal_frame {
             f.apply_camera(&mut cam_uniform);
+            if soft_temporal {
+                f.soften();
+            }
+            self.temporal_phase = (self.temporal_phase + 1) % 1024;
+            // Golden ratio steps spread the patterns of fading details evenly over time.
+            cam_uniform.bounce_color[1][3] = (self.temporal_phase as f32 * 0.618_034).fract();
         }
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&cam_uniform));
 
         struct PreparedDraw {
             foliage: bool,
+            /// Snow that the physics shapes. It lies flat, so its shadow is not worth drawing.
+            trodden: bool,
             terrain: bool,
+            /// Depth passes test the alpha of the material.
+            cutout: bool,
             local_bounds: Option<crate::gpu_culling::Aabb>,
             uv: wgpu::Buffer,
             bindings: wgpu::BindGroup,
@@ -2283,11 +3053,12 @@ impl SceneRenderer {
         };
         let can_blend = self.blend_pipeline.is_some();
         let mut blended: Vec<BlendedDraw> = Vec::new();
+        let mut lod_fading = false;
         let mut instances = Vec::new();
         let mut packed_ids = Vec::new();
         // One accepted upload per frame. Original index ranges are an exact prefix.
         if let Some((path, rev, cooked)) = self.lod_worker.as_ref().and_then(|w| w.pop())
-            && rev == self.asset_epoch
+            && rev == self.lod_epoch
             && let Some(Some(mesh)) = self.mesh_cache.get_mut(&path)
             && let Ok((buf, ranges)) = cooked.upload(device)
         {
@@ -2352,7 +3123,9 @@ impl SceneRenderer {
                             let start = instances.len() as u32;
                             let draw = PreparedDraw {
                                 foliage: false,
+                                trodden: false,
                                 terrain: false,
+                                cutout: part.cutoff > 0.0,
                                 local_bounds: None,
                                 uv: uv.clone(),
                                 bindings: binding.clone(),
@@ -2390,23 +3163,34 @@ impl SceneRenderer {
                 }
                 let mut levels: [Vec<(u64, InstanceRaw)>; 3] = Default::default();
                 for (id, raw) in bucket {
-                    let level = if stable_objects.contains(&id)
+                    let choice = if stable_objects.contains(&id)
                         && !self.offline_probes
                         && let (Some(b), Some(r)) = (mesh.bounds, &mesh.lod)
                     {
-                        lod_frame
-                            .select(
-                                id,
-                                self.asset_epoch,
-                                r,
-                                glam::Mat4::from_cols_array_2d(&raw.model),
-                                b,
-                            )
-                            .dominant() as usize
+                        lod_frame.select(
+                            id,
+                            self.asset_epoch,
+                            r,
+                            glam::Mat4::from_cols_array_2d(&raw.model),
+                            b,
+                        )
                     } else {
-                        0
+                        crate::next_02_mesh_lod::LodChoice::FULL
                     };
-                    levels[level.min(2)].push((id, raw));
+                    // Foliage, terrain and panes have pipelines that do not fade.
+                    if foliage || terrain || raw.color[3] < 1.0 {
+                        levels[choice.dominant().min(2) as usize].push((id, raw));
+                        continue;
+                    }
+                    for draw in choice.draws() {
+                        let mut raw = raw;
+                        if draw.coverage != [0, 256] {
+                            lod_fading = true;
+                            raw.color[3] =
+                                draw.coverage[0] as f32 + 1000.0 * draw.coverage[1] as f32;
+                        }
+                        levels[draw.level.min(2) as usize].push((id, raw));
+                    }
                 }
                 for (pi, (part, binding)) in mesh.parts.iter().zip(&mesh.bindings).enumerate() {
                     for (level, bucket) in levels.iter().enumerate() {
@@ -2433,7 +3217,9 @@ impl SceneRenderer {
                                 instance,
                                 draw: PreparedDraw {
                                     foliage: false,
+                                    trodden: false,
                                     terrain: false,
+                                    cutout: part.cutoff > 0.0,
                                     local_bounds: None,
                                     uv: mesh.uv.clone(),
                                     bindings: binding.clone(),
@@ -2459,7 +3245,9 @@ impl SceneRenderer {
                         let start = instances.len() as u32;
                         packed_ids.extend(bucket.iter().map(|(id, _)| *id));
                         instances.extend(bucket.iter().copied().map(|(_, mut instance)| {
+                            let coverage = instance.color[3];
                             instance.color = part.material.base_color_factor;
+                            instance.color[3] = coverage;
                             instance.pbr[0] = part.material.roughness_factor;
                             instance.pbr[1] = part.material.metallic_factor;
                             instance
@@ -2486,7 +3274,9 @@ impl SceneRenderer {
                         };
                         prepared.push(PreparedDraw {
                             foliage,
+                            trodden: bucket[0].1.pbr[3] >= 192.0,
                             terrain,
+                            cutout: part.cutoff > 0.0,
                             local_bounds: mesh
                                 .bounds
                                 .map(|(a, b)| crate::gpu_culling::Aabb::from_min_max(a, b)),
@@ -2510,7 +3300,9 @@ impl SceneRenderer {
                     instance,
                     draw: PreparedDraw {
                         foliage: false,
+                        trodden: false,
                         terrain: false,
+                        cutout: false,
                         local_bounds: None,
                         uv: self.cube_uv.clone(),
                         bindings: self.materials.plain.clone(),
@@ -2529,7 +3321,9 @@ impl SceneRenderer {
                 }
                 prepared.push(PreparedDraw {
                     foliage,
+                    trodden: false,
                     terrain,
+                    cutout: false,
                     local_bounds: Some(crate::gpu_culling::Aabb::new(
                         glam::Vec3::ZERO,
                         glam::Vec3::splat(0.5),
@@ -2579,6 +3373,10 @@ impl SceneRenderer {
         instances.truncate(solid_count);
 
         if direct_contacts || (contacts && !prepared.is_empty()) {
+            let neural = self
+                .neural_occlusion
+                .unwrap_or_else(|| post_volume.is_some_and(|v| v.neural_ao));
+            self.contact.set_neural(device, queue, neural && contacts);
             self.contact.resize(device, width, height, direct_contacts);
             self.contact.record_with(
                 encoder,
@@ -2591,6 +3389,7 @@ impl SceneRenderer {
                         d.format,
                         d.range.clone(),
                         d.start..d.start + d.count,
+                        d.cutout.then_some((&d.uv, &d.bindings)),
                     )
                 }),
                 |p| {
@@ -2651,7 +3450,7 @@ impl SceneRenderer {
             };
             local.record(queue, encoder, &lights, budget, |pass, _key, _clip| {
                 pass.set_vertex_buffer(1, instance_buffer.slice(..));
-                for d in &prepared {
+                for d in prepared.iter().filter(|d| !d.trodden) {
                     pass.set_vertex_buffer(0, d.vertices.slice(..));
                     pass.set_index_buffer(d.indices.slice(..), d.format);
                     pass.draw_indexed(d.range.clone(), 0, d.start..d.start + d.count);
@@ -2674,10 +3473,12 @@ impl SceneRenderer {
             && terr_ids.is_empty()
             && self.stands.as_ref().is_none_or(|f| f.authored.is_empty())
             && packed_ids.iter().all(|id| stable_objects.contains(id))
-            && prepared.iter().all(|d| {
+            && prepared.iter().filter(|d| !d.trodden).all(|d| {
+                // Lying snow changes too, and then the atlas is dropped on purpose.
+                let still = d.vertices.usage() - wgpu::BufferUsages::COPY_DST;
                 !d.foliage
                     && !d.terrain
-                    && d.vertices.usage() == wgpu::BufferUsages::VERTEX
+                    && still == wgpu::BufferUsages::VERTEX
                     && d.indices.usage() == wgpu::BufferUsages::INDEX
             });
         let reuse_csm = if cacheable_csm {
@@ -2687,9 +3488,8 @@ impl SceneRenderer {
                 scene.sun_direction,
                 self.asset_epoch,
                 &instances,
-                prepared
-                    .iter()
-                    .map(|d| crate::scene_cascades::StaticDrawStamp {
+                prepared.iter().filter(|d| !d.trodden).map(|d| {
+                    crate::scene_cascades::StaticDrawStamp {
                         vertex: d.vertices.clone(),
                         index: d.indices.clone(),
                         index_width: if d.format == wgpu::IndexFormat::Uint16 {
@@ -2700,7 +3500,8 @@ impl SceneRenderer {
                         range: d.range.clone(),
                         start: d.start,
                         count: d.count,
-                    }),
+                    }
+                }),
             )
         } else {
             self.cascades.invalidate_cache();
@@ -2751,7 +3552,20 @@ impl SceneRenderer {
                     } else {
                         shadow_pass.set_bind_group(0, &self.camera_bind_group, &[]);
                     }
-                    for draw in prepared.iter().filter(|d| !d.foliage) {
+                    let mut cutouts = false;
+                    for draw in prepared.iter().filter(|d| !d.foliage && !d.trodden) {
+                        if cutouts != draw.cutout {
+                            cutouts = draw.cutout;
+                            shadow_pass.set_pipeline(if cutouts {
+                                &self.cutout_shadow_pipeline
+                            } else {
+                                &self.shadow_pipeline
+                            });
+                        }
+                        if cutouts {
+                            shadow_pass.set_vertex_buffer(2, draw.uv.slice(..));
+                            shadow_pass.set_bind_group(2, &draw.bindings, &[]);
+                        }
                         shadow_pass.set_vertex_buffer(0, draw.vertices.slice(..));
                         shadow_pass.set_index_buffer(draw.indices.slice(..), draw.format);
                         shadow_pass.draw_indexed(
@@ -2858,7 +3672,11 @@ impl SceneRenderer {
                     && frame_visible(e.id)
             });
         let authored = if reflection_marked {
-            crate::scene_reflections::authored(scene, self.asset_epoch)
+            // Capture at once, and again when the walls have their final light.
+            crate::scene_reflections::authored(scene, self.asset_epoch).map(|mut a| {
+                a.revision = a.revision.rotate_left(1) ^ light_settled as u64;
+                a
+            })
         } else {
             None
         };
@@ -2979,8 +3797,25 @@ impl SceneRenderer {
                     self.planar_surface =
                         Some(crate::scene_reflections::Surface::new(device, dim.0, dim.1));
                 }
+                // Seen from below, the wet ground itself would cover the whole reflection.
+                let above = |d: &PreparedDraw| {
+                    let Some(b) = &d.local_bounds else {
+                        return true;
+                    };
+                    instances[d.start as usize..(d.start + d.count) as usize]
+                        .iter()
+                        .any(|i| {
+                            let m = glam::Mat4::from_cols_array_2d(&i.model);
+                            let half = m.x_axis.y.abs() * b.extents.x
+                                + m.y_axis.y.abs() * b.extents.y
+                                + m.z_axis.y.abs() * b.extents.z;
+                            m.transform_point3(b.center).y + half > y + 0.14
+                        })
+                };
+                let wet = mirror.as_ref().is_some_and(|m| m.wet);
                 let draws: Vec<_> = prepared
                     .iter()
+                    .filter(|d| !wet || above(d))
                     .map(|d| MirroredDraw {
                         vertices: &d.vertices,
                         indices: &d.indices,
@@ -3097,6 +3932,12 @@ impl SceneRenderer {
             Some(v) if self.contrast_sharpen_override.is_none() => sharpen.max(v.sharpen),
             _ => sharpen,
         };
+        // Give back the fine contrast that averaging over frames takes from foliage.
+        let sharpen = if soft_temporal && temporal_frame.is_some() {
+            sharpen.max(0.3)
+        } else {
+            sharpen
+        };
         self.post_fx.set_contrast_sharpen(sharpen);
         // Stills stay reproducible: no moving grain and no camera motion.
         self.grain_frame = if self.offline_probes {
@@ -3120,7 +3961,10 @@ impl SceneRenderer {
             .map(|v| crate::lens_post::Frame::plan(&v, camera, [width, height], previous_view));
         use crate::experimental_postfx::SpatialAaMode;
         let spatial_mode = self.spatial_aa_mode_override.unwrap_or_else(|| {
-            if scene.entities.iter().any(|e| {
+            if self.path_frame {
+                // Its samples are spread over the pixel already.
+                SpatialAaMode::Off
+            } else if scene.entities.iter().any(|e| {
                 frame_visible(e.id)
                     && ((!e.has_mesh_renderer && e.tag.eq_ignore_ascii_case("FastApproximateAA"))
                         || e.extra_components
@@ -3147,10 +3991,23 @@ impl SceneRenderer {
                 a: 1.0,
             }
         };
-        let (reflection_frame, sky_pipeline, mesh_pipeline) = if let Some((ssr, sky, mesh)) = self
-            .ssr
-            .as_mut()
-            .filter(|_| shading_mode == ShadingMode::Shaded && self.ssr_settings.enabled)
+        // Bounced light reads eight probes per pixel, far more than drawing depth twice costs.
+        let depth_first = cam_uniform.sky_color[3] != 0.0
+            && shading_mode == ShadingMode::Shaded
+            && !use_decals
+            // The depth of a fading model is not known before its pattern.
+            && !lod_fading
+            && !prepared.is_empty()
+            && !prepared.iter().any(|d| d.terrain);
+        let plain_mesh = if depth_first {
+            &self.known_depth_pipeline
+        } else {
+            &self.pipeline
+        };
+        let (reflection_frame, sky_pipeline, mesh_pipeline) = if let Some((ssr, sky, mesh, known)) =
+            self.ssr
+                .as_mut()
+                .filter(|_| shading_mode == ShadingMode::Shaded && self.ssr_settings.enabled)
         {
             let frame = ssr.prepare(
                 device,
@@ -3160,12 +4017,12 @@ impl SceneRenderer {
                 &self.ssr_settings,
             );
             if frame.is_some() {
-                (frame, &*sky, &*mesh)
+                (frame, &*sky, if depth_first { &*known } else { &*mesh })
             } else {
-                (None, &self.sky_pipeline, &self.pipeline)
+                (None, &self.sky_pipeline, plain_mesh)
             }
         } else {
-            (None, &self.sky_pipeline, &self.pipeline)
+            (None, &self.sky_pipeline, plain_mesh)
         };
         let single = [Some(wgpu::RenderPassColorAttachment {
             view: opaque_view,
@@ -3180,13 +4037,59 @@ impl SceneRenderer {
             .as_ref()
             .map(|frame| frame.color_attachments(clear));
         let color_attachments: &[_] = mrt.as_ref().map_or(&single[..], |v| &v[..]);
+        let issue = |pass: &mut wgpu::RenderPass<'_>, ordinal: usize, draw: &PreparedDraw| {
+            if let Some(ranges) = &draw.visible_clusters {
+                // CPU-tested single-instance subset. Existing indirect draws bind
+                // a compacted instance slice, so restore the full source stream.
+                if !ranges.is_empty() {
+                    pass.set_vertex_buffer(1, instance_buffer.slice(..));
+                    for range in ranges {
+                        pass.draw_indexed(range.clone(), 0, draw.start..draw.start + draw.count);
+                    }
+                }
+            } else if let Some(c) = &culled {
+                c.draw_indexed(pass, ordinal)
+            } else {
+                pass.draw_indexed(draw.range.clone(), 0, draw.start..draw.start + draw.count);
+            }
+        };
+        if depth_first {
+            let mut pass = profile.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Cairn scene depth"),
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.set_vertex_buffer(1, instance_buffer.slice(..));
+            for (ordinal, draw) in prepared.iter().enumerate().filter(|(_, d)| !d.foliage) {
+                pass.set_pipeline(&self.depth_pipelines[draw.cutout as usize]);
+                if draw.cutout {
+                    pass.set_bind_group(2, &draw.bindings, &[]);
+                }
+                pass.set_vertex_buffer(0, draw.vertices.slice(..));
+                pass.set_vertex_buffer(2, draw.uv.slice(..));
+                pass.set_index_buffer(draw.indices.slice(..), draw.format);
+                issue(&mut pass, ordinal, draw);
+            }
+        }
         let mut pass = profile.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Cairn 3D Scene Pass"),
             color_attachments,
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth_view,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
+                    load: if depth_first {
+                        wgpu::LoadOp::Load
+                    } else {
+                        wgpu::LoadOp::Clear(1.0)
+                    },
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
@@ -3270,24 +4173,7 @@ impl SceneRenderer {
                 pass.set_vertex_buffer(2, draw.uv.slice(..));
                 pass.set_vertex_buffer(0, draw.vertices.slice(..));
                 pass.set_index_buffer(draw.indices.slice(..), draw.format);
-                if let Some(ranges) = &draw.visible_clusters {
-                    // CPU-tested single-instance subset. Existing indirect draws bind
-                    // a compacted instance slice, so restore the full source stream.
-                    if !ranges.is_empty() {
-                        pass.set_vertex_buffer(1, instance_buffer.slice(..));
-                        for range in ranges {
-                            pass.draw_indexed(
-                                range.clone(),
-                                0,
-                                draw.start..draw.start + draw.count,
-                            );
-                        }
-                    }
-                } else if let Some(c) = &culled {
-                    c.draw_indexed(&mut pass, ordinal)
-                } else {
-                    pass.draw_indexed(draw.range.clone(), 0, draw.start..draw.start + draw.count);
-                }
+                issue(&mut pass, ordinal, draw);
             }
         }
 
@@ -3363,7 +4249,15 @@ impl SceneRenderer {
         if !blend_late {
             blend(encoder, opaque_view);
         }
-        if let Some(f) = temporal_frame {
+        // Clouds, water and mist belong to the picture that is antialiased, if it is soft.
+        let mut resolve = temporal_frame;
+        let composed = match &resolve {
+            Some(f) if soft_temporal => f.scene_view().clone(),
+            _ => scene_view.clone(),
+        };
+        let composed = &composed;
+        let mut antialias = |encoder: &mut wgpu::CommandEncoder| {
+            let Some(f) = resolve.take() else { return };
             let draws: Vec<_> = prepared
                 .iter()
                 .map(|d| crate::next_08_temporal_aa::MotionDraw {
@@ -3385,13 +4279,56 @@ impl SceneRenderer {
                     draws: &draws,
                 }),
             );
+        };
+        if !soft_temporal {
+            antialias(encoder);
         }
         if !project_only && let (Some(frame), Some(clouds)) = (&cloud_frame, &mut self.clouds) {
             if frame.distant(camera, aspect) {
-                clouds.distant_sky(device, encoder, scene_view, depth_view);
+                clouds.distant_sky(device, encoder, composed, depth_view);
             } else {
-                clouds.compose(device, encoder, scene_view, depth_view, None);
+                clouds.compose(device, encoder, composed, depth_view, None);
             }
+        }
+        if let (Some(m), Some(vp), Some(s)) = (
+            mirror.as_ref().filter(|m| m.wet),
+            mirrored_vp,
+            &self.planar_surface,
+        ) {
+            self.plane_mirror
+                .get_or_insert_with(|| crate::scene_mirror::Mirror::new(device))
+                .record(
+                    (device, queue),
+                    encoder,
+                    [composed, depth_view, &s.color],
+                    &cam_uniform,
+                    vp,
+                    m,
+                );
+        }
+        if let Some(leaves) = &self.falling_leaves {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Cairn falling leaves"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: composed,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            leaves.draw(&mut pass, &self.camera_bind_group, &self.shadow_bind_group);
         }
         let local_mist = self.volume_enabled
             || scene.entities.iter().any(|e| {
@@ -3411,7 +4348,13 @@ impl SceneRenderer {
                 vl::scene_shapes(scene),
                 [width, height],
                 budget,
-            ) {
+            )
+            .map(|f| {
+                let fog = scene
+                    .forest
+                    .map_or(0.0, |s| s.bounded().rain * s.bounded().mist);
+                f.with_density(1.0 + 1.5 * fog)
+            }) {
                 if self.volume_lights.is_none() {
                     self.volume_lights = if let Some(local) = &self.local_shadows {
                         let mut e = local.entries().to_vec();
@@ -3429,7 +4372,7 @@ impl SceneRenderer {
                     };
                 }
                 if let Some(v) = &mut self.volume_lights {
-                    let _ = v.record(device, queue, encoder, scene_view, depth_view, &frame);
+                    let _ = v.record(device, queue, encoder, composed, depth_view, &frame);
                 }
             }
         } else {
@@ -3441,11 +4384,11 @@ impl SceneRenderer {
         // shaders when the river enters the frustum again.
         if (water_marker.is_none() || hidden_river)
             && shading_mode == ShadingMode::Shaded
-            && scene.forest.is_some_and(|f| f.river)
+            && scene.forest.is_some_and(|f| f.has_river())
         {
             self.water_pipelines.prepare_river(
                 device,
-                scene_view.texture().format(),
+                composed.texture().format(),
                 self.planar_enabled && camera.position.y > cairn_scene::forest::RIVER_LEVEL + 0.02,
             );
         }
@@ -3498,7 +4441,7 @@ impl SceneRenderer {
             rain_surface = Some(water_uniform);
         }
         if let Some(water_uniform) = rain_surface.as_ref().filter(|_| !hidden_river) {
-            let hdr = scene_view.texture();
+            let hdr = composed.texture();
             // An authored marker can replace the river on the same attachments.
             // Drop the bindings to the previous forest on that transition.
             let river = authored_water.is_none();
@@ -3526,13 +4469,16 @@ impl SceneRenderer {
             }
             let pass = &self.water.as_ref().expect("water pass initialized").2;
             pass.update(queue, water_uniform);
-            pass.record(encoder, scene_view);
+            pass.record(encoder, composed);
         } else {
             // Release snapshot and old depth view outside authored water scenes.
             self.water = None;
         }
         if blend_late {
-            blend(encoder, scene_view);
+            blend(encoder, composed);
+        }
+        if soft_temporal {
+            antialias(encoder);
         }
         if let Some(forest) = &self.forest
             && shading_mode == ShadingMode::Shaded
@@ -3657,7 +4603,9 @@ impl SceneRenderer {
             self.particle_ids.clear();
             self.particle_time = None;
         }
-        if let (Some(m), Some(vp), Some(s)) = (&mirror, mirrored_vp, &self.planar_surface) {
+        if mirror.as_ref().is_some_and(|m| m.wet) {
+            // Already composed below the fallen leaves.
+        } else if let (Some(m), Some(vp), Some(s)) = (&mirror, mirrored_vp, &self.planar_surface) {
             self.plane_mirror
                 .get_or_insert_with(|| crate::scene_mirror::Mirror::new(device))
                 .record(
@@ -3670,6 +4618,11 @@ impl SceneRenderer {
                 );
         } else {
             self.plane_mirror = None;
+        }
+        if self.path_frame
+            && let Some(tracer) = &self.path_tracer
+        {
+            tracer.compose(encoder, scene_view, depth_view);
         }
         let lens_scene_view = scene_view.clone();
         let optical_hdr = scene_view.texture().clone();
@@ -3858,7 +4811,7 @@ impl SceneRenderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.grid_pipeline);
-            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.set_bind_group(0, &self.steady_camera.1, &[]);
             pass.draw(0..3, 0..1);
         }
         self.scene_frame_cache = frame_cache;
@@ -3916,6 +4869,10 @@ impl SceneRenderer {
         self.offline_probes = true;
         let live_phase = self.water_time_override;
         self.water_time_override = Some(live_phase.unwrap_or(0.0));
+        let traced = match shading_mode {
+            ShadingMode::PathTraced => self.trace_still(device, queue, [w, h], camera, scene),
+            _ => Ok(()),
+        };
         self.render_to_view_with_mode(
             device,
             queue,
@@ -3930,6 +4887,7 @@ impl SceneRenderer {
         );
         self.water_time_override = live_phase;
         self.offline_probes = live_probes;
+        traced?;
         let copy = crate::capture_readback::Copy::encode(device, &mut encoder, view.texture());
         frame.submit([encoder.finish()]);
         self.capture_pool = Some(pool);

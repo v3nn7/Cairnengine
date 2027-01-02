@@ -15,8 +15,8 @@ const HEADER: f32 = 30.0;
 const ROW: f32 = 24.0;
 const FLOAT: u32 = im_col32(90, 200, 239, 255);
 const FLOW: u32 = im_col32(242, 183, 90, 255);
-const MUTED: u32 = im_col32(167, 180, 199, 255);
-const TEXT: u32 = im_col32(232, 237, 246, 255);
+const MUTED: u32 = im_col32(181, 181, 187, 255);
+const TEXT: u32 = im_col32(237, 237, 243, 255);
 const ERROR: u32 = im_col32(255, 112, 103, 255);
 const SELECTED: u32 = im_col32(127, 226, 175, 255);
 

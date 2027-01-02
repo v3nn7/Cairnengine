@@ -207,6 +207,83 @@ pub struct GltfMaterial {
     pub alpha_cutoff: f32,
     #[serde(default)]
     pub double_sided: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emissive_texture: Option<GltfTextureInfo>,
+    #[serde(default)]
+    pub extensions: GltfMaterialExtensions,
+}
+
+/// Material extensions with an effect on rendering.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GltfMaterialExtensions {
+    #[serde(rename = "KHR_materials_emissive_strength")]
+    pub emissive_strength: Option<GltfEmissiveStrength>,
+    #[serde(rename = "KHR_materials_diffuse_transmission")]
+    pub diffuse_transmission: Option<GltfDiffuseTransmission>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GltfEmissiveStrength {
+    #[serde(default = "default_unit_factor")]
+    pub emissive_strength: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GltfDiffuseTransmission {
+    #[serde(default)]
+    pub diffuse_transmission_factor: f32,
+    #[serde(default = "default_white")]
+    pub diffuse_transmission_color_factor: [f32; 3],
+    #[serde(default)]
+    pub diffuse_transmission_texture: Option<GltfTextureInfo>,
+    #[serde(default)]
+    pub diffuse_transmission_color_texture: Option<GltfTextureInfo>,
+}
+
+fn default_white() -> [f32; 3] {
+    [1.0; 3]
+}
+
+impl GltfMaterial {
+    /// Emitted radiance. Zero with an emissive texture, which would mask it.
+    pub fn emission(&self) -> [f32; 3] {
+        let strength = self
+            .extensions
+            .emissive_strength
+            .as_ref()
+            .map_or(1.0, |e| e.emissive_strength);
+        let strength = if self.emissive_texture.is_some() || !strength.is_finite() {
+            0.0
+        } else {
+            strength.max(0.0)
+        };
+        self.emissive_factor.map(|v| {
+            if v.is_finite() {
+                v.max(0.0) * strength
+            } else {
+                0.0
+            }
+        })
+    }
+
+    /// Color and share of light passing through a thin surface.
+    pub fn transmission(&self) -> [f32; 4] {
+        let Some(t) = &self.extensions.diffuse_transmission else {
+            return [0.0; 4];
+        };
+        let unit = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        let [r, g, b] = t.diffuse_transmission_color_factor.map(unit);
+        [r, g, b, unit(t.diffuse_transmission_factor)]
+    }
 }
 
 impl Default for GltfMaterial {
@@ -219,6 +296,8 @@ impl Default for GltfMaterial {
             alpha_mode: GltfAlphaMode::Opaque,
             alpha_cutoff: default_alpha_cutoff(),
             double_sided: false,
+            emissive_texture: None,
+            extensions: Default::default(),
         }
     }
 }

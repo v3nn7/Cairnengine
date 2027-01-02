@@ -51,14 +51,17 @@ impl VolumePass {
         };
         let shader_source = visibility.map(|(recv, _)| {
             let mut s = VOLUME_WGSL
-                .replace("fn vl_integrate(lamp:", "fn vl_integrate(slot:u32,lamp:")
+                .replace(
+                    "fn vl_integrate(source:",
+                    "fn vl_integrate(slot:u32,source:",
+                )
                 .replace(
                     "vl_integrate(vl.lamps[in.slot]",
                     "vl_integrate(in.slot,vl.lamps[in.slot]",
                 )
                 .replace(
-                    "let weight = cone * window",
-                    "let weight = vl_visibility(slot,from_light) * cone * window",
+                    "let weight = lit * cone * window",
+                    "let weight = vl_visibility(slot,from_plate) * lit * cone * window",
                 );
             s.push_str(recv);
             s.push_str(

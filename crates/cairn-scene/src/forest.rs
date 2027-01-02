@@ -1,6 +1,8 @@
 //! A reproducible landscape shared by rendering and the walking controller.
 use serde::{Deserialize, Serialize};
 
+pub mod highland;
+
 pub const HALF_SIZE: i32 = 384;
 pub const STEP: i32 = 2;
 /// Subdivisions per metre only at the wet edge. All coordinates passed
@@ -18,9 +20,43 @@ pub fn bank(x: f32, z: f32) -> f32 {
     (x - river_center(z)).abs() + ((z.abs() - 145.).max(0.) * 0.65)
 }
 
+/// Overall shape of the landscape.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Landform {
+    /// Woodland around a clearing, optionally with a river.
+    #[default]
+    Woodland,
+    /// Hillside meadow above a gorge with a rock wall and distant hills.
+    Highland,
+}
+impl Landform {
+    fn is_woodland(&self) -> bool {
+        *self == Self::Woodland
+    }
+}
+
+/// Level ground without plants, for a road, a house or a parked car.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Clearing {
+    /// Middle on the X and Z axes in meters.
+    pub center: [f32; 2],
+    pub half_size: [f32; 2],
+}
+impl Clearing {
+    /// Width of the slope back to the natural terrain.
+    const MARGIN: f32 = 5.;
+    /// Distance outside the rectangle, zero inside.
+    pub fn distance(self, x: f32, z: f32) -> f32 {
+        let d = |v: f32, i: usize| ((v - self.center[i]).abs() - self.half_size[i]).max(0.);
+        d(x, 0).hypot(d(z, 1))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ForestSettings {
+    #[serde(skip_serializing_if = "Landform::is_woodland")]
+    pub landform: Landform,
     pub seed: u32,
     pub density: f32,
     pub relief: f32,
@@ -34,6 +70,8 @@ pub struct ForestSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud_cover: Option<f32>,
     pub river: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clearing: Option<Clearing>,
     /// Distant scenery beyond the simulated terrain. Legacy scenes opt in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub horizon: bool,
@@ -41,6 +79,7 @@ pub struct ForestSettings {
 impl Default for ForestSettings {
     fn default() -> Self {
         Self {
+            landform: Landform::Woodland,
             seed: 31415,
             density: 0.83,
             relief: 1.,
@@ -51,6 +90,7 @@ impl Default for ForestSettings {
             mist: 1.,
             cloud_cover: None,
             river: true,
+            clearing: None,
             horizon: false,
         }
     }
@@ -67,7 +107,33 @@ impl ForestSettings {
             mist: safe(self.mist, 0., 2.),
             cloud_cover: self.cloud_cover.map(|v| safe(v, 0., 1.)),
             view_distance: safe(self.view_distance, 48., 500.),
+            river: self.has_river(),
+            clearing: self.clearing.filter(|c| {
+                c.center.iter().chain(&c.half_size).all(|v| v.is_finite())
+                    && c.half_size.iter().all(|v| (0.5..=100.).contains(v))
+            }),
+            // The far side of the gorge belongs to the landform itself.
+            horizon: self.horizon || self.landform == Landform::Highland,
             ..self
+        }
+    }
+    /// The river is carved into the woodland only.
+    pub fn has_river(self) -> bool {
+        self.river && self.landform == Landform::Woodland
+    }
+    /// A ready-to-use open landscape.
+    pub fn highland() -> Self {
+        Self {
+            landform: Landform::Highland,
+            density: 1.,
+            understory: 1.,
+            view_distance: 430.,
+            wind: 0.5,
+            mist: 0.35,
+            cloud_cover: Some(0.4),
+            river: false,
+            horizon: true,
+            ..Self::default()
         }
     }
     pub fn rain_cloud_cover(self) -> f32 {
@@ -101,8 +167,28 @@ impl ForestSettings {
         let t = (0.5 + (0.69 * broad + 0.31 * narrow + 0.126 * inner - 0.537) * 3.65).clamp(0., 1.);
         t * t * (3. - 2. * t)
     }
+    /// Whether plants with the given reach must stay away from here.
+    pub fn is_cleared(self, x: f32, z: f32, reach: f32) -> bool {
+        self.clearing.is_some_and(|c| c.distance(x, z) < reach)
+    }
     /// Grid corner in metres. The central clearing is at elevation zero.
     pub fn elevation(self, x: f32, z: f32) -> f32 {
+        let natural = self.natural_elevation(x, z);
+        let Some(c) = self.clearing else {
+            return natural;
+        };
+        let d = c.distance(x, z);
+        if d >= Clearing::MARGIN {
+            return natural;
+        }
+        let t = d / Clearing::MARGIN;
+        let level = self.natural_elevation(c.center[0], c.center[1]);
+        level + (natural - level) * t * t * (3. - 2. * t)
+    }
+    fn natural_elevation(self, x: f32, z: f32) -> f32 {
+        if self.landform == Landform::Highland {
+            return highland::height(self.seed, x, z) * self.relief.min(1.1);
+        }
         let d = (x * x + z * z).sqrt();
         let k = (d / 92.).min(1.);
         let ridge = 15. * (x * 0.026 + z * 0.017).sin()
@@ -227,10 +313,14 @@ impl ForestSettings {
 
     /// Same diagonal and interpolation as the terrain index buffer.
     pub fn ground(self, x: f32, z: f32) -> f32 {
-        if x.abs().max(z.abs()) >= HALF_SIZE as f32 {
-            return 0.;
-        }
         let f = self.bounded();
+        if x.abs().max(z.abs()) >= HALF_SIZE as f32 {
+            return if f.landform == Landform::Highland {
+                f.elevation(x, z)
+            } else {
+                0.
+            };
+        }
         let (gx, gz) = (x.floor() as i32, z.floor() as i32);
         let (cx, cz) = (gx & !1, gz & !1);
         let refined = f.refined_patch(cx, cz);
@@ -264,6 +354,21 @@ impl ForestSettings {
         let rand = |salt| noise(ix, iz, self.seed ^ salt);
         let x = 4. * (ix as f32 + 0.09 + 0.82 * rand(1));
         let z = 4. * (iz as f32 + 0.09 + 0.82 * rand(2));
+        if self.is_cleared(x, z, 1.6) {
+            return None;
+        }
+        if self.landform == Landform::Highland {
+            if x.abs().max(z.abs()) >= HALF_SIZE as f32 || x.hypot(z) < 13. {
+                return None;
+            }
+            let cover = highland::cover(self.seed, x, z);
+            if rand(3) >= self.density * 0.93 * cover {
+                return None;
+            }
+            // Young trees at the margin, tall ones in the closed stand.
+            let height = (6.6 + 7.4 * rand(4)) * (0.48 + 0.52 * cover);
+            return Some([x, self.ground(x, z), z, height]);
+        }
         if x.abs().max(z.abs()) >= HALF_SIZE as f32
             || (x / 16.).powi(2) + ((z + 4.) / 23.).powi(2) < 1.
         {
@@ -323,6 +428,86 @@ mod tests {
         );
         for x in [-420., -384., -12., 51., 370., 384., 620.] {
             assert_eq!(legacy.ground(x, 15.), hills.ground(x, 15.));
+        }
+    }
+
+    #[test]
+    fn clearings_are_level_free_of_trees_and_leave_the_rest_unchanged() {
+        let natural = ForestSettings::default();
+        let f = ForestSettings {
+            clearing: Some(Clearing {
+                center: [-60., 40.],
+                half_size: [8., 5.],
+            }),
+            ..natural
+        };
+        let level = natural.ground(-60., 40.);
+        for (x, z) in [(-67., 36.), (-60., 40.), (-53., 44.)] {
+            assert!((f.ground(x, z) - level).abs() < 1e-4);
+        }
+        assert_eq!(f.ground(-40., 40.), natural.ground(-40., 40.));
+        for z in -40..40 {
+            for x in -40..40 {
+                match f.tree(x, z) {
+                    Some([x, _, z, _]) => assert!(!f.is_cleared(x, z, 1.6)),
+                    None => continue,
+                }
+            }
+        }
+        assert!(
+            serde_json::to_value(natural)
+                .unwrap()
+                .get("clearing")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn highland_is_optional_continuous_and_stays_in_the_encoded_height_range() {
+        let legacy: ForestSettings = serde_json::from_str("{}").unwrap();
+        assert!(legacy.landform == Landform::Woodland && legacy.has_river());
+        assert!(
+            serde_json::to_value(legacy)
+                .unwrap()
+                .get("landform")
+                .is_none()
+        );
+        let text = serde_json::to_string(&ForestSettings::highland()).unwrap();
+        for seed in [31415, 7, u32::MAX] {
+            let f = ForestSettings {
+                seed,
+                ..serde_json::from_str(&text).unwrap()
+            }
+            .bounded();
+            assert!(f.horizon && !f.river);
+            for i in 0..360 {
+                let (s, c) = (i as f32).to_radians().sin_cos();
+                let rim = HALF_SIZE as f32 / s.abs().max(c.abs());
+                // No step at the edge of the playable square, and no wall inside it.
+                let step = f.elevation(s * (rim - 0.5), c * (rim - 0.5))
+                    - f.elevation(s * (rim + 0.5), c * (rim + 0.5));
+                assert!(step.abs() < 1.5, "{seed} {i}: {step}");
+                let scarp = highland::scarp(seed, s * rim, c * rim);
+                assert!(scarp.foot > rim + 8. && scarp.top > scarp.foot + 4.);
+                let at = |r: f32| highland::height(seed, s * r, c * r);
+                for r in [scarp.foot, scarp.top] {
+                    assert!((at(r - 0.01) - at(r + 0.01)).abs() < 0.3);
+                }
+            }
+            for z in (-380..=380).step_by(20) {
+                for x in (-380..=380).step_by(20) {
+                    let y = f.ground(x as f32, z as f32);
+                    assert!((-95.0..60.).contains(&y), "{x} {z}: {y}");
+                    assert!((0.0..=1.).contains(&highland::cover(seed, x as f32, z as f32)));
+                }
+            }
+            // The rock wall is high and steep in front of the meadow.
+            let s = highland::scarp(seed, 0., -500.);
+            let drop = highland::height(seed, 0., -s.top) - highland::height(seed, 0., -s.foot);
+            assert!(
+                s.rock == 1. && drop > 1.6 * (s.top - s.foot),
+                "{drop} {s:?}"
+            );
         }
     }
 

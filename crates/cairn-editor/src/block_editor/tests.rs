@@ -95,19 +95,20 @@ impl Bench {
         self.editor.scroll = 0.0;
         self.frame();
         let scene = Scene::new(&self.ctx.fonts);
-        let mut y = 12.0;
+        let mut y = SHELF_TOP / SHELF;
         for &other in Op::ALL.iter().filter(|o| o.spec().category == category) {
             if other == op {
                 break;
             }
-            y += scene.size(&Block::new(other)).y + 12.0;
+            y += scene.size(&Block::new(other)).y + SHELF_GAP;
         }
         let hat = if op.spec().shape == Shape::Hat {
-            14.0
+            skin::HAT
         } else {
             0.0
         };
-        self.canvas + Vec2::new(CATEGORIES + 12.0 + 5.0, y + 9.0 + hat)
+        let at = Vec2::new(SHELF_X / SHELF + 5.0, y + 9.0 + hat) * SHELF;
+        self.canvas + Vec2::new(CATEGORIES, 0.0) + at
     }
     fn ops(&self, stack: usize) -> Vec<Op> {
         self.blocks.stacks[stack]
@@ -222,7 +223,7 @@ fn clicks_search_and_shortcuts_build_without_dragging() {
     b.editor.search = "turn degrees".into();
     assert_eq!(b.editor.shelf_ops(), [Op::Turn]);
     b.frame();
-    b.click(b.canvas + Vec2::new(CATEGORIES + 17.0, 21.0));
+    b.click(b.canvas + Vec2::new(CATEGORIES + SHELF_X + 5.0, SHELF_TOP + 9.0));
     assert_eq!(b.ops(0), [Op::WhenStart, Op::Forever]);
     assert_eq!(b.blocks.stacks[0].blocks[1].body[0].op, Op::Turn);
 

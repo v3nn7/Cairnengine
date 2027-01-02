@@ -16,7 +16,7 @@ Every field in the inspector is live:
 | Color grading | Temperature, tint, saturation, contrast, hue shift, lift, gamma, gain, color filter |
 | Bloom and flare | HDR bloom strength, threshold and spread, sun lens flare |
 | Depth of field | Blur strength, focus distance, sharp range |
-| Lens and film | Camera motion blur, vignette, chromatic aberration, lens distortion, film grain, sharpen, ambient occlusion |
+| Lens and film | Camera motion blur, vignette, chromatic aberration, lens distortion, film grain, sharpen, ambient occlusion, optional neural ambient occlusion (NNAO) |
 
 New fields are neutral by default, so older scenes keep their look. The scene markers Bloom, Auto Exposure, Contrast Sharpen and Lens Flare still work; a marker and a volume can both turn an effect on. The tone curve and auto exposure switch at half weight, everything else blends. Debug shading is unaffected.
 

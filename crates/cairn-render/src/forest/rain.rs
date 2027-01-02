@@ -1,18 +1,29 @@
 //! Streaks and short-lived ballistic spray share one depth-tested pass.
+use crate::cover::{Grid, OPEN};
 use crate::experimental_water::WaterUniform;
 use bytemuck::Zeroable;
+use glam::{Vec2, Vec3};
 use wgpu::{BindGroupEntry as Entry, BindingResource as Resource};
 
-pub(super) struct Rain {
+pub(crate) struct Rain {
     pipeline: wgpu::RenderPipeline,
     shadow: wgpu::BindGroup,
     water: wgpu::Buffer,
+    cover: wgpu::Texture,
+    /// Fingerprint of the objects in `cover`. Zero: none.
+    covered: u64,
 }
 
 // The second draw enumerates two nested grids, four quads per site.
 // Keep the first instance beyond the highest possible free-falling drop.
 const SPRAY_START: u32 = 100_000;
 const SPRAY_COUNT: u32 = (40 * 40 + 60 * 60) * 4;
+/// Bursting drops on objects follow the spray, three quads each.
+const BURST_START: u32 = 200_000;
+const BURST_COUNT: u32 = 4200 * 3;
+/// Cells of the map of objects around the viewer.
+const COVER_SIDE: usize = 320;
+const COVER_CELL: f32 = 0.11;
 
 impl Rain {
     pub fn new(
@@ -51,6 +62,14 @@ impl Rain {
                 ),
                 binding(crate::next_05_cascade_shadow::BINDING, uniform),
                 binding(17, uniform),
+                binding(
+                    18,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
             ],
         });
         let water = d.create_buffer(&wgpu::BufferDescriptor {
@@ -58,6 +77,20 @@ impl Rain {
             size: size_of::<WaterUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
+        });
+        let cover = d.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Objects below the rain"),
+            size: wgpu::Extent3d {
+                width: COVER_SIDE as u32,
+                height: COVER_SIDE as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
         });
         let shadow = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Sunlit rain"),
@@ -78,6 +111,10 @@ impl Rain {
                 Entry {
                     binding: 17,
                     resource: water.as_entire_binding(),
+                },
+                Entry {
+                    binding: 18,
+                    resource: Resource::TextureView(&cover.create_view(&Default::default())),
                 },
             ],
         });
@@ -124,7 +161,43 @@ impl Rain {
             pipeline,
             shadow,
             water,
+            cover,
+            covered: 0,
         }
+    }
+
+    /// The part of the scene whose objects stop the rain, in steps of a meter.
+    pub fn grid(eye: Vec3) -> Grid {
+        Grid {
+            center: Vec2::new(eye.x, eye.z).round(),
+            cell: Vec2::splat(COVER_CELL),
+            side: COVER_SIDE,
+            top: f32::MAX,
+        }
+    }
+
+    /// Updates the map if `key` is new. `fill` raises the cells that an object covers.
+    pub fn shelter(
+        &mut self,
+        queue: &wgpu::Queue,
+        grid: &Grid,
+        key: u64,
+        fill: impl FnOnce(&mut [f32]),
+    ) {
+        let key = key.max(1);
+        if self.covered == key {
+            return;
+        }
+        self.covered = key;
+        let mut map = vec![OPEN; COVER_SIDE * COVER_SIDE];
+        fill(&mut map);
+        map[..4].copy_from_slice(&[grid.center.x, grid.center.y, COVER_CELL, COVER_SIDE as f32]);
+        let layout = wgpu::TexelCopyBufferLayout {
+            bytes_per_row: Some(4 * COVER_SIDE as u32),
+            ..Default::default()
+        };
+        let data = bytemuck::cast_slice(&map);
+        queue.write_texture(self.cover.as_image_copy(), data, layout, self.cover.size());
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -173,6 +246,10 @@ impl Rain {
         pass.draw(0..4, 0..count);
         if surface.is_some() && spray {
             pass.draw(0..4, SPRAY_START..SPRAY_START + SPRAY_COUNT);
+        }
+        if self.covered > 0 {
+            let count = (BURST_COUNT as f32 * rain.min(1.0)) as u32;
+            pass.draw(0..4, BURST_START..BURST_START + count);
         }
     }
 }

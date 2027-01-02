@@ -150,10 +150,9 @@ impl<F: Fn(Vec3) -> Vec3> TriangleScene<F> {
         }
     }
 
-    fn query(&self, p: Vec3, dir: Vec3, any_hit: bool) -> Option<Hit> {
+    fn query(&self, p: Vec3, dir: Vec3, mut far: f32, any_hit: bool) -> Option<Hit> {
         let inv_dir = dir.recip();
         let mut best = None;
-        let mut far = f32::INFINITY;
         let mut i = 0;
         while i < self.nodes.len() {
             let node = &self.nodes[i];
@@ -178,10 +177,13 @@ impl<F: Fn(Vec3) -> Vec3> TriangleScene<F> {
 
 impl<F: Fn(Vec3) -> Vec3> Scene for TriangleScene<F> {
     fn trace(&self, p: Vec3, dir: Vec3) -> Option<Hit> {
-        self.query(p, dir, false)
+        self.query(p, dir, f32::INFINITY, false)
     }
     fn occluded(&self, p: Vec3, dir: Vec3) -> bool {
-        self.query(p, dir, true).is_some()
+        self.query(p, dir, f32::INFINITY, true).is_some()
+    }
+    fn blocked(&self, p: Vec3, dir: Vec3, distance: f32) -> bool {
+        distance > 0.0 && self.query(p, dir, distance, true).is_some()
     }
     fn sky(&self, dir: Vec3) -> Vec3 {
         (self.sky)(dir)

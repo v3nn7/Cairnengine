@@ -189,8 +189,15 @@ fn movable(e: &Entity) -> bool {
     e.rigidbody.as_ref().is_some_and(|body| !body.is_kinematic)
 }
 
-fn candidate(e: &Entity) -> bool {
+/// A simplified stand-in that only light transport sees. One such entity replaces all drawn
+/// geometry in the bounce light, which makes scenes above the triangle limit possible.
+pub(crate) fn is_proxy(e: &Entity) -> bool {
+    e.tag.eq_ignore_ascii_case("GiProxy")
+}
+
+fn candidate(e: &Entity, proxies: bool) -> bool {
     e.visible
+        && is_proxy(e) == proxies
         && e.has_mesh_renderer
         && e.camera_component.is_none()
         && e.light.is_none()
@@ -257,8 +264,9 @@ pub(crate) fn geometry_revision(scene: &Scene, asset_epoch: u64) -> u64 {
         h.u64(u64::MAX);
         return h.0;
     };
+    let proxies = index.values().any(|e| e.visible && is_proxy(e));
     for (&id, &e) in &index {
-        if !candidate(e) {
+        if !candidate(e, proxies) {
             continue;
         }
         match chain(&index, e) {
@@ -347,8 +355,9 @@ pub(crate) fn world_triangles<'a>(
     let mut result = Vec::new();
     let mut total = 0usize;
     let (cube, cube_indices) = unit_cube_geometry();
+    let proxies = index.values().any(|e| e.visible && is_proxy(e));
     for &e in index.values() {
-        if !candidate(e) {
+        if !candidate(e, proxies) {
             continue;
         }
         let Some(nodes) = chain(&index, e)? else {
@@ -403,6 +412,24 @@ mod tests {
     }
     fn entity(id: u64) -> Entity {
         Entity::new(id, "geometry", Vec3::ZERO, MeshKind::Cube)
+    }
+
+    #[test]
+    fn a_proxy_replaces_all_drawn_geometry() {
+        let mut s = scene();
+        let mut drawn = entity(1);
+        drawn.mesh_path = Some("too-large.glb".into());
+        s.entities = vec![drawn, entity(2)];
+        // The unavailable model rejects the whole scene.
+        assert!(world_triangles(&s, |_| None).is_none());
+        let before = geometry_revision(&s, 0);
+        let mut proxy = entity(3);
+        proxy.tag = "GiProxy".into();
+        s.entities.push(proxy);
+        assert_eq!(world_triangles(&s, |_| None).unwrap().len(), 12);
+        assert_ne!(geometry_revision(&s, 0), before);
+        s.entities[2].visible = false;
+        assert!(world_triangles(&s, |_| None).is_none());
     }
 
     #[test]
@@ -487,6 +514,9 @@ mod tests {
             parts: vec![MeshPart {
                 indices: 0..3,
                 blend: false,
+                emission: [0.; 3],
+                transmission: [0.; 4],
+                cutoff: 0.,
                 material: GltfPbrMetallicRoughness {
                     base_color_factor: [0.8, 0.9, 0.4, 1.0],
                     metallic_factor: 0.25,

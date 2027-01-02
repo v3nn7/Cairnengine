@@ -1,0 +1,2585 @@
+{
+ "name": "Winter cabin",
+ "sun_direction": [
+  -0.78,
+  -0.34,
+  0.42
+ ],
+ "sun_color": [
+  5.9,
+  4.75,
+  3.5
+ ],
+ "ambient_color": [
+  0.05,
+  0.075,
+  0.13
+ ],
+ "sky_color": [
+  0.1,
+  0.18,
+  0.34
+ ],
+ "snow": {
+  "amount": 1.0,
+  "depth": 0.28,
+  "wind": 12.0
+ },
+ "clear_air": 0.55,
+ "next_id": 86,
+ "entities": [
+  {
+   "id": 1,
+   "name": "View",
+   "position": [
+    0,
+    1.259,
+    0
+   ],
+   "rotation_deg": [
+    -5.2,
+    -90,
+    0
+   ],
+   "scale": [
+    1,
+    1,
+    1
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "visible": true,
+   "has_mesh_renderer": false,
+   "camera_component": {
+    "is_main": true,
+    "near": 0.1,
+    "far": 2600,
+    "fov_deg": 46
+   }
+  },
+  {
+   "id": 2,
+   "name": "Hill",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "rotation_deg": [
+    0,
+    0.0,
+    0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/ground.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 3,
+   "name": "Distant hills",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "rotation_deg": [
+    0,
+    0.0,
+    0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/hills.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 4,
+   "name": "Cabin",
+   "position": [
+    12.2,
+    0.125,
+    -27.0
+   ],
+   "rotation_deg": [
+    0,
+    -60,
+    0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/cabin.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 5,
+   "name": "Boulder",
+   "position": [
+    -3.75,
+    -1.195,
+    -8.0
+   ],
+   "rotation_deg": [
+    0,
+    24,
+    0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/rock.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 6,
+   "name": "Small boulder",
+   "position": [
+    -8.1,
+    -0.518,
+    -9.4
+   ],
+   "rotation_deg": [
+    0,
+    140,
+    0
+   ],
+   "scale": [
+    0.45,
+    0.45,
+    0.45
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/rock.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 7,
+   "name": "Marker post",
+   "position": [
+    -1.72,
+    -1.086,
+    -3.9
+   ],
+   "rotation_deg": [
+    3.0,
+    20,
+    6.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/post.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 8,
+   "name": "Dry stalks",
+   "position": [
+    -1.25,
+    -0.954,
+    -4.9
+   ],
+   "rotation_deg": [
+    0,
+    170.8,
+    0
+   ],
+   "scale": [
+    1.0629890010629022,
+    1.0629890010629022,
+    1.0629890010629022
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/weed.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 9,
+   "name": "Dry stalks",
+   "position": [
+    -0.95,
+    -0.929,
+    -4.6
+   ],
+   "rotation_deg": [
+    0,
+    239.9,
+    0
+   ],
+   "scale": [
+    0.8570401411701472,
+    0.8570401411701472,
+    0.8570401411701472
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/weed.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 10,
+   "name": "Dry stalks",
+   "position": [
+    1.55,
+    -0.706,
+    -3.6
+   ],
+   "rotation_deg": [
+    0,
+    3.9,
+    0
+   ],
+   "scale": [
+    0.9499017968253458,
+    0.9499017968253458,
+    0.9499017968253458
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/weed.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 11,
+   "name": "Dry stalks",
+   "position": [
+    3.6,
+    -0.631,
+    -3.3
+   ],
+   "rotation_deg": [
+    0,
+    98.7,
+    0
+   ],
+   "scale": [
+    1.1241392208940335,
+    1.1241392208940335,
+    1.1241392208940335
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/weed.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 12,
+   "name": "Dry stalks",
+   "position": [
+    -1.1,
+    -0.943,
+    -5.3
+   ],
+   "rotation_deg": [
+    0,
+    248.6,
+    0
+   ],
+   "scale": [
+    1.0405828154910932,
+    1.0405828154910932,
+    1.0405828154910932
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/weed.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 13,
+   "name": "Spruce",
+   "position": [
+    3.0,
+    -0.359,
+    -11.5
+   ],
+   "rotation_deg": [
+    0,
+    200.9,
+    0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 14,
+   "name": "Spruce",
+   "position": [
+    8.6,
+    -0.628,
+    -9.6
+   ],
+   "rotation_deg": [
+    0,
+    238.1,
+    0
+   ],
+   "scale": [
+    1.02,
+    1.02,
+    1.02
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 15,
+   "name": "Spruce",
+   "position": [
+    7.6,
+    0.473,
+    -24.5
+   ],
+   "rotation_deg": [
+    0,
+    52.3,
+    0
+   ],
+   "scale": [
+    0.95,
+    0.95,
+    0.95
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 16,
+   "name": "Spruce",
+   "position": [
+    6.1,
+    0.803,
+    -27.5
+   ],
+   "rotation_deg": [
+    0,
+    158.4,
+    0
+   ],
+   "scale": [
+    1.35,
+    1.35,
+    1.35
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 17,
+   "name": "Spruce",
+   "position": [
+    -53.942,
+    -1.656,
+    -46.096
+   ],
+   "rotation_deg": [
+    0,
+    245.3,
+    0
+   ],
+   "scale": [
+    0.9630866892802228,
+    0.9630866892802228,
+    0.9630866892802228
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 18,
+   "name": "Spruce",
+   "position": [
+    26.523,
+    -1.735,
+    -47.615
+   ],
+   "rotation_deg": [
+    0,
+    32.8,
+    0
+   ],
+   "scale": [
+    1.044467615874395,
+    1.044467615874395,
+    1.044467615874395
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 19,
+   "name": "Spruce",
+   "position": [
+    40.245,
+    -7.137,
+    -81.136
+   ],
+   "rotation_deg": [
+    0,
+    349.7,
+    0
+   ],
+   "scale": [
+    0.851980979475323,
+    0.851980979475323,
+    0.851980979475323
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 20,
+   "name": "Spruce",
+   "position": [
+    33.259,
+    -2.662,
+    -53.952
+   ],
+   "rotation_deg": [
+    0,
+    199.9,
+    0
+   ],
+   "scale": [
+    0.8381164981480687,
+    0.8381164981480687,
+    0.8381164981480687
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 21,
+   "name": "Spruce",
+   "position": [
+    -52.971,
+    -1.638,
+    -50.946
+   ],
+   "rotation_deg": [
+    0,
+    171.6,
+    0
+   ],
+   "scale": [
+    0.7853699981621961,
+    0.7853699981621961,
+    0.7853699981621961
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 22,
+   "name": "Spruce",
+   "position": [
+    -58.707,
+    -2.232,
+    -43.694
+   ],
+   "rotation_deg": [
+    0,
+    351.5,
+    0
+   ],
+   "scale": [
+    0.9053462986832291,
+    0.9053462986832291,
+    0.9053462986832291
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 23,
+   "name": "Spruce",
+   "position": [
+    -23.515,
+    -0.759,
+    -65.849
+   ],
+   "rotation_deg": [
+    0,
+    242.6,
+    0
+   ],
+   "scale": [
+    0.668947932485658,
+    0.668947932485658,
+    0.668947932485658
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 24,
+   "name": "Spruce",
+   "position": [
+    -36.623,
+    -1.408,
+    -65.837
+   ],
+   "rotation_deg": [
+    0,
+    10.1,
+    0
+   ],
+   "scale": [
+    0.9737040758833728,
+    0.9737040758833728,
+    0.9737040758833728
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 25,
+   "name": "Spruce",
+   "position": [
+    -15.543,
+    0.842,
+    -56.341
+   ],
+   "rotation_deg": [
+    0,
+    243.2,
+    0
+   ],
+   "scale": [
+    0.638697894788875,
+    0.638697894788875,
+    0.638697894788875
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 26,
+   "name": "Spruce",
+   "position": [
+    -39.924,
+    0.028,
+    -50.955
+   ],
+   "rotation_deg": [
+    0,
+    64.1,
+    0
+   ],
+   "scale": [
+    0.9192350821027786,
+    0.9192350821027786,
+    0.9192350821027786
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 27,
+   "name": "Spruce",
+   "position": [
+    -58.021,
+    -4.232,
+    -71.131
+   ],
+   "rotation_deg": [
+    0,
+    216.7,
+    0
+   ],
+   "scale": [
+    0.9321268322496511,
+    0.9321268322496511,
+    0.9321268322496511
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 28,
+   "name": "Spruce",
+   "position": [
+    -6.486,
+    -0.635,
+    -65.533
+   ],
+   "rotation_deg": [
+    0,
+    101.5,
+    0
+   ],
+   "scale": [
+    0.8247928462154235,
+    0.8247928462154235,
+    0.8247928462154235
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 29,
+   "name": "Spruce",
+   "position": [
+    41.545,
+    -4.052,
+    -58.658
+   ],
+   "rotation_deg": [
+    0,
+    167.3,
+    0
+   ],
+   "scale": [
+    0.8560083364442206,
+    0.8560083364442206,
+    0.8560083364442206
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 30,
+   "name": "Spruce",
+   "position": [
+    -42.355,
+    0.085,
+    -41.247
+   ],
+   "rotation_deg": [
+    0,
+    328.3,
+    0
+   ],
+   "scale": [
+    0.6228699283861383,
+    0.6228699283861383,
+    0.6228699283861383
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 31,
+   "name": "Spruce",
+   "position": [
+    -33.029,
+    1.172,
+    -40.989
+   ],
+   "rotation_deg": [
+    0,
+    64.6,
+    0
+   ],
+   "scale": [
+    0.9618267575927886,
+    0.9618267575927886,
+    0.9618267575927886
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 32,
+   "name": "Spruce",
+   "position": [
+    -7.848,
+    -1.991,
+    -72.899
+   ],
+   "rotation_deg": [
+    0,
+    354.2,
+    0
+   ],
+   "scale": [
+    1.049352908395393,
+    1.049352908395393,
+    1.049352908395393
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 33,
+   "name": "Spruce",
+   "position": [
+    -7.611,
+    -4.743,
+    -86.542
+   ],
+   "rotation_deg": [
+    0,
+    317.5,
+    0
+   ],
+   "scale": [
+    0.9074926333706106,
+    0.9074926333706106,
+    0.9074926333706106
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 34,
+   "name": "Spruce",
+   "position": [
+    -31.82,
+    -3.907,
+    -80.795
+   ],
+   "rotation_deg": [
+    0,
+    176.3,
+    0
+   ],
+   "scale": [
+    0.7721068357151118,
+    0.7721068357151118,
+    0.7721068357151118
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 35,
+   "name": "Spruce",
+   "position": [
+    11.929,
+    -0.851,
+    -60.865
+   ],
+   "rotation_deg": [
+    0,
+    161.6,
+    0
+   ],
+   "scale": [
+    0.8852600717951575,
+    0.8852600717951575,
+    0.8852600717951575
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 36,
+   "name": "Spruce",
+   "position": [
+    -57.032,
+    -3.664,
+    -67.87
+   ],
+   "rotation_deg": [
+    0,
+    253.7,
+    0
+   ],
+   "scale": [
+    0.712049887594754,
+    0.712049887594754,
+    0.712049887594754
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 37,
+   "name": "Spruce",
+   "position": [
+    -31.218,
+    -2.226,
+    -72.449
+   ],
+   "rotation_deg": [
+    0,
+    249.9,
+    0
+   ],
+   "scale": [
+    0.6766446793075565,
+    0.6766446793075565,
+    0.6766446793075565
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 38,
+   "name": "Spruce",
+   "position": [
+    33.735,
+    -3.412,
+    -62.36
+   ],
+   "rotation_deg": [
+    0,
+    72.1,
+    0
+   ],
+   "scale": [
+    0.8228614089725564,
+    0.8228614089725564,
+    0.8228614089725564
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 39,
+   "name": "Spruce",
+   "position": [
+    -55.651,
+    -2.073,
+    -53.218
+   ],
+   "rotation_deg": [
+    0,
+    273.8,
+    0
+   ],
+   "scale": [
+    0.799591996784549,
+    0.799591996784549,
+    0.799591996784549
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 40,
+   "name": "Spruce",
+   "position": [
+    23.237,
+    -1.25,
+    -52.61
+   ],
+   "rotation_deg": [
+    0,
+    352.8,
+    0
+   ],
+   "scale": [
+    0.8943672775954692,
+    0.8943672775954692,
+    0.8943672775954692
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 41,
+   "name": "Spruce",
+   "position": [
+    -20.416,
+    -2.984,
+    -78.184
+   ],
+   "rotation_deg": [
+    0,
+    325.4,
+    0
+   ],
+   "scale": [
+    0.9630244506620633,
+    0.9630244506620633,
+    0.9630244506620633
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 42,
+   "name": "Spruce",
+   "position": [
+    -4.227,
+    2.248,
+    -39.864
+   ],
+   "rotation_deg": [
+    0,
+    285.3,
+    0
+   ],
+   "scale": [
+    0.9254220035065917,
+    0.9254220035065917,
+    0.9254220035065917
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 43,
+   "name": "Spruce",
+   "position": [
+    -41.595,
+    -2.777,
+    -71.487
+   ],
+   "rotation_deg": [
+    0,
+    224.0,
+    0
+   ],
+   "scale": [
+    0.6736297927880528,
+    0.6736297927880528,
+    0.6736297927880528
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 44,
+   "name": "Spruce",
+   "position": [
+    -4.3,
+    2.164,
+    -45.262
+   ],
+   "rotation_deg": [
+    0,
+    209.0,
+    0
+   ],
+   "scale": [
+    0.650844821966882,
+    0.650844821966882,
+    0.650844821966882
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 45,
+   "name": "Spruce",
+   "position": [
+    -23.578,
+    -4.09,
+    -82.976
+   ],
+   "rotation_deg": [
+    0,
+    51.1,
+    0
+   ],
+   "scale": [
+    0.6589311191432802,
+    0.6589311191432802,
+    0.6589311191432802
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 46,
+   "name": "Spruce",
+   "position": [
+    -28.252,
+    1.5,
+    -45.558
+   ],
+   "rotation_deg": [
+    0,
+    131.6,
+    0
+   ],
+   "scale": [
+    0.6327883248771543,
+    0.6327883248771543,
+    0.6327883248771543
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 47,
+   "name": "Spruce",
+   "position": [
+    -9.315,
+    0.105,
+    -60.935
+   ],
+   "rotation_deg": [
+    0,
+    20.4,
+    0
+   ],
+   "scale": [
+    0.8755099481846689,
+    0.8755099481846689,
+    0.8755099481846689
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 48,
+   "name": "Spruce",
+   "position": [
+    -12.649,
+    2.118,
+    -34.059
+   ],
+   "rotation_deg": [
+    0,
+    339.8,
+    0
+   ],
+   "scale": [
+    0.6233215001558351,
+    0.6233215001558351,
+    0.6233215001558351
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 49,
+   "name": "Spruce",
+   "position": [
+    -23.086,
+    -1.689,
+    -70.939
+   ],
+   "rotation_deg": [
+    0,
+    247.9,
+    0
+   ],
+   "scale": [
+    0.7473031494376305,
+    0.7473031494376305,
+    0.7473031494376305
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 50,
+   "name": "Spruce",
+   "position": [
+    -6.229,
+    -3.143,
+    -79.052
+   ],
+   "rotation_deg": [
+    0,
+    58.4,
+    0
+   ],
+   "scale": [
+    0.819790962243133,
+    0.819790962243133,
+    0.819790962243133
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 51,
+   "name": "Spruce",
+   "position": [
+    -35.013,
+    -0.47,
+    -59.962
+   ],
+   "rotation_deg": [
+    0,
+    299.4,
+    0
+   ],
+   "scale": [
+    0.717827105784727,
+    0.717827105784727,
+    0.717827105784727
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 52,
+   "name": "Spruce",
+   "position": [
+    -19.309,
+    1.916,
+    -46.923
+   ],
+   "rotation_deg": [
+    0,
+    350.1,
+    0
+   ],
+   "scale": [
+    0.8581691220795918,
+    0.8581691220795918,
+    0.8581691220795918
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 53,
+   "name": "Spruce",
+   "position": [
+    11.525,
+    -1.59,
+    -66.636
+   ],
+   "rotation_deg": [
+    0,
+    116.0,
+    0
+   ],
+   "scale": [
+    0.8349570790316921,
+    0.8349570790316921,
+    0.8349570790316921
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 54,
+   "name": "Spruce",
+   "position": [
+    -47.322,
+    -3.637,
+    -74.234
+   ],
+   "rotation_deg": [
+    0,
+    90.7,
+    0
+   ],
+   "scale": [
+    0.6397414843328935,
+    0.6397414843328935,
+    0.6397414843328935
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 55,
+   "name": "Spruce",
+   "position": [
+    24.79,
+    -3.58,
+    -70.577
+   ],
+   "rotation_deg": [
+    0,
+    140.1,
+    0
+   ],
+   "scale": [
+    0.9954320788342659,
+    0.9954320788342659,
+    0.9954320788342659
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 56,
+   "name": "Spruce",
+   "position": [
+    34.9,
+    -4.388,
+    -68.421
+   ],
+   "rotation_deg": [
+    0,
+    93.3,
+    0
+   ],
+   "scale": [
+    0.6340078726586366,
+    0.6340078726586366,
+    0.6340078726586366
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 57,
+   "name": "Spruce",
+   "position": [
+    -21.131,
+    -0.176,
+    -62.146
+   ],
+   "rotation_deg": [
+    0,
+    122.3,
+    0
+   ],
+   "scale": [
+    0.9505307475720828,
+    0.9505307475720828,
+    0.9505307475720828
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 58,
+   "name": "Spruce",
+   "position": [
+    25.989,
+    -4.656,
+    -76.855
+   ],
+   "rotation_deg": [
+    0,
+    300.9,
+    0
+   ],
+   "scale": [
+    0.6671508715119023,
+    0.6671508715119023,
+    0.6671508715119023
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 59,
+   "name": "Spruce",
+   "position": [
+    31.786,
+    -2.415,
+    -48.167
+   ],
+   "rotation_deg": [
+    0,
+    352.9,
+    0
+   ],
+   "scale": [
+    1.013465461890123,
+    1.013465461890123,
+    1.013465461890123
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 60,
+   "name": "Spruce",
+   "position": [
+    -1.994,
+    -4.508,
+    -85.403
+   ],
+   "rotation_deg": [
+    0,
+    70.3,
+    0
+   ],
+   "scale": [
+    0.7046589940622942,
+    0.7046589940622942,
+    0.7046589940622942
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 61,
+   "name": "Spruce",
+   "position": [
+    44.006,
+    -3.987,
+    -40.817
+   ],
+   "rotation_deg": [
+    0,
+    218.5,
+    0
+   ],
+   "scale": [
+    0.6640013241528613,
+    0.6640013241528613,
+    0.6640013241528613
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 62,
+   "name": "Spruce",
+   "position": [
+    11.979,
+    -0.181,
+    -55.289
+   ],
+   "rotation_deg": [
+    0,
+    35.3,
+    0
+   ],
+   "scale": [
+    0.6226700519036006,
+    0.6226700519036006,
+    0.6226700519036006
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 63,
+   "name": "Spruce",
+   "position": [
+    -48.325,
+    -2.161,
+    -64.042
+   ],
+   "rotation_deg": [
+    0,
+    228.8,
+    0
+   ],
+   "scale": [
+    0.8209351204561889,
+    0.8209351204561889,
+    0.8209351204561889
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 64,
+   "name": "Spruce",
+   "position": [
+    6.479,
+    -0.94,
+    -64.303
+   ],
+   "rotation_deg": [
+    0,
+    321.4,
+    0
+   ],
+   "scale": [
+    0.6321140813637914,
+    0.6321140813637914,
+    0.6321140813637914
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 65,
+   "name": "Spruce",
+   "position": [
+    29.253,
+    -6.928,
+    -86.747
+   ],
+   "rotation_deg": [
+    0,
+    177.0,
+    0
+   ],
+   "scale": [
+    0.9878687325683841,
+    0.9878687325683841,
+    0.9878687325683841
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 66,
+   "name": "Spruce",
+   "position": [
+    -18.167,
+    1.612,
+    -50.931
+   ],
+   "rotation_deg": [
+    0,
+    302.1,
+    0
+   ],
+   "scale": [
+    0.6756032934026315,
+    0.6756032934026315,
+    0.6756032934026315
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 67,
+   "name": "Spruce",
+   "position": [
+    -55.262,
+    -5.881,
+    -81.403
+   ],
+   "rotation_deg": [
+    0,
+    290.1,
+    0
+   ],
+   "scale": [
+    0.979866197285155,
+    0.979866197285155,
+    0.979866197285155
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 68,
+   "name": "Spruce",
+   "position": [
+    38.768,
+    -8.101,
+    -86.11
+   ],
+   "rotation_deg": [
+    0,
+    213.5,
+    0
+   ],
+   "scale": [
+    0.8724407450724031,
+    0.8724407450724031,
+    0.8724407450724031
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 69,
+   "name": "Spruce",
+   "position": [
+    -12.219,
+    -1.034,
+    -67.459
+   ],
+   "rotation_deg": [
+    0,
+    288.0,
+    0
+   ],
+   "scale": [
+    0.7880256424656925,
+    0.7880256424656925,
+    0.7880256424656925
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 70,
+   "name": "Spruce",
+   "position": [
+    8.851,
+    -1.517,
+    -67.423
+   ],
+   "rotation_deg": [
+    0,
+    355.2,
+    0
+   ],
+   "scale": [
+    0.9490476879834544,
+    0.9490476879834544,
+    0.9490476879834544
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 71,
+   "name": "Spruce",
+   "position": [
+    38.808,
+    -4.408,
+    -65.904
+   ],
+   "rotation_deg": [
+    0,
+    44.1,
+    0
+   ],
+   "scale": [
+    0.8287980904284962,
+    0.8287980904284962,
+    0.8287980904284962
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 72,
+   "name": "Spruce",
+   "position": [
+    -47.236,
+    -3.097,
+    -71.053
+   ],
+   "rotation_deg": [
+    0,
+    82.3,
+    0
+   ],
+   "scale": [
+    0.8274414140541005,
+    0.8274414140541005,
+    0.8274414140541005
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 73,
+   "name": "Spruce",
+   "position": [
+    19.788,
+    -2.592,
+    -67.279
+   ],
+   "rotation_deg": [
+    0,
+    275.5,
+    0
+   ],
+   "scale": [
+    0.9991678886526345,
+    0.9991678886526345,
+    0.9991678886526345
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 74,
+   "name": "Spruce",
+   "position": [
+    25.619,
+    -3.191,
+    -67.105
+   ],
+   "rotation_deg": [
+    0,
+    23.2,
+    0
+   ],
+   "scale": [
+    0.7667837868310473,
+    0.7667837868310473,
+    0.7667837868310473
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 75,
+   "name": "Spruce",
+   "position": [
+    -33.216,
+    0.545,
+    -53.571
+   ],
+   "rotation_deg": [
+    0,
+    268.2,
+    0
+   ],
+   "scale": [
+    0.7284159082745605,
+    0.7284159082745605,
+    0.7284159082745605
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 76,
+   "name": "Spruce",
+   "position": [
+    -16.804,
+    -3.742,
+    -81.758
+   ],
+   "rotation_deg": [
+    0,
+    62.2,
+    0
+   ],
+   "scale": [
+    0.8556689497611681,
+    0.8556689497611681,
+    0.8556689497611681
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 77,
+   "name": "Spruce",
+   "position": [
+    2.352,
+    1.028,
+    -52.792
+   ],
+   "rotation_deg": [
+    0,
+    120.9,
+    0
+   ],
+   "scale": [
+    0.7809643067611988,
+    0.7809643067611988,
+    0.7809643067611988
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 78,
+   "name": "Spruce",
+   "position": [
+    39.9,
+    -3.44,
+    -51.504
+   ],
+   "rotation_deg": [
+    0,
+    62.3,
+    0
+   ],
+   "scale": [
+    0.7918969311745292,
+    0.7918969311745292,
+    0.7918969311745292
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 79,
+   "name": "Spruce",
+   "position": [
+    -39.864,
+    -2.016,
+    -68.338
+   ],
+   "rotation_deg": [
+    0,
+    221.8,
+    0
+   ],
+   "scale": [
+    0.9891005921610805,
+    0.9891005921610805,
+    0.9891005921610805
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 80,
+   "name": "Spruce",
+   "position": [
+    -46.68,
+    -2.44,
+    -67.485
+   ],
+   "rotation_deg": [
+    0,
+    15.4,
+    0
+   ],
+   "scale": [
+    0.7612968057278028,
+    0.7612968057278028,
+    0.7612968057278028
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 81,
+   "name": "Spruce",
+   "position": [
+    -3.961,
+    2.183,
+    -37.068
+   ],
+   "rotation_deg": [
+    0,
+    311.6,
+    0
+   ],
+   "scale": [
+    0.6903832044318527,
+    0.6903832044318527,
+    0.6903832044318527
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 82,
+   "name": "Spruce",
+   "position": [
+    -9.567,
+    -3.962,
+    -82.469
+   ],
+   "rotation_deg": [
+    0,
+    61.8,
+    0
+   ],
+   "scale": [
+    0.8084526834508355,
+    0.8084526834508355,
+    0.8084526834508355
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_young.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 83,
+   "name": "Spruce",
+   "position": [
+    -31.475,
+    1.282,
+    -36.689
+   ],
+   "rotation_deg": [
+    0,
+    67.6,
+    0
+   ],
+   "scale": [
+    0.7377977857319679,
+    0.7377977857319679,
+    0.7377977857319679
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 84,
+   "name": "Spruce",
+   "position": [
+    -28.508,
+    -3.614,
+    -79.92
+   ],
+   "rotation_deg": [
+    0,
+    141.0,
+    0
+   ],
+   "scale": [
+    0.8201032060917577,
+    0.8201032060917577,
+    0.8201032060917577
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce_old.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  },
+  {
+   "id": 85,
+   "name": "Spruce",
+   "position": [
+    -23.184,
+    1.915,
+    -44.378
+   ],
+   "rotation_deg": [
+    0,
+    86.1,
+    0
+   ],
+   "scale": [
+    0.8461848692393964,
+    0.8461848692393964,
+    0.8461848692393964
+   ],
+   "color": [
+    1,
+    1,
+    1
+   ],
+   "mesh": "Cube",
+   "mesh_path": "assets/spruce.glb",
+   "visible": true,
+   "has_mesh_renderer": true,
+   "is_static": true,
+   "roughness": 1.0
+  }
+ ]
+}

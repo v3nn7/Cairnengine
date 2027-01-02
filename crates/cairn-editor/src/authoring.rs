@@ -220,7 +220,7 @@ impl Authoring {
                 if message.starts_with("Error:") {
                     im_col32(246, 145, 142, 255)
                 } else {
-                    im_col32(125, 224, 194, 255)
+                    im_col32(76, 146, 214, 255)
                 },
                 message,
             );
@@ -434,9 +434,18 @@ impl Authoring {
             if i > 0 {
                 ctx.same_line();
             }
-            let mark = if self.node_graph == graph { "> " } else { "" };
-            if button(ctx, &format!("{mark}{label}##visual_mode")) {
+            let active = self.node_graph == graph;
+            if active {
+                ctx.push_style_color(
+                    rimgui::Col::Button,
+                    rimgui::Vec4::new(0.13, 0.31, 0.26, 1.0),
+                );
+            }
+            if button(ctx, &format!("{label}##visual_mode")) {
                 self.node_graph = graph;
+            }
+            if active {
+                ctx.pop_style_color(1);
             }
         }
         if self.node_graph {

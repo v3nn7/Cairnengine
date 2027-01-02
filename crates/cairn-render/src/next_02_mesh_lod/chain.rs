@@ -14,9 +14,14 @@ use crate::{
     mesh_simplify::{QuadricAccumulator, extract_unique_edges},
 };
 
-use super::cluster::Tree;
+use super::{cluster::Tree, welded};
 
 pub(super) const LEVELS: usize = 3;
+/// Largest deviation of the lower levels as a fraction of the model size. Both are about one
+/// pixel of a Full HD view at the screen height where the level starts.
+const DEVIATION: [f32; LEVELS - 1] = [0.003, 0.01];
+/// Each lower level aims for one triangle in this many.
+const SHARE: [usize; LEVELS - 1] = [2, 8];
 
 #[derive(Debug)]
 pub struct LodRanges {
@@ -89,23 +94,39 @@ impl IndexLods {
         let mut indices = mesh.indices.clone();
         let mut parts = Vec::with_capacity(mesh.parts.len());
         let mut count = 1;
+        // Unchecked indices must not reach the vertices here, so this takes every vertex.
+        let points = || mesh.vertices.iter().map(|v| Vec3::from(v.position));
+        let high = points().fold(Vec3::NEG_INFINITY, Vec3::max);
+        let low = points().fold(Vec3::INFINITY, Vec3::min);
+        let size = (high - low).max_element();
         for part in &mesh.parts {
             let r = part.indices.clone();
             let mut ranges = std::array::from_fn(|_| r.clone());
             let input = &mesh.indices[r.start as usize..r.end as usize];
             let mut primitive = Primitive::new(mesh, input)?;
+            let mut last: Option<Vec<u32>> = None;
             for i in 1..LEVELS {
-                if !primitive.reduce() {
+                let goal = (input.len() / 3 / SHARE[i - 1]).max(4);
+                let connected = last.is_none() && primitive.reduce();
+                // Hard edges and seams stop the exact method early, as on most machines.
+                let source = last.as_ref().unwrap_or(&primitive.corners);
+                let rest = (source.len() / 3 > goal + goal / 8)
+                    .then(|| welded::reduce(mesh, source, goal, size * DEVIATION[i - 1]))
+                    .flatten();
+                let reduced = connected || rest.is_some();
+                last = rest.or(last);
+                if !reduced {
                     for j in i..LEVELS {
                         ranges[j] = ranges[i - 1].clone();
                     }
                     break;
                 }
                 let start = u32::try_from(indices.len())?;
+                let corners = last.as_ref().unwrap_or(&primitive.corners);
                 let end = start
-                    .checked_add(u32::try_from(primitive.indices.len())?)
+                    .checked_add(u32::try_from(corners.len())?)
                     .ok_or_else(|| anyhow::anyhow!("LOD index range overflow"))?;
-                indices.extend_from_slice(&primitive.corners);
+                indices.extend_from_slice(corners);
                 ranges[i] = start..end;
                 count = count.max(i + 1);
             }

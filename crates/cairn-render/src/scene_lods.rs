@@ -1,13 +1,15 @@
 //! One bounded worker cooks endpoint-preserving LODs; render thread never waits.
 use crate::{gltf_import::ImportedMesh, next_02_mesh_lod::IndexLods};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+/// Models that may wait. A level loads them faster than one worker simplifies them.
+const QUEUE: usize = 32;
 pub(crate) struct Cook {
     jobs: SyncSender<(String, u64, ImportedMesh)>,
     results: Receiver<(String, u64, IndexLods)>,
 }
 impl Cook {
     pub fn new() -> Option<Self> {
-        let (jobs, rx) = sync_channel::<(String, u64, ImportedMesh)>(2);
+        let (jobs, rx) = sync_channel::<(String, u64, ImportedMesh)>(QUEUE);
         let (tx, results) = sync_channel(2);
         std::thread::Builder::new()
             .name("Cairn bounded mesh LOD cook".into())

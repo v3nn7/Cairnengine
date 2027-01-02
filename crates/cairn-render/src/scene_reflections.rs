@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use wgpu::util::DeviceExt;
 
+/// Captures of one scene. Each costs six views of all static objects once.
+const MAX_PROBES: usize = 8;
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 fn tex(
     device: &wgpu::Device,
@@ -79,7 +81,7 @@ pub(crate) fn authored(scene: &Scene, epoch: u64) -> Option<Authored> {
         let wm = scene.world_matrix(e.id);
         e.id.hash(&mut hash);
         wm.to_cols_array().map(f32::to_bits).hash(&mut hash);
-        if marker && probes.len() < 2 {
+        if marker && probes.len() < MAX_PROBES {
             let center = wm.w_axis.truncate();
             let half = 0.5
                 * (wm.x_axis.truncate().abs()

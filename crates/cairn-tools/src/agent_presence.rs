@@ -15,7 +15,8 @@ const EXPIRY: Duration = Duration::from_secs(120);
 const SOCKET_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// Generate pairing secrets from the OS RNG. No timestamp or predictable fallback.
-fn random_id() -> Result<String> {
+/// 128 random bits as hexadecimal digits.
+pub fn random_id() -> Result<String> {
     let mut bytes = [0u8; 16];
     #[cfg(windows)]
     {

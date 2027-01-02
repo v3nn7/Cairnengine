@@ -2,6 +2,66 @@
 
 All notable changes to **Cairn Engine** will be documented in this file.
 
+## [0.1.6] - 2027-01-02
+
+### Assistant
+- Added a built-in assistant. It runs Claude Code, Codex or OpenCode from your computer, with a choice of model, and builds models and changes the scene while you watch. A card shows the steps, a frame surrounds the object, and one undo takes a message back. See [the assistant](docs/AI-ASSISTANT.md).
+- With a key from meshy.ai in the preferences the assistant can generate modular kit pieces of an exact size. The editor asks before it spends credits.
+
+### Snow
+- Added snow for whole scenes under **Lighting > Snow**: layers with real thickness on everything below the open sky, banks at walls, loaded boughs, frost on the windward side, and a surface with ridges, glitter and blue shade. It also covers forests and distant hills. See [snow](docs/SNOW.md).
+- Objects and the player leave tracks in the snow through the new CairnPhysicsShader.
+- Added the [winter cabin](examples/winter-cabin/README.md) example.
+
+### Editor
+- New look: flat grey panels with tab strips, blue selection, values with their names on the left, a tool column over the scene and one line for playback. The Inspector names and hides an object in its first line.
+- Text can be pasted from and copied to other programs on Windows.
+- The editor and the player open at once with a loading screen that shows the current step and the progress. Scenes load in the background.
+- Models with many textures load about three times faster, because their images are decoded on several CPU cores.
+- Block scripts have a new look: smooth shapes with shadows, clearer colors, category icons, and a preview of the place where dragged blocks will land. Long blocks in the palette show their end when the pointer is on them.
+
+### Landscapes and night
+- Added a highland landscape: a hillside meadow with long grass above a wooded gorge, a rock wall and distant hills with pastures. Choose **GameObject > Scene -> Highland meadow** or switch the landform in the Lighting panel. See the [example](examples/highland-meadow/README.md).
+- Added night scenes with a street lamp in fog, headlights, a wet car and puddles. **GameObject > Scene -> Rainy night with a car** builds one in any project. See the [example](examples/rainy-night/README.md).
+- Leaves and petals fall with the wind, react to lamps and settle on the ground and on objects. They are a component with a live inspector.
+- Objects can be moved in rain and leaves: leaves drop from a roof that leaves, stay below a car that arrives and are swept along its edges. Raindrops stop at the object and burst on it. This also works for objects with a Rigidbody during Play.
+- Rain wets every mesh: beads, running drops, a water film and puddles with true mirrored reflections and drop rings.
+- Lamps light the surrounding woodland once more from the ground, cast shadows of objects onto the forest floor and light the falling rain.
+- Forests flicker less: frames are now combined over time in forests and above water, and trees change between detail levels over a longer distance without visible grain. Fine grass reaches about 40 % further, and tree stands differ in tone.
+- Tree crowns have dark insides and bright edges, asphalt shows its grain at a distance, and the beam of a street lamp leaves the whole lamp head.
+- The Alder Vale, Highland meadow and Bistro examples use the AgX tone curve, which keeps skies and bright colors natural.
+- A forest can have a level clearing without plants for roads and buildings.
+- Trees bend from a fixed foot with a swing that depends on their size, and branches and leaf edges move separately.
+
+### Rendering
+- Added neural network ambient occlusion (NNAO) as an option in post-process volumes. It runs in two ordinary fragment passes.
+- The desktop player can render at half resolution and enlarge the picture with a CuNNy network (`--neural-upscale` or Project Settings). The LGPL model files are separate from the engine.
+- glTF: added emissive factors with `KHR_materials_emissive_strength`, `KHR_materials_diffuse_transmission` for leaves and paper, and double-sided materials. A texture on a second UV set no longer rejects the whole model.
+- Scenes can set how much bounced light an irradiance volume adds (**Lighting > Bounce light**). Volumes hold up to 4096 probes instead of 512. An entity tagged `GiProxy` with a simplified model provides the geometry for bounced light in scenes above 120,000 triangles.
+- Added path tracing as a view mode (**Render Debugger > Path traced**) for meshes, lamps, sun and sky. It runs on every GPU with compute shaders and refines while the view stands still. Procedural forests are not supported yet. See [path tracing](docs/PATH-TRACING.md).
+- **Lighting > Clear air** removes the ground mist, which also greyed the shadows of towns and interiors.
+- Scenes with bounced light draw their depth first and light only visible pixels. That saves a third of the frame time in the Bistro benchmark.
+- Models get up to two simplified versions in the background and change between them gradually. This now includes models with hard edges and texture seams and up to a million triangles. The car of the night example drops from 183,000 to 98,000 triangles in the distance.
+- Point and spot lights also light a scene through bounced light where an irradiance volume is present. Bounced light now includes four bounces instead of one and is traced on several CPU cores.
+- Clear glass and liquids reflect at full strength with bright highlights and edges, while their body stays thin. This applies to glossy `alphaMode: BLEND` materials without a base color texture.
+- A scene can have up to eight reflection probes instead of two. Captured reflections now follow the response of the material, so silver, varnish and glass look right indoors.
+- Reflection probes are captured again when the bounced light is complete.
+- Surfaces that bounced light leaves dark no longer reflect an open sky.
+- Textures stay sharp at shallow angles through anisotropic filtering, and polished edges no longer sparkle.
+- glTF alpha cutouts (`alphaMode: MASK`) are drawn with their holes. They cast sun shadows and contact shading of the same shape. Lamp shadows still use the whole surface.
+- Large models keep more texture detail. The budget is 512 MiB instead of 256 MiB, and the import now uses what is left of it for the largest images.
+- Added [Amazon Lumberyard Bistro](examples/bistro/README.md) with its street and its furnished rooms as a benchmark with conversion scripts and a path-traced reference. The model is a separate download.
+- Added the `vista` example, which renders one still of a scene file and measures frame times.
+
+### Changed behaviour
+- Clear glass reflects more than before, and scenes with reflection probes or an irradiance volume look brighter in the shade.
+- Imported models no longer get the bright edge tint that was meant for built-in cubes, so dark materials look darker.
+- glTF models with emissive factors now glow and double-sided surfaces are visible from behind. Both were ignored before.
+- Trees in existing forests sway further than before. Lower the wind to get the earlier motion.
+
+### Compute kernels
+- Optional compute kernels written in [Blood](https://blood-lang.org) speed up voxel terrain heights, glTF mipmaps, normal maps and the SPH fluid. Run `scripts/build-blood.ps1` or `scripts/build-blood.sh` to build them. Without the library the engine runs its Rust code as before. See `crates/cairn-blood/README.md`.
+
 ## [0.1.5] - 2026-12-30
 
 ### Forests and lighting

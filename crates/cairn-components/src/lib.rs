@@ -9,6 +9,7 @@ pub mod comp_character;
 pub mod comp_checkpoint;
 pub mod comp_decal;
 pub mod comp_door;
+pub mod comp_falling_leaves;
 pub mod comp_floating_text;
 pub mod comp_health;
 pub mod comp_interaction;

@@ -34,7 +34,7 @@ fn cairn_aerial_perspective(lit: vec3f, world_pos: vec3f, edge_fade: f32) -> vec
     let delta = world_pos - eye;
     let d = length(delta);
     let ray = ca_unit(delta);
-    let air = ca_air(eye.y, camera.sun_dir.xyz, camera.sun_color.rgb,
+    var air = ca_air(eye.y, camera.sun_dir.xyz, camera.sun_color.rgb,
                      camera.sky_color.rgb, camera.ambient_color.rgb);
     let visibility = ca_path_visibility(eye, delta, d);
     let path = ca_transport(air, ray, d, visibility, false);

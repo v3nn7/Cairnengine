@@ -89,6 +89,18 @@ FunctionEnd
   ${command} "${dir}\README-Windows.txt"
 !macroend
 
+!macro ThirdPartyFiles command dir
+  ${command} "${dir}\LICENSE"
+  ${command} "${dir}\COPYING.GPL3"
+  ${command} "${dir}\README.md"
+  ${command} "${dir}\CuNNy-veryfast-SOFT.glsl"
+  ${command} "${dir}\CuNNy-faster-SOFT.glsl"
+  ${command} "${dir}\CuNNy-fast-SOFT.glsl"
+  ${command} "${dir}\CuNNy-2x12-SOFT.glsl"
+  ${command} "${dir}\CuNNy-3x12-SOFT.glsl"
+  ${command} "${dir}\CuNNy-4x12-SOFT.glsl"
+!macroend
+
 Section "Cairn Engine (required)" SecMain
   SectionIn RO
   SetShellVarContext current
@@ -100,6 +112,10 @@ Section "Cairn Engine (required)" SecMain
   File "${DIST_DIR}\managed\Cairn.Managed.Host.runtimeconfig.json"
   File "${DIST_DIR}\managed\Cairn.Managed.Host.deps.json"
 !endif
+  SetOutPath "$INSTDIR\third_party"
+  File "${DIST_DIR}\third_party\NOTICES.md"
+  SetOutPath "$INSTDIR\third_party\cunny"
+  !insertmacro ThirdPartyFiles File "${DIST_DIR}\third_party\cunny"
   SetOutPath "$INSTDIR\examples\salt-upland"
   SetOverwrite off
   File /r "${DIST_DIR}\examples\salt-upland\*"
@@ -162,6 +178,10 @@ Section "Uninstall"
   Delete "$INSTDIR\managed\Cairn.Managed.Host.runtimeconfig.json"
   Delete "$INSTDIR\managed\Cairn.Managed.Host.deps.json"
   RMDir "$INSTDIR\managed"
+  Delete "$INSTDIR\third_party\NOTICES.md"
+  !insertmacro ThirdPartyFiles Delete "$INSTDIR\third_party\cunny"
+  RMDir "$INSTDIR\third_party\cunny"
+  RMDir "$INSTDIR\third_party"
   Delete "$INSTDIR\Uninstall.exe"
   ; The example can be edited and saved. Keep it, and any unrelated user files.
   RMDir "$INSTDIR"

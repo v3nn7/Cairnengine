@@ -1,9 +1,11 @@
 //! rimgui panel contents. All coordinates are local to the host's content region.
 use super::{Editor, Input, Node, NodeId, PortType};
 use anyhow::{Result, bail};
+use cairn_rimgui::drag as drag_float;
+use cairn_rimgui::toggle as checkbox;
 use rimgui::{
-    ButtonFlags, Context, MouseButton, Rect, Vec2, button, checkbox, color_edit4, drag_float,
-    im_col32 as c, invisible_button, separator, text, text_colored, text_disabled,
+    ButtonFlags, Context, MouseButton, Rect, Vec2, button, color_edit4, im_col32 as c,
+    invisible_button, separator, text, text_colored, text_disabled,
 };
 use std::collections::BTreeMap;
 

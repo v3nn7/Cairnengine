@@ -1,11 +1,10 @@
 use super::edit::{Channel, Edit, Lane, degrees};
 use super::{Action, AnimationEditor};
+use cairn_rimgui::{begin_combo, drag as drag_float, drag3 as drag_float3};
+use cairn_rimgui::{selectable, toggle as checkbox};
 use cairn_scene::{InterpolationMode, Scene, SkeletonAsset, Timeline};
 use glam::Vec3;
-use rimgui::{
-    Context, begin_combo, checkbox, drag_float, drag_float3, end_combo, im_col32, selectable,
-    small_button, text_colored, text_disabled,
-};
+use rimgui::{Context, end_combo, im_col32, small_button, text_colored, text_disabled};
 use std::collections::HashSet;
 
 fn beside(ctx: &mut Context, width: f32) {
@@ -159,7 +158,7 @@ impl AnimationEditor {
         rimgui::align_text_to_frame_padding(ctx);
         text_colored(
             ctx,
-            im_col32(125, 224, 194, 255),
+            im_col32(76, 146, 214, 255),
             &format!(
                 "{:.3} s   /   F{:.0}",
                 self.time,

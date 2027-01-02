@@ -65,6 +65,7 @@ Engine crates (`cairn-base` … `cairn-ui`, plus `cairn-render`) use `crate-type
 ├── crates/
 │   ├── cairn-base/          # Allocators, job system, logging, time, UUID, math helpers
 │   ├── cairn-base-dll/      # Thin shim emitting cairn_base.dll (base is rlib-only)
+│   ├── cairn-blood/         # Optional Blood compute kernels: terrain, mipmaps, normal maps, fluid
 │   ├── cairn-components/    # Plain-data entity components (health, triggers, gameplay packs)
 │   ├── cairn-components-dll/# Thin shim emitting cairn_components.dll (components is rlib-only)
 │   ├── cairn-scene/         # Scene graph, ECS, prefabs, timelines, FlyCamera, play sessions
@@ -87,6 +88,8 @@ Engine crates (`cairn-base` … `cairn-ui`, plus `cairn-render`) use `crate-type
 │   ├── cairn-editor/        # Cairn Editor: rimgui panel UI (Scene Hierarchy, 3D Viewport, Inspector, Console)
 │   ├── cairn-hub/           # Cairn Hub: project launcher (recent projects, project creation, Open in Editor)
 │   └── cairn-mcp/           # Headless MCP server (stdio JSON-RPC 2.0) for AI coding agents
+├── examples/                # Projects to open in the editor, such as winter-cabin, rainy-night and highland-meadow
+├── third_party/             # Optional LGPL upscaling models and notices for other bundled code
 └── docs/                    # Static GitHub Pages landing page (index.html, style.css)
 ```
 

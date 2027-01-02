@@ -8,7 +8,7 @@ struct Params {
     raster: vec4f,         // width, height, jitter in screen pixels
     depth_terms: vec4f,    // projection [2].zw and [3].zw
     filter_params: vec4f,  // gamma, base blend, max blend, motion scale
-    flags: vec4u,          // history valid, rigid pass written, orthographic, stationary
+    flags: vec4u,          // history valid, rigid pass written, orthographic, stationary or soft (2)
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -166,7 +166,7 @@ fn ycocg(c: vec3f) -> vec3f {
 
 // GPU counterpart of taa::variance_clip_ycocg. Intersect the variance box
 // with the observed range, then clip along the direction from its center.
-fn clip_history(previous: vec3f, p: vec2i, current: vec3f) -> vec3f {
+fn clip_history(previous: vec3f, p: vec2i, current: vec3f, gamma: f32) -> vec3f {
     let limit = vec2i(params.raster.xy) - 1;
     let center = ycocg(current);
     var lo = center;
@@ -188,7 +188,7 @@ fn clip_history(previous: vec3f, p: vec2i, current: vec3f) -> vec3f {
     let offset = sum / 9.0;
     let mean = center + offset;
     let sigma = sqrt(max(squares / 9.0 - offset * offset, vec3f(0.0)));
-    let radius = params.filter_params.x * sigma;
+    let radius = gamma * sigma;
     lo = max(lo, mean - radius);
     hi = min(hi, mean + radius);
     let mid = 0.5 * (lo + hi);
@@ -198,6 +198,67 @@ fn clip_history(previous: vec3f, p: vec2i, current: vec3f) -> vec3f {
     let c = mid + delta / max(1.0, max(ratio.x, max(ratio.y, ratio.z)));
     let rgb = vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
     return clamp(rgb, vec3f(0.0), vec3f(65504.0));
+}
+
+// Five bilinear taps of a Catmull-Rom filter keep repeated resampling sharp.
+fn sharp_history(pixel: vec2f) -> vec3f {
+    let size = params.raster.xy;
+    let center = floor(pixel - 0.5) + 0.5;
+    let f = pixel - center;
+    let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    let w3 = f * f * (-0.5 + 0.5 * f);
+    let w = array(w0, w1, w2, w3);
+    var sum = vec3f(0.0);
+    var total = 0.0;
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            // The corners hardly count.
+            if (x == 0 || x == 3) && (y == 0 || y == 3) { continue; }
+            let q = clamp(vec2i(center) + vec2i(x, y) - 1, vec2i(0), vec2i(size) - 1);
+            let k = w[x].x * w[y].y;
+            sum += textureLoad(history, q, 0).rgb * k;
+            total += k;
+        }
+    }
+    return max(sum / total, vec3f(0.0));
+}
+
+fn luminance(c: vec3f) -> f32 {
+    return dot(c, vec3f(0.2126, 0.7152, 0.0722));
+}
+
+// Leaves, grass and water never show the same surface twice in a pixel, so history cannot
+// be matched by depth. The colors around the pixel decide instead.
+fn soft_resolve(pos: vec2f, source: vec4f) -> vec3f {
+    let p = vec2i(pos);
+    let limit = vec2i(params.raster.xy) - 1;
+    // Follow the nearest surface around, or the rim of a moving object would stay behind.
+    var nearest = p;
+    var z = 1.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let q = clamp(p + vec2i(x, y), vec2i(0), limit);
+            let d = textureLoad(depth, q, 0);
+            if d < z { z = d; nearest = q; }
+        }
+    }
+    let velocity = motion_at(vec2f(nearest) + 0.5, z);
+    let back = pos + velocity.xy;
+    if params.flags.x == 0u || velocity.w <= 0.0 || any(back < vec2f(0.0)) || any(back >= params.raster.xy) {
+        return source.rgb;
+    }
+    // Tight limits: swaying leaves would smear otherwise.
+    let old = clip_history(sharp_history(back), p, source.rgb, 0.8);
+    let speed = length(velocity.xy);
+    var alpha = mix(0.09, 0.20, 1.0 - exp(-0.12 * speed));
+    // Small things that move on their own ask for more of the present.
+    alpha = max(alpha, 1.0 - source.a);
+    // A bright flicker counts less than its surroundings.
+    let now = alpha / (1.0 + luminance(source.rgb));
+    let past = (1.0 - alpha) / (1.0 + luminance(old));
+    return (source.rgb * now + old * past) / (now + past);
 }
 
 struct Output {
@@ -211,6 +272,10 @@ fn resolve(@builtin(position) pos: vec4f) -> Output {
     let source = textureLoad(scene, p, 0);
     let distance = surface_depth(p);
     var color = source.rgb;
+    if params.flags.w == 2u {
+        color = soft_resolve(pos.xy, source);
+        return Output(vec4f(color, 1.0), vec4f(color, distance));
+    }
     if params.flags.x != 0u && distance != 0.0 {
         var old = vec4f(0.0);
         var speed = 0.0;
@@ -224,7 +289,7 @@ fn resolve(@builtin(position) pos: vec4f) -> Output {
             }
         }
         if old.a > 0.001 {
-            let clipped = clip_history(old.rgb / old.a, p, source.rgb);
+            let clipped = clip_history(old.rgb / old.a, p, source.rgb, params.filter_params.x);
             let f = params.filter_params;
             let alpha = mix(f.y, f.z, 1.0 - exp(-speed * f.w));
             color = mix(color, clipped, (1.0 - alpha) * min(old.a, 1.0));

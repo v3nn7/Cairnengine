@@ -12,10 +12,15 @@ fn valley_source(air:CaAir,mu:f32,rain:f32)->vec3f {
     return air.sun*(0.024+mix(0.59,0.34,rain)*phase);
 }
 fn valley_fill(air:CaAir,rain:f32)->vec3f {
-    return air.fill*mix(vec3f(0.56,0.55,0.53),vec3f(0.44,0.45,0.47),rain);
+    let clear=mix(vec3f(0.56,0.55,0.53),vec3f(0.33,0.42,0.55),weather.highland);
+    return air.fill*mix(clear,vec3f(0.44,0.45,0.47),rain);
 }
 fn valley_extinction(height:f32,rain:f32)->f32 {
     let above=max(height+4.,0.);
+    if weather.highland>0. {
+        // Dry air above open slopes. A thin haze still collects in the gorge.
+        return 0.00021 + 0.000095*rain + (0.00016+0.00062*rain)*exp(-max(height+70.,0.)/38.);
+    }
     return 0.00027 + 0.000095*rain + (0.00035+0.00062*rain)*exp(-above/47.);
 }
 

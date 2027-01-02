@@ -1,5 +1,8 @@
 //! Budgeted, CPU-side cache for a fixed world-space probe grid.
-use super::{Baker, Grid, GridError, Hit, Probe, Quality, Scene, Sun, Triangle, TriangleScene};
+use super::field::Field;
+use super::{
+    Baker, Grid, GridError, Hit, Lamp, Probe, Quality, Scene, Sun, Triangle, TriangleScene,
+};
 use bytemuck::Zeroable;
 use glam::Vec3;
 use std::ops::Range;
@@ -29,6 +32,8 @@ struct Snapshot {
     sky: Vec3,
     sun: Option<Sun>,
     baker: Baker,
+    /// The previous sweep, which lights the surfaces of this one.
+    field: Option<Field>,
 }
 
 // Keep the sky separate so lighting edits can reuse the same acceleration structure.
@@ -39,6 +44,14 @@ impl Scene for Snapshot {
 
     fn occluded(&self, p: Vec3, d: Vec3) -> bool {
         self.geometry.occluded(p, d)
+    }
+
+    fn blocked(&self, p: Vec3, d: Vec3, distance: f32) -> bool {
+        self.geometry.blocked(p, d, distance)
+    }
+
+    fn bounced(&self, p: Vec3, n: Vec3) -> Vec3 {
+        self.field.as_ref().map_or(Vec3::ZERO, |f| f.diffuse(p, n))
     }
 
     fn inside_solid(&self, p: Vec3) -> bool {
@@ -57,6 +70,10 @@ pub struct StaticSceneTransport {
     grid: Grid,
     quality: Quality,
     sky_diffuse_bounce: bool,
+    lamps: Vec<Lamp>,
+    /// Sweeps after the first one. Each adds a bounce.
+    bounces: usize,
+    sweeps_left: usize,
     snapshot: Option<Snapshot>,
     // Keep the cursor under lighting edits. Never rewind until geometry changes.
     next: usize,
@@ -75,6 +92,9 @@ impl StaticSceneTransport {
             grid,
             quality,
             sky_diffuse_bounce: false,
+            lamps: Vec::new(),
+            bounces: 0,
+            sweeps_left: 0,
             snapshot: None,
             next: 0,
             pending: 0,
@@ -88,7 +108,18 @@ impl StaticSceneTransport {
     }
 
     pub fn remaining(&self) -> usize {
-        self.pending
+        self.pending + self.sweeps_left * self.grid.probe_count()
+    }
+
+    /// Number of bounces after the first one. Applies from the next change on.
+    pub fn with_bounces(mut self, bounces: usize) -> Self {
+        self.bounces = bounces;
+        self
+    }
+
+    fn restart(&mut self) {
+        self.pending = self.grid.probe_count();
+        self.sweeps_left = self.bounces;
     }
 
     /// Explicit transport quality edit. Invalidate old lighting immediately
@@ -101,7 +132,20 @@ impl StaticSceneTransport {
         if let Some(snapshot) = &mut self.snapshot {
             snapshot.baker.set_sky_diffuse_bounce(enabled);
             self.invalidate_initialized();
-            self.pending = self.grid.probe_count();
+            self.restart();
+        }
+    }
+
+    /// Replaces the point and spot lights. Like an edit of the sun, this keeps the old estimate
+    /// until the new one is ready.
+    pub fn set_lamps(&mut self, lamps: Vec<Lamp>) {
+        if lamps == self.lamps {
+            return;
+        }
+        self.lamps = lamps;
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.baker.set_lamps(&self.lamps);
+            self.restart();
         }
     }
 
@@ -136,6 +180,7 @@ impl StaticSceneTransport {
             if old.sun.map(key) != sun.map(key) {
                 old.baker = Baker::new(self.quality, sun)
                     .ok_or(CacheError::InvalidSun)?
+                    .with_lamps(&self.lamps)
                     .with_sky_diffuse_bounce(self.sky_diffuse_bounce);
             }
             old.sky = sky;
@@ -143,6 +188,7 @@ impl StaticSceneTransport {
         } else {
             let baker = Baker::new(self.quality, sun)
                 .ok_or(CacheError::InvalidSun)?
+                .with_lamps(&self.lamps)
                 .with_sky_diffuse_bounce(self.sky_diffuse_bounce);
             let triangles = build().ok_or(CacheError::MissingGeometry)?;
             self.snapshot = Some(Snapshot {
@@ -151,6 +197,7 @@ impl StaticSceneTransport {
                 sky,
                 sun,
                 baker,
+                field: None,
             });
             // Changing geometry can unblock/occlude light. Never display
             // irradiance or visibility from the old geometry after the upload.
@@ -159,7 +206,7 @@ impl StaticSceneTransport {
         // Lighting-only edits retain the last valid diffuse estimate until
         // its replacement is ready. Restarting at cell zero here would starve
         // the far end of the volume when an animated sun changes every frame.
-        self.pending = self.grid.probe_count();
+        self.restart();
         Ok(true)
     }
 
@@ -189,6 +236,13 @@ impl StaticSceneTransport {
             self.next = end;
             self.pending = self.pending.saturating_sub(work);
             self.initialized_end = self.initialized_end.max(end);
+            if self.pending == 0 && self.sweeps_left > 0 {
+                self.sweeps_left -= 1;
+                self.pending = count;
+                if let Some(snapshot) = &mut self.snapshot {
+                    snapshot.field = Some(Field::new(&self.grid));
+                }
+            }
         }
         let clear = std::mem::take(&mut self.clear_until);
         Ok(if clear == 0 {
@@ -274,6 +328,64 @@ mod tests {
             c.set_sky_diffuse_bounce(enabled);
             assert_eq!(c.remaining(), 0);
         }
+    }
+
+    #[test]
+    fn every_sweep_adds_a_bounce_in_a_closed_room() {
+        // A gray box around the grid with a lamp in the middle.
+        let corner = |i: usize| {
+            Vec3::new(i as f32 % 2.0, (i / 2) as f32 % 2.0, (i / 4) as f32) * 5.0 - Vec3::splat(2.0)
+        };
+        let walls = || {
+            let quads = [
+                [0, 2, 6, 4],
+                [1, 5, 7, 3],
+                [0, 4, 5, 1],
+                [2, 3, 7, 6],
+                [0, 1, 3, 2],
+                [4, 6, 7, 5],
+            ];
+            let inward = |[a, b, c]: [usize; 3]| {
+                let p = [a, b, c].map(corner);
+                let out = (p[1] - p[0]).cross(p[2] - p[0]);
+                let toward = Vec3::splat(0.5) - p[0];
+                let p = if out.dot(toward) > 0.0 {
+                    p
+                } else {
+                    [p[0], p[2], p[1]]
+                };
+                Triangle::new(p, Vec3::splat(0.5), Vec3::ZERO).unwrap()
+            };
+            let halves = quads
+                .into_iter()
+                .flat_map(|[a, b, c, d]| [[a, b, c], [a, c, d]]);
+            Some(halves.map(inward).collect())
+        };
+        let light = |bounces| {
+            // The grid has to reach past the walls, because surfaces outside of it stay dark.
+            let grid = Grid::new(Vec3::splat(-2.25), 1.1, UVec3::splat(6), 1 << 20).unwrap();
+            let count = grid.probe_count();
+            let mut c = StaticSceneTransport::new(grid, Quality::Preview).with_bounces(bounces);
+            c.set_lamps(vec![Lamp {
+                position: Vec3::splat(0.5),
+                power: Vec3::splat(10.0),
+                range: 100.0,
+                axis: None,
+            }]);
+            c.sync(1, Vec3::ZERO, None, walls).unwrap();
+            assert_eq!(c.remaining(), count * (bounces + 1));
+            while c.remaining() > 0 {
+                c.tick(count).unwrap();
+            }
+            // Above a probe near the middle of the room.
+            c.grid().probes[2 + 6 * (2 + 6 * 2)].faces[2][0]
+        };
+        let [one, two, many] = [0, 1, 8].map(light);
+        println!("bounces {one} {two} {many}");
+        // Half of the light returns each time, so the sum tends to twice the first bounce.
+        assert!(one > 0.0);
+        assert!((1.35..1.6).contains(&(two / one)), "{}", two / one);
+        assert!((1.7..2.1).contains(&(many / one)), "{}", many / one);
     }
 
     #[test]

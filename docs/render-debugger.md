@@ -9,7 +9,7 @@ In Cairn Editor, choose **View > Render Debugger** (or launch with `--workspace 
 | Diffuse GI | The diffuse indirect term actually added to lighting: surface base color, ambient/probe solution, occlusion and nonmetal fraction | No sun, punctual lights, specular or fog. Component-wise L / (1 + L) compresses HDR for display. If a probe solution is not active, the panel explicitly identifies the ambient fallback. |
 | Sun visibility | Visibility used by the direct sun shadow receiver | White = visible, black = occluded. This is not a shadow-atlas preview, local shadow or N dot L. |
 
-Uncovered pixels are black; cosmetic sky, atmospheric post-processing and editor grid do not obscure the diagnostic outputs. Transparent effects are not part of this opaque-surface view. MCP screenshot modes include `normals`, `depth`, `indirect_diffuse` and `sun_visibility`.
+Uncovered pixels are black; cosmetic sky, atmospheric post-processing and editor grid do not obscure the diagnostic outputs. Transparent effects are not part of this opaque-surface view. MCP screenshot modes include `normals`, `depth`, `indirect_diffuse`, `sun_visibility` and `path_traced`. See [path tracing](PATH-TRACING.md) for the last one.
 
 The timing panel displays the directional shadow pass and main opaque pass, with latest and exponential moving-average durations. Values refresh at most four times per second while open. Hardware timestamps are used where supported. Otherwise **CPU encode time** measures host recording work only; it is not GPU time. Missing samples are shown as pending, not zero. The measured passes do not represent total frame time.
 

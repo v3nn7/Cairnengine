@@ -98,7 +98,9 @@ fn transport_diffuse(world_pos: vec3<f32>, geo_n: vec3<f32>, shading_n: vec3<f32
         // map must never push the sample through the receiver's wall.
         let delta = pos - vec3<f32>(p);
         let facing = 0.5 - 0.5 * dot(geo, delta) * inverseSqrt(max(dot(delta, delta), 0.01));
-        let base = spatial * (0.05 + 0.95 * facing * facing);
+        // Probes behind a wall are marked by a low value and hardly count.
+        let open = 2.0 * transport_grid.probes[id].faces[0].w - 1.0;
+        let base = spatial * open * (0.05 + 0.95 * facing * facing);
         let weight = base * transport_visibility(id, delta + 0.04 * geo);
         support += spatial;
         possible += base;

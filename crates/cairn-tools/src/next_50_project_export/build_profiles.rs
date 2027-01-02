@@ -400,8 +400,8 @@ fn build_with_runtime(root: &Path, p: &BuildProfile, bin: &Path) -> Result<Build
         pkg.materialize_new(&out.join("Game"))?;
         fs::copy(&exe,out.join(p.binary()))?;
         let companion:&[&str]=match p.kind{
-            BuildKind::Desktop=>&["base","components","scene","dynamics","sound","gameplay","procedural","collab","script_core","tools","ui","render","crypto","physics","audio","scripting"],
-            BuildKind::DedicatedServer=>&["base","components","scene","dynamics","gameplay","procedural","collab","tools"],
+            BuildKind::Desktop=>&["base","components","scene","dynamics","sound","gameplay","procedural","collab","script_core","tools","ui","render","crypto","physics","audio","scripting","blood"],
+            BuildKind::DedicatedServer=>&["base","components","scene","dynamics","gameplay","procedural","collab","tools","blood"],
         };
         for stem in companion{
             let name=match p.target{Platform::Windows=>format!("cairn_{stem}.dll"),Platform::Linux=>format!("libcairn_{stem}.so")};

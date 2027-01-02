@@ -238,6 +238,9 @@ pub fn forward_variant(source: &str) -> Result<String> {
     );
     let injection = "if (camera.debug_flags.x < 0.5) {
         env_radiance = rp52_environment(in.world_pos, refl, roughness, env_radiance);
+        // Captured light needs no artistic limit: weigh it with the response of the material.
+        mirror_fresnel = mix(mirror_fresnel, rp52_response(f0, roughness, ndotv), rp52_covered);
+        ibl_strength = mix(ibl_strength, 1.0, rp52_covered);
     }
     ";
     let mut result = source.replacen(ANCHOR, &format!("{injection}{ANCHOR}"), 1);

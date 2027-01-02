@@ -153,6 +153,20 @@ impl DesktopDrs {
     }
 }
 
+/// Renders at half resolution and doubles it with a CuNNy network in the desktop player.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NeuralUpscaling {
+    pub enabled: bool,
+    /// Model file. Empty selects the default one. See `third_party/cunny/README.md`.
+    pub model: String,
+}
+impl NeuralUpscaling {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Authored local irradiance-volume GI. A scene without that local volume does
 /// not gain GI from these preferences, and streams retain their own spacing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +197,8 @@ pub struct ProjectSettings {
     pub quality: Quality,
     #[serde(default, skip_serializing_if = "DesktopDrs::is_default")]
     pub desktop_drs: DesktopDrs,
+    #[serde(default, skip_serializing_if = "NeuralUpscaling::is_default")]
+    pub neural_upscaling: NeuralUpscaling,
     #[serde(default, skip_serializing_if = "LocalDiffuse::is_default")]
     pub local_diffuse: LocalDiffuse,
     #[serde(default)]
@@ -203,6 +219,7 @@ impl Default for ProjectSettings {
             schema_version: 1,
             quality: Default::default(),
             desktop_drs: Default::default(),
+            neural_upscaling: Default::default(),
             local_diffuse: Default::default(),
             physics: Default::default(),
             audio: Default::default(),
@@ -217,7 +234,9 @@ impl ProjectSettings {
     /// merely by opening a legacy project or force a feature on.
     pub fn prepare_schema(&mut self) {
         if self.schema_version == 1
-            && (!self.desktop_drs.is_default() || !self.local_diffuse.is_default())
+            && (!self.desktop_drs.is_default()
+                || !self.local_diffuse.is_default()
+                || !self.neural_upscaling.is_default())
         {
             self.schema_version = 2;
         }
@@ -230,7 +249,9 @@ impl ProjectSettings {
         );
         ensure!(
             self.schema_version == 2
-                || (self.desktop_drs.is_default() && self.local_diffuse.is_default()),
+                || (self.desktop_drs.is_default()
+                    && self.local_diffuse.is_default()
+                    && self.neural_upscaling.is_default()),
             "desktop DRS/local GI options require project settings schema 2"
         );
         self.desktop_drs.controller_config()?;

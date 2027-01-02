@@ -133,8 +133,8 @@ pub(super) fn show(s: &mut EditorState) {
             let at = at + Vec2::new((size.x - text.x) * 0.5, 14.0);
             let pad = Vec2::new(12.0, 6.0);
             let dl = &mut ctx.draw_lists[list];
-            dl.add_rect_filled(at - pad, at + text + pad, im_col32(12, 15, 20, 190));
-            dl.add_text_with_atlas(&ctx.fonts, at, im_col32(232, 237, 246, 255), hint);
+            dl.add_rect_filled(at - pad, at + text + pad, im_col32(13, 13, 17, 190));
+            dl.add_text_with_atlas(&ctx.fonts, at, im_col32(237, 237, 237, 255), hint);
         }
     }
     ctx.end();

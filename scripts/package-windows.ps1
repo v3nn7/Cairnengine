@@ -70,6 +70,7 @@ if($hasManaged){
 }else{Write-Warning 'Managed C# bridge absent; build managed/Cairn.Managed.Host -c Release for C# support.'}
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses\Inter-OFL.txt') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $repo 'third_party') -Destination $stage -Recurse
 $sampleSource = Join-Path $repo 'examples\salt-upland'
 $sample = Join-Path $stage 'examples\salt-upland'
 New-Item -ItemType Directory -Path (Join-Path $sample 'materials\terrain') -Force | Out-Null
@@ -95,6 +96,7 @@ x64 runtime. If VCRUNTIME140.dll is missing, use the official Microsoft redistri
 The installer runs as the current user. The ZIP is portable; extract it before running.
 C# uses the engine managed bridge (included: $hasManaged) and needs the official .NET 8 runtime; authoring also requires the SDK.
 Engine license: LICENSE.txt. Bundled Inter font: Inter-OFL.txt.
+Third-party code and the optional LGPL upscaling models: third_party.
 "@ | Set-Content -LiteralPath (Join-Path $stage 'README-Windows.txt') -Encoding utf8
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
 if ($BuildInstaller) {

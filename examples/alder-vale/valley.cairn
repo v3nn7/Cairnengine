@@ -31,7 +31,7 @@
     0.68,
     0.84
   ],
-  "next_id": 3,
+  "next_id": 4,
   "entities": [
     {
       "position": [
@@ -93,6 +93,44 @@
       "id": 2,
       "name": "High cumulus",
       "tag": "CloudLayer"
+    },
+    {
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "id": 3,
+      "name": "Look",
+      "post_process_volume": {
+        "settings": {
+          "tone_curve": "AgX",
+          "exposure": 0.2,
+          "contrast": 1.2,
+          "saturation": 0.9,
+          "bloom_intensity": 0.05,
+          "bloom_threshold": 1.2,
+          "sharpen": 0.2
+        }
+      }
     }
   ]
 }

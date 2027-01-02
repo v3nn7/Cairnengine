@@ -1,0 +1,7 @@
+{
+  "name": "Bistro",
+  "engine_version": "0.1.6",
+  "version": "0.1.0",
+  "entry_scene": "bistro.cairn",
+  "description": "Amazon Lumberyard Bistro as a renderer benchmark. Run convert.py first."
+}

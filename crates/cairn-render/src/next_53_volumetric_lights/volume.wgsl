@@ -77,8 +77,19 @@ fn vl_interval(lamp: VlLamp, ray: vec3f, foot: vec3f, b: f32, centre: f32, end: 
     return vec2f(lo, hi);
 }
 
-fn vl_integrate(lamp: VlLamp, ray: vec3f, end: f32) -> vec3f {
+// Half width of a lamp head. Its beam leaves a whole glass plate, so the beam starts as wide
+// as the plate instead of at a point in front of it.
+const VL_HEAD_M: f32 = 0.28;
+
+fn vl_integrate(source: VlLamp, ray: vec3f, end: f32) -> vec3f {
     let eye = vl.eye_end.xyz;
+    var lamp = source;
+    let spot = source.axis_outer.w > 0.0;
+    if (spot) {
+        let c = source.axis_outer.w;
+        let back = VL_HEAD_M * c / sqrt(max(1.0 - c * c, 0.01));
+        lamp.position_range = vec4f(source.position_range.xyz - source.axis_outer.xyz * back, source.position_range.w + back);
+    }
     let to_light = lamp.position_range.xyz - eye;
     let centre = dot(ray, to_light);
     let foot = ray * centre - to_light;
@@ -112,12 +123,20 @@ fn vl_integrate(lamp: VlLamp, ray: vec3f, end: f32) -> vec3f {
         let dir = from_light / d;
         var cone = 1.0;
         if (lamp.axis_outer.w >= 0.0) {
-            cone = smoothstep(lamp.axis_outer.w, lamp.power_inner.w, dot(dir, lamp.axis_outer.xyz));
+            // Air blurs the edge of a beam, which a surface does not.
+            let c = dot(dir, lamp.axis_outer.xyz);
+            cone = smoothstep(lamp.axis_outer.w, 1.0, c);
         }
         // Same finite-range inverse square as shader.wgsl::punctual_attenuation.
-        let relative_sq = d2 / max(range * range, 1e-4);
+        // The distance counts from the plate, and the plate is as near as its own size.
+        let from_plate = eye + t * ray - source.position_range.xyz;
+        let fall_sq = select(d2, dot(from_plate, from_plate) + VL_HEAD_M * VL_HEAD_M, spot);
+        let reach = source.position_range.w;
+        let relative_sq = fall_sq / max(reach * reach, 1e-4);
         let window = saturate(1.0 - relative_sq * relative_sq);
-        let weight = cone * window * window * ds / max(d2, 0.01);
+        let along = dot(from_plate, source.axis_outer.xyz);
+        let lit = select(1.0, smoothstep(-0.02, 0.05, along), spot);
+        let weight = lit * cone * window * window * ds / max(fall_sq, 0.01);
         let y = eye.y + t * ray.y;
         let tau = vl_tau(eye.y, y, t) + vl_tau(lamp.position_range.y, y, d);
         let mu = clamp(dot(dir, -ray), -1.0, 1.0);

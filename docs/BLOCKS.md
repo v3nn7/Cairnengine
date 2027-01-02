@@ -6,7 +6,7 @@ Blocks are Cairn's Scratch-like way to script an object without writing code. Th
 
 1. Select an object in **Hierarchy** and open the **Visual** tab.
 2. Click a yellow **Events** block, for example `when play starts`. A stack without one never runs.
-3. Click more blocks: each one goes below the selected block, or into it if it is an empty loop. You can also drag them; they snap when the white line appears.
+3. Click more blocks: each one goes below the selected block, or into it if it is an empty loop. You can also drag them; a grey shadow shows where they will land.
 4. Press **Play**, or Ctrl+P.
 
 **Find a block** searches all categories. Hover a block in the palette to see what it does.

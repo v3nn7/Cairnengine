@@ -75,6 +75,7 @@ mod tests {
     #[test]
     #[ignore = "requires a wgpu adapter"]
     fn complementary_coverage_and_short_range_repeats() {
+        const PHASE: f32 = 0.618_034;
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
         let (device, queue) =
@@ -128,10 +129,23 @@ fn probe_mask(@builtin(global_invocation_id) id:vec3u) {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
+        // A phase as with temporal antialiasing must keep both masks complementary.
+        let camera = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: std::mem::size_of::<crate::camera_uniform::CameraUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let phase = std::mem::offset_of!(crate::camera_uniform::CameraUniform, bounce_color) + 28;
+        queue.write_buffer(&camera, phase as u64, &PHASE.to_ne_bytes());
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: camera.as_entire_binding(),
+                },
                 wgpu::BindGroupEntry {
                     binding: 18,
                     resource: results.as_entire_binding(),

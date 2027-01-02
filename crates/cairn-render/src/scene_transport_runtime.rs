@@ -8,21 +8,58 @@
 //! Call update() before encoding draws, AFTER resolving imported model caches.
 //! A blank header always selects the original sky fallback in the transport WGSL.
 use crate::{
-    experimental_transport::{self as transport, Grid, Quality, StaticSceneTransport, Sun},
+    experimental_transport::{self as transport, Grid, Lamp, Quality, StaticSceneTransport, Sun},
     scene_transport_bridge::{self as bridge, ModelSnapshot},
 };
-use cairn_scene::Scene;
+use cairn_scene::{LightKind, Scene};
 use glam::{UVec3, Vec3};
 
-const MAX_PROBES: usize = 512;
-const PROBES_PER_FRAME: usize = 2;
+const MAX_PROBES: usize = 4096;
+const PROBES_PER_FRAME: usize = 4 * transport::BAKE_THREADS;
+/// Bounces after the first one. Three more leave about a tenth of the light in a bright room.
+const MORE_BOUNCES: usize = 3;
 const DEFAULT_STEP: f32 = 2.0;
+/// Average radiance of the clear sky per unit of sun color, as drawn by `atmosphere.wgsl`.
+const SCATTERED_SUN: Vec3 = Vec3::new(0.018, 0.032, 0.061);
 const MIN_STEP: f32 = 1.0;
 
 fn preferred_step(value: f32) -> Option<f32> {
     value
         .is_finite()
         .then(|| value.clamp(MIN_STEP, DEFAULT_STEP))
+}
+/// Brightest lamps whose bounced light is traced.
+const MAX_LAMPS: usize = 16;
+
+/// All visible point and spot lights with usable values.
+fn lamps(scene: &Scene) -> Vec<Lamp> {
+    let mut lamps: Vec<Lamp> = scene
+        .entities
+        .iter()
+        .filter_map(|e| {
+            let light = e.light.as_ref()?;
+            if light.kind == LightKind::Directional || !scene.is_effectively_visible(e.id) {
+                return None;
+            }
+            let lamp = Lamp {
+                position: scene.world_position(e.id),
+                power: Vec3::from_array(light.color).max(Vec3::ZERO) * light.intensity.max(0.0),
+                range: light.range.max(0.1),
+                axis: (light.kind == LightKind::Spot).then(|| {
+                    scene
+                        .world_matrix(e.id)
+                        .transform_vector3(Vec3::NEG_Z)
+                        .normalize_or(Vec3::NEG_Y)
+                }),
+            };
+            let usable =
+                lamp.position.is_finite() && lamp.power.is_finite() && lamp.range.is_finite();
+            (usable && lamp.power != Vec3::ZERO).then_some(lamp)
+        })
+        .collect();
+    lamps.sort_by(|a, b| b.power.element_sum().total_cmp(&a.power.element_sum()));
+    lamps.truncate(MAX_LAMPS);
+    lamps
 }
 const MAX_VOLUME_EXTENT: f32 = 1024.0;
 const MAX_COORDINATE: f32 = 1_000_000.0;
@@ -39,7 +76,7 @@ fn sanitize_sun_radius(radius: f32) -> f32 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TransportBakeMode {
-    /// At most two records per call; geometry BVH construction and bounded
+    /// At most PROBES_PER_FRAME records per call; geometry BVH construction and bounded
     /// invalidation upload are outside this ray budget.
     Incremental,
     /// Explicit one-shot headless screenshot path. At most MAX_PROBES records;
@@ -277,7 +314,8 @@ impl SceneTransportRuntime {
             self.rejected = None;
             return self.deactivate(queue);
         }
-        let sky = ambient + sky_color;
+        // The visible sky also glows with scattered sunlight, so it has to light the scene, too.
+        let sky = ambient + sky_color + irradiance * SCATTERED_SUN;
         if !sky.is_finite() {
             self.rejected = None;
             return self.deactivate(queue);
@@ -321,7 +359,8 @@ impl SceneTransportRuntime {
                 self.rejected = Some(request);
                 return TransportUpdate::default();
             };
-            let mut cache = StaticSceneTransport::new(cpu_grid, Quality::Preview);
+            let mut cache =
+                StaticSceneTransport::new(cpu_grid, Quality::Preview).with_bounces(MORE_BOUNCES);
             cache.set_sky_diffuse_bounce(self.sky_diffuse_bounce);
             self.active = Some(Active { spec: grid, cache });
             // Header with correct positive spacing + cleared whole active
@@ -348,11 +387,20 @@ impl SceneTransportRuntime {
             self.rejected = Some(request);
             return self.deactivate(queue);
         }
+        active.cache.set_lamps(lamps(scene));
         let budget = match mode {
             TransportBakeMode::Incremental => PROBES_PER_FRAME,
             TransportBakeMode::FullForScreenshot => self.max_probes,
         };
-        let Ok(dirty) = active.cache.tick(budget) else {
+        let mut result = active.cache.tick(budget);
+        // A still needs all bounces at once. Every sweep then covers the whole grid.
+        while mode == TransportBakeMode::FullForScreenshot
+            && result.is_ok()
+            && active.cache.remaining() > 0
+        {
+            result = active.cache.tick(budget);
+        }
+        let Ok(dirty) = result else {
             self.rejected = Some(request);
             return self.deactivate(queue);
         };

@@ -147,7 +147,8 @@ impl CloudFrame {
         layer.density_multiplier = 0.096;
         layer.wind_velocity *= f.wind;
         let mut frame = Self::new(&layer, quality, seconds)?;
-        frame.landscape = [1., f.rain, 0., 0.];
+        let fair = f.landform == cairn_scene::Landform::Highland;
+        frame.landscape = [1., f.rain, u32::from(fair) as f32, 0.];
         Some(frame)
     }
 

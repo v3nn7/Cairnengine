@@ -64,6 +64,7 @@ jobs:
             cp "$bridge/$file" "dist/$name/managed/"
           done
           cp target/release/cairn{,-hub,-editor,-app,-server,-mcp,-assets} target/release/libcairn_*.so "dist/$name/"
+          cp -r third_party "dist/$name/"
           tar -czf "dist/$name.tar.gz" -C dist "$name"
           tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP/verify"
           diff -r "dist/$name" "$RUNNER_TEMP/verify/$name"

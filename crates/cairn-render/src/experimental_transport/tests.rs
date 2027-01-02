@@ -135,6 +135,48 @@ fn sun_bounce_preserves_projected_flux_and_responds_to_blockers() {
     );
 }
 
+#[test]
+fn lamp_light_bounces_off_the_floor_within_its_range_and_cone() {
+    let lamp = Lamp {
+        position: Vec3::new(0.0, 3.0, 0.0),
+        power: Vec3::splat(9.0 * PI),
+        range: 1000.0,
+        axis: Some(Vec3::NEG_Y),
+    };
+    let from_below = |lamp: Lamp, scene: &dyn Fn(&Baker) -> Option<Probe>| {
+        let baker = Baker::new(Quality::Fine, None).unwrap();
+        scene(&baker.with_lamps(&[lamp])).unwrap().faces[3][0]
+    };
+    let floor = |baker: &Baker| baker.capture(&Floor(f32::INFINITY), Vec3::Y * 0.01, 1.0);
+    // Right below the lamp the irradiance is power / distance^2, so white ground glows with one.
+    assert!((from_below(lamp, &floor) - 1.0).abs() < 0.01);
+    let side = Lamp {
+        axis: Some(Vec3::X),
+        ..lamp
+    };
+    assert_eq!(from_below(side, &floor), 0.0);
+    assert_eq!(from_below(Lamp { range: 2.5, ..lamp }, &floor), 0.0);
+    let sheet = |y: f32| {
+        let at = |x: f32, z: f32| Vec3::new(x, y, z) * Vec3::new(50.0, 1.0, 50.0);
+        [[at(-1., -1.), at(0., 1.), at(1., -1.)]]
+            .map(|p| Triangle::new(p, Vec3::ONE, Vec3::ZERO).unwrap())
+    };
+    let room = |roofs: &[f32]| {
+        let roofs = roofs.iter().flat_map(|&y| sheet(y));
+        TriangleScene::new(sheet(0.0).into_iter().chain(roofs).collect(), |_| {
+            Vec3::ZERO
+        })
+    };
+    let below = |roofs: &[f32]| {
+        let scene = room(roofs);
+        from_below(lamp, &|baker: &Baker| {
+            baker.capture(&scene, Vec3::Y * 0.01, 1.0)
+        })
+    };
+    assert!((below(&[4.0]) - 1.0).abs() < 0.01, "a roof above the lamp");
+    assert_eq!(below(&[1.5]), 0.0, "a roof below the lamp");
+}
+
 // Two rooms separated at x = 0. The left room emits HDR red in all
 // directions, including the left face of the shared opaque wall.
 struct Rooms;

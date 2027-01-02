@@ -23,8 +23,13 @@ pub fn source(probes: bool) -> String {
     );
     patch(
         &mut scene,
-        "let roughness = clamp(in.pbr.x * mr.y",
-        "var roughness = clamp(in.pbr.x * mr.y",
+        "let roughness = pow(saturate(",
+        "var roughness = pow(saturate(",
+    );
+    patch(
+        &mut scene,
+        "let metallic = clamp(in.pbr.y",
+        "var metallic = clamp(in.pbr.y",
     );
     patch(
         &mut scene,
@@ -34,7 +39,7 @@ pub fn source(probes: bool) -> String {
     patch(
         &mut scene,
         "let v = normalize(camera.camera_pos.xyz - in.world_pos);\n    let ndotl",
-        "let v = normalize(camera.camera_pos.xyz - in.world_pos);\n    let wet_route = route_wet_rock(in.pbr.w, metallic);\n    if (wet_route) {\n        let surface = route_wet_surface(albedo, roughness, geo_n, n, v);\n        n = surface.n;\n        roughness = surface.roughness;\n        albedo = surface.reflected;\n    }\n    let ndotl",
+        "let v = normalize(camera.camera_pos.xyz - in.world_pos);\n    let wet_route = route_wet_rock(in.pbr.w, metallic);\n    if (wet_route) {\n        let surface = route_wet_surface(albedo, roughness, geo_n, n, v);\n        n = surface.n;\n        roughness = surface.roughness;\n        albedo = surface.reflected;\n    }\n    let wetness = route_wetness(in.pbr.w, camera.weather.z);\n    if (wetness > 0.0) {\n        let film = route_rain_film(in.local_pos, in.world_pos, geo_n, n, in.pbr.w, wetness, camera.weather.x, roughness);\n        n = film.n;\n        roughness = mix(roughness, film.roughness, film.cover);\n        albedo *= film.grain;\n        albedo *= mix(1.0, 0.62, wetness * (1.0 - metallic) * smoothstep(0.25, 0.7, roughness));\n    }\n    let snow_footprint = max(length(dx), length(dy));\n    let snow = snow_layer(in.world_pos, geo_n, n, u32(in.pbr.w + 0.5), snow_footprint);\n    if (snow.cover > 0.0) {\n        n = normalize(mix(n, snow.n, snow.cover));\n        albedo = mix(albedo, snow.albedo, snow.cover);\n        roughness = mix(roughness, snow.roughness, snow.cover);\n        if ((u32(in.pbr.w + 0.5) & 128u) != 0u) { albedo *= mix(vec3f(1.0), vec3f(0.80, 0.86, 0.93), saturate(in.uv.x)); }\n        metallic *= 1.0 - snow.cover;\n    }\n    let ndotl",
     );
     patch(
         &mut scene,
@@ -59,9 +64,25 @@ pub fn source(probes: bool) -> String {
         patch(
             &mut scene,
             "let ambient = compute_shadow_ambient(\n        camera.ambient_color.rgb,\n        sky_fill,\n        shadow,\n        ndotl,\n        hemi,\n        mat_ao * contact_ao,\n    );",
-            "var ambient = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, shadow, ndotl, hemi, mat_ao * contact_ao);\n    if (camera.sky_color.w > 0.0) {\n        let fallback = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, shadow, ndotl, hemi, 1.0);\n        let solved = transport_diffuse(in.world_pos, geo_n, n, fallback) * mat_ao * contact_ao;\n        ambient = mix(ambient, solved, clamp(camera.sky_color.w, 0.0, 1.0));\n    }",
+            "var ambient = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, shadow, ndotl, hemi, mat_ao * contact_ao);\n    if (camera.sky_color.w > 0.0) {\n        let fallback = compute_shadow_ambient(camera.ambient_color.rgb, sky_fill, shadow, ndotl, hemi, 1.0);\n        let solved = transport_diffuse(in.world_pos, geo_n, n, fallback) * mat_ao * contact_ao;\n        ambient = mix(ambient, solved, clamp(camera.sky_color.w, 0.0, 1.0));\n        // A surface that receives little sky light does not mirror an open sky either.\n        let luma = vec3f(0.2126, 0.7152, 0.0722);\n        let seen = saturate(dot(solved, luma) / max(dot(fallback, luma) * mat_ao * contact_ao, 1e-5));\n        env_radiance *= mix(1.0, seen, clamp(camera.sky_color.w, 0.0, 1.0));\n    }",
         );
     }
+    patch(
+        &mut scene,
+        "    lit += glow;\n",
+        "    lit += glow * (1.0 - snow.cover);\n    if (snow.cover > 0.0) {\n        let inner = snow_scatter(n, l, direct_shadow) * snow.albedo / 3.14159265;\n        let glint = snow_glitter(in.world_pos, n, v, l, snow_footprint) * direct_shadow;\n        lit += snow.cover * camera.sun_color.rgb * (inner + vec3f(2.6 * glint));\n    }\n",
+    );
+    // The ambient term is tuned for dark materials. On snow it would hide the low sun.
+    patch(
+        &mut scene,
+        "let diffuse_indirect = base_color * ambient * (1.0 - metallic);",
+        "let diffuse_indirect = base_color * ambient * (1.0 - metallic) * mix(vec3f(1.0), vec3f(0.55, 0.53, 0.53), snow.cover);",
+    );
+    patch(
+        &mut scene,
+        "let direct_shadow = min(shadow, surface_direct_contact_visibility(in.world_pos, dx, dy));",
+        "let direct_shadow = min(shadow, surface_direct_contact_visibility(in.world_pos, dx, dy)) * mix(1.0, snow.shade, snow.cover);",
+    );
     // Physical aerial perspective replaces the legacy distance fog. Real
     // meshes do not fade into the sky based on an arbitrary horizontal radius.
     patch(
@@ -72,6 +93,7 @@ pub fn source(probes: bool) -> String {
     for extension in [
         include_str!("experimental_materials/natural.wgsl"),
         include_str!("natural_route.wgsl"),
+        include_str!("snow.wgsl"),
         include_str!("experimental_atmosphere/atmosphere.wgsl"),
         include_str!("experimental_atmosphere/surface.wgsl"),
         include_str!("experimental_transport/sun.wgsl"),
@@ -79,6 +101,11 @@ pub fn source(probes: bool) -> String {
         scene.push('\n');
         scene.push_str(extension);
     }
+    patch(
+        &mut scene,
+        "let visibility = ca_path_visibility(eye, delta, d);",
+        "air.mist = 1.0 - camera.bounce_color[0].w;\n    let visibility = ca_path_visibility(eye, delta, d);",
+    );
     if probes {
         scene.push('\n');
         scene.push_str(include_str!("experimental_transport/transport.wgsl"));

@@ -4,9 +4,8 @@ use cairn_render::{
     experimental_postfx::SpatialAaMode,
     next_47_gpu_timestamps::{ProfileSnapshot, TimingSource},
 };
-use rimgui::{
-    Cond, Context, Vec2, WindowFlags, button, separator, slider_float, text, text_disabled,
-};
+use cairn_rimgui::slider as slider_float;
+use rimgui::{Cond, Context, Vec2, WindowFlags, button, separator, text, text_disabled};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -66,6 +65,25 @@ impl RenderDebugger {
                     ctx,
                     "Directional shadow visibility: 0 = occluded, 1 = visible.",
                 ),
+                ShadingMode::PathTraced => {
+                    use cairn_render::path_tracer::PathStatus;
+                    let status = match renderer.path_status() {
+                        PathStatus::Idle => {
+                            "Path tracing does not support forests or this GPU yet.".into()
+                        }
+                        PathStatus::Building => "Preparing the scene...".into(),
+                        PathStatus::Tracing { samples, triangles } => {
+                            format!("{samples} samples per pixel, {triangles} triangles")
+                        }
+                        PathStatus::Unavailable(why) => format!("Not available: {why}."),
+                    };
+                    text(ctx, &status);
+                    let mut bounces = renderer.path_bounces() as f32;
+                    if slider_float(ctx, "Bounces", &mut bounces, 1.0, 16.0) {
+                        renderer.set_path_bounces(bounces.round() as u32);
+                    }
+                    text_disabled(ctx, "The picture refines while the view stands still.");
+                }
                 _ => text_disabled(ctx, "Choose a surface view to isolate an output."),
             }
             separator(ctx);

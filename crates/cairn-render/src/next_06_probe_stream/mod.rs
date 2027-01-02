@@ -260,7 +260,7 @@ impl ProbeStream {
         &mut self,
         max_probes: usize,
         baker: &Baker,
-        scene: &impl Scene,
+        scene: &(impl Scene + Sync),
     ) -> Result<usize, GridError> {
         let mut remaining = max_probes;
         let side = self.config.side;

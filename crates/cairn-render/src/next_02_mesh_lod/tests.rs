@@ -15,6 +15,9 @@ fn part(indices: Range<u32>) -> MeshPart {
         maps: [None; 3],
         normal_scale: 1.0,
         blend: false,
+        emission: [0.; 3],
+        transmission: [0.; 4],
+        cutoff: 0.,
     }
 }
 
@@ -424,7 +427,76 @@ fn nonindexed_charts_reduce_without_erasing_uv_seams_or_hard_normals() {
             vertex.normal = (-Vec3::from(vertex.normal)).to_array();
         }
     }
-    assert_eq!(IndexLods::cook(&mesh).unwrap().ranges.level_count(), 1);
+    let lods = IndexLods::cook(&mesh).unwrap();
+    let r = lods.ranges.range(0, 1).unwrap_or(0..0);
+    for face in lods.indices[r.start as usize..r.end as usize]
+        .as_chunks::<3>()
+        .0
+    {
+        let [a, b, c] = face.map(|i| Vec3::from(mesh.vertices[i as usize].position));
+        let outward = (b - a).cross(c - a).normalize();
+        for &i in face {
+            // Neither side of a hard edge may take over the normal of the other side.
+            let normal = Vec3::from(mesh.vertices[i as usize].normal);
+            assert!(normal.dot(outward).abs() > 0.5);
+        }
+    }
+}
+
+/// A box of flat, finely divided sides that share no vertices, like most machine parts.
+fn hard_box(n: u32) -> ImportedMesh {
+    let mut mesh = sphere();
+    (mesh.vertices, mesh.uvs, mesh.indices) = Default::default();
+    for (axis, sign) in (0..6).map(|i| (i / 2, if i % 2 == 0 { 1.0 } else { -1.0 })) {
+        let mut normal = Vec3::ZERO;
+        normal[axis] = sign;
+        let (u, v) = normal.any_orthonormal_pair();
+        let base = mesh.vertices.len() as u32;
+        for i in 0..(n + 1) * (n + 1) {
+            let at = [i % (n + 1), i / (n + 1)].map(|k| k as f32 / n as f32 * 2.0 - 1.0);
+            mesh.vertices.push(Vertex {
+                position: (normal + u * at[0] + v * at[1]).to_array(),
+                normal: normal.to_array(),
+            });
+            mesh.uvs.push([at[0] * 0.01, at[1] * 0.01]);
+        }
+        for i in (0..n * n).map(|i| base + i / n * (n + 1) + i % n) {
+            mesh.indices
+                .extend([i, i + 1, i + n + 2, i, i + n + 2, i + n + 1]);
+        }
+    }
+    mesh.tangents = vec![[0.; 4]; mesh.vertices.len()];
+    mesh.parts = vec![part(0..mesh.indices.len() as u32)];
+    mesh
+}
+
+#[test]
+fn flat_sides_with_hard_edges_lose_triangles_but_not_their_shape() {
+    let mesh = hard_box(12);
+    let lods = IndexLods::cook(&mesh).unwrap();
+    assert_eq!(lods.ranges.level_count(), 3);
+    let counts = [0, 1, 2].map(|i| lods.ranges.range(0, i).unwrap().len() / 3);
+    assert!(
+        counts[1] <= counts[0] * 6 / 10 && counts[2] <= counts[0] / 4,
+        "{counts:?}"
+    );
+    for level in 1..3 {
+        let r = lods.ranges.range(0, level).unwrap();
+        let mut area = 0.0;
+        for face in lods.indices[r.start as usize..r.end as usize]
+            .as_chunks::<3>()
+            .0
+        {
+            let [a, b, c] = face.map(|i| Vec3::from(mesh.vertices[i as usize].position));
+            let cross = (b - a).cross(c - a);
+            area += cross.length() * 0.5;
+            for &i in face {
+                let normal = Vec3::from(mesh.vertices[i as usize].normal);
+                assert!(normal.dot(cross.normalize()) > 0.99);
+            }
+        }
+        assert!((area - 24.0).abs() < 0.05, "level {level} covers {area}");
+    }
 }
 
 #[path = "gpu_test.rs"]

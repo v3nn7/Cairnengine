@@ -4,6 +4,7 @@
 mod chain;
 mod cluster;
 mod view;
+mod welded;
 
 pub use chain::{IndexLods, LodRanges};
 pub use view::{LodChoice, LodDraw, LodFrame, LodView};

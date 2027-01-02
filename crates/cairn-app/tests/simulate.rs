@@ -4,15 +4,19 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicU32, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
+        // Tests run in parallel, and the clock can give two of them the same time.
+        static COUNT: AtomicU32 = AtomicU32::new(0);
         let p = std::env::temp_dir().join(format!(
-            "cairn-player-test-{}-{}",
+            "cairn-player-test-{}-{}-{}",
             std::process::id(),
+            COUNT.fetch_add(1, Ordering::Relaxed),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

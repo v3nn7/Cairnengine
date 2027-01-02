@@ -10,7 +10,7 @@ mod geometry;
 mod horizon;
 mod mist;
 mod occlusion;
-mod rain;
+pub(crate) mod rain;
 mod wake;
 use crate::{instancing::CullingFrustum, scene_cascades::SceneCascades};
 use bytemuck::{Pod, Zeroable};
@@ -190,7 +190,10 @@ pub(crate) struct Forest {
 }
 // Only the main view draws two representations in these intervals. Pass
 // the same endpoints to the shader so CPU culling cannot leave a gap.
-const TREE_FADE: [(f32, f32); 2] = [(36., 42.), (94., 106.)];
+const TREE_FADE: [(f32, f32); 2] = [(32., 44.), (86., 110.)];
+// Ends of the fine and the medium grass in the main view. Shadows and mirrors stay cheaper.
+const GRASS_FINE: (f32, f32) = (20., 14.5);
+const GRASS_MEDIUM: (f32, f32) = (42., 31.);
 const SHOOT_FADE: (f32, f32) = (8., 14.);
 const SHRUB_FADE: (f32, f32) = (5., 9.);
 const TREE_SHADE: (f32, f32) = (5., 9.);
@@ -200,12 +203,12 @@ const THICKET_END: f32 = 44.;
 const SHRUB_END: f32 = 76.;
 fn source(local: bool) -> String {
     let cone = if local {
-        "local_light_cone(slot, ray)"
+        "local_shadow_factor(slot, ray, normal, shadow_sampler)"
     } else {
         "1.0"
     };
     format!(
-        "{}\n{}\nfn forest_lamp_cone(slot:u32,ray:vec3f)->f32{{return {cone};}}\nconst THICKET_END:f32={THICKET_END:?};\nconst SHRUB_END:f32={SHRUB_END:?};\nconst FOREST_RIVER_LEVEL:f32={:?};\nconst TREE_FADE=vec2f({:?},{:?});\nconst SHOOT_FADE=vec4f({:?},{:?},{:?},{:?});\nconst SHADE_FADE=vec4f({:?},{:?},{:?},{:?});\n{}",
+        "{}\n{}\nfn forest_lamp_cone(slot:u32,ray:vec3f,normal:vec3f)->f32{{return {cone};}}\nconst THICKET_END:f32={THICKET_END:?};\nconst SHRUB_END:f32={SHRUB_END:?};\nconst FOREST_RIVER_LEVEL:f32={:?};\nconst TREE_FADE=vec2f({:?},{:?});\nconst SHOOT_FADE=vec4f({:?},{:?},{:?},{:?});\nconst SHADE_FADE=vec4f({:?},{:?},{:?},{:?});\nconst GRASS_ENDS=vec4f({:?},{:?},{:?},{:?});\n{}",
         crate::forward_source::runtime_source(false, local),
         crate::next_07_screen_reflect::FORWARD_WGSL,
         cairn_scene::forest::RIVER_LEVEL,
@@ -219,6 +222,10 @@ fn source(local: bool) -> String {
         TREE_SHADE.1,
         SHRUB_SHADE.0,
         SHRUB_SHADE.1,
+        GRASS_FINE.0,
+        GRASS_FINE.1,
+        GRASS_MEDIUM.0,
+        GRASS_MEDIUM.1,
         concat!(
             include_str!("forest.wgsl"),
             "\n",
@@ -791,6 +798,11 @@ impl Forest {
         }
     }
 
+    /// The map of objects that stop the rain.
+    pub fn rain_cover(&mut self) -> &mut rain::Rain {
+        &mut self.rain
+    }
+
     pub fn rain(
         &self,
         queue: &wgpu::Queue,
@@ -875,6 +887,7 @@ impl Forest {
                 } else {
                     0.
                 },
+                u32::from(f.landform == cairn_scene::Landform::Highland) as f32,
             ]),
         );
     }
@@ -1223,6 +1236,11 @@ fn patch_runs(
     swath: Swath,
     mut emit: impl FnMut(usize, Range<u32>),
 ) {
+    let medium = if auxiliary {
+        GRASS_MEDIUM.1
+    } else {
+        GRASS_MEDIUM.0
+    };
     let mut previous = 0;
     let mut start = offset;
     for (i, bound) in bounds.iter().enumerate() {
@@ -1237,11 +1255,14 @@ fn patch_runs(
             5
         } else if !auxiliary && d2 < 10.5 * 10.5 {
             4
-        } else if !auxiliary && d2 < 14.5 * 14.5 {
+        } else if !auxiliary && d2 < GRASS_FINE.0 * GRASS_FINE.0 {
             3
-        } else if auxiliary && swath.compact && (12. * 12. ..31. * 31.).contains(&d2) {
+        } else if auxiliary
+            && swath.compact
+            && (12. * 12. ..GRASS_MEDIUM.1 * GRASS_MEDIUM.1).contains(&d2)
+        {
             1
-        } else if d2 < 31. * 31. {
+        } else if d2 < medium * medium {
             2
         } else if !auxiliary && d2 < 56. * 56. {
             1
@@ -1292,7 +1313,7 @@ impl TreeRange {
         ((limit - (end - start)).max(TREE_FADE[0].1), limit)
     }
     fn meadow(self) -> f32 {
-        (76. * self.zoom).min(self.distance)
+        (104. * self.zoom).min(self.distance)
     }
     fn flat(self) -> f32 {
         // Keep the entire 48..500 m slider useful. The last bend
@@ -1704,7 +1725,7 @@ mod tests {
     fn grass_culls_behind_the_camera_and_respects_height_and_auxiliary_views() {
         let frustum = CullingFrustum::from_view_proj(Mat4::perspective_rh(1.2, 1.8, 0.1, 100.));
         let bounds =
-            [6., 8., -10., 10., 10.5, 22., 36., 55., 60.].map(|d| glam::vec4(0., 0., -d, 2.5));
+            [6., 8., -10., 10., 10.5, 22., 43., 55., 60.].map(|d| glam::vec4(0., 0., -d, 2.5));
         let collect = |eye, aux| {
             let mut runs = Vec::new();
             patch_runs(
@@ -1730,7 +1751,7 @@ mod tests {
             ]
         );
         assert_eq!(collect(Vec3::ZERO, true), vec![(2, 7..9), (2, 10..13)]);
-        assert_eq!(collect(Vec3::Y * 32., false), vec![(1, 7..9), (1, 10..14)]);
+        assert_eq!(collect(Vec3::Y * 43., false), vec![(1, 7..9), (1, 10..13)]);
     }
 
     #[test]
@@ -1760,8 +1781,8 @@ mod tests {
 
     #[test]
     fn outer_meadow_excludes_river_tiles_overhead_and_auxiliary_views() {
-        let frustum = CullingFrustum::from_view_proj(Mat4::perspective_rh(1.4, 1.8, 0.1, 150.));
-        let bounds = [56., 75., 76., 98., 114., 65.].map(|d| glam::vec4(0., 0., -d, 2.5));
+        let frustum = CullingFrustum::from_view_proj(Mat4::perspective_rh(1.4, 1.8, 0.1, 200.));
+        let bounds = [56., 103., 104., 150., 157., 65.].map(|d| glam::vec4(0., 0., -d, 2.5));
         let run = |zoom, distance, height, aux| {
             let end = TreeRange {
                 zoom,
@@ -1937,7 +1958,9 @@ mod tests {
         for cell in &mesh.cells {
             let c = (cell.min + cell.max) * 0.5;
             let center = glam::vec2(c.x, c.z);
-            for (auxiliary, near, mid) in [(true, 27., 74.), (false, 42., 106.)] {
+            for (auxiliary, near, mid) in
+                [(true, 27., 74.), (false, TREE_FADE[0].1, TREE_FADE[1].1)]
+            {
                 for d in [0., 27., 39., 65., 74., 106., 120., 151., 200.] {
                     let eye = center + glam::Vec2::X * d;
                     let mut actual = Vec::new();

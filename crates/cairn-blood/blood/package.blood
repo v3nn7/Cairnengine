@@ -1,0 +1,7 @@
+Package {
+    name: "cairn_blood"
+    version: "0.1.0"
+    toolchain: "0.0.28"
+    caps: []
+    ffi: Ffi { symbols: ["cairn_blood_*"] }
+}

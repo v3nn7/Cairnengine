@@ -1,0 +1,7 @@
+{
+  "name": "Winter Cabin",
+  "engine_version": "0.1.6",
+  "version": "0.1.0",
+  "entry_scene": "winter.cairn",
+  "description": "A log cabin between snow-laden spruces. All snow comes from the engine."
+}

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/cairn-base",
     "crates/cairn-base-dll",
+    "crates/cairn-blood",
     "crates/cairn-components",
     "crates/cairn-components-dll",
     "crates/cairn-scene",
@@ -29,7 +30,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 license = "MPL-2.0"
 authors = ["Cairn Engine Contributors"]
@@ -37,6 +38,7 @@ repository = "https://github.com/v3nn7/Cairnengine"
 
 [workspace.dependencies]
 cairn-base = { path = "crates/cairn-base" }
+cairn-blood = { path = "crates/cairn-blood" }
 cairn-components = { path = "crates/cairn-components" }
 cairn-scene = { path = "crates/cairn-scene" }
 cairn-dynamics = { path = "crates/cairn-dynamics" }

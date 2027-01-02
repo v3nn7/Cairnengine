@@ -1,0 +1,599 @@
+{
+  "name": "Rainy Night",
+  "night": 1.0,
+  "forest": {
+    "seed": 31415,
+    "density": 0.95,
+    "relief": 0.65,
+    "understory": 0.95,
+    "view_distance": 120,
+    "wind": 0.45,
+    "rain": 0.8,
+    "mist": 1.6,
+    "cloud_cover": 0.0,
+    "river": false,
+    "clearing": {
+      "center": [
+        0.0,
+        -0.2
+      ],
+      "half_size": [
+        6.3,
+        4.75
+      ]
+    },
+    "horizon": false
+  },
+  "sun_direction": [
+    0.3,
+    -0.8,
+    0.5
+  ],
+  "sun_color": [
+    0,
+    0,
+    0
+  ],
+  "ambient_color": [
+    0.007,
+    0.0074,
+    0.0085
+  ],
+  "sky_color": [
+    0.014,
+    0.0135,
+    0.0145
+  ],
+  "next_id": 20,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Street view",
+      "position": [
+        -7.7,
+        1.56,
+        -1.5
+      ],
+      "rotation_deg": [
+        2.9,
+        11,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "camera_component": {
+        "is_main": true,
+        "near": 0.1,
+        "far": 500,
+        "fov_deg": 39
+      }
+    },
+    {
+      "id": 2,
+      "name": "Wet road",
+      "position": [
+        0,
+        0.06,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "is_static": true,
+      "mesh_path": "assets/wet_road.glb"
+    },
+    {
+      "id": 3,
+      "name": "Car",
+      "position": [
+        -0.9,
+        0.06,
+        1.5
+      ],
+      "rotation_deg": [
+        0,
+        -115,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "is_static": true,
+      "mesh_path": "assets/offroader.glb"
+    },
+    {
+      "id": 4,
+      "name": "Street lamp",
+      "position": [
+        5.4,
+        0.06,
+        -1.85
+      ],
+      "rotation_deg": [
+        0,
+        -28,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "is_static": true,
+      "mesh_path": "assets/street_lamp.glb"
+    },
+    {
+      "id": 5,
+      "name": "Lamp light",
+      "position": [
+        4.55,
+        5.26,
+        -0.2
+      ],
+      "rotation_deg": [
+        -76,
+        -240,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "light": {
+        "kind": "Spot",
+        "color": [
+          1.0,
+          0.84,
+          0.64
+        ],
+        "intensity": 620.0,
+        "range": 26.0
+      }
+    },
+    {
+      "id": 6,
+      "name": "Shop front glow",
+      "position": [
+        -4.6,
+        2.96,
+        -4.6
+      ],
+      "rotation_deg": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.82,
+          0.64
+        ],
+        "intensity": 46.0,
+        "range": 14.0
+      }
+    },
+    {
+      "id": 7,
+      "name": "Light behind the trees",
+      "position": [
+        10.5,
+        5.06,
+        5.2
+      ],
+      "rotation_deg": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.88,
+          0.78
+        ],
+        "intensity": 190.0,
+        "range": 22.0
+      }
+    },
+    {
+      "id": 8,
+      "name": "Cold rim light",
+      "position": [
+        -3.4,
+        4.46,
+        5.2
+      ],
+      "rotation_deg": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          0.72,
+          0.82,
+          1.0
+        ],
+        "intensity": 44.0,
+        "range": 12.0
+      }
+    },
+    {
+      "id": 9,
+      "name": "Headlight left",
+      "position": [
+        -0.745,
+        0.905,
+        2.085
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "is_static": true,
+      "mesh_path": "assets/light_ring.glb",
+      "parent_id": 3
+    },
+    {
+      "id": 10,
+      "name": "Headlight beam left",
+      "position": [
+        -0.745,
+        0.905,
+        2.205
+      ],
+      "rotation_deg": [
+        -9,
+        -180,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "light": {
+        "kind": "Spot",
+        "color": [
+          1.0,
+          0.93,
+          0.82
+        ],
+        "intensity": 26.0,
+        "range": 11.0
+      },
+      "parent_id": 3
+    },
+    {
+      "id": 11,
+      "name": "Headlight right",
+      "position": [
+        0.745,
+        0.905,
+        2.085
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "is_static": true,
+      "mesh_path": "assets/light_ring.glb",
+      "parent_id": 3
+    },
+    {
+      "id": 12,
+      "name": "Headlight beam right",
+      "position": [
+        0.745,
+        0.905,
+        2.205
+      ],
+      "rotation_deg": [
+        -9,
+        -180,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "light": {
+        "kind": "Spot",
+        "color": [
+          1.0,
+          0.93,
+          0.82
+        ],
+        "intensity": 26.0,
+        "range": 11.0
+      },
+      "parent_id": 3
+    },
+    {
+      "id": 13,
+      "name": "Lamp haze",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "VolumetricLights"
+    },
+    {
+      "id": 14,
+      "name": "Falling leaves",
+      "position": [
+        -0.5,
+        0.06,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        -90,
+        0
+      ],
+      "scale": [
+        22,
+        8,
+        22
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "falling_leaves": {
+        "count": 5200,
+        "size": 0.062,
+        "colors": [
+          [
+            0.56,
+            0.15,
+            0.13
+          ],
+          [
+            0.6,
+            0.27,
+            0.07
+          ]
+        ],
+        "litter": 0.92,
+        "fall_speed": 0.95,
+        "wind": 0.25
+      }
+    },
+    {
+      "id": 15,
+      "name": "Look",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "post_process_volume": {
+        "settings": {
+          "exposure": 0.3,
+          "contrast": 1.12,
+          "saturation": 0.95,
+          "bloom_intensity": 0.15,
+          "bloom_threshold": 1.1,
+          "bloom_scatter": 0.78,
+          "vignette_intensity": 0.3,
+          "sharpen": 0.15,
+          "neural_ao": true
+        }
+      }
+    },
+    {
+      "id": 16,
+      "name": "Wet ground",
+      "position": [
+        0,
+        0.062,
+        -0.2
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        13,
+        1,
+        9.9
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "PlanarMirror",
+      "extra_components": [
+        "Wet Surface"
+      ]
+    }
+  ]
+}

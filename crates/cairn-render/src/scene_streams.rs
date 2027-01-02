@@ -149,11 +149,11 @@ impl Streams {
         parts
             .iter()
             .map(|p| {
-                if p.maps == [None; 3] {
+                if p.is_plain() {
                     return mat.plain.clone();
                 }
                 dedup
-                    .entry((p.maps, p.normal_scale.to_bits()))
+                    .entry(p.binding_key())
                     .or_insert_with(|| {
                         let mut params = [0., 0., 0., p.normal_scale];
                         let views: [_; 3] = std::array::from_fn(|i| {
@@ -171,7 +171,7 @@ impl Streams {
                         let sams = std::array::from_fn(|i| {
                             &set.samplers[&p.maps[i].map(|m| m.sampler).unwrap_or_default()]
                         });
-                        gt::bind(d, &mat.layout, views, sams, params)
+                        gt::bind(d, &mat.layout, views, sams, params, Some(p))
                     })
                     .clone()
             })

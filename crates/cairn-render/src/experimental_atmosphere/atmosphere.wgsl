@@ -16,6 +16,8 @@ struct CaAir {
     sun: vec3f,
     sky_light: vec3f,
     fill: vec3f,
+    // Share of the ground mist that the scene keeps.
+    mist: f32,
 }
 
 struct CaTransfer {
@@ -47,7 +49,7 @@ fn ca_air(eye_y: f32, light_dir: vec3f, sun_rgb: vec3f, sky_rgb: vec3f, ambient:
     let sun_tau = CA_RAYLEIGH * sun_path.x + CA_AEROSOL * sun_path.y;
     let upper = mix(white, solar, 0.35) * exp(-0.5 * sun_tau);
     let fill = max(0.75 * ambient + 0.8 * sky_rgb, vec3f(0.0));
-    return CaAir(eye_y, s, solar, upper, fill);
+    return CaAir(eye_y, s, solar, upper, fill, 1.0);
 }
 
 // Normalized Henyey-Greenstein. Positive g concentrates light toward the sun.
@@ -102,7 +104,7 @@ fn ca_transport(air: CaAir, ray: vec3f, distance_m: f32, visibility: f32, sky: b
     }
 
     let d = min(extent, max(CA_MIST_RANGE_M, 0.0));
-    let mist_tau = max(CA_MIST_EXTINCTION, 0.0) * d * ca_mean_mist(air.eye_y, air.eye_y + ray.y * d);
+    let mist_tau = air.mist * max(CA_MIST_EXTINCTION, 0.0) * d * ca_mean_mist(air.eye_y, air.eye_y + ray.y * d);
     let mist_t = exp(-mist_tau);
     let mist_source = 0.97 * (air.fill + visible * air.sun * ca_hg(mu, 0.62));
     return CaTransfer(transmission * mist_t, haze * mist_t + (1.0 - mist_t) * mist_source);

@@ -1,0 +1,236 @@
+namespace cairn_blood
+
+/// Kernel constants of one SPH step, in the order Rust passes them.
+@derive(Copy)
+priv struct Fluid {
+    h: f32
+    mass: f32
+    rest_density: f32
+    gas_constant: f32
+    viscosity: f32
+    gx: f32
+    gy: f32
+    gz: f32
+    poly6: f32
+    spiky: f32
+    laplacian: f32
+}
+
+/// Uniform grid over the particle bounds. Cells are at least `h` wide, so every
+/// interacting pair lies in neighboring cells.
+@derive(Copy)
+priv struct Grid { x: f32, y: f32, z: f32, inv: f32, nx: u64, ny: u64, nz: u64 }
+
+const LANES: u64 = 8
+const MIN_DENSITY: f32 = 0.000001
+const COINCIDENT_DIST_SQ: f32 = 0.000000000001
+
+priv fn bounds(xs: [f32]) -> (f32, f32) {
+    let lo = xs[0]
+    let hi = xs[0]
+    for x in xs {
+        if x < lo { lo = x }
+        if x > hi { hi = x }
+    }
+    (lo, hi)
+}
+
+@inline
+priv fn cell_axis(v: f32, origin: f32, inv: f32, count: u64) -> u64 {
+    std.num.min(((v - origin) * inv).to_u64(), count - 1)
+}
+
+priv fn make_grid(xs: [f32], ys: [f32], zs: [f32], h: f32, max_cells: u64) -> Grid {
+    let (x0, x1) = bounds(xs)
+    let (y0, y1) = bounds(ys)
+    let (z0, z1) = bounds(zs)
+    // The margin absorbs rounding in the cell index.
+    let size = h * 1.01
+    while true {
+        let inv = 1.0 / size
+        let fx = (x1 - x0) * inv
+        let fy = (y1 - y0) * inv
+        let fz = (z1 - z0) * inv
+        if (fx + 1.0) * (fy + 1.0) * (fz + 1.0) <= max_cells.to_f32() {
+            return Grid { x: x0, y: y0, z: z0, inv, nx: fx.to_u64() + 1, ny: fy.to_u64() + 1, nz: fz.to_u64() + 1 }
+        }
+        size = size * 1.5
+    }
+    Grid { x: x0, y: y0, z: z0, inv: 0.0, nx: 1, ny: 1, nz: 1 }
+}
+
+priv fn all_finite(xs: [f32]) -> bool {
+    for x in xs { if !(x - x == 0.0) { return false } }
+    true
+}
+
+/// Density, pressure and force of every particle for one SPH step.
+///
+/// `state` holds six blocks of n floats: position x, y, z and velocity x, y, z.
+/// `out` receives five: density, pressure and force x, y, z. `work` needs
+/// 8 * (n + 8) floats and `index` 2 * n + cells + 1 integers; the cell count is
+/// whatever the caller leaves room for.
+@export("cairn_blood_sph_solve")
+pub fn sph_solve(params: [f32], state: [f32], mut out: [f32], mut work: [f32], mut index: [u32]) -> i32 {
+    if params.len() != 11 || state.len() == 0 || state.len() % 6 != 0 { return 0 }
+    let n = state.len() / 6
+    if out.len() != 5 * n || work.len() != 8 * (n + LANES) || index.len() < 2 * n + 2 { return 0 }
+    if !all_finite(params) || !all_finite(state) || !(params[0] > 0.0) { return 0 }
+    let f = Fluid {
+        h: params[0], mass: params[1], rest_density: params[2], gas_constant: params[3], viscosity: params[4],
+        gx: params[5], gy: params[6], gz: params[7], poly6: params[8], spiky: params[9], laplacian: params[10],
+    }
+    let g = make_grid(state[0..n], state[n..2 * n], state[2 * n..3 * n], f.h, index.len() - 2 * n - 1)
+    sort_particles(g, state, n, mut work, mut index)
+    densities(g, f, n, mut work, index)
+    forces(g, f, n, work, index, mut out)
+    1
+}
+
+/// Counting sort by cell. `index` becomes: cell of each particle, original
+/// index of each sorted particle, then the first sorted particle of each cell.
+priv fn sort_particles(g: Grid, state: [f32], n: u64, mut work: [f32], mut index: [u32]) {
+    let cells = g.nx * g.ny * g.nz
+    let starts = 2 * n
+    for c in 0..cells + 1 { index[starts + c] = 0 }
+    for i in 0..n {
+        let cx = cell_axis(state[i], g.x, g.inv, g.nx)
+        let cy = cell_axis(state[n + i], g.y, g.inv, g.ny)
+        let cz = cell_axis(state[2 * n + i], g.z, g.inv, g.nz)
+        let c = cx + g.nx * (cy + g.ny * cz)
+        index[i] = c.to_u32()
+        index[starts + c] += 1
+    }
+    let total: u32 = 0
+    for c in 0..cells + 1 {
+        let count = index[starts + c]
+        index[starts + c] = total
+        total += count
+    }
+    for i in 0..n {
+        let c = index[i].to_u64()
+        let at = index[starts + c]
+        index[n + at.to_u64()] = i.to_u32()
+        index[starts + c] = at + 1
+    }
+    // Filling advanced every start to the next cell's start; shift them back.
+    for back in 0..cells { index[starts + cells - back] = index[starts + cells - back - 1] }
+    index[starts] = 0
+    let pad = n + LANES
+    for i in 0..work.len() { work[i] = 0.0 }
+    for s in 0..n {
+        let i = index[n + s].to_u64()
+        for block in 0..6u64 { work[block * pad + s] = state[block * n + i] }
+    }
+}
+
+@inline
+priv fn lane_numbers() -> simd<f32, 8> {
+    std.simd.f32x8.from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+}
+
+/// Sorted range of the particles in the three cells around `cx` on one grid row.
+@inline
+priv fn row_range(g: Grid, starts: [u32], cx: u64, y: u64, z: u64) -> (u64, u64) {
+    let row = g.nx * (y + g.ny * z)
+    let first = if cx > 0 { cx - 1 } else { 0 }
+    let last = std.num.min(cx + 1, g.nx - 1)
+    (starts[row + first].to_u64(), starts[row + last + 1].to_u64())
+}
+
+priv fn densities(g: Grid, f: Fluid, n: u64, mut work: [f32], index: [u32]) {
+    let pad = n + LANES
+    let starts = index[2 * n..index.len()]
+    let h2 = std.simd.f32x8.splat(f.h * f.h)
+    let zero = std.simd.f32x8.splat(0.0)
+    let lanes = lane_numbers()
+    for s in 0..n {
+        let px = work[s]
+        let py = work[pad + s]
+        let pz = work[2 * pad + s]
+        let vx = std.simd.f32x8.splat(px)
+        let vy = std.simd.f32x8.splat(py)
+        let vz = std.simd.f32x8.splat(pz)
+        let cx = cell_axis(px, g.x, g.inv, g.nx)
+        let cy = cell_axis(py, g.y, g.inv, g.ny)
+        let cz = cell_axis(pz, g.z, g.inv, g.nz)
+        let acc = zero
+        for z in cz.saturating_sub(1)..std.num.min(cz + 2, g.nz) {
+            for y in cy.saturating_sub(1)..std.num.min(cy + 2, g.ny) {
+                let (at, end) = row_range(g, starts, cx, y, z)
+                while at < end {
+                    let dx = vx - std.simd.f32x8.load_slice(work, at)
+                    let dy = vy - std.simd.f32x8.load_slice(work, pad + at)
+                    let dz = vz - std.simd.f32x8.load_slice(work, 2 * pad + at)
+                    let gap = std.simd.f32x8.max(h2 - (dx * dx + dy * dy + dz * dz), zero)
+                    let live = lanes < std.simd.f32x8.splat((end - at).to_f32())
+                    acc = acc + std.simd.f32x8.select(live, gap * gap * gap, zero)
+                    at += LANES
+                }
+            }
+        }
+        let density = std.num.max(f.mass * f.poly6 * std.simd.f32x8.reduce_add(acc), MIN_DENSITY)
+        work[6 * pad + s] = density
+        work[7 * pad + s] = std.num.max(f.gas_constant * (density - f.rest_density), 0.0)
+    }
+}
+
+priv fn forces(g: Grid, f: Fluid, n: u64, work: [f32], index: [u32], mut out: [f32]) {
+    let pad = n + LANES
+    let starts = index[2 * n..index.len()]
+    let h = std.simd.f32x8.splat(f.h)
+    let h2 = std.simd.f32x8.splat(f.h * f.h)
+    let coincident = std.simd.f32x8.splat(COINCIDENT_DIST_SQ)
+    let push = std.simd.f32x8.splat(-0.5 * f.mass * f.spiky)
+    let drag = std.simd.f32x8.splat(f.viscosity * f.mass * f.laplacian)
+    let zero = std.simd.f32x8.splat(0.0)
+    let one = std.simd.f32x8.splat(1.0)
+    let lanes = lane_numbers()
+    for s in 0..n {
+        let px = std.simd.f32x8.splat(work[s])
+        let py = std.simd.f32x8.splat(work[pad + s])
+        let pz = std.simd.f32x8.splat(work[2 * pad + s])
+        let vx = std.simd.f32x8.splat(work[3 * pad + s])
+        let vy = std.simd.f32x8.splat(work[4 * pad + s])
+        let vz = std.simd.f32x8.splat(work[5 * pad + s])
+        let density = work[6 * pad + s]
+        let pressure = std.simd.f32x8.splat(work[7 * pad + s])
+        let cx = cell_axis(work[s], g.x, g.inv, g.nx)
+        let cy = cell_axis(work[pad + s], g.y, g.inv, g.ny)
+        let cz = cell_axis(work[2 * pad + s], g.z, g.inv, g.nz)
+        let ax = zero
+        let ay = zero
+        let az = zero
+        for z in cz.saturating_sub(1)..std.num.min(cz + 2, g.nz) {
+            for y in cy.saturating_sub(1)..std.num.min(cy + 2, g.ny) {
+                let (at, end) = row_range(g, starts, cx, y, z)
+                while at < end {
+                    let dx = px - std.simd.f32x8.load_slice(work, at)
+                    let dy = py - std.simd.f32x8.load_slice(work, pad + at)
+                    let dz = pz - std.simd.f32x8.load_slice(work, 2 * pad + at)
+                    let dist_sq = dx * dx + dy * dy + dz * dz
+                    let live = (lanes < std.simd.f32x8.splat((end - at).to_f32()))
+                        & (dist_sq < h2) & (dist_sq > coincident)
+                    // Dead lanes divide by one instead of zero and are then dropped.
+                    let r = std.simd.f32x8.sqrt(std.simd.f32x8.select(live, dist_sq, one))
+                    let rho = std.simd.f32x8.select(live, std.simd.f32x8.load_slice(work, 6 * pad + at), one)
+                    let gap = h - r
+                    let p = (pressure + std.simd.f32x8.load_slice(work, 7 * pad + at)) * push * gap * gap / (r * rho)
+                    let v = drag * gap / rho
+                    let away = std.simd.f32x8.select(live, p, zero)
+                    let along = std.simd.f32x8.select(live, v, zero)
+                    ax = ax + dx * away + (std.simd.f32x8.load_slice(work, 3 * pad + at) - vx) * along
+                    ay = ay + dy * away + (std.simd.f32x8.load_slice(work, 4 * pad + at) - vy) * along
+                    az = az + dz * away + (std.simd.f32x8.load_slice(work, 5 * pad + at) - vz) * along
+                    at += LANES
+                }
+            }
+        }
+        let i = index[n + s].to_u64()
+        out[i] = density
+        out[n + i] = work[7 * pad + s]
+        out[2 * n + i] = std.simd.f32x8.reduce_add(ax) + f.gx * density
+        out[3 * n + i] = std.simd.f32x8.reduce_add(ay) + f.gy * density
+        out[4 * n + i] = std.simd.f32x8.reduce_add(az) + f.gz * density
+    }
+}

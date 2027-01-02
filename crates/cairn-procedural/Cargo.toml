@@ -10,6 +10,7 @@ repository.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [dependencies]
+cairn-blood.workspace = true
 glam.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -196,6 +196,7 @@ impl TemporalAa {
             inverse: inverse.to_cols_array_2d(),
             jitter,
             params,
+            soft: false,
         })
     }
 }
@@ -208,9 +209,17 @@ pub struct Frame<'a> {
     inverse: Matrix,
     jitter: TaaJitter,
     params: Params,
+    soft: bool,
 }
 
 impl Frame<'_> {
+    /// For foliage, water and other surfaces without motion vectors: history is limited by the
+    /// colors around a pixel instead of its depth. Scene alpha below one marks small moving
+    /// things that should keep less history.
+    pub fn soften(&mut self) {
+        self.soft = true;
+    }
+
     /// Write both fields before uploading CameraUniform. Light VP stays unchanged.
     pub fn apply_camera(&self, camera: &mut crate::CameraUniform) {
         camera.view_proj = self.params.raster_vp;
@@ -253,7 +262,10 @@ impl Frame<'_> {
         });
         let still = history.previous_view == Some(self.view);
         let stream = history.advance(self.view, models);
-        self.params.flags[3] = u32::from(still && stream.is_none());
+        self.params.flags[3] = match self.soft {
+            true => 2,
+            false => u32::from(still && stream.is_none()),
+        };
         let motion = rigid.as_ref().zip(stream.filter(|s| !s.is_empty()));
         self.params.flags[1] = u32::from(motion.is_some());
 

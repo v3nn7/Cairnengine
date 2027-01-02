@@ -12,10 +12,12 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const WIDTH: f32 = 6.4;
 const HEIGHT: f32 = 4.0;
 
-fn camera(eye_distance: f32) -> [[f32; 4]; 106] {
+const CAMERA_ROWS: usize = size_of::<crate::CameraUniform>() / 16;
+
+fn camera(eye_distance: f32) -> [[f32; 4]; CAMERA_ROWS] {
     // CameraUniform's three column-major matrices, six vectors and zeroed
     // point lights/reflection proxies. Disable contact AO for the comparison.
-    let mut data = [[0.0; 4]; 106];
+    let mut data = [[0.0; 4]; CAMERA_ROWS];
     let eye = Vec3::new(0.0, eye_distance, eye_distance);
     let sun = Vec3::new(1.0, -1.0, 0.0).normalize();
     let vp = Mat4::orthographic_rh(
@@ -36,6 +38,7 @@ fn camera(eye_distance: f32) -> [[f32; 4]; 106] {
     data[14] = [3.8, 3.55, 3.25, 1.0];
     data[15] = [0.055, 0.065, 0.075, 0.0];
     data[16] = [0.08, 0.14, 0.22, 1.0];
+    data[std::mem::offset_of!(crate::CameraUniform, weather) / 16][3] = 1.0; // daylight
     data
 }
 
@@ -170,7 +173,7 @@ fn render(device: &wgpu::Device, queue: &wgpu::Queue, source: &str, eye_distance
     };
     use wgpu::BufferUsages as B;
     let cam = init(B::UNIFORM, bytemuck::cast_slice(&camera(eye_distance)));
-    let maps = init(B::UNIFORM, &[0; 16]);
+    let maps = init(B::UNIFORM, &[0; 48]);
     let (verts, indices) = unit_cube_geometry();
     let vb = init(B::VERTEX, bytemuck::cast_slice(&verts));
     let ib = init(B::INDEX, bytemuck::cast_slice(&indices));

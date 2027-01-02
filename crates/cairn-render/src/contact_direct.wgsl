@@ -72,12 +72,18 @@ fn sscs_direct_visibility(ij:vec2i, dims:vec2f, d:f32, receiver:vec3f, normal:ve
 
 // Separate direct-output fragment; existing RG16F horizon entry stays untouched.
 @fragment fn visibility_direct_fs(@builtin(position) pixel:vec4f)->@location(0) vec4f {
-    let ij=vec2i(pixel.xy); let dims=vec2f(textureDimensions(depths));
+    let ij=vec2i(pixel.xy);
+    let result=direct_visibility(ij);
+    if !(cam.ambient_color.w>0.5) || result.y>=65504.0 {return result;}
+    return vec4f(horizon_visibility(ij),result.z,0.0);
+}
+// Unoccluded ambient, receiver distance and the direct sun channel.
+fn direct_visibility(ij:vec2i)->vec4f {
+    let dims=vec2f(textureDimensions(depths));
     let d=textureLoad(depths,ij,0);
     if !sscs_valid_depth(d) {return vec4f(1.0,65504.0,1.0,0.0);}
     let p=sscs_reconstruct(ij,dims,d);
-    var ao=vec2f(1.0,min(distance(p,cam.eye.xyz),65000.0));
-    if cam.ambient_color.w>0.5 {ao=horizon_visibility(ij);}
+    let ao=vec2f(1.0,min(distance(p,cam.eye.xyz),65000.0));
     var direct=1.0;
     if cam.sun_color.w<0.0 {
         let raw=textureLoad(normals,ij,0).xyz*2.0-1.0;

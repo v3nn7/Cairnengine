@@ -1,8 +1,8 @@
 use super::*;
 
-const BG: u32 = im_col32(20, 23, 30, 255);
-const CARD: u32 = im_col32(33, 39, 50, 255);
-const BORDER: u32 = im_col32(65, 77, 94, 255);
+const BG: u32 = im_col32(21, 21, 25, 255);
+const CARD: u32 = im_col32(35, 35, 39, 255);
+const BORDER: u32 = im_col32(68, 68, 72, 255);
 
 impl VisualGraph {
     pub(super) fn paint(&self, ctx: &mut Context, viewport: Rect) {
@@ -15,7 +15,7 @@ impl VisualGraph {
         let dl = &mut ctx.draw_lists[list];
         dl.push_clip_rect(viewport.min, viewport.max, true);
         dl.add_rect_filled(viewport.min, viewport.max, BG);
-        let grid = im_col32(32, 37, 47, 255);
+        let grid = im_col32(33, 33, 37, 255);
         let mut x = viewport.min.x + self.canvas.pan.x.rem_euclid(32.0);
         while x < viewport.max.x {
             dl.add_line(
@@ -95,7 +95,7 @@ impl VisualGraph {
             dl.add_rect_filled(
                 min + Vec2::ONE,
                 Vec2::new(max.x - 1.0, min.y + HEADER),
-                im_col32(44, 52, 65, 255),
+                im_col32(46, 46, 50, 255),
             );
             dl.add_rect_filled(
                 min + Vec2::new(1.0, 1.0),

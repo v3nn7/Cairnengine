@@ -1,0 +1,69 @@
+namespace cairn_blood
+
+/// Averages 2x2 RGBA8 texels of a linear image, rounding halves up.
+priv fn halve_linear(src: [u8], width: u64, mut dst: [u8]) {
+    let half = width / 2
+    let rows = dst.len() / (half * 4)
+    let stride = width * 4
+    for y in 0..rows {
+        let top = src[2 * y * stride..(2 * y + 1) * stride]
+        let bottom = src[(2 * y + 1) * stride..(2 * y + 2) * stride]
+        let line = y * half * 4
+        for x in 0..half {
+            for c in 0..4u64 {
+                let at = x * 8 + c
+                let sum = top[at].to_u32() + top[at + 4].to_u32() + bottom[at].to_u32() + bottom[at + 4].to_u32()
+                dst[line + x * 4 + c] = ((sum + 2) / 4).to_u8()
+            }
+        }
+    }
+}
+
+/// Byte whose sRGB interval holds `v`: `guess` gives the byte at the start of
+/// the bucket and `limits[b]` is the smallest light value that encodes to `b`.
+@inline
+priv fn encode_srgb(v: f32, limits: [f32], guess: [u8]) -> u8 {
+    let b = guess[(v * 4096.0).to_u64()].to_u64()
+    while b < 255 && v >= limits[b + 1] { b += 1 }
+    b.to_u8()
+}
+
+priv fn halve_srgb(src: [u8], width: u64, mut dst: [u8], decode: [f32], limits: [f32], guess: [u8]) {
+    let half = width / 2
+    let rows = dst.len() / (half * 4)
+    let stride = width * 4
+    for y in 0..rows {
+        let top = src[2 * y * stride..(2 * y + 1) * stride]
+        let bottom = src[(2 * y + 1) * stride..(2 * y + 2) * stride]
+        let line = y * half * 4
+        for x in 0..half {
+            for c in 0..3u64 {
+                let at = x * 8 + c
+                let light = decode[top[at].to_u64()] + decode[top[at + 4].to_u64()]
+                    + decode[bottom[at].to_u64()] + decode[bottom[at + 4].to_u64()]
+                dst[line + x * 4 + c] = encode_srgb(light * 0.25, limits, guess)
+            }
+            let at = x * 8 + 3
+            let sum = top[at].to_u32() + top[at + 4].to_u32() + bottom[at].to_u32() + bottom[at + 4].to_u32()
+            dst[line + x * 4 + 3] = ((sum + 2) / 4).to_u8()
+        }
+    }
+}
+
+/// Next mip level of an RGBA8 image whose sides are both even.
+/// The sRGB tables come from the Rust side, so both share one transfer curve;
+/// pass them empty for linear data.
+@export("cairn_blood_halve_rgba8")
+pub fn halve_rgba8(src: [u8], width: u32, height: u32, decode: [f32], limits: [f32], guess: [u8], mut dst: [u8]) -> i32 {
+    let w = width.to_u64()
+    let h = height.to_u64()
+    if w == 0 || h == 0 || w % 2 != 0 || h % 2 != 0 { return 0 }
+    if src.len() != w * h * 4 || dst.len() != w * h { return 0 }
+    if decode.len() == 0 {
+        halve_linear(src, w, mut dst)
+        return 1
+    }
+    if decode.len() != 256 || limits.len() != 256 || guess.len() != 4097 { return 0 }
+    halve_srgb(src, w, mut dst, decode, limits, guess)
+    1
+}

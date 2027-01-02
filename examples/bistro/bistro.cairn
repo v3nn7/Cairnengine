@@ -1,0 +1,951 @@
+{
+  "name": "Bistro",
+  "sun_direction": [
+    0.2106,
+    -0.788,
+    -0.5785
+  ],
+  "sun_color": [
+    9.5,
+    8.5,
+    6.9
+  ],
+  "ambient_color": [
+    0.05,
+    0.056,
+    0.066
+  ],
+  "sky_color": [
+    0.21,
+    0.29,
+    0.41
+  ],
+  "next_id": 28,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Cafe corner",
+      "position": [
+        -14.5,
+        2.6,
+        4.6
+      ],
+      "rotation_deg": [
+        2.55,
+        -36.17,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "camera_component": {
+        "is_main": true,
+        "near": 0.1,
+        "far": 400,
+        "fov_deg": 52
+      }
+    },
+    {
+      "id": 2,
+      "name": "Bistro exterior",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "is_static": true,
+      "mesh_path": "local/exterior.glb"
+    },
+    {
+      "id": 3,
+      "name": "Look",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "post_process_volume": {
+        "settings": {
+          "exposure": 0.35,
+          "contrast": 1.1,
+          "saturation": 1.12,
+          "bloom_intensity": 0.06,
+          "bloom_threshold": 1.2,
+          "sharpen": 0.1,
+          "neural_ao": true,
+          "tone_curve": "AgX"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "Bounce light geometry",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "tag": "GiProxy",
+      "is_static": true,
+      "mesh_path": "local/gi_proxy.glb"
+    },
+    {
+      "id": 5,
+      "name": "Bounce light volume",
+      "position": [
+        -10,
+        6.2,
+        -10
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        66,
+        14,
+        58
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "IrradianceVolume"
+    },
+    {
+      "id": 6,
+      "name": "Street reflections",
+      "position": [
+        -10.5,
+        2.6,
+        1.5
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        22,
+        5.2,
+        22
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "ReflectionProbe"
+    },
+    {
+      "id": 7,
+      "name": "Side street reflections",
+      "position": [
+        -14,
+        2.6,
+        -14
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        20,
+        5.2,
+        26
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "ReflectionProbe"
+    },
+    {
+      "id": 8,
+      "name": "Bistro interior",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": true,
+      "is_static": true,
+      "mesh_path": "local/interior.glb"
+    },
+    {
+      "id": 9,
+      "name": "Inside the cafe",
+      "position": [
+        3.7,
+        2.51,
+        -2.48
+      ],
+      "rotation_deg": [
+        -2.1,
+        -6.6,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "camera_component": {
+        "is_main": false,
+        "near": 0.1,
+        "far": 400,
+        "fov_deg": 52
+      }
+    },
+    {
+      "id": 10,
+      "name": "Ceiling lamp 1",
+      "position": [
+        9.785,
+        4.636,
+        -13.592
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 21,
+        "range": 11
+      }
+    },
+    {
+      "id": 11,
+      "name": "Ceiling lamp 2",
+      "position": [
+        6.795,
+        4.855,
+        -7.897
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 21,
+        "range": 11
+      }
+    },
+    {
+      "id": 12,
+      "name": "Ceiling lamp 3",
+      "position": [
+        8.0,
+        4.855,
+        -0.811
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 21,
+        "range": 11
+      }
+    },
+    {
+      "id": 13,
+      "name": "Ceiling lamp 4",
+      "position": [
+        12.775,
+        4.855,
+        1.598
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 21,
+        "range": 11
+      }
+    },
+    {
+      "id": 14,
+      "name": "Bar lantern 1",
+      "position": [
+        10.771,
+        3.869,
+        -6.703
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 6,
+        "range": 5
+      }
+    },
+    {
+      "id": 15,
+      "name": "Bar lantern 2",
+      "position": [
+        11.756,
+        3.869,
+        -4.371
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 6,
+        "range": 5
+      }
+    },
+    {
+      "id": 16,
+      "name": "Bar lantern 3",
+      "position": [
+        14.33,
+        3.869,
+        -2.947
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 6,
+        "range": 5
+      }
+    },
+    {
+      "id": 17,
+      "name": "Bar lantern 4",
+      "position": [
+        16.903,
+        3.869,
+        -1.534
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 6,
+        "range": 5
+      }
+    },
+    {
+      "id": 18,
+      "name": "Wall lamp 1",
+      "position": [
+        3.269,
+        3.869,
+        -12.836
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 4.5,
+        "range": 5
+      }
+    },
+    {
+      "id": 19,
+      "name": "Wall lamp 2",
+      "position": [
+        1.024,
+        3.869,
+        -8.729
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 4.5,
+        "range": 5
+      }
+    },
+    {
+      "id": 20,
+      "name": "Wall lamp 3",
+      "position": [
+        -1.276,
+        3.869,
+        -4.458
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 4.5,
+        "range": 5
+      }
+    },
+    {
+      "id": 21,
+      "name": "Wall lamp 4",
+      "position": [
+        0.914,
+        3.869,
+        0.853
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 4.5,
+        "range": 5
+      }
+    },
+    {
+      "id": 22,
+      "name": "Wall lamp 5",
+      "position": [
+        5.35,
+        3.869,
+        2.989
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 4.5,
+        "range": 5
+      }
+    },
+    {
+      "id": 23,
+      "name": "Wall lamp 6",
+      "position": [
+        9.84,
+        3.869,
+        4.796
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "is_static": false,
+      "light": {
+        "kind": "Point",
+        "color": [
+          1.0,
+          0.72,
+          0.44
+        ],
+        "intensity": 4.5,
+        "range": 5
+      }
+    },
+    {
+      "id": 24,
+      "name": "Entrance reflections",
+      "position": [
+        2.8,
+        3.9,
+        -1.8
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        10.4,
+        7.6,
+        10.8
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "ReflectionProbe"
+    },
+    {
+      "id": 25,
+      "name": "Long hall reflections",
+      "position": [
+        14.5,
+        3.9,
+        0.1
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        15.8,
+        7.6,
+        15.4
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "ReflectionProbe"
+    },
+    {
+      "id": 26,
+      "name": "Clouds",
+      "position": [
+        -10.5,
+        2.6,
+        1.5
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        22,
+        5.2,
+        22
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "CloudLayer"
+    },
+    {
+      "id": 27,
+      "name": "Side hall reflections",
+      "position": [
+        8.1,
+        3.9,
+        -11.9
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        15.8,
+        7.6,
+        11.4
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "ReflectionProbe"
+    }
+  ],
+  "night": 0.75,
+  "bounce_light": 1.0,
+  "clear_air": 1.0
+}

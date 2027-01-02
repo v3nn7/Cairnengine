@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent_presence;
+mod assistant;
 mod audio_out;
 mod authoring;
 mod block_editor;
+mod clipboard;
 mod desktop_build;
 mod documents;
 mod editor_history;
@@ -39,6 +41,7 @@ mod prefs_scripting;
 mod prefs_store;
 mod project_settings_panel;
 mod render_debugger;
+mod scene_presets;
 mod script_runtime;
 mod script_workbench;
 
@@ -60,19 +63,23 @@ use cairn_tools::{
     CarinProjectBundle, CepakArchive, Profiler, ProjectManifest, ScriptLanguage, managed_authoring,
 };
 
+use cairn_render::loading::Loader;
 use cairn_render::{
     GpuContext, OffscreenTarget, SceneRenderer, ShadingMode, readback_texture_rgba,
 };
 use cairn_rimgui::{TransportAction, component_header, transform_row, workspace_bar};
+use cairn_rimgui::{
+    chip, color as color_edit3, drag as drag_float, drag3 as drag_float3, property_toggle,
+    selectable, slider as slider_float, toggle as checkbox,
+};
 use glam::{Vec2 as GVec2, Vec3};
 use rimgui::engine::image_widgets::image;
 use rimgui::{
     Cond, Context, InputTextFlags, MouseButton as ImMouseButton, Rect, StyleVar, Vec2, WindowFlags,
-    begin_menu, begin_menu_bar, begin_tab_bar, begin_tab_item, button, checkbox,
-    collapsing_header_closable, collapsing_header_ex, color_edit3, drag_float, drag_float3,
-    end_menu, end_menu_bar, end_tab_bar, end_tab_item, im_col32, input_text_hint,
-    input_text_multiline, menu_item, plot_lines, selectable, separator, slider_float, small_button,
-    text, text_colored, text_disabled,
+    begin_menu, begin_menu_bar, begin_tab_bar, begin_tab_item, button, collapsing_header_closable,
+    collapsing_header_ex, end_menu, end_menu_bar, end_tab_bar, end_tab_item, im_col32,
+    input_text_hint, input_text_multiline, menu_item, plot_lines, separator, small_button, text,
+    text_colored, text_disabled,
 };
 use rimgui_ttf::{FontRequest, POLISH_CHARS, build_multi_font_atlas};
 use rimgui_wgpu::Renderer as ImRenderer;
@@ -158,7 +165,7 @@ fn draw_camera_billboard_icon(dl: &mut rimgui::DrawList, c: Vec2, col: u32, sele
     dl.add_circle_filled(
         Vec2::new(c.x - 4.0, c.y - 1.5),
         2.0,
-        im_col32(28, 32, 38, 220),
+        im_col32(53, 53, 53, 220),
     );
 }
 
@@ -240,6 +247,14 @@ enum TransformTool {
     Scale,
 }
 
+/// What the panel on the right shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SideTab {
+    Object,
+    Lighting,
+    Assistant,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CenterTab {
     Scene,
@@ -250,6 +265,15 @@ enum CenterTab {
     VisualScript,
 }
 impl CenterTab {
+    const ALL: [Self; 6] = [
+        Self::Scene,
+        Self::Game,
+        Self::Code,
+        Self::Prefabs,
+        Self::Materials,
+        Self::VisualScript,
+    ];
+
     fn label(self) -> &'static str {
         match self {
             Self::Scene => "Scene",
@@ -289,6 +313,9 @@ struct LoadedProject {
 struct EditorCliArgs {
     workspace: Option<String>,
     lighting: bool,
+    /// Sent to the assistant one after the other once the scene is open.
+    ask: Vec<String>,
+    ask_with: Option<String>,
     project: Option<PathBuf>,
     screenshot: Option<PathBuf>,
     scene: Option<PathBuf>,
@@ -305,6 +332,10 @@ fn parse_cli_args() -> EditorCliArgs {
             out.workspace = args.next();
         } else if arg == "--lighting" {
             out.lighting = true;
+        } else if arg == "--ask" {
+            out.ask.extend(args.next());
+        } else if arg == "--ask-with" {
+            out.ask_with = args.next();
         } else if arg == "--project" {
             out.project = args.next().map(PathBuf::from);
         } else if let Some(rest) = arg.strip_prefix("--project=") {
@@ -334,18 +365,28 @@ fn parse_cli_args() -> EditorCliArgs {
     out
 }
 
-fn load_editor_font(ctx: &mut Context, renderer: &mut ImRenderer, gpu: &GpuContext) {
+/// Sizes of the editor font besides the normal one.
+#[derive(Default, Clone)]
+struct Fonts {
+    small: rimgui::FontAtlas,
+}
+
+fn load_editor_font(ctx: &mut Context, renderer: &mut ImRenderer, gpu: &GpuContext) -> Fonts {
     let bytes = include_bytes!("../../../assets/Inter-Medium.ttf");
-    let reqs = [FontRequest {
-        name: "inter_16",
+    // Signs that assistants like to write.
+    let extra_chars = &format!("{POLISH_CHARS}äöüÄÖÜßéèàçñ„”“’‘–—…•·°×→");
+    let reqs = [("inter_14", 14.0), ("inter_13", 13.0)].map(|(name, px_size)| FontRequest {
+        name,
         bytes,
-        px_size: 16.0,
-        extra_chars: POLISH_CHARS,
-    }];
+        px_size,
+        extra_chars,
+    });
+    let mut fonts = Fonts::default();
     if let Some(multi) = build_multi_font_atlas(TEX_ID_FONTS, &reqs)
-        && let Some(font) = multi.fonts.into_iter().next()
+        && let Ok([font, small]) = <[_; 2]>::try_from(multi.fonts)
     {
         ctx.fonts = font;
+        fonts.small = small;
         renderer.register_texture_rgba8_filtered(
             &gpu.device,
             &gpu.queue,
@@ -356,6 +397,7 @@ fn load_editor_font(ctx: &mut Context, renderer: &mut ImRenderer, gpu: &GpuConte
             true,
         );
     }
+    fonts
 }
 
 fn build_hierarchy_rows(
@@ -412,7 +454,7 @@ fn draw_hierarchy_drop_target(ctx: &mut Context) {
     ctx.current_draw_list_mut().add_rect_ex(
         min,
         max,
-        im_col32(130, 212, 190, 255),
+        im_col32(122, 178, 226, 255),
         3.0,
         rimgui::DrawFlags::NONE,
         1.5,
@@ -447,7 +489,7 @@ fn draw_asset_card(
         0 => ("Folder", im_col32(203, 174, 118, 255)),
         1 if path == "project.cairn" => ("Project manifest", im_col32(126, 179, 212, 255)),
         1 if documents::scene_asset(path) => ("Scene", im_col32(126, 179, 212, 255)),
-        1 => ("Data file", im_col32(162, 171, 191, 255)),
+        1 => ("Data file", im_col32(174, 174, 174, 255)),
         2 => ("Material", im_col32(224, 159, 108, 255)),
         4 => ("Rust script", im_col32(139, 195, 188, 255)),
         5 => (
@@ -456,7 +498,7 @@ fn draw_asset_card(
             } else {
                 "glTF model"
             },
-            im_col32(130, 212, 190, 255),
+            im_col32(122, 178, 226, 255),
         ),
         6 => ("Audio", im_col32(210, 156, 212, 255)),
         _ if ["png", "jpg", "jpeg", "bmp", "webp", "tga", "tif", "tiff"]
@@ -472,14 +514,14 @@ fn draw_asset_card(
         _ if path.to_ascii_lowercase().ends_with(".wgsl") => {
             ("Shader", im_col32(153, 180, 228, 255))
         }
-        _ => ("File", im_col32(162, 171, 191, 255)),
+        _ => ("File", im_col32(174, 174, 174, 255)),
     };
     let (bg, border) = if selected {
-        (im_col32(41, 66, 65, 255), accent)
+        (im_col32(44, 93, 135, 255), accent)
     } else if hovered {
-        (im_col32(57, 64, 72, 255), im_col32(111, 130, 154, 255))
+        (im_col32(68, 68, 68, 255), im_col32(111, 130, 154, 255))
     } else {
-        (im_col32(28, 38, 48, 255), im_col32(61, 77, 89, 255))
+        (im_col32(56, 56, 56, 255), im_col32(65, 65, 65, 255))
     };
 
     let filename = path
@@ -598,7 +640,7 @@ fn draw_asset_card(
     dl.add_text_with_atlas(
         &atlas,
         Vec2::new(label_x, max.y - 40.0),
-        im_col32(240, 242, 245, 255),
+        im_col32(241, 241, 241, 255),
         &label,
     );
     {
@@ -776,6 +818,9 @@ struct EditorState {
     #[allow(dead_code)]
     collab_peers: Vec<CollabPeerCamera>,
     agent_presence: agent_presence::Presence,
+    assistant: assistant::Assistant,
+    fonts: Fonts,
+    bottom_tab: usize,
     active_tool: TransformTool,
     precision_gizmo: precision_view::PrecisionView,
     is_playing: bool,
@@ -797,7 +842,7 @@ struct EditorState {
     shading_mode: ShadingMode,
     render_debugger: render_debugger::RenderDebugger,
     center_tab: CenterTab,
-    lighting: bool,
+    side: SideTab,
     lighting_drag: bool,
     navigation_drag: Option<(Vec3, bool)>,
     inspector_history: editor_history::Group,
@@ -1670,123 +1715,103 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
 struct CairnEditorApp {
     workspace: Option<String>,
     lighting: bool,
+    ask: Vec<String>,
+    ask_with: Option<String>,
     project_arg: Option<PathBuf>,
     screenshot_arg: Option<PathBuf>,
     scene_arg: Option<PathBuf>,
     collab_addr: Option<String>,
     collab_room: Option<String>,
     collab_name: Option<String>,
+    /// The window before its contents are ready.
+    opening: Option<Opening>,
     state: Option<EditorState>,
 }
 
-impl ApplicationHandler for CairnEditorApp {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.state.is_some() {
+/// Everything of the editor that does not wait for the scene.
+struct Opening {
+    console: Vec<ConsoleEntry>,
+    project: Option<LoadedProject>,
+    document: documents::Document,
+    scene: Scene,
+    initial_collab_peers: Vec<CollabPeerCamera>,
+    window: Arc<Window>,
+    gpu: GpuContext,
+    im_ctx: Context,
+    im_platform: WinitPlatform,
+    im_renderer: ImRenderer,
+    fonts: Fonts,
+    personal: personal_preferences::Profile,
+    personal_problem: Option<String>,
+    /// Absent in hidden screenshot runs, which load at once.
+    loader: Option<Loader>,
+}
+
+impl Opening {
+    /// Draws the loading screen with the current step and its share.
+    fn draw(&mut self) {
+        let Some(loader) = &mut self.loader else {
             return;
-        }
-        let mut console = vec![ConsoleEntry {
-            level: LogLevel::Info,
-            message: format!("Cairn Editor {} initialized.", env!("CARGO_PKG_VERSION")),
-        }];
-        let (project, (document, scene), title) = if let Some(path) = &self.project_arg {
-            match ProjectManifest::load(path) {
-                Ok(manifest) => {
-                    let root_dir = if path.is_dir() {
-                        path.clone()
-                    } else {
-                        path.parent()
-                            .filter(|p| !p.as_os_str().is_empty())
-                            .unwrap_or(Path::new("."))
-                            .to_path_buf()
-                    };
-                    let entry_scene = PathBuf::from(manifest.entry_scene);
-                    let initial = self.scene_arg.as_deref().unwrap_or(&entry_scene);
-                    let doc = documents::Document::from_open(documents::project_scene(
-                        &root_dir, initial,
-                    ));
-                    (
-                        Some(LoadedProject {
-                            root_dir,
-                            entry_scene,
-                            script_language: manifest.script_language,
-                        }),
-                        doc,
-                        format!("Cairn Editor - {}", manifest.name),
-                    )
-                }
-                Err(err) => (
-                    None,
-                    documents::Document::from_open(Err(err)),
-                    "Cairn Editor - Project unavailable".to_string(),
-                ),
-            }
-        } else if self.scene_arg.is_some() {
-            (
-                None,
-                documents::Document::from_open(Err(anyhow::anyhow!(
-                    "--scene requires --project and a relative scene path."
-                ))),
-                "Cairn Editor".into(),
-            )
-        } else {
-            (
-                None,
-                documents::Document::standalone(Path::new("MainScene.cairn")),
-                "Cairn Editor - Standalone".into(),
-            )
         };
-        if let Some(issue) = &document.issue {
-            log::warn!("Scene unavailable: {issue}");
-            console.push(ConsoleEntry {
-                level: LogLevel::Warn,
-                message: format!("Scene unavailable; saving is locked. {issue}"),
-            });
-        } else {
-            console.push(ConsoleEntry {
-                level: LogLevel::Ok,
-                message: format!("Loaded {} ({} objects).", scene.name, scene.entities.len()),
-            });
+        let step = loader.step();
+        self.im_platform
+            .prepare_frame(&mut self.im_ctx, &self.window);
+        self.im_ctx.new_frame();
+        let size = self.im_ctx.io.display_size;
+        // The same design units as the shader: 720 high, origin in the center.
+        let unit = size.y.min(size.x * 0.8) / 720.0;
+        let center = size * 0.5;
+        let title = format!("Cairn Engine {}", env!("CARGO_PKG_VERSION"));
+        let percent = format!("{:.0} %", step.done * 100.0);
+        let lines = [
+            (
+                152.0,
+                rimgui::im_col32(208, 208, 208, 255),
+                step.label.as_str(),
+            ),
+            (
+                178.0,
+                rimgui::im_col32(125, 125, 125, 255),
+                percent.as_str(),
+            ),
+            (290.0, rimgui::im_col32(88, 98, 114, 255), title.as_str()),
+        ];
+        let fonts = &self.im_ctx.fonts;
+        for (y, color, text) in lines {
+            let half = fonts.calc_text_size(text).x * 0.5;
+            let at = Vec2::new((center.x - half).round(), (center.y + y * unit).round());
+            let list = &mut self.im_ctx.foreground_draw_list;
+            list.add_text_with_atlas(fonts, at, color, text);
         }
-        let mut initial_collab_peers = Vec::new();
-        if let Some(addr) = &self.collab_addr {
-            let room = self.collab_room.as_deref().unwrap_or("default");
-            let user = self.collab_name.as_deref().unwrap_or("Guest");
-            console.push(ConsoleEntry {
-                level: LogLevel::Ok,
-                message: format!(
-                    "Collab session requested: {addr} (room='{room}', user='{user}')."
-                ),
-            });
-            initial_collab_peers.push(CollabPeerCamera {
-                name: format!("Host ({room})"),
-                position: Vec3::new(4.0, 3.0, 6.0),
-                yaw_rad: -2.4,
-                pitch_rad: -0.25,
-                color: [82, 198, 250],
-            });
-        }
+        self.im_platform.prepare_render(&self.im_ctx, &self.window);
+        let data = self.im_ctx.render();
+        let (gpu, renderer) = (&self.gpu, &mut self.im_renderer);
+        loader.draw(gpu, |pass, [w, h]| {
+            renderer.render(&gpu.device, &gpu.queue, pass, &data, w, h);
+        });
+    }
+}
 
-        let attrs = Window::default_attributes()
-            .with_title(title)
-            .with_visible(self.screenshot_arg.is_none())
-            .with_active(self.screenshot_arg.is_none())
-            .with_inner_size(winit::dpi::LogicalSize::new(1480.0, 900.0));
-        let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
-        let gpu = GpuContext::new(window.clone()).expect("init GPU");
+impl CairnEditorApp {
+    /// Shows the editor once its renderer is ready.
+    fn open(&mut self, opening: Opening, scene_renderer: SceneRenderer) {
+        let Opening {
+            console,
+            project,
+            document,
+            scene,
+            initial_collab_peers,
+            window,
+            gpu,
+            im_ctx,
+            im_platform,
+            mut im_renderer,
+            personal,
+            personal_problem,
+            fonts,
+            loader: _,
+        } = opening;
         let offscreen = OffscreenTarget::new(&gpu.device, 960, 540, gpu.surface_config.format);
-        let mut scene_renderer = SceneRenderer::new(&gpu.device, gpu.surface_config.format);
-        scene_renderer.configure_adapter(&gpu.adapter);
-        if let Some(proj) = &project {
-            scene_renderer.set_project_root(&proj.root_dir);
-        }
-
-        let mut im_ctx = Context::new();
-        let (personal, personal_problem) = personal_preferences::Profile::startup();
-        personal.appearance.apply(&mut im_ctx);
-        let mut im_platform = WinitPlatform::new();
-        im_platform.attach_window(&mut im_ctx, &window);
-        let mut im_renderer = ImRenderer::new(&gpu.device, &gpu.queue, gpu.surface_config.format);
-        load_editor_font(&mut im_ctx, &mut im_renderer, &gpu);
         im_renderer.register_texture_view(&gpu.device, TEX_ID_VIEWPORT, &offscreen.view, true);
 
         let selected_entity_id = scene
@@ -1838,6 +1863,7 @@ impl ApplicationHandler for CairnEditorApp {
                     EditorState::default_rust_script_template()
                 }
             });
+        let asked = !self.ask.is_empty();
         self.state = Some(EditorState {
             project_settings,
             gpu,
@@ -1876,6 +1902,12 @@ impl ApplicationHandler for CairnEditorApp {
             dragging_asset: None,
             collab_peers: initial_collab_peers,
             agent_presence: agent_presence::Presence::default(),
+            assistant: assistant::Assistant::new(
+                std::mem::take(&mut self.ask),
+                self.ask_with.as_deref(),
+            ),
+            fonts,
+            bottom_tab: 0,
             active_tool: TransformTool::Move,
             precision_gizmo: Default::default(),
             is_playing: false,
@@ -1897,7 +1929,13 @@ impl ApplicationHandler for CairnEditorApp {
                 self.workspace.as_deref() == Some("render-debugger"),
             ),
             center_tab: CenterTab::Scene,
-            lighting: self.lighting,
+            side: if asked {
+                SideTab::Assistant
+            } else if self.lighting {
+                SideTab::Lighting
+            } else {
+                SideTab::Object
+            },
             lighting_drag: false,
             navigation_drag: None,
             inspector_history: Default::default(),
@@ -1993,6 +2031,150 @@ impl ApplicationHandler for CairnEditorApp {
             state.log(LogLevel::Warn, warning);
         }
     }
+}
+
+impl ApplicationHandler for CairnEditorApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.state.is_some() || self.opening.is_some() {
+            return;
+        }
+        let mut console = vec![ConsoleEntry {
+            level: LogLevel::Info,
+            message: format!("Cairn Editor {} initialized.", env!("CARGO_PKG_VERSION")),
+        }];
+        let (project, (document, scene), title) = if let Some(path) = &self.project_arg {
+            match ProjectManifest::load(path) {
+                Ok(manifest) => {
+                    let root_dir = if path.is_dir() {
+                        path.clone()
+                    } else {
+                        path.parent()
+                            .filter(|p| !p.as_os_str().is_empty())
+                            .unwrap_or(Path::new("."))
+                            .to_path_buf()
+                    };
+                    let entry_scene = PathBuf::from(manifest.entry_scene);
+                    let initial = self.scene_arg.as_deref().unwrap_or(&entry_scene);
+                    let doc = documents::Document::from_open(documents::project_scene(
+                        &root_dir, initial,
+                    ));
+                    (
+                        Some(LoadedProject {
+                            root_dir,
+                            entry_scene,
+                            script_language: manifest.script_language,
+                        }),
+                        doc,
+                        format!("Cairn Editor - {}", manifest.name),
+                    )
+                }
+                Err(err) => (
+                    None,
+                    documents::Document::from_open(Err(err)),
+                    "Cairn Editor - Project unavailable".to_string(),
+                ),
+            }
+        } else if self.scene_arg.is_some() {
+            (
+                None,
+                documents::Document::from_open(Err(anyhow::anyhow!(
+                    "--scene requires --project and a relative scene path."
+                ))),
+                "Cairn Editor".into(),
+            )
+        } else {
+            (
+                None,
+                documents::Document::standalone(Path::new("MainScene.cairn")),
+                "Cairn Editor - Standalone".into(),
+            )
+        };
+        if let Some(issue) = &document.issue {
+            log::warn!("Scene unavailable: {issue}");
+            console.push(ConsoleEntry {
+                level: LogLevel::Warn,
+                message: format!("Scene unavailable; saving is locked. {issue}"),
+            });
+        } else {
+            console.push(ConsoleEntry {
+                level: LogLevel::Ok,
+                message: format!("Loaded {} ({} objects).", scene.name, scene.entities.len()),
+            });
+        }
+        let mut initial_collab_peers = Vec::new();
+        if let Some(addr) = &self.collab_addr {
+            let room = self.collab_room.as_deref().unwrap_or("default");
+            let user = self.collab_name.as_deref().unwrap_or("Guest");
+            console.push(ConsoleEntry {
+                level: LogLevel::Ok,
+                message: format!(
+                    "Collab session requested: {addr} (room='{room}', user='{user}')."
+                ),
+            });
+            initial_collab_peers.push(CollabPeerCamera {
+                name: format!("Host ({room})"),
+                position: Vec3::new(4.0, 3.0, 6.0),
+                yaw_rad: -2.4,
+                pitch_rad: -0.25,
+                color: [82, 198, 250],
+            });
+        }
+
+        let attrs = Window::default_attributes()
+            .with_title(title)
+            // Shown with its first picture, so that it does not flash white.
+            .with_visible(false)
+            .with_active(self.screenshot_arg.is_none())
+            .with_inner_size(winit::dpi::LogicalSize::new(1480.0, 900.0));
+        let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+        let gpu = GpuContext::new(window.clone()).expect("init GPU");
+        let mut im_ctx = Context::new();
+        let (personal, personal_problem) = personal_preferences::Profile::startup();
+        personal.appearance.apply(&mut im_ctx);
+        let mut im_platform = WinitPlatform::new();
+        im_platform.attach_window(&mut im_ctx, &window);
+        let mut im_renderer = ImRenderer::new(&gpu.device, &gpu.queue, gpu.surface_config.format);
+        let fonts = load_editor_font(&mut im_ctx, &mut im_renderer, &gpu);
+        let root = project.as_ref().map(|p| p.root_dir.clone());
+        let loader = self.screenshot_arg.is_none().then(|| {
+            let root = root.clone();
+            Loader::start(&gpu, &scene, FlyCamera::default(), move |renderer| {
+                if let Some(root) = &root {
+                    renderer.set_project_root(root);
+                }
+            })
+        });
+        let opening = Opening {
+            console,
+            project,
+            document,
+            scene,
+            initial_collab_peers,
+            window,
+            gpu,
+            im_ctx,
+            im_platform,
+            im_renderer,
+            fonts,
+            personal,
+            personal_problem,
+            loader,
+        };
+        if opening.loader.is_some() {
+            let mut opening = opening;
+            opening.draw();
+            opening.window.set_visible(true);
+            self.opening = Some(opening);
+        } else {
+            let format = opening.gpu.surface_config.format;
+            let mut renderer = SceneRenderer::new(&opening.gpu.device, format);
+            renderer.configure_adapter(&opening.gpu.adapter);
+            if let Some(root) = &root {
+                renderer.set_project_root(root);
+            }
+            self.open(opening, renderer);
+        }
+    }
 
     fn device_event(
         &mut self,
@@ -2013,9 +2195,38 @@ impl ApplicationHandler for CairnEditorApp {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
+        if let Some(opening) = &mut self.opening {
+            match event {
+                WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::Resized(size) => opening.gpu.resize(size.width, size.height),
+                WindowEvent::RedrawRequested => {
+                    if opening.loader.as_ref().is_some_and(Loader::is_finished) {
+                        let mut opening = self.opening.take().expect("checked above");
+                        let loader = opening.loader.take().expect("checked above");
+                        log::info!("Scene ready after {:.1} s", loader.elapsed().as_secs_f32());
+                        self.open(opening, loader.finish());
+                    } else {
+                        opening.draw();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         let Some(state) = &mut self.state else {
             return;
         };
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && key.state.is_pressed()
+            && key.physical_key == PhysicalKey::Code(KeyCode::KeyV)
+            && state.modifiers.control_key()
+        {
+            state.im_ctx.clipboard_dirty = false;
+            let mut clipboard = clipboard::Clipboard;
+            state
+                .im_platform
+                .sync_clipboard(&mut state.im_ctx, &mut clipboard);
+        }
         if !play_view::game_only(state, &event) {
             state
                 .im_platform
@@ -2309,6 +2520,12 @@ impl ApplicationHandler for CairnEditorApp {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         // Hidden windows need not receive OS paint events. The screenshot path already draws
         // to an offscreen texture; pump it without focusing or covering the user's editor.
+        if let Some(opening) = &self.opening {
+            opening.window.request_redraw();
+            // A minimized window gets no paint events and has nothing to wait for.
+            let next = std::time::Instant::now() + std::time::Duration::from_millis(12);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(next));
+        }
         if let Some(state) = self.state.as_ref() {
             if state.screenshot_path.is_some() {
                 let id = state.window.id();
@@ -2401,6 +2618,7 @@ fn render_frame(state: &mut EditorState) {
         state.frame_times.remove(0);
     }
     state.frame_times.push(frame_ms);
+    assistant::poll(state, dt);
 
     if let Some(rx) = &state.script_build_rx {
         match rx.try_recv() {
@@ -2669,6 +2887,12 @@ fn render_frame(state: &mut EditorState) {
     state
         .im_platform
         .prepare_render(&state.im_ctx, &state.window);
+    if state.im_ctx.clipboard_dirty {
+        let mut clipboard = clipboard::Clipboard;
+        state
+            .im_platform
+            .sync_clipboard(&mut state.im_ctx, &mut clipboard);
+    }
     let draw_data = state.im_ctx.render();
 
     if state.screenshot_frames == 11
@@ -2700,9 +2924,9 @@ fn render_frame(state: &mut EditorState) {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.067,
-                            g: 0.078,
-                            b: 0.098,
+                            r: 0.0097,
+                            g: 0.0097,
+                            b: 0.0097,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
@@ -2780,9 +3004,9 @@ fn render_frame(state: &mut EditorState) {
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.067,
-                        g: 0.078,
-                        b: 0.098,
+                        r: 0.0097,
+                        g: 0.0097,
+                        b: 0.0097,
                         a: 1.0,
                     }),
                     store: wgpu::StoreOp::Store,
@@ -2843,6 +3067,7 @@ fn build_editor_ui(state: &mut EditorState) {
     let mut action_step = false;
     let mut action_toggle_pause = false;
     let mut action_post = false;
+    let mut action_preset = None;
     let mut play_here = false;
     let mut open_blocks = false;
     let mut action_frame_scene = false;
@@ -2870,9 +3095,9 @@ fn build_editor_ui(state: &mut EditorState) {
         || state.document.issue.is_some()
         || state.document.pending_open.is_some()
     {
-        94.0_f32
+        cairn_rimgui::BAR_HEIGHT + 30.0
     } else {
-        65.0_f32
+        cairn_rimgui::BAR_HEIGHT
     };
     ctx.set_next_window_pos(Vec2::new(0.0, 0.0), Cond::ALWAYS);
     ctx.set_next_window_size(Vec2::new(display.x, bar_h), Cond::ALWAYS);
@@ -2884,8 +3109,14 @@ fn build_editor_ui(state: &mut EditorState) {
         | WindowFlags::MENU_BAR
         | WindowFlags::NO_SCROLLBAR
         | WindowFlags::NO_BRING_TO_FRONT_ON_FOCUS;
-    if ctx.begin_ex("##cairn_topbar", None, bar_flags) {
+    // The frame padding sets the height of the menu bar, and only that.
+    let slack = (cairn_rimgui::MENU_HEIGHT - ctx.fonts.font_size) * 0.5;
+    ctx.push_style_var_vec2(StyleVar::FramePadding, Vec2::new(8.0, slack));
+    let bar_open = ctx.begin_ex("##cairn_topbar", None, bar_flags);
+    ctx.pop_style_var(1);
+    if bar_open {
         if begin_menu_bar(ctx) {
+            ctx.set_cursor_screen_pos(Vec2::new(4.0, 1.0));
             if begin_menu(ctx, "File") {
                 if menu_item(
                     ctx,
@@ -2980,7 +3211,7 @@ fn build_editor_ui(state: &mut EditorState) {
                 if menu_item(ctx, "Forest landscape...", state.scene.forest.is_some())
                     && !state.is_playing
                 {
-                    state.lighting = true;
+                    state.side = SideTab::Lighting;
                     if state.scene.forest.is_none() && state.document.active.is_some() {
                         forest_change = Some(Some(cairn_scene::ForestSettings {
                             horizon: true,
@@ -2989,6 +3220,11 @@ fn build_editor_ui(state: &mut EditorState) {
                             ),
                             ..Default::default()
                         }));
+                    }
+                }
+                for (preset, label) in scene_presets::Preset::ALL {
+                    if menu_item(ctx, label, false) && !state.is_playing {
+                        action_preset = Some(preset);
                     }
                 }
                 if menu_item(ctx, "Procedural Cairn Stack", false) {
@@ -3059,15 +3295,23 @@ fn build_editor_ui(state: &mut EditorState) {
             }
             end_menu_bar(ctx);
         }
+        let bar = cairn_rimgui::Workspace {
+            width: display.x,
+            scene: &state.scene.name,
+            playing: state.is_playing,
+            paused: state.is_paused,
+            dirty: state.dirty,
+            assistant: state.side == SideTab::Assistant,
+            busy: state.assistant.busy(),
+        };
 
-        match workspace_bar(
-            ctx,
-            display.x,
-            &state.scene.name,
-            state.is_playing,
-            state.is_paused,
-            state.dirty,
-        ) {
+        match workspace_bar(ctx, &bar) {
+            Some(TransportAction::Assistant) => {
+                state.side = match state.side {
+                    SideTab::Assistant => SideTab::Object,
+                    _ => SideTab::Assistant,
+                };
+            }
             Some(TransportAction::TogglePlay) => action_toggle_play = true,
             Some(TransportAction::TogglePause) if state.is_playing => action_toggle_pause = true,
             Some(TransportAction::Step) if state.is_playing && state.is_paused => {
@@ -3079,7 +3323,7 @@ fn build_editor_ui(state: &mut EditorState) {
             || state.document.issue.is_some()
             || state.document.pending_open.is_some()
         {
-            ctx.set_cursor_pos(Vec2::new(12.0, 40.0));
+            ctx.set_cursor_pos(Vec2::new(14.0, cairn_rimgui::BAR_HEIGHT + 3.0));
         }
         if state.close_requested {
             text_colored(ctx, C_WARN, "Close without losing changes?");
@@ -3212,7 +3456,8 @@ fn build_editor_ui(state: &mut EditorState) {
     let center_w = (display.x - left_w - right_w).max(220.0);
     let bottom_w = (display.x - right_w).max(420.0);
 
-    let panel_flags = WindowFlags::NO_RESIZE
+    let panel_flags = WindowFlags::NO_TITLE_BAR
+        | WindowFlags::NO_RESIZE
         | WindowFlags::NO_MOVE
         | WindowFlags::NO_COLLAPSE
         | WindowFlags::NO_BRING_TO_FRONT_ON_FOCUS;
@@ -3222,7 +3467,8 @@ fn build_editor_ui(state: &mut EditorState) {
         Rect::from_coords(left_w, bar_h, left_w + center_w, bar_h + main_h), // 1: Center
         Rect::from_coords(left_w + center_w, bar_h, display.x, bar_h + content_h), // 2: Right
         Rect::from_coords(0.0, bar_h + main_h, bottom_w, bar_h + main_h + bottom_h), // 3: Bottom
-    ];
+    ]
+    .map(|r| Rect::from_coords(r.min.x + 1.0, r.min.y + 1.0, r.max.x - 1.0, r.max.y - 1.0));
     // Drag any panel title bar (top 22px) onto another slot to swap docked positions!
     if state.active_splitter.is_none() && state.dragging_asset.is_none() {
         if ctx.io.mouse_clicked[ImMouseButton::Left as usize] {
@@ -3273,19 +3519,7 @@ fn build_editor_ui(state: &mut EditorState) {
         layout_cond,
     );
     if ctx.begin_ex("Hierarchy", None, panel_flags) {
-        cairn_rimgui::eyebrow(
-            ctx,
-            "SCENE GRAPH",
-            &format!(
-                "{:02} {}",
-                state.scene.entities.len(),
-                if state.scene.entities.len() == 1 {
-                    "object"
-                } else {
-                    "objects"
-                }
-            ),
-        );
+        cairn_rimgui::tabs(ctx, "hierarchy", &["Hierarchy"], 0);
         ctx.set_next_item_width(ctx.get_content_region_avail().x);
         input_text_hint(
             ctx,
@@ -3294,7 +3528,6 @@ fn build_editor_ui(state: &mut EditorState) {
             &mut state.hierarchy_filter,
             64,
         );
-        separator(ctx);
         let mouse_button = ImMouseButton::Left as usize;
         if let Some((_, active)) = &mut state.hierarchy_drag {
             *active |= ctx.io.is_mouse_dragging(ImMouseButton::Left, 5.0);
@@ -3305,12 +3538,7 @@ fn build_editor_ui(state: &mut EditorState) {
             .map(|(id, _)| id);
         let mut drop_target = None;
         let scene_label = format!("{}##hierarchy_root", state.scene.name);
-        if rimgui::selectable_ex(
-            ctx,
-            &scene_label,
-            state.selected_entity_id.is_none(),
-            Vec2::new(0.0, 23.0),
-        ) {
+        if cairn_rimgui::selectable(ctx, &scene_label, state.selected_entity_id.is_none()) {
             state.selected_entity_id = None;
         }
         if hierarchy_drop_hovered(ctx, hierarchy_rect) {
@@ -3329,23 +3557,19 @@ fn build_editor_ui(state: &mut EditorState) {
             let Some(ent) = state.scene.entities.iter().find(|e| e.id == id) else {
                 continue;
             };
-            let indent = depth.min(16) as f32 * 13.0 + 8.0;
+            let indent = depth.min(16) as f32 * 14.0 + 2.0;
             ctx.indent(indent);
             if has_children {
-                let arrow = if state.collapsed_entities.contains(&id) {
-                    ">"
-                } else {
-                    "v"
-                };
-                if small_button(ctx, &format!("{arrow}##children_{id}"))
+                let open = !state.collapsed_entities.contains(&id);
+                if cairn_rimgui::fold(ctx, &format!("##children_{id}"), open)
                     && !state.collapsed_entities.remove(&id)
                 {
                     state.collapsed_entities.insert(id);
                 }
             } else {
-                ctx.dummy(Vec2::new(15.0, 1.0));
+                ctx.dummy(Vec2::new(14.0, 20.0));
             }
-            ctx.same_line_ex(0.0, 4.0);
+            ctx.same_line_ex(0.0, 2.0);
             let icon = if ent.camera_component.is_some() {
                 cairn_rimgui::ObjectIcon::Camera
             } else if ent.light.is_some() {
@@ -3457,53 +3681,31 @@ fn build_editor_ui(state: &mut EditorState) {
         Vec2::new(v_rect.max.x - v_rect.min.x, v_rect.max.y - v_rect.min.y),
         layout_cond,
     );
-    ctx.push_style_var_vec2(StyleVar::WindowPadding, Vec2::new(4.0, 4.0));
+    ctx.push_style_var_vec2(StyleVar::WindowPadding, Vec2::new(1.0, 1.0));
     state.viewport_hovered = false;
+    let mut cards_over = None;
     if ctx.begin_ex("Viewport", None, panel_flags | WindowFlags::NO_SCROLLBAR) {
-        if begin_tab_bar(ctx, "##center_tabs") {
-            if let Some(label) = state.initial_workspace.as_deref().and_then(|w| match w {
-                "code" => Some("Code"),
-                "prefabs" => Some("Prefabs"),
-                "materials" => Some("Materials"),
-                "visual" => Some("Visual"),
-                _ => None,
-            }) && let Some(&bar) = ctx.current_tab_bar_stack.last()
-            {
-                let id = ctx.current_window().get_id_str(label);
-                ctx.tab_bars[bar].selected_tab_id = id;
-            }
-            if let Some(tab) = state.select_tab.take()
-                && let Some(&bar) = ctx.current_tab_bar_stack.last()
-            {
-                ctx.tab_bars[bar].selected_tab_id = ctx.current_window().get_id_str(tab.label());
-            }
-            if begin_tab_item(ctx, "Scene") {
-                if !state.is_playing {
-                    state.center_tab = CenterTab::Scene;
-                }
-                end_tab_item(ctx);
-            }
-            if begin_tab_item(ctx, "Game") {
-                state.center_tab = CenterTab::Game;
-                end_tab_item(ctx);
-            }
-            if begin_tab_item(ctx, "Code") {
-                state.center_tab = CenterTab::Code;
-                end_tab_item(ctx);
-            }
-            if !state.is_playing {
-                for (label, tab) in [
-                    ("Prefabs", CenterTab::Prefabs),
-                    ("Materials", CenterTab::Materials),
-                    ("Visual", CenterTab::VisualScript),
-                ] {
-                    if begin_tab_item(ctx, label) {
-                        state.center_tab = tab;
-                        end_tab_item(ctx);
-                    }
-                }
-            }
-            end_tab_bar(ctx);
+        if let Some(tab) = state.initial_workspace.as_deref().and_then(|w| match w {
+            "code" => Some(CenterTab::Code),
+            "prefabs" => Some(CenterTab::Prefabs),
+            "materials" => Some(CenterTab::Materials),
+            "visual" => Some(CenterTab::VisualScript),
+            _ => None,
+        }) {
+            state.center_tab = tab;
+        }
+        if state.initial_workspace.as_deref() == Some("ai-settings") {
+            state.prefs_open = true;
+            state.prefs_category = prefs_store::PrefsCategory::Assistant;
+        }
+        // The game has the floor while it runs.
+        let shown = if state.is_playing { 3 } else { 6 };
+        let labels = CenterTab::ALL.map(CenterTab::label);
+        let on = CenterTab::ALL.iter().position(|t| *t == state.center_tab);
+        if let Some(i) = cairn_rimgui::tabs(ctx, "center", &labels[..shown], on.unwrap_or_default())
+            && !(state.is_playing && i == 0)
+        {
+            state.center_tab = CenterTab::ALL[i];
         }
 
         if let Some(tab) = state.center_tab.authoring() {
@@ -3606,65 +3808,43 @@ fn build_editor_ui(state: &mut EditorState) {
                 );
             }
         } else {
-            let tool = match state.active_tool {
-                TransformTool::Move => Some(cairn_rimgui::ViewportTool::Move),
-                TransformTool::Rotate => Some(cairn_rimgui::ViewportTool::Rotate),
-                TransformTool::Scale => Some(cairn_rimgui::ViewportTool::Scale),
-                TransformTool::View => None,
-            };
+            cairn_rimgui::toolbar_begin(ctx);
             let toolbar_width = ctx.get_content_region_avail().x;
-            if let Some(tool) = cairn_rimgui::viewport_tools(ctx, tool, toolbar_width >= 630.0) {
-                state.active_tool = match tool {
-                    cairn_rimgui::ViewportTool::Move => TransformTool::Move,
-                    cairn_rimgui::ViewportTool::Rotate => TransformTool::Rotate,
-                    cairn_rimgui::ViewportTool::Scale => TransformTool::Scale,
-                };
-            }
-            ctx.same_line_ex(0.0, 12.0);
-            if button(ctx, state.shading_mode.label()) {
+            if chip(ctx, state.shading_mode.label(), false) {
                 state.shading_mode = state.shading_mode.next();
             }
-            ctx.same_line_ex(0.0, 4.0);
-            if button(ctx, if state.camera.is_2d { "2D" } else { "3D" }) {
+            if ctx.is_item_hovered(rimgui::HoveredFlags::NONE) {
+                rimgui::set_tooltip(ctx, "How surfaces are drawn. Click for the next way.");
+            }
+            ctx.same_line_ex(0.0, 2.0);
+            if chip(ctx, if state.camera.is_2d { "2D" } else { "3D" }, false) {
                 state.camera.is_2d = !state.camera.is_2d;
             }
             if toolbar_width >= 430.0 {
-                ctx.same_line_ex(0.0, 8.0);
-                checkbox(ctx, "Grid", &mut state.prefs_graphics.show_infinite_grid);
-                ctx.same_line_ex(0.0, 8.0);
-                checkbox(ctx, "Post FX", &mut state.prefs_general.scene_post_fx);
+                let grid = &mut state.prefs_graphics.show_infinite_grid;
+                ctx.same_line_ex(0.0, 2.0);
+                *grid ^= chip(ctx, "Grid", *grid);
+                let effects = &mut state.prefs_general.scene_post_fx;
+                ctx.same_line_ex(0.0, 2.0);
+                *effects ^= chip(ctx, "Post FX", *effects);
             }
             if toolbar_width >= 540.0 {
-                ctx.same_line_ex(0.0, 8.0);
+                ctx.same_line_ex(0.0, 2.0);
                 if state.center_tab == CenterTab::Scene && !state.is_playing {
-                    play_here = button(ctx, "Play here");
+                    play_here = chip(ctx, "Play here", false);
                     if ctx.is_item_hovered(rimgui::HoveredFlags::NONE) {
                         rimgui::set_tooltip(ctx, "Start Play with the player at this view.");
                     }
                 } else {
-                    checkbox(
-                        ctx,
-                        "Whole window",
-                        &mut state.prefs_general.fullscreen_play,
-                    );
+                    let whole = &mut state.prefs_general.fullscreen_play;
+                    *whole ^= chip(ctx, "Whole window", *whole);
                 }
             }
-            if toolbar_width >= 820.0 {
-                ctx.same_line_ex(0.0, 14.0);
-                if state.is_playing {
-                    text_colored(ctx, C_GREEN_OK, &format!("PLAYING{}", state.play_hp_text));
-                } else {
-                    text_disabled(ctx, "MMB orbit   /   Shift + MMB pan");
-                    if ctx.is_item_hovered(rimgui::HoveredFlags::NONE) {
-                        rimgui::set_tooltip(
-                            ctx,
-                            "RMB + WASD: fly   /   F: frame object   /   Home: frame scene",
-                        );
-                    }
-                }
+            if state.is_playing && toolbar_width >= 820.0 {
+                ctx.same_line_ex(0.0, 10.0);
+                text_colored(ctx, C_GREEN_OK, &format!("PLAYING{}", state.play_hp_text));
             }
-            separator(ctx);
-
+            cairn_rimgui::toolbar_end(ctx);
             if state.agent_presence.previewing {
                 text_colored(
                     ctx,
@@ -3687,7 +3867,14 @@ fn build_editor_ui(state: &mut EditorState) {
             let vp_rect = Rect::from_coords(vp_pos.x, vp_pos.y, vp_pos.x + vw, vp_pos.y + vh);
             vp_screen_rect = (!state.agent_presence.previewing).then_some(vp_rect);
             let mouse = ctx.io.mouse_pos;
-            state.viewport_hovered = !state.agent_presence.previewing && vp_rect.contains(mouse);
+            let corner = Vec2::new(vp_pos.x + 10.0, vp_pos.y + 10.0);
+            let tools = Rect::new(corner, corner + cairn_rimgui::TOOLS);
+            state.viewport_hovered = !state.agent_presence.previewing
+                && vp_rect.contains(mouse)
+                && !tools.contains(mouse)
+                && !state.assistant.covers(mouse);
+            cards_over =
+                (state.center_tab == CenterTab::Scene && !state.is_playing).then_some(vp_rect);
 
             if state.dragging_asset.is_some() && state.viewport_hovered {
                 ctx.current_draw_list_mut().add_rect_ex(
@@ -3701,21 +3888,8 @@ fn build_editor_ui(state: &mut EditorState) {
             }
 
             if state.center_tab == CenterTab::Scene && !state.is_playing {
-                let sel = state
-                    .selected_entity_id
-                    .and_then(|id| state.scene.entities.iter().find(|e| e.id == id))
-                    .map(|e| e.name.as_str());
-                cairn_rimgui::view_badge(
-                    ctx,
-                    vp_pos,
-                    vp_rect.max,
-                    if state.camera.is_2d {
-                        "ORTHOGRAPHIC"
-                    } else {
-                        "PERSPECTIVE"
-                    },
-                    sel,
-                );
+                let projection = if state.camera.is_2d { "Iso" } else { "Persp" };
+                cairn_rimgui::view_badge(ctx, vp_pos, vp_rect.max, projection);
             }
             let mut gizmo_consumed_click = false;
 
@@ -3767,7 +3941,7 @@ fn build_editor_ui(state: &mut EditorState) {
                             let col = if is_sel {
                                 im_col32(255, 190, 92, 255)
                             } else {
-                                im_col32(236, 240, 246, 245)
+                                im_col32(240, 240, 240, 245)
                             };
                             draw_camera_billboard_icon(dl, sp, col, is_sel);
                         } else if is_light {
@@ -3831,6 +4005,14 @@ fn build_editor_ui(state: &mut EditorState) {
                 }
 
                 state.agent_presence.draw(ctx, &project);
+                let view = assistant::View {
+                    scene: &state.scene,
+                    renderer: &state.scene_renderer,
+                    camera: &state.camera,
+                    small: &state.fonts.small,
+                    area: vp_rect,
+                };
+                assistant::outline(&state.assistant, ctx, &view, &project);
 
                 // 3. Selected entity outline (OBB ONLY for real meshes; frustum/rings for Camera/Light)
                 if let Some(sel_id) = state.selected_entity_id {
@@ -3920,7 +4102,7 @@ fn build_editor_ui(state: &mut EditorState) {
                             fc - right * half_w - up * half_h,
                         ];
                         let dl = ctx.current_draw_list_mut();
-                        let col = im_col32(236, 240, 248, 220);
+                        let col = im_col32(240, 240, 240, 220);
                         if let Some(p0) = project(origin) {
                             for c in f_corners {
                                 if let Some(pc) = project(c) {
@@ -4032,10 +4214,38 @@ fn build_editor_ui(state: &mut EditorState) {
                             .and_then(|path| state.scene_renderer.model_bounds(path))
                     });
             }
+
+            let tool = match state.active_tool {
+                TransformTool::Move => Some(cairn_rimgui::ViewportTool::Move),
+                TransformTool::Rotate => Some(cairn_rimgui::ViewportTool::Rotate),
+                TransformTool::Scale => Some(cairn_rimgui::ViewportTool::Scale),
+                TransformTool::View => None,
+            };
+            if state.center_tab == CenterTab::Scene
+                && !state.is_playing
+                && let Some(tool) = cairn_rimgui::viewport_tools(ctx, corner, tool)
+            {
+                state.active_tool = match tool {
+                    cairn_rimgui::ViewportTool::Move => TransformTool::Move,
+                    cairn_rimgui::ViewportTool::Rotate => TransformTool::Rotate,
+                    cairn_rimgui::ViewportTool::Scale => TransformTool::Scale,
+                };
+            }
         }
     }
     ctx.end();
     ctx.pop_style_var(1);
+
+    if let Some(view) = cards_over {
+        let view = assistant::View {
+            scene: &state.scene,
+            renderer: &state.scene_renderer,
+            camera: &state.camera,
+            small: &state.fonts.small,
+            area: view,
+        };
+        state.assistant.cards(ctx, &view);
+    }
 
     // 5. Panel: Inspector / Lighting
     let inspector_rect = i_rect;
@@ -4045,29 +4255,15 @@ fn build_editor_ui(state: &mut EditorState) {
         layout_cond,
     );
     if ctx.begin_ex("Inspector", None, panel_flags) {
-        let aw = ctx.get_content_region_avail().x;
-        for (i, (is_light, label)) in [(false, "Object"), (true, "Lighting")]
-            .into_iter()
-            .enumerate()
-        {
-            if i > 0 {
-                ctx.same_line_ex(0.0, 4.0);
-            }
-            let active = state.lighting == is_light;
-            if active {
-                ctx.push_style_color(
-                    rimgui::Col::Button,
-                    rimgui::Vec4::new(0.12, 0.28, 0.25, 1.0),
-                );
-            }
-            if rimgui::button_ex(ctx, label, Vec2::new(((aw - 4.0) * 0.5).floor(), 27.0)) {
-                state.lighting = is_light;
-            }
-            if active {
-                ctx.pop_style_color(1);
-            }
+        let tabs = [
+            (SideTab::Object, "Inspector"),
+            (SideTab::Lighting, "Lighting"),
+            (SideTab::Assistant, "AI"),
+        ];
+        let on = tabs.iter().position(|t| t.0 == state.side).unwrap_or(0);
+        if let Some(i) = cairn_rimgui::tabs(ctx, "side", &tabs.map(|t| t.1), on) {
+            state.side = tabs[i].0;
         }
-        ctx.spacing();
         if state.dragging_asset.is_some() && inspector_rect.contains(ctx.io.mouse_pos) {
             ctx.current_draw_list_mut().add_rect_ex(
                 Vec2::new(inspector_rect.min.x + 1.0, inspector_rect.min.y + 1.0),
@@ -4078,7 +4274,9 @@ fn build_editor_ui(state: &mut EditorState) {
                 3.0,
             );
         }
-        if !state.lighting {
+        if state.side == SideTab::Assistant {
+            state.assistant.chat(ctx, &state.fonts.small);
+        } else if state.side == SideTab::Object {
             if let Some(sel_id) = state.selected_entity_id {
                 let inspector_before = state
                     .scene
@@ -4125,19 +4323,19 @@ fn build_editor_ui(state: &mut EditorState) {
                     } else {
                         cairn_rimgui::ObjectIcon::Empty
                     };
-                    cairn_rimgui::identity(
-                        ctx,
-                        object_kind,
-                        &ent.name,
-                        &format!("#{:04}", ent.id),
-                        icon,
-                    );
-                    ctx.set_next_item_width(ctx.get_content_region_avail().x);
+                    cairn_rimgui::object_line(ctx, icon);
+                    checkbox(ctx, "##visible", &mut ent.visible);
+                    if ctx.is_item_hovered(rimgui::HoveredFlags::NONE) {
+                        rimgui::set_tooltip(ctx, "Visible");
+                    }
+                    ctx.same_line_ex(0.0, 2.0);
+                    let room = ctx.get_content_region_avail().x - 72.0;
+                    ctx.set_next_item_width(room.max(60.0));
                     input_text_hint(ctx, "##ename", "GameObject name", &mut ent.name, 64);
+                    ctx.same_line_ex(0.0, 8.0);
                     checkbox(ctx, "Static", &mut ent.is_static);
-                    ctx.same_line_ex(0.0, 14.0);
-                    checkbox(ctx, "Visible", &mut ent.visible);
-                    separator(ctx);
+                    text_disabled(ctx, &format!("{object_kind}   #{}", ent.id));
+                    ctx.spacing();
 
                     if cairn_rimgui::transform_header(ctx) {
                         let mut pos = [ent.position.x, ent.position.y, ent.position.z];
@@ -4164,7 +4362,6 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     if ent.has_mesh_renderer {
-                        separator(ctx);
                         let mut keep = true;
                         if component_header(ctx, "Mesh Renderer", &mut keep) {
                             if let Some(path) = &ent.mesh_path {
@@ -4187,7 +4384,7 @@ fn build_editor_ui(state: &mut EditorState) {
                                     ctx.current_draw_list_mut().add_rect_filled_ex(
                                         p,
                                         Vec2::new(p.x + width, p.y + h),
-                                        im_col32(18, 25, 32, 255),
+                                        im_col32(50, 50, 50, 255),
                                         5.0,
                                         rimgui::DrawFlags::NONE,
                                     );
@@ -4255,7 +4452,7 @@ fn build_editor_ui(state: &mut EditorState) {
                             color_edit3(ctx, "Albedo", &mut ent.color);
                             slider_float(ctx, "Roughness", &mut ent.roughness, 0.0, 1.0);
                             slider_float(ctx, "Metallic", &mut ent.metallic, 0.0, 1.0);
-                            checkbox(ctx, "Normal Map", &mut ent.normal_map);
+                            property_toggle(ctx, "Normal Map", &mut ent.normal_map);
                             slider_float(ctx, "AO", &mut ent.ao, 0.0, 1.0);
                             if small_button(ctx, "Mirror") {
                                 ent.color = [0.96, 0.97, 0.99];
@@ -4279,13 +4476,12 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     if let Some(rb) = &mut ent.rigidbody {
-                        separator(ctx);
                         let mut keep = true;
                         if component_header(ctx, "Rigidbody", &mut keep) {
                             drag_float(ctx, "Mass", &mut rb.mass, 0.1, 0.01, 1000.0);
                             drag_float(ctx, "Drag", &mut rb.drag, 0.05, 0.0, 100.0);
-                            checkbox(ctx, "Use Gravity", &mut rb.use_gravity);
-                            checkbox(ctx, "Is Kinematic", &mut rb.is_kinematic);
+                            property_toggle(ctx, "Use Gravity", &mut rb.use_gravity);
+                            property_toggle(ctx, "Is Kinematic", &mut rb.is_kinematic);
                         }
                         if !keep {
                             remove_rb = true;
@@ -4293,14 +4489,13 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     if let Some(col) = &mut ent.box_collider {
-                        separator(ctx);
                         let mut keep = true;
                         if component_header(ctx, "Box Collider", &mut keep) {
                             let mut sz = [col.size.x, col.size.y, col.size.z];
                             if drag_float3(ctx, "Size", &mut sz, 0.05, 0.05, 100.0) {
                                 col.size = Vec3::from_array(sz);
                             }
-                            checkbox(ctx, "Is Trigger", &mut col.is_trigger);
+                            property_toggle(ctx, "Is Trigger", &mut col.is_trigger);
                         }
                         if !keep {
                             remove_col = true;
@@ -4308,7 +4503,6 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     if let Some(lgt) = &mut ent.light {
-                        separator(ctx);
                         let mut keep = true;
                         if component_header(ctx, "Light", &mut keep) {
                             color_edit3(ctx, "Color", &mut lgt.color);
@@ -4321,11 +4515,10 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     if let Some(cam) = &mut ent.camera_component {
-                        separator(ctx);
                         let mut keep = true;
                         if component_header(ctx, "Camera", &mut keep) {
                             slider_float(ctx, "FOV", &mut cam.fov_deg, 15.0, 120.0);
-                            checkbox(ctx, "Main Camera", &mut cam.is_main);
+                            property_toggle(ctx, "Main Camera", &mut cam.is_main);
                             if cam.is_main {
                                 // Play and the Player read this choice from the tag.
                                 const VIEWS: [(&str, &str); 4] = [
@@ -4336,7 +4529,7 @@ fn build_editor_ui(state: &mut EditorState) {
                                 ];
                                 let now = VIEWS.iter().find(|(tag, _)| *tag == ent.tag);
                                 let label = now.map_or("Hold right mouse", |v| v.1);
-                                if rimgui::begin_combo(ctx, "Look in Play", label) {
+                                if cairn_rimgui::begin_combo(ctx, "Look in Play", label) {
                                     for (tag, label) in VIEWS {
                                         if rimgui::selectable(ctx, label, ent.tag == tag) {
                                             ent.tag = tag.into();
@@ -4359,10 +4552,9 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     if let Some(sc) = &mut ent.script {
-                        separator(ctx);
                         let mut keep = true;
                         if component_header(ctx, "Script", &mut keep) {
-                            checkbox(ctx, "Enabled##sc", &mut sc.enabled);
+                            property_toggle(ctx, "Enabled##sc", &mut sc.enabled);
                             input_text_hint(ctx, "##scname", "Script name", &mut sc.name, 64);
                         }
                         if !keep {
@@ -4371,13 +4563,12 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     if let Some(au) = &mut ent.audio_source {
-                        separator(ctx);
                         let mut keep = true;
                         if component_header(ctx, "Audio Source", &mut keep) {
                             input_text_hint(ctx, "##auclip", "Clip path", &mut au.clip, 128);
                             slider_float(ctx, "Volume", &mut au.volume, 0.0, 1.0);
-                            checkbox(ctx, "Loop", &mut au.looping);
-                            checkbox(ctx, "Play On Awake", &mut au.play_on_awake);
+                            property_toggle(ctx, "Loop", &mut au.looping);
+                            property_toggle(ctx, "Play On Awake", &mut au.play_on_awake);
                         }
                         if !keep {
                             remove_audio = true;
@@ -4385,7 +4576,6 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     if let Some(health) = &mut ent.health {
-                        separator(ctx);
                         let mut keep = true;
                         if component_header(ctx, "Health", &mut keep) {
                             let hp_changed =
@@ -4403,10 +4593,9 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     if let Some(trigger) = &mut ent.trigger {
-                        separator(ctx);
                         let mut keep = true;
                         if component_header(ctx, "Trigger Volume", &mut keep) {
-                            checkbox(ctx, "Enabled##trig", &mut trigger.enabled);
+                            property_toggle(ctx, "Enabled##trig", &mut trigger.enabled);
                             drag_float(
                                 ctx,
                                 "Damage / sec",
@@ -4441,7 +4630,6 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     if let Some(checkpoint) = &mut ent.checkpoint {
-                        separator(ctx);
                         let mut keep = true;
                         if component_header(ctx, "Checkpoint", &mut keep) {
                             let mut order = checkpoint.order as f32;
@@ -4465,7 +4653,6 @@ fn build_editor_ui(state: &mut EditorState) {
                     }
 
                     if let Some(spawner) = &mut ent.spawner {
-                        separator(ctx);
                         let mut keep = true;
                         if component_header(ctx, "Spawner", &mut keep) {
                             checkbox(ctx, "Enabled##sp", &mut spawner.enabled);
@@ -4536,8 +4723,13 @@ fn build_editor_ui(state: &mut EditorState) {
                     {
                         ent.post_process_volume = change;
                     }
+                    if !state.is_playing
+                        && let Some(leaves) = &ent.falling_leaves
+                        && let Some(change) = scene_presets::inspect_leaves(ctx, leaves)
+                    {
+                        ent.falling_leaves = change;
+                    }
                     for (idx, comp_name) in ent.extra_components.iter().enumerate() {
-                        separator(ctx);
                         let mut keep = true;
                         if collapsing_header_closable(
                             ctx,
@@ -4754,7 +4946,10 @@ fn build_editor_ui(state: &mut EditorState) {
                     ctx.same_line_ex(0.0, 4.0);
                 }
                 if rimgui::button_ex(ctx, name, Vec2::new(((aw - 8.0) / 3.0).floor(), 26.0)) {
-                    next = lookdev::Look::preset(i);
+                    next = lookdev::Look {
+                        snow: next.snow,
+                        ..lookdev::Look::preset(i)
+                    };
                     preset = true;
                 }
             }
@@ -4771,6 +4966,30 @@ fn build_editor_ui(state: &mut EditorState) {
             color_edit3(ctx, "Sun", &mut next.sun);
             color_edit3(ctx, "Ambient", &mut next.ambient);
             color_edit3(ctx, "Sky / fog", &mut next.sky);
+            slider_float(ctx, "Night", &mut next.night, 0., 1.);
+            slider_float(ctx, "Clear air", &mut next.clear_air, 0., 1.);
+            let mut bounce = next
+                .bounce_light
+                .unwrap_or(cairn_render::renderer::DEFAULT_BOUNCE_LIGHT);
+            if slider_float(ctx, "Bounce light", &mut bounce, 0., 1.) {
+                next.bounce_light = Some(bounce);
+            }
+            ctx.spacing();
+            cairn_rimgui::eyebrow(ctx, "SNOW", "Whole scene");
+            let mut lies = next.snow.is_some();
+            if property_toggle(ctx, "Snow", &mut lies) {
+                next.snow = lies.then(Default::default);
+                preset = true;
+            }
+            if let Some(snow) = &mut next.snow {
+                slider_float(ctx, "Amount", &mut snow.amount, 0., 1.);
+                slider_float(ctx, "Depth (m)", &mut snow.depth, 0., 1.);
+                slider_float(ctx, "Wind from", &mut snow.wind, 0., 360.);
+                property_toggle(ctx, "Tracks", &mut snow.physical);
+                if ctx.is_item_hovered(rimgui::HoveredFlags::NONE) {
+                    rimgui::set_tooltip(ctx, "Objects and the player press into the snow.");
+                }
+            }
             ctx.spacing();
             cairn_rimgui::eyebrow(ctx, "LOCAL LIGHTS", "Auto");
             text_disabled(
@@ -4803,7 +5022,7 @@ fn build_editor_ui(state: &mut EditorState) {
                         63.,
                     ));
                 }
-                if f.river {
+                if f.has_river() {
                     ctx.same_line();
                     if small_button(ctx, "River") {
                         view = Some((Vec3::new(55., -3.2, 67.), Vec3::new(59., -10., 21.), 48.));
@@ -4821,7 +5040,7 @@ fn build_editor_ui(state: &mut EditorState) {
                 if small_button(ctx, "Valley") {
                     view = Some((Vec3::new(8., 52., 9.), Vec3::new(-41., 23., -160.), 39.));
                 }
-                if f.river {
+                if f.has_river() {
                     ctx.same_line();
                     if small_button(ctx, "Shallows") {
                         let level = cairn_scene::forest::RIVER_LEVEL;
@@ -4903,6 +5122,7 @@ fn build_editor_ui(state: &mut EditorState) {
                     ctx.same_line();
                     text(ctx, &format!("{label}  {:.0}%", *field * 100.));
                 }
+                scene_presets::forest_controls(ctx, &mut f);
                 slider_float(ctx, "Wind", &mut f.wind, 0., 1.5);
                 slider_float(ctx, "Rain", &mut f.rain, 0., 1.);
                 slider_float(ctx, "Canopy mist", &mut f.mist, 0., 2.);
@@ -5079,6 +5299,8 @@ fn build_editor_ui(state: &mut EditorState) {
                                 ("Line Renderer", "Line Renderer"),
                                 ("Beam Effect", "Beam Effect"),
                                 ("Lens Flare", "Lens Flare"),
+                                ("Falling Leaves", "Falling Leaves"),
+                                ("Wet Surface", "Wet Surface"),
                                 ("Contrast Sharpen", "Contrast Sharpen"),
                                 ("Fast Approximate AA", "Fast Approximate AA"),
                                 ("Sun Contact Shadows", "Sun Contact Shadows"),
@@ -5133,6 +5355,8 @@ fn build_editor_ui(state: &mut EditorState) {
                                 ("Line Renderer", "Line Renderer"),
                                 ("Beam Effect", "Beam Effect"),
                                 ("Lens Flare", "Lens Flare"),
+                                ("Falling Leaves", "Falling Leaves"),
+                                ("Wet Surface", "Wet Surface"),
                                 ("Contrast Sharpen", "Contrast Sharpen"),
                                 ("Fast Approximate AA", "Fast Approximate AA"),
                                 ("Sun Contact Shadows", "Sun Contact Shadows"),
@@ -5279,18 +5503,19 @@ fn build_editor_ui(state: &mut EditorState) {
         layout_cond,
     );
     state.reset_layout = false;
-    if ctx.begin_ex("Project", None, panel_flags) && begin_tab_bar(ctx, "##bottom_tabs") {
-        if state.initial_workspace.as_deref() == Some("timeline")
-            && let Some(&bar) = ctx.current_tab_bar_stack.last()
-        {
-            let id = ctx.current_window().get_id_str("Timeline");
-            ctx.tab_bars[bar].selected_tab_id = id;
+    if ctx.begin_ex("Project", None, panel_flags) {
+        const TABS: [&str; 5] = ["Project", "Console", "Timeline", "Profiler", "MCP"];
+        if state.initial_workspace.as_deref() == Some("timeline") {
+            state.bottom_tab = 2;
         }
-        if reveal_asset && let Some(&bar) = ctx.current_tab_bar_stack.last() {
-            let id = ctx.current_window().get_id_str("Project");
-            ctx.tab_bars[bar].selected_tab_id = id;
+        if reveal_asset {
+            state.bottom_tab = 0;
         }
-        if begin_tab_item(ctx, "Project") {
+        if let Some(i) = cairn_rimgui::tabs(ctx, "bottom", &TABS, state.bottom_tab) {
+            state.bottom_tab = i;
+        }
+        let bottom = TABS[state.bottom_tab.min(TABS.len() - 1)];
+        if bottom == "Project" {
             let has_project = state.project.is_some();
             let available = ctx.get_content_region_avail().x;
             let single_row = available >= 360.0;
@@ -5318,10 +5543,6 @@ fn build_editor_ui(state: &mut EditorState) {
                 ctx.same_line_ex(0.0, 6.0);
                 if button(ctx, "Refresh library") {
                     action_reload_models = true;
-                }
-                if available >= 790.0 {
-                    ctx.same_line_ex(0.0, 14.0);
-                    text_disabled(ctx, "Drop glTF / GLB  |  Right-click to tag");
                 }
             }
             separator(ctx);
@@ -5541,9 +5762,8 @@ fn build_editor_ui(state: &mut EditorState) {
                 state.asset_filter.clear();
                 state.selected_model_asset = None;
             }
-            end_tab_item(ctx);
         }
-        if begin_tab_item(ctx, "Profiler") {
+        if bottom == "Profiler" {
             let fps = state.time.fps();
             let ms = if fps > 0.1 { 1000.0 / fps } else { 0.0 };
             text(ctx, &format!("FPS: {fps:.1}  •  Frame: {ms:.2} ms"));
@@ -5568,9 +5788,8 @@ fn build_editor_ui(state: &mut EditorState) {
                 33.3,
                 Vec2::new(ctx.get_content_region_avail().x.max(120.0), 68.0),
             );
-            end_tab_item(ctx);
         }
-        if begin_tab_item(ctx, "Timeline") {
+        if bottom == "Timeline" {
             if state.is_playing {
                 text_disabled(ctx, "Stop Play to edit animation.");
             } else {
@@ -5580,15 +5799,13 @@ fn build_editor_ui(state: &mut EditorState) {
                         .animation
                         .show(ctx, &state.scene, state.selected_entity_id, None);
             }
-            end_tab_item(ctx);
         }
-        if begin_tab_item(ctx, "MCP") {
+        if bottom == "MCP" {
             text(ctx, "Headless MCP Server (cairn-mcp)");
             text_disabled(ctx, "Transport: stdio / JSON-RPC 2.0");
             text_colored(ctx, C_GREEN_OK, "● MCP: Ready");
-            end_tab_item(ctx);
         }
-        if begin_tab_item(ctx, "Console") {
+        if bottom == "Console" {
             if small_button(ctx, "Clear") {
                 action_clear_console = true;
             }
@@ -5601,9 +5818,7 @@ fn build_editor_ui(state: &mut EditorState) {
                 };
                 text_colored(ctx, col, &format!("[{tag}] {}", entry.message));
             }
-            end_tab_item(ctx);
         }
-        end_tab_bar(ctx);
     }
     ctx.end();
 
@@ -6103,7 +6318,31 @@ fn build_editor_ui(state: &mut EditorState) {
             id
         });
         state.selected_entity_id = Some(id);
-        state.lighting = false;
+        state.side = SideTab::Object;
+    }
+    if let Some(preset) = action_preset {
+        let root = state.project_root();
+        // Single effects land a few steps in front of the editor camera.
+        let focus = state.camera.position + state.camera.forward() * 8.0;
+        state.push_undo();
+        match scene_presets::add(&mut state.scene, preset, &root, focus) {
+            Ok(id) => {
+                state.selected_entity_id = id;
+                let view = id.and_then(|id| state.scene.entities.iter().find(|e| e.id == id));
+                if let Some((e, lens)) = view.and_then(|e| Some((e, e.camera_component.as_ref()?)))
+                {
+                    // Show a new landscape from its own viewpoint.
+                    state.camera.is_2d = false;
+                    state.camera.position = e.position;
+                    state.camera.pitch = e.rotation_deg.x.to_radians();
+                    state.camera.yaw = e.rotation_deg.y.to_radians();
+                    state.camera.fov_y_radians = lens.fov_deg.to_radians();
+                    state.center_tab = CenterTab::Scene;
+                }
+                state.log(LogLevel::Ok, "Added the preset. Undo removes it.");
+            }
+            Err(e) => state.log(LogLevel::Warn, format!("Could not add the preset: {e:#}")),
+        }
     }
     if play_here {
         state.play_from_view();
@@ -6167,6 +6406,9 @@ fn build_editor_ui(state: &mut EditorState) {
                         ent.extra_components
                             .retain(|name| name != "Post Process Volume");
                     }
+                    "Falling Leaves" => {
+                        ent.falling_leaves.get_or_insert_with(Default::default);
+                    }
                     "Spawner" => {
                         let origin = ent.position;
                         ent.spawner.get_or_insert_with(|| {
@@ -6198,6 +6440,8 @@ fn main() -> Result<()> {
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = CairnEditorApp {
         lighting: cli.lighting,
+        ask: cli.ask,
+        ask_with: cli.ask_with,
         workspace: cli.workspace,
         project_arg: cli.project,
         screenshot_arg: cli.screenshot,
@@ -6205,6 +6449,7 @@ fn main() -> Result<()> {
         collab_addr: cli.collab_addr,
         collab_room: cli.collab_room,
         collab_name: cli.collab_name,
+        opening: None,
         state: None,
     };
     event_loop.run_app(&mut app)?;

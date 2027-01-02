@@ -2,6 +2,16 @@
 @group(1) @binding(11) var rp52_maps: texture_cube_array<f32>;
 @group(1) @binding(12) var rp52_sampler: sampler;
 
+// Share of the last lookup that came from captures.
+var<private> rp52_covered: f32;
+
+// Karis, "Physically Based Shading on Mobile": directional albedo of GGX.
+fn rp52_response(f0: vec3f, roughness: f32, ndotv: f32) -> vec3f {
+    let r = roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
+    let a = min(r.x * r.x, exp2(-9.28 * ndotv)) * r.x + r.y;
+    return f0 * (-1.04 * a + r.z) + 1.04 * a + r.w;
+}
+
 fn rp52_min3(v: vec3f) -> f32 {
     return min(v.x, min(v.y, v.z));
 }
@@ -46,5 +56,6 @@ fn rp52_environment(world: vec3f, outgoing: vec3f, roughness: f32, original: vec
         sum += clamp(rgb * p.gain_lod.xyz, vec3f(0.0), vec3f(65504.0)) * weight;
         coverage += weight;
     }
+    rp52_covered = min(coverage, 1.0);
     return original * max(1.0 - coverage, 0.0) + sum / max(coverage, 1.0);
 }

@@ -4,6 +4,7 @@ use super::{EditorState, LogLevel};
 #[cfg(any(windows, target_os = "linux"))]
 #[path = "managed_workbench.rs"]
 mod managed_workbench;
+use cairn_rimgui::toggle as checkbox;
 use cairn_scene::Scene;
 #[cfg(windows)]
 use cairn_script_core::{
@@ -17,7 +18,7 @@ use cairn_script_core::{
 #[cfg(windows)]
 use glam::Vec3;
 use rimgui::{
-    Context, button, checkbox, im_col32, input_text_hint, separator, text_colored, text_disabled,
+    Context, button, im_col32, input_text_hint, separator, text_colored, text_disabled,
     text_wrapped,
 };
 use serde::Deserialize;
@@ -296,7 +297,7 @@ impl ScriptWorkbench {
                 self.debugger.status = "Cancelled; output discarded.".into();
             }
         }
-        text_colored(ctx, im_col32(125, 224, 194, 255), &self.debugger.status);
+        text_colored(ctx, im_col32(76, 146, 214, 255), &self.debugger.status);
         if let Some(snapshot) = &self.debugger.snapshot {
             cairn_rimgui::eyebrow(ctx, "CALL STACK", "Innermost first");
             for frame in &snapshot.stack {
