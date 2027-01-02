@@ -2,7 +2,7 @@
 
 All notable changes to **Cairn Engine** will be documented in this file.
 
-## [0.1.6] - 2027-01-01
+## [0.1.6] - 2027-01-02
 
 ### Assistant
 - Added a built-in assistant. It runs Claude Code, Codex or OpenCode from your computer, with a choice of model, and builds models and changes the scene while you watch. A card shows the steps, a frame surrounds the object, and one undo takes a message back. See [the assistant](docs/AI-ASSISTANT.md).
