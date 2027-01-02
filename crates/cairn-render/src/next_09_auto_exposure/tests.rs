@@ -55,6 +55,21 @@ fn headless_adaptation_and_postfx() {
     let pipeline = post_pipeline(&device);
     let mut meter = AutoExposure::new(&device, &pipeline);
     meter.settings.middle_gray = 0.25;
+    // The resolve also takes color grading. Zeros switch it off.
+    let grade = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 64,
+        usage: wgpu::BufferUsages::UNIFORM,
+        mapped_at_creation: false,
+    });
+    let grade = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(1),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: grade.as_entire_binding(),
+        }],
+    });
     let settings = meter.settings;
     let mut cpu = ExposureHistory::default();
 
@@ -144,6 +159,7 @@ fn headless_adaptation_and_postfx() {
             });
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, group, &[]);
+            pass.set_bind_group(1, &grade, &[]);
             pass.draw(0..3, 0..1);
         }
         // History + histogram + one display pixel. Map only in this test.

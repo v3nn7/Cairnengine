@@ -20,7 +20,7 @@
     0.29,
     0.41
   ],
-  "next_id": 27,
+  "next_id": 28,
   "entities": [
     {
       "id": 1,
@@ -834,11 +834,11 @@
     },
     {
       "id": 24,
-      "name": "Dining room reflections",
+      "name": "Entrance reflections",
       "position": [
-        7.2,
-        2.9,
-        0.2
+        2.8,
+        3.9,
+        -1.8
       ],
       "rotation_deg": [
         0,
@@ -846,9 +846,9 @@
         0
       ],
       "scale": [
-        13.5,
-        5.6,
-        12.6
+        10.4,
+        7.6,
+        10.8
       ],
       "color": [
         1,
@@ -862,11 +862,11 @@
     },
     {
       "id": 25,
-      "name": "Bar reflections",
+      "name": "Long hall reflections",
       "position": [
-        8.4,
-        2.9,
-        -11.6
+        14.5,
+        3.9,
+        0.1
       ],
       "rotation_deg": [
         0,
@@ -874,9 +874,9 @@
         0
       ],
       "scale": [
-        13,
-        5.6,
-        10.6
+        15.8,
+        7.6,
+        15.4
       ],
       "color": [
         1,
@@ -915,6 +915,34 @@
       "visible": true,
       "has_mesh_renderer": false,
       "tag": "CloudLayer"
+    },
+    {
+      "id": 27,
+      "name": "Side hall reflections",
+      "position": [
+        8.1,
+        3.9,
+        -11.9
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        15.8,
+        7.6,
+        11.4
+      ],
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "mesh": "Cube",
+      "visible": true,
+      "has_mesh_renderer": false,
+      "tag": "ReflectionProbe"
     }
   ],
   "night": 0.75,
