@@ -44,12 +44,12 @@ impl Grid {
     }
 }
 
-struct Footprint {
+pub(crate) struct Footprint {
     key: u64,
     /// Lower corner relative to the origin of the object.
-    low: Vec2,
-    size: [usize; 2],
-    heights: Vec<f32>,
+    pub low: Vec2,
+    pub size: [usize; 2],
+    pub heights: Vec<f32>,
 }
 
 #[derive(Default)]
@@ -68,6 +68,7 @@ pub(crate) fn solids(
         o.has_mesh_renderer
             && o.opacity > 0.5
             && !o.tag.eq_ignore_ascii_case("water")
+            && o.tag != crate::snow_caps::TAG
             && !crate::scene_transport_bridge::is_proxy(o)
             && visible(o.id)
     };
@@ -177,7 +178,7 @@ fn place(f: &Footprint, origin: Vec3, grid: &Grid, map: &mut [f32]) {
     }
 }
 
-fn footprint(key: u64, mesh: &Mesh, linear: Mat3, cell: Vec2) -> Footprint {
+pub(crate) fn footprint(key: u64, mesh: &Mesh, linear: Mat3, cell: Vec2) -> Footprint {
     let points: Vec<Vec3> = mesh.0.iter().map(|&p| linear * p).collect();
     let flat = |p: &Vec3| Vec2::new(p.x, p.z);
     let low = points.iter().map(flat).fold(Vec2::MAX, Vec2::min);

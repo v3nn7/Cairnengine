@@ -102,7 +102,10 @@ fn stand_color(t:TreeOutput,reflected:bool,local:bool,dx:vec2f,dy:vec2f)->SsrSur
     let pigment=mix(vec3f(0.61,0.94,0.22),vec3f(0.97,1.21,0.29),h);
     let leaves=pigment*tint*max(0.027,(tex.g-0.07)*0.76);
     let bark=vec3f(0.075,0.055,0.034)+vec3f(0.09,0.085,0.079)*step(0.5,t.tint.z);
-    let albedo=mix(bark,leaves,leaf)*mix(vec3f(1.),vec3f(0.60,0.74,0.64),weather.highland);
+    let bare=mix(bark,leaves,leaf)*mix(vec3f(1.),vec3f(0.60,0.74,0.64),weather.highland);
+    let lump=snow_noise(p*1.9)*0.6+tex.g*1.1;
+    let snow=snow_amount()*smoothstep(0.30,0.74,0.55*n.y+0.75*lump);
+    let albedo=mix(bare,vec3f(0.70,0.76,0.84)*(0.66+0.9*tex.g),snow);
     let facing=dot(n,sun);
     let scatter=pow(max(0.,dot(-v,sun)),3.);
     let edge=1.-smoothstep(0.48,1.,tex.a);

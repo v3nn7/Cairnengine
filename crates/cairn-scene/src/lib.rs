@@ -17,6 +17,7 @@ pub mod rotation_track;
 pub mod scene;
 pub mod scene_graph_eval;
 pub mod scene_patch;
+mod snow;
 pub mod state_snapshot;
 pub mod timeline;
 pub mod world_streaming;
@@ -34,6 +35,7 @@ pub use scene::{
     AudioSourceComponent, BoxColliderComponent, CameraComponent, Entity, LightComponent, LightKind,
     MeshKind, RigidbodyComponent, Scene, ScriptComponent,
 };
+pub use snow::Snow;
 pub use timeline::{InterpolationMode, Timeline, Vec3Keyframe, Vec3Track};
 
 pub mod skeleton;

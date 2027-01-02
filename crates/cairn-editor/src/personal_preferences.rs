@@ -1,9 +1,9 @@
 //! Personal editor preferences. Never read or written inside a game project.
 use crate::{DockPanel, EditorState, prefs_input::InputPrefs};
 use anyhow::{Context as _, Result, ensure};
+use cairn_rimgui::{slider as slider_float, toggle as checkbox};
 use rimgui::{
-    Col, Cond, Context, Vec2, Vec4, WindowFlags, button, checkbox, separator, slider_float,
-    small_button, text_disabled,
+    Col, Cond, Context, Vec2, Vec4, WindowFlags, button, separator, small_button, text_disabled,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -286,14 +286,15 @@ pub(super) fn window(state: &mut EditorState, display: Vec2) {
             "Personal to this OS user. Changes preview immediately; Save persists them across projects.",
         );
         let cat = &mut state.prefs_category;
-        use crate::prefs_store::PrefsCategory::{Appearance as Style, General, Input};
-        if !matches!(cat, General | Style | Input) {
+        use crate::prefs_store::PrefsCategory::{Appearance as Style, Assistant, General, Input};
+        if !matches!(cat, General | Style | Input | Assistant) {
             *cat = General;
         }
         for (i, (tab, title)) in [
             (General, "General"),
             (Style, "Appearance & layout"),
             (Input, "Navigation & shortcuts"),
+            (Assistant, "AI"),
         ]
         .into_iter()
         .enumerate()
@@ -438,6 +439,7 @@ pub(super) fn window(state: &mut EditorState, display: Vec2) {
                     "Saving also remembers dock order and dragged splitters.",
                 );
             }
+            Assistant => crate::assistant::settings(&mut state.assistant, ctx),
             Input => {
                 slider_float(
                     ctx,

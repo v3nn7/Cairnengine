@@ -4,12 +4,12 @@ use cairn_scene::Timeline;
 use rimgui::{ButtonFlags, Context, Key, MouseButton, Vec2, im_col32, invisible_button};
 
 const ROWS: [(Channel, &str, u32); 3] = [
-    (Channel::Position, "Position", im_col32(125, 224, 194, 255)),
+    (Channel::Position, "Position", im_col32(76, 146, 214, 255)),
     (Channel::Rotation, "Rotation", im_col32(167, 189, 255, 255)),
     (Channel::Scale, "Scale", im_col32(241, 190, 124, 255)),
 ];
 const DIM: u32 = im_col32(155, 174, 189, 255);
-const WHITE: u32 = im_col32(234, 239, 244, 255);
+const WHITE: u32 = im_col32(238, 238, 238, 255);
 
 #[derive(Clone, Copy)]
 struct Sheet {
@@ -147,7 +147,7 @@ impl AnimationEditor {
         let dl = &mut ctx.draw_lists[idx];
         let font = &ctx.fonts;
         dl.push_clip_rect(pos, max, true);
-        dl.add_rect_filled(pos, max, im_col32(15, 21, 28, 255));
+        dl.add_rect_filled(pos, max, im_col32(48, 48, 48, 255));
         dl.add_text_with_atlas(font, Vec2::new(pos.x + 9., pos.y + 4.), DIM, "LOCAL TRS");
         for (i, &(channel, name, color)) in ROWS.iter().enumerate() {
             let y = pos.y + (i + 1) as f32 * row;
@@ -163,7 +163,7 @@ impl AnimationEditor {
             dl.add_line(
                 Vec2::new(pos.x, y),
                 Vec2::new(max.x, y),
-                im_col32(45, 59, 71, 255),
+                im_col32(66, 66, 66, 255),
                 1.,
             );
             dl.add_text_with_atlas(font, Vec2::new(pos.x + 9., y + 4.), color, name);
@@ -198,7 +198,7 @@ impl AnimationEditor {
             dl.add_line(
                 Vec2::new(x, pos.y + row - 3.),
                 Vec2::new(x, max.y),
-                im_col32(69, 87, 101, 145),
+                im_col32(74, 74, 74, 145),
                 1.,
             );
             let label = if duration < 0.001 || duration >= 100000. {

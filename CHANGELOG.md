@@ -4,7 +4,18 @@ All notable changes to **Cairn Engine** will be documented in this file.
 
 ## [0.1.6] - 2027-01-01
 
+### Assistant
+- Added a built-in assistant. It runs Claude Code, Codex or OpenCode from your computer, with a choice of model, and builds models and changes the scene while you watch. A card shows the steps, a frame surrounds the object, and one undo takes a message back. See [the assistant](docs/AI-ASSISTANT.md).
+- With a key from meshy.ai in the preferences the assistant can generate modular kit pieces of an exact size. The editor asks before it spends credits.
+
+### Snow
+- Added snow for whole scenes under **Lighting > Snow**: layers with real thickness on everything below the open sky, banks at walls, loaded boughs, frost on the windward side, and a surface with ridges, glitter and blue shade. It also covers forests and distant hills. See [snow](docs/SNOW.md).
+- Objects and the player leave tracks in the snow through the new CairnPhysicsShader.
+- Added the [winter cabin](examples/winter-cabin/README.md) example.
+
 ### Editor
+- New look: flat grey panels with tab strips, blue selection, values with their names on the left, a tool column over the scene and one line for playback. The Inspector names and hides an object in its first line.
+- Text can be pasted from and copied to other programs on Windows.
 - The editor and the player open at once with a loading screen that shows the current step and the progress. Scenes load in the background.
 - Models with many textures load about three times faster, because their images are decoded on several CPU cores.
 - Block scripts have a new look: smooth shapes with shadows, clearer colors, category icons, and a preview of the place where dragged blocks will land. Long blocks in the palette show their end when the pointer is on them.

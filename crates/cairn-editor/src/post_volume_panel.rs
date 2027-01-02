@@ -2,10 +2,11 @@
 use cairn_components::comp_post_process::{
     PostProcessSettings, PostProcessVolumeComponent, PostProcessVolumeShape, ToneCurve,
 };
+use cairn_rimgui::{begin_combo, color as color_edit3, drag as drag_float, drag3 as drag_float3};
+use cairn_rimgui::{selectable, slider as slider_float, toggle as checkbox};
 use glam::Vec3;
 use rimgui::{
-    Context, HoveredFlags, MouseButton, begin_combo, button, checkbox, collapsing_header_ex,
-    color_edit3, drag_float, drag_float3, end_combo, selectable, separator, slider_float,
+    Context, HoveredFlags, MouseButton, button, collapsing_header_ex, end_combo, separator,
     small_button, text_disabled,
 };
 /// One slider. A right click sets it back to neutral.

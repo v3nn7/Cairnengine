@@ -2,21 +2,23 @@
 
 use super::{Action, Commit, PrefabWorkspace, Scope, scene::COMPONENTS};
 use anyhow::{Context as _, Result, ensure};
+use cairn_rimgui::begin_combo;
 use cairn_rimgui::{ObjectIcon, eyebrow, hierarchy_row, identity, transform_row};
+use cairn_rimgui::{selectable, toggle as checkbox};
 use cairn_scene::Scene;
 use cairn_scene::prefab_instance::{
     PrefabAsset, PrefabInstance, PrefabNode, PropertyField, PropertyOverride, SpawnedNode,
 };
 use glam::Vec3;
 use rimgui::{
-    Col, Context, InputTextFlags, Vec2, Vec4, begin_combo, button, button_ex, checkbox,
-    collapsing_header_ex, end_combo, im_col32, input_text_hint, input_text_multiline, selectable,
-    separator, text_colored, text_disabled, text_wrapped,
+    Col, Context, InputTextFlags, Vec2, Vec4, button, button_ex, collapsing_header_ex, end_combo,
+    im_col32, input_text_hint, input_text_multiline, separator, text_colored, text_disabled,
+    text_wrapped,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const MINT: u32 = im_col32(125, 224, 194, 255);
+const MINT: u32 = im_col32(76, 146, 214, 255);
 const AMBER: u32 = im_col32(245, 198, 120, 255);
 const ERROR: u32 = im_col32(246, 145, 142, 255);
 

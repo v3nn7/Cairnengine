@@ -218,8 +218,15 @@ fn crown_shape(seed:f32)->vec2f {
     let split=fract(seed*29.31)-0.5;
     return max(vec2f(0.),vec2f(split,-split))*0.54;
 }
+// Snow buries the low plants. A few dry tufts still stand out of it.
+fn buried(t:TreeInput)->bool {
+    let k=t.uv_kind.z;
+    let low=(k<0. && k> -1.) || k==3. || k==10. || k==14. || k==17. || k==24. || k==25. || k==29. || k==30. || k==35. || is_bramble(k);
+    return low && snow_hash(vec3f(t.root.xz*7.3,1.7))<snow_amount()*0.985;
+}
 fn forest_vertex(t:TreeInput,shadow:bool,woody:bool,herbs_only:bool,auxiliary:bool)->TreeOutput {
     let compact=auxiliary && weather.aux_flat>0.;
+    if !woody && buried(t) {return hidden_shoot();}
     if !woody && !herbs_only && t.uv_kind.z==1.0 {return stand_vertex(t,shadow,auxiliary);}
     if !woody && t.uv_kind.z==3.0 {return fern_vertex(t,shadow,compact);}
     if !herbs_only && !woody && is_bramble(t.uv_kind.z) {return bramble_vertex(t,shadow,compact);}
@@ -1748,6 +1755,39 @@ fn forest_color(t:TreeOutput, reflected:bool, materials:u32, local:bool)->SsrSur
         // Mixed beech and oak, cooler than the riverside birches.
         albedo*=vec3f(0.60,0.74,0.64);
     }
+    var snow=0.0;
+    let snow_footprint=max(length(dp_x),length(dp_y));
+    if snow_amount()>0. {
+        let rock=ground && kind< -2.5;
+        let land=!rock && (materials==LAND || (ground && kind< -1.5));
+        if land || rock || kind<= -1.0 {
+            // Trunks only carry frost; the ground is buried.
+            let bark=!land && !rock;
+            let flags=select(select(SNOW_LYING|SNOW_FROST,SNOW_LYING,land),SNOW_FROST,bark);
+            let layer=snow_layer(p,base_normal,n,flags,snow_footprint);
+            snow=layer.cover;
+            if snow>0. {
+                n=normalize(mix(n,layer.n,snow));
+                albedo=mix(albedo,layer.albedo,snow);
+                roughness=mix(roughness,layer.roughness,snow);
+                let open=mix(0.72,1.,smoothstep(-0.2,0.9,layer.n.y));
+                ao=mix(ao,select(open,max(ao,0.6),bark),snow);
+                let packed=max(0.,dot(n,sun))*vis*layer.shade+snow_scatter(n,sun,vis).b*0.5;
+                light=mix(light,packed,snow);
+                film*=1.-snow;
+                sward*=1.-snow;
+            }
+        }else{
+            // Leaves and twigs hold lumps where they face the sky.
+            let lump=snow_noise(p*3.7)*0.6+snow_noise(p*13.)*0.4;
+            snow=snow_amount()*smoothstep(0.22,0.62,0.5*base_normal.y+0.28*n.y+0.62*lump-0.12);
+            albedo=mix(albedo,vec3f(0.74,0.79,0.85)*(0.72+0.42*lump),snow);
+            sheet*=1.-0.8*snow;
+            thin_light*=1.-0.8*snow;
+            light=mix(light,vis*(0.22+0.78*max(0.,dot(n,sun))),snow);
+            ao=mix(ao,max(ao,0.55),snow);
+        }
+    }
     let rain=weather.w;
     let wet=select(0.10,0.38-0.28*sward,kind<= -1.0 || kind==11.5)*rain;
     let covered=t.irradiance.w;
@@ -1799,6 +1839,10 @@ fn forest_color(t:TreeOutput, reflected:bool, materials:u32, local:bool)->SsrSur
         let weight=1.0-0.77*smoothstep(21.0,98.0,t.root_distance);
         let rim=1.0-clamp(abs(dot(n,v)),0.0,1.0);
         lit+=(albedo*sky_fill+0.004+0.009*rim*rim)*camera.sky_color.rgb*ao*weight;
+    }
+    if snow>0.3 && materials==LAND {
+        let glint=snow_glitter(p,n,v,sun,snow_footprint);
+        lit+=camera.sun_color.rgb*(2.2*glint*vis*snow);
     }
     let gain=film*ao*(0.043+0.41*pow(1.0-clamp(dot(n,v),0.0,1.0),5.0));
     lit+=sky*gain;

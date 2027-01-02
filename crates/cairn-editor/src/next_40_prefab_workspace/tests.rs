@@ -370,7 +370,7 @@ fn rimgui_edits_are_local_until_the_draft_is_committed() {
     assert!(ui.panel.select_entity(&doc, child));
     ui.frame(0., 0., false);
     // Two hierarchy rows, then the name field and Visible checkbox.
-    let visible_y = 223. + 2.5 * ui.ctx.get_frame_height();
+    let visible_y = 200. + 2.5 * ui.ctx.get_frame_height();
     assert!(ui.click(20., visible_y).is_none());
     assert!(ui.panel.has_draft());
     assert!(!ui.panel.select_entity(&doc, root));

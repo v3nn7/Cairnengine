@@ -3,16 +3,16 @@ use cairn_components::comp_blocks::{Category, Shape};
 use rimgui::{DrawFlags, DrawList, Rect, Vec2, im_col32};
 use std::f32::consts::PI;
 
-pub const BACKGROUND: u32 = im_col32(22, 26, 34, 255);
+pub const BACKGROUND: u32 = im_col32(24, 24, 28, 255);
 pub const INK: u32 = im_col32(255, 255, 255, 255);
-pub const FIELD_INK: u32 = im_col32(18, 22, 32, 255);
+pub const FIELD_INK: u32 = im_col32(21, 21, 25, 255);
 pub const GLOW: u32 = im_col32(255, 255, 255, 245);
 /// Soft line along the upper edge of a block.
 const SHINE: u32 = im_col32(255, 255, 255, 58);
 /// Opaque, so the overlapping pieces of a shadow do not show.
-pub const SHADOW: u32 = im_col32(12, 15, 20, 255);
+pub const SHADOW: u32 = im_col32(13, 13, 17, 255);
 /// Where the blocks in hand would land.
-const GHOST: [u32; 2] = [im_col32(58, 67, 84, 255), im_col32(118, 132, 158, 255)];
+const GHOST: [u32; 2] = [im_col32(60, 60, 64, 255), im_col32(118, 132, 158, 255)];
 
 /// Width of the arm that connects the bars of a loop.
 pub const INDENT: f32 = 16.0;

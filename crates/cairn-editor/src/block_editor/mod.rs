@@ -7,12 +7,13 @@ mod skin;
 use cairn_components::comp_blocks::{
     Arg, Block, BlocksComponent, Category, KEYS, Op, Shape, Slot, Stack, TARGETS,
 };
+use cairn_rimgui::selectable;
 use layout::{Scene, Zone};
 use program::{Path, Step};
 use rimgui::{
     ButtonFlags, Context, DrawFlags, DrawList, FocusedFlags, HoveredFlags, InputTextFlags, Key,
     MouseButton, Rect, Vec2, button, im_col32, input_text_ex, invisible_button, menu_item,
-    selectable, small_button, text_disabled,
+    small_button, text_disabled,
 };
 use std::borrow::Cow;
 
@@ -31,12 +32,12 @@ const MIN_ZOOM: f32 = 0.4;
 const MAX_ZOOM: f32 = 1.6;
 /// Pointer travel that still counts as a click.
 const CLICK: f32 = 4.0;
-const RAIL: u32 = im_col32(26, 31, 40, 255);
-const PANEL: u32 = im_col32(32, 38, 49, 255);
-const LINE: u32 = im_col32(48, 56, 70, 255);
-const LABEL: u32 = im_col32(226, 232, 242, 255);
+const RAIL: u32 = im_col32(28, 28, 32, 255);
+const PANEL: u32 = im_col32(34, 34, 38, 255);
+const LINE: u32 = im_col32(50, 50, 54, 255);
+const LABEL: u32 = im_col32(232, 232, 238, 255);
 const HOVER: u32 = im_col32(255, 255, 255, 120);
-const MUTED: u32 = im_col32(167, 180, 199, 255);
+const MUTED: u32 = im_col32(181, 181, 187, 255);
 const MENU: &str = "##block_menu";
 const PICK: &str = "##block_pick";
 
@@ -262,7 +263,7 @@ impl BlockEditor {
             let mut x = dot.x;
             while x < board.max.x {
                 let at = Vec2::new(x, dot.y);
-                dl.add_rect_filled(at, at + Vec2::new(2.0, 2.0), im_col32(45, 52, 66, 255));
+                dl.add_rect_filled(at, at + Vec2::new(2.0, 2.0), im_col32(47, 47, 51, 255));
                 x += grid;
             }
             dot.y += grid;

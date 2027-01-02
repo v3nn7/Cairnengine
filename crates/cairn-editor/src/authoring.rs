@@ -220,7 +220,7 @@ impl Authoring {
                 if message.starts_with("Error:") {
                     im_col32(246, 145, 142, 255)
                 } else {
-                    im_col32(125, 224, 194, 255)
+                    im_col32(76, 146, 214, 255)
                 },
                 message,
             );

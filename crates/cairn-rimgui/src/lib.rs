@@ -1,69 +1,76 @@
 //! Cairn editor theme and reusable widgets for RimGui.
 
 mod chrome;
+mod controls;
 pub use chrome::{eyebrow, identity, status, view_badge};
-
-use rimgui::{
-    Col, Context, Vec2, Vec4, button_ex, collapsing_header_closable, collapsing_header_ex,
-    drag_float, drag_float3, im_col32, text, text_colored,
+pub use controls::{
+    STRIP_HEIGHT, begin_combo, chip, color, dot, drag, drag3, floating_bar, fold, palette,
+    property_toggle, round_fill, round_line, row, selectable, slider, tabs, toggle, toolbar_begin,
+    toolbar_end,
 };
+
+use rimgui::{Col, Context, Vec2, Vec4, button_ex, drag_float, im_col32, text_colored};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Vec4 {
     Vec4::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0)
 }
 
-const CHROME: Vec4 = rgb(15, 21, 28);
-const PANEL: Vec4 = rgb(23, 30, 38);
-const INPUT: Vec4 = rgb(15, 21, 28);
-const SURFACE: Vec4 = rgb(38, 49, 61);
-const HOVER: Vec4 = rgb(50, 64, 77);
-const SELECTED: Vec4 = rgb(32, 70, 65);
-const ACCENT: Vec4 = rgb(125, 224, 194);
-const BORDER: Vec4 = rgb(45, 59, 71);
-const TEXT: Vec4 = rgb(234, 239, 244);
-const MUTED: Vec4 = rgb(155, 174, 189);
-const LIVE: Vec4 = rgb(146, 97, 49);
+const DARK: Vec4 = rgb(25, 25, 25);
+const PANEL: Vec4 = rgb(56, 56, 56);
+const FIELD: Vec4 = rgb(42, 42, 42);
+const BUTTON: Vec4 = rgb(88, 88, 88);
+const HOVER: Vec4 = rgb(103, 103, 103);
+const SELECTED: Vec4 = rgb(44, 93, 135);
+const ACCENT: Vec4 = rgb(76, 146, 214);
+const BORDER: Vec4 = rgb(33, 33, 33);
+const TEXT: Vec4 = rgb(210, 210, 210);
+const MUTED: Vec4 = rgb(150, 150, 150);
 
 pub fn configure_theme(ctx: &mut Context) {
     let style = &mut ctx.style;
     style.window_rounding = 0.0;
-    style.frame_rounding = 4.0;
+    style.child_rounding = 0.0;
+    style.popup_rounding = 3.0;
+    style.frame_rounding = 3.0;
     style.grab_rounding = 3.0;
-    style.tab_rounding = 3.0;
-    style.window_padding = Vec2::new(11.0, 8.0);
-    style.frame_padding = Vec2::new(8.0, 4.0);
-    style.item_spacing = Vec2::new(7.0, 5.0);
-    style.window_border_size = 1.0;
+    style.scrollbar_rounding = 5.0;
+    style.scrollbar_size = 11.0;
+    style.tab_rounding = 0.0;
+    style.window_padding = Vec2::new(8.0, 6.0);
+    style.frame_padding = Vec2::new(6.0, 3.0);
+    style.item_spacing = Vec2::new(6.0, 4.0);
+    style.window_border_size = 0.0;
+    style.frame_border_size = 1.0;
     for (slot, color) in [
         (Col::WindowBg, PANEL),
-        (Col::ChildBg, CHROME),
-        (Col::PopupBg, PANEL),
-        (Col::TitleBg, CHROME),
-        (Col::TitleBgActive, CHROME),
-        (Col::MenuBarBg, CHROME),
+        (Col::ChildBg, PANEL),
+        (Col::PopupBg, rgb(48, 48, 48)),
+        (Col::TitleBg, rgb(40, 40, 40)),
+        (Col::TitleBgActive, rgb(40, 40, 40)),
+        (Col::MenuBarBg, DARK),
         (Col::Border, BORDER),
         (Col::Separator, BORDER),
-        (Col::FrameBg, INPUT),
-        (Col::FrameBgHovered, SURFACE),
-        (Col::FrameBgActive, HOVER),
-        (Col::Button, SURFACE),
+        (Col::FrameBg, FIELD),
+        (Col::FrameBgHovered, rgb(48, 48, 48)),
+        (Col::FrameBgActive, FIELD),
+        (Col::Button, BUTTON),
         (Col::ButtonHovered, HOVER),
-        (Col::ButtonActive, SELECTED),
+        (Col::ButtonActive, rgb(70, 96, 124)),
         (Col::Header, SELECTED),
-        (Col::HeaderHovered, HOVER),
+        (Col::HeaderHovered, rgb(69, 69, 69)),
         (Col::HeaderActive, SELECTED),
-        (Col::Tab, CHROME),
-        (Col::TabHovered, HOVER),
-        (Col::TabSelected, SURFACE),
+        (Col::Tab, rgb(40, 40, 40)),
+        (Col::TabHovered, rgb(69, 69, 69)),
+        (Col::TabSelected, PANEL),
         (Col::TabSelectedOverline, ACCENT),
-        (Col::ScrollbarBg, CHROME),
-        (Col::ScrollbarGrab, BORDER),
-        (Col::ScrollbarGrabHovered, HOVER),
+        (Col::ScrollbarBg, rgb(53, 53, 53)),
+        (Col::ScrollbarGrab, rgb(95, 95, 95)),
+        (Col::ScrollbarGrabHovered, rgb(112, 112, 112)),
         (Col::SeparatorHovered, ACCENT),
         (Col::NavCursor, ACCENT),
-        (Col::SliderGrab, ACCENT),
-        (Col::SliderGrabActive, ACCENT),
-        (Col::CheckMark, ACCENT),
+        (Col::SliderGrab, rgb(153, 153, 153)),
+        (Col::SliderGrabActive, rgb(234, 234, 234)),
+        (Col::CheckMark, rgb(238, 238, 238)),
         (Col::Text, TEXT),
         (Col::TextDisabled, MUTED),
     ] {
@@ -85,12 +92,12 @@ pub enum ObjectIcon {
 /// Draw small vector glyphs without relying on glyph availability in the editor font.
 fn object_icon(draw: &mut rimgui::DrawList, center: Vec2, icon: ObjectIcon, muted: bool) {
     let tint = if muted {
-        im_col32(133, 144, 156, 255)
+        im_col32(128, 129, 139, 255)
     } else {
         match icon {
             ObjectIcon::Camera => im_col32(156, 192, 242, 255),
             ObjectIcon::Light => im_col32(242, 190, 113, 255),
-            ObjectIcon::Model => im_col32(134, 219, 194, 255),
+            ObjectIcon::Model => im_col32(122, 178, 226, 255),
             ObjectIcon::Transform => im_col32(183, 166, 242, 255),
             _ => im_col32(171, 187, 209, 255),
         }
@@ -178,78 +185,31 @@ pub fn hierarchy_row(
     muted: bool,
 ) -> bool {
     let draw_at = ctx.get_cursor_screen_pos();
-    let clicked = rimgui::selectable_ex(
-        ctx,
-        &format!("##entity_{id}"),
-        selected,
-        Vec2::new(0.0, 24.0),
-    );
+    let clicked = controls::bare_row(ctx, &format!("##entity_{id}"), selected, 20.0);
     let end = ctx.get_item_rect_max();
     let atlas = ctx.fonts.clone();
     let draw = ctx.current_draw_list_mut();
-    if selected {
-        draw.add_rect_filled(
-            Vec2::new(draw_at.x, draw_at.y + 4.0),
-            Vec2::new(draw_at.x + 2.0, draw_at.y + 20.0),
-            im_col32(124, 225, 195, 255),
-        );
-    }
     object_icon(
         draw,
-        Vec2::new(draw_at.x + 11.0, draw_at.y + 12.0),
+        Vec2::new(draw_at.x + 9.0, draw_at.y + 10.0),
         icon,
         muted,
     );
-    let start_text = Vec2::new(draw_at.x + 27.0, draw_at.y + 4.0);
+    let start_text = Vec2::new(
+        draw_at.x + 23.0,
+        (draw_at.y + (20.0 - atlas.font_size) * 0.5).round(),
+    );
     if end.x > start_text.x {
         draw.push_clip_rect(start_text, end, true);
         let color = if muted {
-            im_col32(150, 162, 177, 255)
+            im_col32(150, 151, 161, 255)
         } else {
-            im_col32(234, 239, 244, 255)
+            im_col32(238, 238, 242, 255)
         };
         draw.add_text_with_atlas(&atlas, start_text, color, name);
         draw.pop_clip_rect();
     }
     clicked
-}
-
-fn section(ctx: &mut Context, label: &str, icon: ObjectIcon, keep: Option<&mut bool>) -> bool {
-    let header = format!("##section_{label}");
-    let start = ctx.get_cursor_screen_pos();
-    let height = ctx.get_frame_height();
-    let width = ctx.get_content_region_avail().x;
-    let closable = keep.is_some();
-    ctx.push_style_color(Col::Header, SURFACE);
-    ctx.push_style_color(Col::HeaderHovered, HOVER);
-    let open = if let Some(keep) = keep {
-        collapsing_header_closable(ctx, &header, keep, true)
-    } else {
-        collapsing_header_ex(ctx, &header, true)
-    };
-    ctx.pop_style_color(2);
-    let text_pos = Vec2::new(
-        start.x + 51.0,
-        start.y + (height - ctx.fonts.font_size) * 0.5,
-    );
-    let end_x = start.x + width - if closable { height } else { 6.0 };
-    if end_x > text_pos.x {
-        let atlas = ctx.fonts.clone();
-        let draw = ctx.current_draw_list_mut();
-        object_icon(
-            draw,
-            Vec2::new(start.x + 37.0, start.y + height * 0.5),
-            icon,
-            false,
-        );
-        draw.push_clip_rect(text_pos, Vec2::new(end_x, start.y + height), true);
-        draw.add_text_with_atlas(&atlas, text_pos, im_col32(234, 239, 244, 255), label);
-        draw.pop_clip_rect();
-    }
-    if open {
-        ctx.spacing();
-    }
-    open
 }
 
 pub fn component_header(ctx: &mut Context, label: &str, keep: &mut bool) -> bool {
@@ -259,11 +219,20 @@ pub fn component_header(ctx: &mut Context, label: &str, keep: &mut bool) -> bool
         "Light" => ObjectIcon::Light,
         _ => ObjectIcon::Component,
     };
-    section(ctx, label, icon, Some(keep))
+    controls::component(ctx, label, icon, Some(keep))
 }
 
 pub fn transform_header(ctx: &mut Context) -> bool {
-    section(ctx, "Transform", ObjectIcon::Transform, None)
+    controls::component(ctx, "Transform", ObjectIcon::Transform, None)
+}
+
+/// The icon at the start of the line that names an object.
+pub fn object_line(ctx: &mut Context, icon: ObjectIcon) {
+    let at = ctx.get_cursor_screen_pos();
+    let high = ctx.get_frame_height();
+    let middle = Vec2::new(at.x + 10.0, at.y + high * 0.5);
+    object_icon(ctx.current_draw_list_mut(), middle, icon, false);
+    ctx.set_cursor_screen_pos(Vec2::new(at.x + 25.0, at.y));
 }
 
 /// Edit three coordinates with distinct axis labels and one aligned property name.
@@ -275,39 +244,25 @@ pub fn transform_row(
     min: f32,
     max: f32,
 ) -> bool {
-    let label_width = 66.0;
-    let available = ctx.get_content_region_avail().x;
-    if available < 238.0 {
-        return drag_float3(ctx, label, values, speed, min, max);
-    }
-    let spacing = 5.0;
-    let axis_width = 11.0;
-    let width = ((available - label_width) / 3.0 - 2.0 * spacing - axis_width).floor();
+    const AXIS: f32 = 14.0;
+    const GAP: f32 = 4.0;
+    let at = ctx.get_cursor_screen_pos();
+    let width = ctx.get_content_region_avail().x;
+    let high = ctx.get_frame_height();
+    let own = (width * 0.26).clamp(54.0, 110.0);
+    let each = ((width - own) / 3.0).floor();
+    controls::label_at(ctx, at.x, at.y, high, palette::TEXT, label);
     ctx.push_id_str(label);
-    let origin = ctx.get_cursor_screen_pos();
-    text(ctx, label);
-    ctx.same_line_ex(0.0, 0.0);
-    ctx.set_cursor_screen_pos(Vec2::new(
-        origin.x + label_width,
-        ctx.get_cursor_screen_pos().y,
-    ));
     let mut changed = false;
-    for (index, ((axis, tint), value)) in [
-        ("X", im_col32(246, 145, 142, 255)),
-        ("Y", im_col32(141, 206, 154, 255)),
-        ("Z", im_col32(143, 191, 244, 255)),
-    ]
-    .into_iter()
-    .zip(values)
-    .enumerate()
-    {
-        if index != 0 {
-            ctx.same_line_ex(0.0, spacing);
+    for (index, (axis, value)) in ["X", "Y", "Z"].into_iter().zip(values).enumerate() {
+        let x = at.x + own + each * index as f32;
+        controls::label_at(ctx, x + 2.0, at.y, high, palette::QUIET, axis);
+        if index > 0 {
+            ctx.same_line_ex(0.0, 0.0);
         }
-        text_colored(ctx, tint, axis);
-        ctx.same_line_ex(0.0, spacing);
+        ctx.set_cursor_screen_pos(Vec2::new(x + AXIS, at.y));
         ctx.push_id_int(index as i32);
-        ctx.set_next_item_width(width);
+        ctx.set_next_item_width((each - AXIS - GAP).max(20.0));
         changed |= drag_float(ctx, "##value", value, speed, min, max);
         ctx.pop_id();
     }
@@ -320,48 +275,44 @@ pub enum TransportAction {
     TogglePlay,
     TogglePause,
     Step,
+    /// Opens the assistant, or leaves it.
+    Assistant,
 }
 
-/// Draw the workspace title and live scene status around the playback controls.
-pub fn workspace_bar(
-    ctx: &mut Context,
-    width: f32,
-    scene: &str,
-    playing: bool,
-    paused: bool,
-    dirty: bool,
-) -> Option<TransportAction> {
-    ctx.set_cursor_pos(Vec2::new(12.0, 8.0));
-    if width >= 480.0 {
-        chrome::brand(ctx, width, scene, playing, paused, dirty);
-    }
-    transport_controls(ctx, width, playing, paused)
+/// The menus above the line with playback.
+pub const MENU_HEIGHT: f32 = 24.0;
+pub const BAR_HEIGHT: f32 = MENU_HEIGHT + 32.0;
+
+/// What the bar at the top says about the scene.
+pub struct Workspace<'a> {
+    pub width: f32,
+    pub scene: &'a str,
+    pub playing: bool,
+    pub paused: bool,
+    pub dirty: bool,
+    pub assistant: bool,
+    /// The assistant is at work.
+    pub busy: bool,
+}
+
+/// Draws playback, the state of the scene and the way to the assistant beside the menus.
+pub fn workspace_bar(ctx: &mut Context, bar: &Workspace) -> Option<TransportAction> {
+    let asked = chrome::state(ctx, bar);
+    let middle = ((bar.width - 102.0) * 0.5).round();
+    let action = transport_controls(ctx, middle, bar.playing, bar.paused);
+    asked.then_some(TransportAction::Assistant).or(action)
 }
 
 fn transport_controls(
     ctx: &mut Context,
-    width: f32,
+    left: f32,
     playing: bool,
     paused: bool,
 ) -> Option<TransportAction> {
-    let size = Vec2::new(40.0, 28.0);
-    let gap = 2.0;
-    ctx.set_cursor_pos(Vec2::new(
-        ((width - 3.0 * size.x - 2.0 * gap) * 0.5).max(0.0),
-        2.0,
-    ));
-    let start = ctx.get_cursor_screen_pos();
-    let dl = ctx.current_draw_list_mut();
-    dl.add_rect_filled_ex(
-        Vec2::new(start.x - 4.0, start.y - 3.0),
-        Vec2::new(
-            start.x + 3.0 * size.x + 2.0 * gap + 4.0,
-            start.y + size.y + 3.0,
-        ),
-        im_col32(15, 20, 27, 255),
-        7.0,
-        rimgui::DrawFlags::NONE,
-    );
+    let size = Vec2::new(34.0, 22.0);
+    let gap = 0.0;
+    ctx.set_cursor_screen_pos(Vec2::new(left, MENU_HEIGHT + 5.0));
+    ctx.push_style_color(Col::Button, PANEL);
     let mut result = None;
     for (i, (action, label, active)) in [
         (
@@ -386,7 +337,7 @@ fn transport_controls(
         let enabled = i == 0 || (playing && (i == 1 || paused));
         ctx.begin_disabled(!enabled);
         if active {
-            ctx.push_style_color(Col::Button, LIVE);
+            ctx.push_style_color(Col::Button, rgb(70, 96, 124));
         }
         if button_ex(ctx, &format!("##transport_{i}"), size) && enabled {
             result = Some(action);
@@ -400,7 +351,7 @@ fn transport_controls(
         } else if active {
             im_col32(255, 230, 202, 255)
         } else {
-            im_col32(225, 233, 241, 255)
+            im_col32(226, 226, 232, 255)
         };
         let point = |x, y| Vec2::new(pos.x + size.x * 0.5 + x, pos.y + size.y * 0.5 + y);
         let dl = ctx.current_draw_list_mut();
@@ -421,6 +372,7 @@ fn transport_controls(
             rimgui::set_tooltip(ctx, label);
         }
     }
+    ctx.pop_style_color(1);
     result
 }
 
@@ -438,53 +390,48 @@ pub enum ViewportTool {
     Scale,
 }
 
-/// Draw transform tools as a group, with text labels when the viewport has room.
+/// Size of the panel with the transform tools.
+pub const TOOLS: Vec2 = Vec2 { x: 34.0, y: 94.0 };
+
+/// Transform tools below each other on a small panel over the scene.
 pub fn viewport_tools(
     ctx: &mut Context,
+    at: Vec2,
     selected: Option<ViewportTool>,
-    show_labels: bool,
 ) -> Option<ViewportTool> {
     let mut clicked = None;
-    for (index, (tool, label, tip)) in [
-        (ViewportTool::Move, "Move", "Move (W)"),
-        (ViewportTool::Rotate, "Rotate", "Rotate (E)"),
-        (ViewportTool::Scale, "Scale", "Scale (R)"),
+    const SIDE: f32 = TOOLS.x - 6.0;
+    controls::floating_bar(ctx, at, TOOLS);
+    for (index, (tool, tip)) in [
+        (ViewportTool::Move, "Move (W)"),
+        (ViewportTool::Rotate, "Rotate (E)"),
+        (ViewportTool::Scale, "Scale (R)"),
     ]
     .into_iter()
     .enumerate()
     {
-        if index != 0 {
-            ctx.same_line_ex(0.0, 3.0);
-        }
-        let pos = ctx.get_cursor_screen_pos();
-        let width = if show_labels {
-            38.0 + ctx.calc_text_size(label, false).x
-        } else {
-            34.0
-        };
-        let active = selected == Some(tool);
-        if active {
-            ctx.push_style_color(Col::Button, SELECTED);
-        }
-        if button_ex(ctx, &format!("##viewport_{label}"), Vec2::new(width, 26.0)) {
+        let pos = Vec2::new(at.x + 3.0, at.y + 3.0 + index as f32 * (SIDE + 2.0));
+        ctx.set_cursor_screen_pos(pos);
+        let size = Vec2::new(SIDE, SIDE);
+        if rimgui::invisible_button(ctx, tip, size, rimgui::ButtonFlags::NONE) {
             clicked = Some(tool);
         }
-        if active {
-            ctx.pop_style_color(1);
-        }
-        if ctx.is_item_hovered(rimgui::HoveredFlags::NONE) {
+        let over = ctx.is_item_hovered(rimgui::HoveredFlags::NONE);
+        if over {
             rimgui::set_tooltip(ctx, tip);
         }
-
-        let tint = if active {
-            im_col32(151, 234, 211, 255)
-        } else {
-            im_col32(224, 233, 245, 255)
-        };
-        let atlas = ctx.fonts.clone();
-        let text_y = pos.y + (26.0 - atlas.font_size) * 0.5;
-        let p = |x, y| Vec2::new(pos.x + 17.0 + x, pos.y + 13.0 + y);
+        let on = selected == Some(tool);
+        let tint = im_col32(226, 226, 226, 255);
+        let p = |x, y| Vec2::new(pos.x + SIDE * 0.5 + x, pos.y + SIDE * 0.5 + y);
         let dl = ctx.current_draw_list_mut();
+        if on || over {
+            let fill = if on {
+                palette::PRESSED
+            } else {
+                palette::BUTTON
+            };
+            round_fill(dl, pos, pos + size, fill, 3.0);
+        }
         match tool {
             ViewportTool::Move => {
                 dl.add_line(p(-8.0, 0.0), p(8.0, 0.0), tint, 1.5);
@@ -518,9 +465,6 @@ pub fn viewport_tools(
                 dl.add_line(p(-4.0, 4.0), p(5.5, -5.5), tint, 1.5);
                 dl.add_rect_filled(p(3.0, -8.5), p(8.5, -3.0), tint);
             }
-        }
-        if show_labels {
-            dl.add_text_with_atlas(&atlas, Vec2::new(pos.x + 31.0, text_y), tint, label);
         }
     }
     clicked

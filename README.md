@@ -88,7 +88,7 @@ Engine crates (`cairn-base` … `cairn-ui`, plus `cairn-render`) use `crate-type
 │   ├── cairn-editor/        # Cairn Editor: rimgui panel UI (Scene Hierarchy, 3D Viewport, Inspector, Console)
 │   ├── cairn-hub/           # Cairn Hub: project launcher (recent projects, project creation, Open in Editor)
 │   └── cairn-mcp/           # Headless MCP server (stdio JSON-RPC 2.0) for AI coding agents
-├── examples/                # Projects to open in the editor, such as rainy-night and highland-meadow
+├── examples/                # Projects to open in the editor, such as winter-cabin, rainy-night and highland-meadow
 ├── third_party/             # Optional LGPL upscaling models and notices for other bundled code
 └── docs/                    # Static GitHub Pages landing page (index.html, style.css)
 ```

@@ -295,6 +295,10 @@ impl CameraUniform {
             bounce_center,
             bounce_color: {
                 bounce_color[0][3] = scene.clear_air.clamp(0.0, 1.0);
+                if let Some(snow) = scene.snow.map(cairn_scene::Snow::bounded) {
+                    bounce_color[2][3] = snow.amount;
+                    bounce_color[3][3] = snow.wind.to_radians();
+                }
                 bounce_color
             },
         }

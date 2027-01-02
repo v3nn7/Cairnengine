@@ -212,6 +212,8 @@ fn ridge_color(t:Ridge, mirror:bool)->vec4f {
         let tint=crown_tint(tree,t.p.xz);
         let leaf=mix(vec3f(0.61,0.94,0.22),vec3f(0.97,1.21,0.29),1.-t.uv.y);
         albedo=tint*leaf*(max(0.032,crown.g-0.065)*0.76)*mix(vec3f(1.),vec3f(0.56,0.70,0.62),weather.highland);
+        let frosted=snow_amount()*smoothstep(0.16,0.58,0.42*n.y+0.5*crown.g+0.30*tree);
+        albedo=mix(albedo,vec3f(0.60,0.66,0.74)*(0.45+0.95*crown.g),frosted);
         let rim=1.-smoothstep(0.10,0.78,t.uv.y);
         sky=0.36+0.64*rim;
         let access=mix(t.relief.z,1.,0.17+0.65*rim);
@@ -272,6 +274,14 @@ fn ridge_color(t:Ridge, mirror:bool)->vec4f {
             n=normalize(mix(n,face,rock));
             sky=mix(sky,(0.44+0.34*face.y)*(0.66+0.46*c.shade),rock);
             exposure=mix(exposure,max(0.,dot(face,sun))*cloud,rock);
+        }
+        if snow_amount()>0. {
+            // Open slopes are white, and woods only dusted.
+            let level=snow_amount()*smoothstep(0.42,0.70,slope.y+0.24*(tips-0.5));
+            let lying=level*mix(1.,0.42*smoothstep(0.35,0.75,tips+0.2*broad),stand);
+            albedo=mix(albedo,vec3f(0.80,0.845,0.90)*(0.90+0.14*broad),lying);
+            n=normalize(mix(n,slope,lying*0.6));
+            exposure=mix(exposure,max(0.,dot(n,sun))*cloud,lying*(1.-stand));
         }
         // Estimate the crown footprint above the receiver and along the
         // current sunlight direction. On rising ground the ray takes

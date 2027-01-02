@@ -1,9 +1,11 @@
 //! Team-shared settings. Saving the sidecar does not write a scene, manifest or personal preferences.
 use super::{EditorState, LogLevel};
+use cairn_rimgui::drag3 as drag_float3;
+use cairn_rimgui::{slider as slider_float, toggle as checkbox};
 use cairn_tools::project_settings::{FILENAME, ProjectSettings, Quality, Snapshot};
 use rimgui::{
-    Cond, Vec2, WindowFlags, button, checkbox, drag_float3, input_text_hint, separator,
-    slider_float, small_button, text, text_disabled, text_wrapped,
+    Cond, Vec2, WindowFlags, button, input_text_hint, separator, small_button, text, text_disabled,
+    text_wrapped,
 };
 use std::path::Path;
 

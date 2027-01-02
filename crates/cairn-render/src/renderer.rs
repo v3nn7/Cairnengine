@@ -295,6 +295,10 @@ pub struct SceneRenderer {
     path_tracer: Option<Box<crate::path_tracer::PathTracer>>,
     /// The current frame shows the traced picture instead of drawing meshes.
     path_frame: bool,
+    snow_caps: Option<crate::snow_caps::SnowCaps>,
+    snow_physics: Option<crate::cairn_physics::CairnPhysics>,
+    /// The scene of this frame already contains its snow.
+    snow_frame: bool,
     /// The camera without the jitter of temporal antialiasing.
     steady_camera: (wgpu::Buffer, wgpu::BindGroup),
     temporal_phase: u32,
@@ -310,6 +314,8 @@ pub struct SceneRenderer {
     paged: Option<crate::scene_paged_transport::Paged>,
     snapshot_enabled: bool,
     asset_epoch: u64,
+    /// Changes only when all models load again, so levels on their way stay welcome.
+    lod_epoch: u64,
     offline_probes: bool,
     sun_angular_radius: f32,
     transport_strength: f32,
@@ -1645,6 +1651,9 @@ impl SceneRenderer {
             target_format,
             path_tracer: None,
             path_frame: false,
+            snow_caps: None,
+            snow_physics: None,
+            snow_frame: false,
             steady_camera: (steady_buffer, steady_group),
             temporal_phase: 0,
             path_idle: 0,
@@ -1657,6 +1666,7 @@ impl SceneRenderer {
             paged,
             snapshot_enabled: false,
             asset_epoch: 0,
+            lod_epoch: 0,
             offline_probes: false,
             sun_angular_radius: 0.00465,
             transport_strength: DEFAULT_BOUNCE_LIGHT,
@@ -1802,6 +1812,7 @@ impl SceneRenderer {
             t.attempted = false;
         }
         self.skins.clear();
+        self.lod_epoch = self.lod_epoch.wrapping_add(1);
         self.asset_epoch = self.asset_epoch.wrapping_add(1);
         if let Some(taa) = &mut self.temporal {
             taa.reset();
@@ -2046,12 +2057,41 @@ impl SceneRenderer {
         report(1.0, "Ready");
     }
 
+    /// Shows `mesh` wherever the scene uses `path`, without reading a file. A model that is
+    /// still growing is replaced many times, so only the `last` one gets simplified levels.
+    pub fn replace_mesh(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        path: &str,
+        mesh: crate::gltf_import::ImportedMesh,
+        last: bool,
+    ) {
+        self.cascades.invalidate_cache();
+        if last {
+            // Everything that remembers the shape looks again.
+            self.asset_epoch = self.asset_epoch.wrapping_add(1);
+        }
+        self.upload_mesh(device, queue, path, Ok(mesh), last);
+    }
+
     fn install_mesh(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         path: &str,
         imported: Result<crate::gltf_import::ImportedMesh>,
+    ) {
+        self.upload_mesh(device, queue, path, imported, true);
+    }
+
+    fn upload_mesh(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        path: &str,
+        imported: Result<crate::gltf_import::ImportedMesh>,
+        levels: bool,
     ) {
         let loaded = match imported {
             Ok(mesh) if !mesh.vertices.is_empty() && !mesh.indices.is_empty() => {
@@ -2070,10 +2110,16 @@ impl SceneRenderer {
                 for warning in &mesh.warnings {
                     log::warn!("{path}: {warning}");
                 }
+                let mut snow_usage = wgpu::BufferUsages::VERTEX;
+                if crate::cairn_physics::paths().iter().any(|p| p == path) {
+                    snow_usage |= wgpu::BufferUsages::STORAGE;
+                } else if path.starts_with("snow:") {
+                    snow_usage |= wgpu::BufferUsages::COPY_DST;
+                }
                 let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Cairn glTF Vertex Buffer"),
                     contents: bytemuck::cast_slice(&mesh.vertices),
-                    usage: wgpu::BufferUsages::VERTEX,
+                    usage: snow_usage,
                 });
                 let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Cairn glTF Index Buffer"),
@@ -2089,7 +2135,7 @@ impl SceneRenderer {
                 let uv = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("glTF UV and tangent"),
                     contents: bytemuck::cast_slice(&data),
-                    usage: wgpu::BufferUsages::VERTEX,
+                    usage: snow_usage,
                 });
                 let loaded = GpuMesh {
                     lod: None,
@@ -2097,7 +2143,9 @@ impl SceneRenderer {
                         .snapshot_enabled
                         .then(|| crate::scene_transport_bridge::ModelSnapshot::from_import(&mesh)),
                     bounds: mesh.bounds(),
-                    bindings: if let Some(s) = &mut self.texture_streams
+                    // A growing model changes its pictures, and streams keep the first ones.
+                    bindings: if levels
+                        && let Some(s) = &mut self.texture_streams
                         && s.register(device, path, &mesh)
                     {
                         s.groups(device, &self.materials, path, &mesh.parts)
@@ -2111,12 +2159,12 @@ impl SceneRenderer {
                     centers: mesh.part_centers(),
                 };
                 // An oversized import or a full queue keeps full detail, never blocks rendering.
-                if (900..=3_000_000).contains(&mesh.indices.len()) {
+                if levels && (900..=3_000_000).contains(&mesh.indices.len()) {
                     if self.lod_worker.is_none() {
                         self.lod_worker = crate::scene_lods::Cook::new();
                     }
                     if let Some(w) = &self.lod_worker {
-                        w.submit(path, self.asset_epoch, mesh);
+                        w.submit(path, self.lod_epoch, mesh);
                     }
                 }
                 Some(loaded)
@@ -2131,6 +2179,100 @@ impl SceneRenderer {
             }
         };
         self.mesh_cache.insert(path.to_string(), loaded);
+    }
+
+    /// Lets moving objects and the player press into the snow.
+    fn press_snow(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: &FlyCamera,
+        scene: &Scene,
+        covered: &mut Scene,
+    ) {
+        use crate::{cairn_physics as physics, snow_caps};
+        if scene.snow.is_none_or(|s| !s.physical) {
+            self.snow_physics = None;
+            return;
+        }
+        let Some(caps) = self.snow_caps.take() else {
+            return;
+        };
+        let mut snow = self.snow_physics.take().unwrap_or_default();
+        let grounds: Vec<u64> = caps.grounds().map(|(id, _)| id).collect();
+        let visible = |id| scene.is_effectively_visible(id);
+        let mut bodies: Vec<physics::Body> =
+            crate::cover::solids(scene, visible, |id| scene.world_matrix(id))
+                .into_iter()
+                .filter(|s| !grounds.contains(&s.id))
+                .filter_map(|s| {
+                    let half = (glam::Vec3::splat(-0.5), glam::Vec3::splat(0.5));
+                    let bounds = match &s.path {
+                        Some(path) => self.model_bounds(path)?,
+                        None => half,
+                    };
+                    Some(physics::Body {
+                        id: s.id,
+                        world: s.world,
+                        bounds,
+                        eyes: false,
+                    })
+                })
+                .collect();
+        let player = scene
+            .entities
+            .iter()
+            .find(|e| e.camera_component.as_ref().is_some_and(|c| c.is_main));
+        bodies.extend(player.map(|e| physics::Body {
+            id: e.id,
+            world: glam::Mat4::from_translation(scene.world_position(e.id)),
+            bounds: (glam::Vec3::splat(-0.1), glam::Vec3::splat(0.1)),
+            eyes: true,
+        }));
+        let (eye, ahead) = (camera.position, camera.forward());
+        let outcome = snow.step(
+            device,
+            queue,
+            encoder,
+            caps.grounds(),
+            &bodies,
+            eye,
+            ahead,
+            |device, queue| {
+                physics::paths().map(|path| {
+                    self.upload_mesh(device, queue, &path, Ok(physics::blank()), false);
+                    let mesh = self.mesh_cache[&path]
+                        .as_ref()
+                        .expect("a grid has triangles");
+                    [mesh.vertex_buffer.clone(), mesh.uv.clone()]
+                })
+            },
+        );
+        for (id, vertices) in &outcome.grounds {
+            if let Some(Some(mesh)) = self.mesh_cache.get(&snow_caps::path(*id))
+                && mesh.vertex_buffer.size() == size_of_val(vertices.as_slice()) as u64
+            {
+                queue.write_buffer(&mesh.vertex_buffer, 0, bytemuck::cast_slice(vertices));
+                self.cascades.invalidate_cache();
+            }
+        }
+        if let Some(bounds) = outcome.bounds {
+            for (path, b) in physics::paths().iter().zip(bounds) {
+                if let Some(Some(mesh)) = self.mesh_cache.get_mut(path) {
+                    mesh.bounds = Some(b);
+                }
+            }
+        }
+        if outcome.active {
+            for id in [snow_caps::NEAR_ID, snow_caps::MID_ID] {
+                covered
+                    .entities
+                    .push(snow_caps::piece(id, id, glam::Vec3::ZERO));
+            }
+        }
+        self.snow_caps = Some(caps);
+        self.snow_physics = Some(snow);
     }
 
     /// Controls whether the infinite anti-aliased editor grid is rendered
@@ -2185,6 +2327,36 @@ impl SceneRenderer {
         scene: &Scene,
         mut shading_mode: ShadingMode,
     ) {
+        if scene.snow.is_none_or(|s| s.bounded().amount == 0.0) {
+            self.snow_caps = None;
+            self.snow_physics = None;
+        } else if !self.snow_frame {
+            let caps = self.snow_caps.get_or_insert_with(Default::default);
+            let (root, epoch) = (&self.project_root, self.asset_epoch);
+            let (meshes, mut covered) = caps.update(scene, root, epoch, self.offline_probes);
+            if !meshes.is_empty() {
+                self.cascades.invalidate_cache();
+            }
+            for (path, mesh) in meshes {
+                self.upload_mesh(device, queue, &path, Ok(mesh), true);
+            }
+            self.press_snow(device, queue, encoder, camera, scene, &mut covered);
+            self.snow_frame = true;
+            self.render_to_view_with_mode(
+                device,
+                queue,
+                encoder,
+                color_view,
+                depth_view,
+                width,
+                height,
+                camera,
+                &covered,
+                shading_mode,
+            );
+            self.snow_frame = false;
+            return;
+        }
         if shading_mode == ShadingMode::PathTraced {
             self.path_idle = 0;
             shading_mode = ShadingMode::Shaded;
@@ -2424,6 +2596,8 @@ impl SceneRenderer {
             t.prepare(device, queue, &self.project_root);
         }
         let raining = scene.forest.is_some_and(|f| f.bounded().rain > 0.0);
+        let caps = self.snow_caps.as_ref();
+        let snow_flags = |e: &cairn_scene::Entity| caps.map_or(0.0, |c| c.flags(e));
         type MeshBucket = (Option<String>, Vec<(u64, InstanceRaw)>);
         let mut grouped: Vec<MeshBucket> = Vec::new();
         for entity in scene.entities.iter().filter(|e| {
@@ -2461,19 +2635,20 @@ impl SceneRenderer {
                     entity.roughness.clamp(0.04, 1.0),
                     entity.metallic.clamp(0.0, 1.0),
                     entity.ao.clamp(0.0, 1.0),
-                    crate::natural_route::rain_flags(
-                        crate::natural_route::instance_flags(
-                            &entity.tag,
-                            entity.normal_map,
+                    snow_flags(entity)
+                        + crate::natural_route::rain_flags(
+                            crate::natural_route::instance_flags(
+                                &entity.tag,
+                                entity.normal_map,
+                                key.is_some(),
+                            ),
+                            raining
+                                || entity
+                                    .extra_components
+                                    .iter()
+                                    .any(|c| c.eq_ignore_ascii_case("Wet Surface")),
                             key.is_some(),
                         ),
-                        raining
-                            || entity
-                                .extra_components
-                                .iter()
-                                .any(|c| c.eq_ignore_ascii_case("Wet Surface")),
-                        key.is_some(),
-                    ),
                 ],
             };
             if let Some((_, bucket)) = grouped.iter_mut().find(|(k, b)| {
@@ -2806,6 +2981,8 @@ impl SceneRenderer {
 
         struct PreparedDraw {
             foliage: bool,
+            /// Snow that the physics shapes. It lies flat, so its shadow is not worth drawing.
+            trodden: bool,
             terrain: bool,
             /// Depth passes test the alpha of the material.
             cutout: bool,
@@ -2881,7 +3058,7 @@ impl SceneRenderer {
         let mut packed_ids = Vec::new();
         // One accepted upload per frame. Original index ranges are an exact prefix.
         if let Some((path, rev, cooked)) = self.lod_worker.as_ref().and_then(|w| w.pop())
-            && rev == self.asset_epoch
+            && rev == self.lod_epoch
             && let Some(Some(mesh)) = self.mesh_cache.get_mut(&path)
             && let Ok((buf, ranges)) = cooked.upload(device)
         {
@@ -2946,6 +3123,7 @@ impl SceneRenderer {
                             let start = instances.len() as u32;
                             let draw = PreparedDraw {
                                 foliage: false,
+                                trodden: false,
                                 terrain: false,
                                 cutout: part.cutoff > 0.0,
                                 local_bounds: None,
@@ -3039,6 +3217,7 @@ impl SceneRenderer {
                                 instance,
                                 draw: PreparedDraw {
                                     foliage: false,
+                                    trodden: false,
                                     terrain: false,
                                     cutout: part.cutoff > 0.0,
                                     local_bounds: None,
@@ -3095,6 +3274,7 @@ impl SceneRenderer {
                         };
                         prepared.push(PreparedDraw {
                             foliage,
+                            trodden: bucket[0].1.pbr[3] >= 192.0,
                             terrain,
                             cutout: part.cutoff > 0.0,
                             local_bounds: mesh
@@ -3120,6 +3300,7 @@ impl SceneRenderer {
                     instance,
                     draw: PreparedDraw {
                         foliage: false,
+                        trodden: false,
                         terrain: false,
                         cutout: false,
                         local_bounds: None,
@@ -3140,6 +3321,7 @@ impl SceneRenderer {
                 }
                 prepared.push(PreparedDraw {
                     foliage,
+                    trodden: false,
                     terrain,
                     cutout: false,
                     local_bounds: Some(crate::gpu_culling::Aabb::new(
@@ -3268,7 +3450,7 @@ impl SceneRenderer {
             };
             local.record(queue, encoder, &lights, budget, |pass, _key, _clip| {
                 pass.set_vertex_buffer(1, instance_buffer.slice(..));
-                for d in &prepared {
+                for d in prepared.iter().filter(|d| !d.trodden) {
                     pass.set_vertex_buffer(0, d.vertices.slice(..));
                     pass.set_index_buffer(d.indices.slice(..), d.format);
                     pass.draw_indexed(d.range.clone(), 0, d.start..d.start + d.count);
@@ -3291,10 +3473,12 @@ impl SceneRenderer {
             && terr_ids.is_empty()
             && self.stands.as_ref().is_none_or(|f| f.authored.is_empty())
             && packed_ids.iter().all(|id| stable_objects.contains(id))
-            && prepared.iter().all(|d| {
+            && prepared.iter().filter(|d| !d.trodden).all(|d| {
+                // Lying snow changes too, and then the atlas is dropped on purpose.
+                let still = d.vertices.usage() - wgpu::BufferUsages::COPY_DST;
                 !d.foliage
                     && !d.terrain
-                    && d.vertices.usage() == wgpu::BufferUsages::VERTEX
+                    && still == wgpu::BufferUsages::VERTEX
                     && d.indices.usage() == wgpu::BufferUsages::INDEX
             });
         let reuse_csm = if cacheable_csm {
@@ -3304,9 +3488,8 @@ impl SceneRenderer {
                 scene.sun_direction,
                 self.asset_epoch,
                 &instances,
-                prepared
-                    .iter()
-                    .map(|d| crate::scene_cascades::StaticDrawStamp {
+                prepared.iter().filter(|d| !d.trodden).map(|d| {
+                    crate::scene_cascades::StaticDrawStamp {
                         vertex: d.vertices.clone(),
                         index: d.indices.clone(),
                         index_width: if d.format == wgpu::IndexFormat::Uint16 {
@@ -3317,7 +3500,8 @@ impl SceneRenderer {
                         range: d.range.clone(),
                         start: d.start,
                         count: d.count,
-                    }),
+                    }
+                }),
             )
         } else {
             self.cascades.invalidate_cache();
@@ -3369,7 +3553,7 @@ impl SceneRenderer {
                         shadow_pass.set_bind_group(0, &self.camera_bind_group, &[]);
                     }
                     let mut cutouts = false;
-                    for draw in prepared.iter().filter(|d| !d.foliage) {
+                    for draw in prepared.iter().filter(|d| !d.foliage && !d.trodden) {
                         if cutouts != draw.cutout {
                             cutouts = draw.cutout;
                             shadow_pass.set_pipeline(if cutouts {

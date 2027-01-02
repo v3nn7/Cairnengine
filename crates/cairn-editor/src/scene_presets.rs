@@ -178,7 +178,9 @@ pub fn inspect_leaves(
     ctx: &mut rimgui::Context,
     leaves: &FallingLeavesComponent,
 ) -> Option<Option<FallingLeavesComponent>> {
-    use rimgui::{checkbox, collapsing_header_closable, color_edit3, slider_float, text_disabled};
+    use cairn_rimgui::color as color_edit3;
+    use cairn_rimgui::{slider as slider_float, toggle as checkbox};
+    use rimgui::{collapsing_header_closable, text_disabled};
     let mut l = *leaves;
     let mut keep = true;
     rimgui::separator(ctx);
@@ -229,7 +231,7 @@ pub fn forest_controls(ctx: &mut rimgui::Context, f: &mut ForestSettings) {
         };
     }
     let mut cleared = f.clearing.is_some();
-    if rimgui::checkbox(ctx, "Level clearing", &mut cleared) {
+    if cairn_rimgui::toggle(ctx, "Level clearing", &mut cleared) {
         f.clearing = cleared.then_some(Clearing {
             center: [0.; 2],
             half_size: [6.; 2],
@@ -244,7 +246,7 @@ pub fn forest_controls(ctx: &mut rimgui::Context, f: &mut ForestSettings) {
             ("Half width", width, 1., 40.),
             ("Half depth", depth, 1., 40.),
         ] {
-            rimgui::drag_float(ctx, &format!("{label}##clearing"), value, 0.25, min, max);
+            cairn_rimgui::drag(ctx, &format!("{label}##clearing"), value, 0.25, min, max);
         }
     }
 }

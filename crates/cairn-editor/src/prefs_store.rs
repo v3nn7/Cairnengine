@@ -43,11 +43,13 @@ pub enum PrefsCategory {
     Appearance,
     /// Active project metadata, paths, asset pipeline, and build defaults.
     Project,
+    /// The built-in assistant and the services it may use.
+    Assistant,
 }
 
 impl PrefsCategory {
     /// All preference categories in canonical display order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
         Self::Graphics,
         Self::Input,
@@ -56,6 +58,7 @@ impl PrefsCategory {
         Self::Scripting,
         Self::Appearance,
         Self::Project,
+        Self::Assistant,
     ];
 
     /// Human-readable display label for this category.
@@ -70,6 +73,7 @@ impl PrefsCategory {
             Self::Scripting => "Scripting",
             Self::Appearance => "Appearance",
             Self::Project => "Project",
+            Self::Assistant => "AI",
         }
     }
 
@@ -99,6 +103,7 @@ impl PrefsCategory {
             Self::Project => {
                 "Project metadata, default asset paths, target platform, and build settings."
             }
+            Self::Assistant => "The built-in assistant and the key for generated modules.",
         }
     }
 
@@ -167,6 +172,7 @@ impl PrefsCategory {
             Self::Appearance => &[
                 "theme", "dark", "light", "font", "scale", "dpi", "ui", "color", "layout",
             ],
+            Self::Assistant => &["claude", "codex", "opencode", "meshy", "api key"],
             Self::Project => &[
                 "manifest",
                 "assets",
@@ -494,7 +500,7 @@ mod tests {
 
     #[test]
     fn all_categories_have_unique_labels_and_descriptions() {
-        assert_eq!(PrefsCategory::ALL.len(), 8);
+        assert_eq!(PrefsCategory::ALL.len(), 9);
         assert_eq!(PreferencesIndex::categories(), &PrefsCategory::ALL);
 
         let mut seen_labels = HashSet::new();

@@ -305,6 +305,9 @@ pub struct Scene {
     /// mist between their trees.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub clear_air: f32,
+    /// Snow on the ground and on objects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snow: Option<crate::Snow>,
     /// Share of the ambient light replaced by light that bounces inside an `IrradianceVolume`,
     /// in `[0, 1]`. Without a value the renderer keeps its own mild default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -335,6 +338,7 @@ impl Scene {
             sky_color: default_sky_color(),
             night: 0.0,
             clear_air: 0.0,
+            snow: None,
             bounce_light: None,
             play_timeline: None,
             play_animators: Vec::new(),

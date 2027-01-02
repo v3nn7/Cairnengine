@@ -1,5 +1,6 @@
 use super::*;
-use rimgui::{button, drag_float, input_text, text_colored, text_disabled};
+use cairn_rimgui::drag as drag_float;
+use rimgui::{button, input_text, text_colored, text_disabled};
 
 #[derive(Clone, Copy)]
 enum Tool {

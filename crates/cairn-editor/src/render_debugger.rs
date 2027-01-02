@@ -4,9 +4,8 @@ use cairn_render::{
     experimental_postfx::SpatialAaMode,
     next_47_gpu_timestamps::{ProfileSnapshot, TimingSource},
 };
-use rimgui::{
-    Cond, Context, Vec2, WindowFlags, button, separator, slider_float, text, text_disabled,
-};
+use cairn_rimgui::slider as slider_float;
+use rimgui::{Cond, Context, Vec2, WindowFlags, button, separator, text, text_disabled};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]

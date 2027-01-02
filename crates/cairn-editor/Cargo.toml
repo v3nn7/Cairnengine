@@ -32,3 +32,4 @@ image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 cpal = "0.15"
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
