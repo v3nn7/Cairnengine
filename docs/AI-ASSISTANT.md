@@ -22,13 +22,15 @@ Models are saved as `assets/ai/<name>.glb` in the project.
 
 ## What it can reach
 
-The program starts in an empty folder without a shell, file access or web access. It only gets these tools of the editor, over a connection on this computer that is protected by a random token: read the scene, look at it, build a model from parts, add, edit and delete objects, set light and snow, and turn the view.
+The program starts in a folder of its own. The model gets no shell, no file access and no web access, only these tools of the editor: read the scene, look at it, build a model from parts, add, edit and delete objects, set light and snow, and turn the view. The connection stays on this computer and is protected by a random token that is new for every message.
+
+Claude Code and Codex start without your personal settings. OpenCode loads the plugins and providers that you configured, because some sign-ins depend on them. Code in such a plugin runs with your rights, as it does when you start OpenCode yourself.
 
 ## Modular models from Meshy
 
 With a key from [meshy.ai](https://www.meshy.ai) the assistant can also generate modular kit pieces: walls, corners, floors, stairs, roof and door sections. Copy the key and choose **Edit > Preferences > AI > Paste key from clipboard**. The key is stored for your user only, on Windows encrypted by the system. The environment variable `MESHY_API_KEY` works too.
 
-Each piece costs 30 Meshy credits, and the editor asks before each one. Sides are multiples of 0.25 m, and the piece is fitted to that size exactly, so that copies join. Meshy needs a plan with API access.
+Each piece costs 30 Meshy credits, and the editor asks before each one. Sides are multiples of 0.25 m, and the piece is fitted to that size exactly, so that copies join. Meshy needs a plan with API access. A question about credits closes after ten minutes without spending anything.
 
 ## From the command line
 

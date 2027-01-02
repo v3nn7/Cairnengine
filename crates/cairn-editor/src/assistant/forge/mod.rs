@@ -112,9 +112,19 @@ impl Part {
         } else {
             &self.name
         };
-        let finite =
-            self.position.is_finite() && self.size.is_finite() && self.rotation.is_finite();
-        ensure!(finite, "{name}: numbers must be finite");
+        let repeat = self.repeat.unwrap_or(Repeat {
+            count: 1,
+            step: Vec3::ZERO,
+            turn: 0.0,
+        });
+        let near = |v: Vec3, most: f32| v.is_finite() && v.abs().max_element() <= most;
+        ensure!(
+            near(self.position, 1e4)
+                && near(repeat.step, 1e3)
+                && near(self.rotation, 36_000.0)
+                && repeat.turn.abs() <= 36_000.0,
+            "{name}: a position, rotation or repeat is out of range"
+        );
         ensure!(
             self.size.min_element() > 0.0 && self.size.max_element() <= 1000.0,
             "{name}: every size must be above 0 and at most 1000 meters"
@@ -123,7 +133,10 @@ impl Part {
             let least = if self.shape == Shape::Lathe { 2 } else { 3 };
             ensure!(
                 (least..=200).contains(&self.points.len())
-                    && self.points.iter().all(|p| p.is_finite()),
+                    && self
+                        .points
+                        .iter()
+                        .all(|p| p.is_finite() && p.abs().max_element() <= 1e3),
                 "{name}: this shape needs {least} to 200 points"
             );
         }
@@ -262,7 +275,10 @@ fn place(parts: &[Part]) -> Vec<Placed> {
 }
 
 /// Rough radius of the finished model, to point the camera at it from the start.
-pub fn radius(parts: &[Part]) -> f32 {
+pub fn radius(parts: &[Part]) -> Result<f32> {
+    for part in parts {
+        part.check()?;
+    }
     let (lo, hi) = place(parts)
         .iter()
         .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
@@ -270,11 +286,11 @@ pub fn radius(parts: &[Part]) -> f32 {
             let at = p.matrix.transform_point3(Vec3::ZERO);
             (lo.min(at - half), hi.max(at + half))
         });
-    if lo.cmple(hi).all() {
+    Ok(if lo.cmple(hi).all() {
         (hi - lo).length() * 0.5
     } else {
         2.0
-    }
+    })
 }
 
 #[derive(Debug, Clone, Default)]
@@ -398,6 +414,27 @@ impl Builder {
         Ok(())
     }
 
+    /// Shapes of all parts. Counts every copy as it goes, so that a model that is too large is
+    /// refused before it fills the memory.
+    fn tessellate(&self, shape: impl Fn(&Part, usize) -> Vec<Tri>) -> Result<Vec<Vec<Tri>>> {
+        let mut copies = vec![0; self.parts.len()];
+        for p in &self.placed {
+            copies[p.part] += 1;
+        }
+        let mut total = 0;
+        let mut out = Vec::with_capacity(self.parts.len());
+        for (i, part) in self.parts.iter().enumerate() {
+            let tris = shape(part, i);
+            total += tris.len() * copies[i];
+            ensure!(
+                total <= MAX_TRIANGLES,
+                "more than {MAX_TRIANGLES} triangles; use fewer copies, fewer points or less `lumpy`"
+            );
+            out.push(tris);
+        }
+        Ok(out)
+    }
+
     fn run(&self) -> Result<()> {
         let total = self.placed.len();
         let clay = glb::Material {
@@ -410,7 +447,7 @@ impl Builder {
             .iter()
             .map(|p| shapes::cuboid(block_size(p), 0.0))
             .collect();
-        let bare: Vec<Vec<Tri>> = self.parts.iter().map(|p| p.shape(false, 0.0)).collect();
+        let bare = self.tessellate(|p, _| p.shape(false, 0.0))?;
         let empty = self.parts.iter().zip(&bare).find(|(_, t)| t.is_empty());
         ensure!(
             empty.is_none(),
@@ -449,17 +486,8 @@ impl Builder {
             .iter()
             .filter(|p| p.bevel > 0.0 || p.lumpy > 0.0)
             .count();
-        let finished: Vec<Vec<Tri>> = self
-            .parts
-            .iter()
-            .enumerate()
-            .map(|(i, p)| p.shape(true, i as f32 * 3.7))
-            .collect();
+        let finished = self.tessellate(|p, i| p.shape(true, i as f32 * 3.7))?;
         let triangles: usize = self.placed.iter().map(|p| finished[p.part].len()).sum();
-        ensure!(
-            triangles <= MAX_TRIANGLES,
-            "{triangles} triangles; use fewer copies or less `lumpy` (limit {MAX_TRIANGLES})"
-        );
         if soft == 0 {
             self.tell(2, 1.0, "Nothing to round".into(), None, false)?;
         }
@@ -624,6 +652,32 @@ mod tests {
             }
         }
         bail!("no result")
+    }
+
+    #[test]
+    fn oversized_requests_fail_before_anything_is_shown() {
+        // 200 copies of a profile with 200 points: each part is valid, the sum is not.
+        let points: Vec<[f32; 2]> = (0..200).map(|i| [1.0, i as f32 * 0.01]).collect();
+        let parts = serde_json::json!([{
+            "shape": "lathe", "size": [2, 2, 2], "points": points,
+            "repeat": {"count": 200, "step": [3, 0, 0]},
+        }]);
+        let forge = Forge::start(serde_json::from_value(parts).unwrap()).unwrap();
+        let first = loop {
+            if let Some(update) = forge.next() {
+                break update;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        assert!(matches!(first, Update::Failed(text) if text.contains("triangles")));
+        for part in [
+            serde_json::json!({"shape": "box", "size": [1, 1, 1], "repeat": {"count": 9, "step": [1e38, 0, 0]}}),
+            serde_json::json!({"shape": "box", "size": [1, 1, 1], "repeat": {"count": 9, "turn": 1e38}}),
+            serde_json::json!({"shape": "box", "size": [1, 1, 1], "position": [0, 1e30, 0]}),
+        ] {
+            let parts: Vec<Part> = vec![serde_json::from_value(part).unwrap()];
+            assert!(radius(&parts).is_err() && Forge::start(parts).is_err());
+        }
     }
 
     #[test]

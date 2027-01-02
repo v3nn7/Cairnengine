@@ -129,6 +129,56 @@ fn builds_new_typed_artifacts_for_both_platforms_without_overwrite() -> Result<(
     Ok(())
 }
 #[test]
+fn desktop_exports_carry_the_notices_and_the_selected_upscaler() -> Result<()> {
+    let t = Temp::new()?;
+    fixture(&t.0)?;
+    let bin = t.0.join("sdk");
+    fs::create_dir(&bin)?;
+    let mut elf = [0u8; 64];
+    elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    elf[18] = 62;
+    fs::write(bin.join("cairn-app"), elf)?;
+    let p = BuildProfile {
+        name: "mine".into(),
+        target: Platform::Linux,
+        mode: Mode::Release,
+        kind: BuildKind::Desktop,
+        keep_pak: false,
+        extra_assets: vec![],
+    };
+    let out = build_with_runtime(&t.0, &p, &bin)?.directory;
+    let notices = fs::read_to_string(out.join("Third-party-notices.txt"))?;
+    assert!(notices.contains("NNAO") && notices.contains("MIT License"));
+    assert!(!out.join("third_party").exists(), "upscaling is off");
+
+    let select = |model: &str| -> Result<()> {
+        let mut file = crate::project_settings::Snapshot::load(&t.0)?;
+        let mut next = file.value.clone();
+        next.neural_upscaling.enabled = true;
+        next.neural_upscaling.model = model.into();
+        file.save(&t.0, &next)
+    };
+    select("")?;
+    let models = build_with_runtime(&t.0, &p, &bin)?
+        .directory
+        .join("third_party/cunny");
+    assert!(models.join("CuNNy-fast-SOFT.glsl").is_file());
+    assert!(models.join("LICENSE").is_file() && models.join("COPYING.GPL3").is_file());
+
+    fs::create_dir(t.0.join("upscalers"))?;
+    fs::write(t.0.join("upscalers/own.glsl"), b"mine")?;
+    select("own.glsl")?;
+    let models = build_with_runtime(&t.0, &p, &bin)?
+        .directory
+        .join("third_party/cunny");
+    assert_eq!(fs::read(models.join("own.glsl"))?, b"mine");
+    for missing in ["nowhere.glsl", "../outside.glsl"] {
+        select(missing)?;
+        assert!(build_with_runtime(&t.0, &p, &bin).is_err());
+    }
+    Ok(())
+}
+#[test]
 fn dedicated_export_rejects_enabled_csharp_before_reading_missing_dll() -> Result<()> {
     use cairn_scene::{Scene, scene::ScriptComponent};
     let t = Temp::new()?;

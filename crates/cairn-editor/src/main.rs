@@ -1595,9 +1595,12 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
     fn save_scene(&mut self) -> bool {
         self.inspector_history.clear();
         precision_view::cancel(self);
-        match self.document.save(&self.scene, self.is_playing) {
+        // An unfinished model of the assistant is left out, and the scene stays unsaved with it.
+        let settled = self.assistant.settled(&self.scene);
+        let scene = settled.as_ref().unwrap_or(&self.scene);
+        match self.document.save(scene, self.is_playing) {
             Ok(()) => {
-                self.dirty = false;
+                self.dirty = settled.is_some();
                 self.document.issue = None;
                 let path = self
                     .document
@@ -1632,6 +1635,7 @@ pub extern "C" fn cairn_on_update(ctx: ScriptTickContext) -> ScriptTransformDelt
         }
         match documents::project_scene(&project.root_dir, Path::new(&relative)) {
             Ok((scene, path)) => {
+                assistant::leave_scene(self);
                 self.document = documents::Document {
                     active: Some(path),
                     issue: None,
@@ -6255,6 +6259,7 @@ fn build_editor_ui(state: &mut EditorState) {
         state.log(LogLevel::Warn, "Stop Play before replacing the scene.");
     }
     if action_reset_scene && !state.is_playing {
+        assistant::leave_scene(state);
         state.push_undo();
         state.authoring.on_scene_changed();
         state.animation = Default::default();

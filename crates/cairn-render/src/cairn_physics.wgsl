@@ -11,7 +11,7 @@ struct Params {
     window:vec2i, inner_low:vec2i,
     inner_high:vec2i,
     points:u32, stride:i32,
-    cell:f32, dt:f32, fresh:f32, presses:u32,
+    cell:f32, dt:f32, presses:u32, spare:u32,
     // Corner of the coarse map of the undisturbed snow in meters, and the size of its cells.
     map_low:vec2f, map_cell:f32, map_side:u32,
 }
@@ -97,8 +97,7 @@ fn span(s:Press,p:vec2f,margin:f32)->vec2f {
         let source=select(g.y+s.x,h.y+t.x,rise>0.);
         d+=sign(rise)*over*0.20*clamp(source/0.05,0.,1.);
     }
-    d=mix(d,0.,clamp(q.fresh*q.dt,0.,1.));
-    packed=mix(packed,0.,clamp(q.fresh*q.dt,0.,1.));
+    // Tracks stay until they leave the field; nothing fills them up.
     let p=vec2f(c)*q.cell;
     for(var k=0u;k<q.presses;k++){
         let shape=presses[k];

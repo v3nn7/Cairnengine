@@ -408,6 +408,11 @@ fn build_with_runtime(root: &Path, p: &BuildProfile, bin: &Path) -> Result<Build
             let src=bin.join(&name); if src.is_file(){fs::copy(src,out.join(name))?;}
         }
         fs::write(out.join("Cairn-LICENSE.txt"),include_bytes!("../../../../LICENSE"))?;
+        if p.kind==BuildKind::Desktop{
+            // The player contains third-party code, whether or not a project uses it.
+            fs::write(out.join("Third-party-notices.txt"),include_bytes!("../../../../third_party/NOTICES.md"))?;
+            copy_upscaler(&root,bin,&out)?;
+        }
         let (launcher,body)=match (p.target,p.kind){
             (Platform::Windows,BuildKind::Desktop)=>("Play.cmd","@echo off\r\nsetlocal\r\ncd /d \"%~dp0Game\" || exit /b 1\r\n\"..\\cairn-app.exe\" --project . %*\r\nexit /b %errorlevel%\r\n"),
             (Platform::Linux,BuildKind::Desktop)=>("play.sh","#!/bin/sh\nset -eu\ncd -- \"$(dirname -- \"$0\")/Game\"\nexec ../cairn-app --project . \"$@\"\n"),
@@ -424,6 +429,48 @@ fn build_with_runtime(root: &Path, p: &BuildProfile, bin: &Path) -> Result<Build
         fs::File::create_new(out.join(MANIFEST))?.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
         Ok(BuildResult{directory:out.clone(),asset_count:manifest.assets})
     })().with_context(||format!("build incomplete at {} (no earlier export modified)",out.display()))
+}
+/// Puts the upscaling model that the project selected beside the player, with its license.
+fn copy_upscaler(root: &Path, bin: &Path, out: &Path) -> Result<()> {
+    /// The same default as `cairn_render::cunny::DEFAULT_MODEL`.
+    const DEFAULT: &str = "CuNNy-fast-SOFT.glsl";
+    let settings = crate::project_settings::Snapshot::load(root)?.value;
+    let upscaling = settings.neural_upscaling;
+    if !upscaling.enabled {
+        return Ok(());
+    }
+    let name = Some(upscaling.model.trim())
+        .filter(|n| !n.is_empty())
+        .unwrap_or(DEFAULT);
+    let plain = |c| matches!(c, std::path::Component::Normal(_));
+    ensure!(
+        Path::new(name).components().all(plain),
+        "the upscaling model {name} must lie in the project or beside the player"
+    );
+    let shared = Path::new("third_party/cunny");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let found = [
+        root.join(name),
+        root.join("upscalers").join(name),
+        bin.join(shared).join(name),
+        source.join(shared).join(name),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
+    .with_context(|| {
+        format!("the project uses neural upscaling, but the model {name} was not found")
+    })?;
+    let target = out.join(shared).join(name);
+    fs::create_dir_all(target.parent().context("model folder")?)?;
+    fs::copy(&found, &target)?;
+    // Model files from CuNNy come with their license in the same folder.
+    for license in ["LICENSE", "COPYING.GPL3", "README.md"] {
+        let file = found.with_file_name(license);
+        if file.is_file() {
+            fs::copy(file, out.join(shared).join(license))?;
+        }
+    }
+    Ok(())
 }
 fn copy_managed_bridge(bin: &Path, out: &Path) -> Result<()> {
     const FILES: [&str; 3] = [

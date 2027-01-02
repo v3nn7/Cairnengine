@@ -9,14 +9,20 @@ use std::{
     net::{Ipv4Addr, TcpListener, TcpStream},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const MAX_HEADER: usize = 32 * 1024;
 const MAX_BODY: usize = 8 * 1024 * 1024;
+const MAX_CONNECTIONS: usize = 16;
+/// Time for a caller to show the token.
+const INTRODUCTION: Duration = Duration::from_secs(5);
+/// Longest time of one tool call. It covers the consent of the user, a paid model and its
+/// download, see `meshy.rs`. The programs are told the same limit.
+pub const PATIENCE: Duration = Duration::from_secs(40 * 60);
 
 /// One tool call. Dropping `reply` tells the assistant that the user stopped it.
 pub struct Call {
@@ -73,6 +79,7 @@ impl Server {
         let (send, calls) = channel();
         let (halt, secret) = (stop.clone(), token.clone());
         let tools = Arc::new(tools);
+        let open = Arc::new(AtomicUsize::new(0));
         std::thread::Builder::new()
             .name("Cairn assistant tools".into())
             .spawn(move || {
@@ -81,9 +88,13 @@ impl Server {
                         break;
                     }
                     let Ok(stream) = stream else { continue };
+                    let Some(place) = Place::take(&open) else {
+                        continue;
+                    };
                     let (send, secret) = (send.clone(), secret.clone());
                     let (tools, halt) = (tools.clone(), halt.clone());
                     std::thread::spawn(move || {
+                        let _place = place;
                         if let Err(e) = serve(stream, &secret, &tools, &send, &halt) {
                             log::debug!("Assistant connection: {e:#}");
                         }
@@ -116,6 +127,42 @@ impl Drop for Server {
         self.stop.store(true, Ordering::Relaxed);
         // Wakes the thread that waits for a connection.
         let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
+    }
+}
+
+/// One of the few connections that may be open at a time.
+struct Place(Arc<AtomicUsize>);
+
+impl Place {
+    fn take(open: &Arc<AtomicUsize>) -> Option<Self> {
+        // A place that is one too many gives itself back when it is dropped.
+        let place = Self(open.clone());
+        (open.fetch_add(1, Ordering::AcqRel) < MAX_CONNECTIONS).then_some(place)
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// A stream that has to deliver by a certain time, however slowly it drips.
+struct Timed {
+    stream: TcpStream,
+    until: Option<Instant>,
+}
+
+impl Read for Timed {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let left = self
+            .until
+            .map_or(PATIENCE, |t| t.saturating_duration_since(Instant::now()));
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(out)
     }
 }
 
@@ -159,12 +206,17 @@ fn read_request(reader: &mut impl BufRead, token: &str) -> Result<Option<Request
             _ => {}
         }
     }
-    ensure!(length <= MAX_BODY, "oversized body");
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body)?;
+    let authorized = authorized && local;
+    let mut body = Vec::new();
+    // Strangers do not get to fill any memory.
+    if authorized {
+        ensure!(length <= MAX_BODY, "oversized body");
+        body = vec![0; length];
+        reader.read_exact(&mut body)?;
+    }
     Ok(Some(Request {
         method,
-        authorized: authorized && local,
+        authorized,
         close,
         body,
     }))
@@ -181,9 +233,11 @@ fn serve(
     calls: &Sender<Call>,
     halt: &AtomicBool,
 ) -> Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(600)))?;
     let mut out = stream.try_clone()?;
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(Timed {
+        stream,
+        until: Some(Instant::now() + INTRODUCTION),
+    });
     while let Some(request) = read_request(&mut reader, token)? {
         if halt.load(Ordering::Relaxed) {
             break;
@@ -192,6 +246,7 @@ fn serve(
             respond(&mut out, "401 Unauthorized", None)?;
             break;
         }
+        reader.get_mut().until = None;
         if request.method != "POST" {
             // No server events and no sessions to end.
             respond(&mut out, "405 Method Not Allowed", None)?;
@@ -241,7 +296,7 @@ fn answer(message: &Value, tools: &Value, calls: &Sender<Call>) -> Option<Value>
                 reply,
             };
             let answer = match calls.send(call) {
-                Ok(()) => done.recv_timeout(Duration::from_secs(600)).ok(),
+                Ok(()) => done.recv_timeout(PATIENCE).ok(),
                 Err(_) => None,
             };
             answer
@@ -328,6 +383,37 @@ mod tests {
             sent.join().unwrap()
         });
         assert!(answer.contains("stopped") && answer.contains(r#""isError":true"#));
+    }
+
+    #[test]
+    fn strangers_cannot_hold_the_server() {
+        let server = Server::start(json!([])).unwrap();
+        let connect = || TcpStream::connect((Ipv4Addr::LOCALHOST, server.port)).unwrap();
+        // A huge body is refused without being read.
+        let mut stream = connect();
+        write!(
+            stream,
+            "POST /mcp HTTP/1.1\r\nContent-Length: 8000000\r\n\r\n"
+        )
+        .unwrap();
+        let mut text = String::new();
+        let _ = stream.read_to_string(&mut text);
+        assert!(text.starts_with("HTTP/1.1 401"));
+        // Further connections are closed while all places are taken, and work again after that.
+        let idle: Vec<_> = (0..MAX_CONNECTIONS).map(|_| connect()).collect();
+        std::thread::sleep(Duration::from_millis(100));
+        let mut late = connect();
+        late.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        assert!(matches!(late.read(&mut [0; 8]), Ok(0) | Err(_)));
+        drop(idle);
+        std::thread::sleep(Duration::from_millis(200));
+        let auth = format!(
+            "Host: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n",
+            server.port,
+            server.token()
+        );
+        let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        assert!(post(server.port, &auth, ping).starts_with("HTTP/1.1 200"));
     }
 
     #[test]
