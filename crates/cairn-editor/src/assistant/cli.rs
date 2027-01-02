@@ -1,9 +1,10 @@
 //! Runs an assistant that the user has installed: Claude Code, Codex or OpenCode.
 //!
-//! The program signs in with the user's own account. It starts in an empty folder and gets no
-//! shell, no files and no web access, only the tools of the editor.
-use super::server::Server;
-use anyhow::{Context, Result};
+//! The program signs in with the user's own account. It starts in a private folder, and the model
+//! gets no shell, no files and no web access, only the tools of the editor. OpenCode still loads the
+//! plugins that its user configured, as some sign-ins depend on them.
+use super::server::{PATIENCE, Server};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -107,6 +108,39 @@ pub struct Request<'a> {
     pub folder: &'a Path,
 }
 
+/// Creates the folder for the programs, which only this user can enter.
+fn private_folder(folder: &Path) -> Result<()> {
+    if let Some(parent) = folder.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
+    match builder.create(folder) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+        _ => {}
+    }
+    let kind = std::fs::symlink_metadata(folder)?.file_type();
+    ensure!(kind.is_dir(), "{} is not a folder", folder.display());
+    Ok(())
+}
+
+/// Writes a new file in place of an old one, without following a link to somewhere else.
+fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
+    std::fs::File::create_new(path)?.write_all(bytes)?;
+    Ok(())
+}
+
 impl Run {
     pub fn start(server: &Server, request: &Request) -> Result<Self> {
         let Request {
@@ -123,7 +157,8 @@ impl Run {
                 program.label()
             )
         })?;
-        std::fs::create_dir_all(folder)?;
+        private_folder(folder)?;
+        let patience = PATIENCE.as_secs();
         let mut command = Command::new(file);
         command.current_dir(folder).env(TOKEN, server.token());
         // Only Claude Code takes instructions apart from the message.
@@ -138,8 +173,9 @@ impl Run {
                     "headers": {"Authorization": format!("Bearer ${{{TOKEN}}}")},
                 }}});
                 let path = folder.join("tools.json");
-                std::fs::write(&path, config.to_string())?;
-                command.env("MCP_TOOL_TIMEOUT", "600000").args([
+                replace(&path, config.to_string().as_bytes())?;
+                command.env("MCP_TOOL_TIMEOUT", (patience * 1000).to_string());
+                command.args([
                     "-p",
                     "--output-format",
                     "stream-json",
@@ -193,7 +229,7 @@ impl Run {
                     format!("mcp_servers.cairn.url=\"{}\"", server.url()),
                     format!("mcp_servers.cairn.bearer_token_env_var=\"{TOKEN}\""),
                     "mcp_servers.cairn.default_tools_approval_mode=\"approve\"".to_owned(),
-                    "mcp_servers.cairn.tool_timeout_sec=600".to_owned(),
+                    format!("mcp_servers.cairn.tool_timeout_sec={patience}"),
                 ] {
                     command.arg("-c").arg(setting);
                 }
@@ -208,7 +244,7 @@ impl Run {
             Program::OpenCode => {
                 let config = json!({
                     "mcp": {"cairn": {
-                        "type": "remote", "url": server.url(), "enabled": true, "timeout": 600_000,
+                        "type": "remote", "url": server.url(), "enabled": true, "timeout": patience * 1000,
                         "headers": {"Authorization": format!("Bearer {{env:{TOKEN}}}")},
                     }},
                     "permission": {"*": "deny", "cairn_*": "allow"},

@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use server::{Call, Reply, Server};
 use std::{
     collections::{HashMap, VecDeque},
+    io::Write,
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, Sender},
     time::{Duration, Instant},
@@ -33,6 +34,9 @@ pub use panel::{View, outline, settings};
 const PACE: Duration = Duration::from_millis(75);
 /// How long the card of a finished model stays.
 const LINGER: Duration = Duration::from_secs(7);
+/// How long a question about credits stays open. Together with the time for a paid model it is
+/// shorter than `server::PATIENCE`.
+const CONSENT: Duration = Duration::from_secs(10 * 60);
 const LOOK: [u32; 2] = [960, 540];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,7 +216,8 @@ pub struct Assistant {
     /// What the user asked for and has not been sent yet.
     requests: VecDeque<String>,
     stop: bool,
-    server: Option<(Server, bool)>,
+    /// Lives as long as the run, so that a stopped program has nobody to call.
+    server: Option<Server>,
     run: Option<Run>,
     session: Option<(Program, String)>,
     paragraph: bool,
@@ -265,6 +270,23 @@ impl Assistant {
         self.covers.iter().any(|r| r.contains(point))
     }
 
+    /// The scene without a model that is still being made, for saving. Its file does not exist yet.
+    pub fn settled(&self, scene: &Scene) -> Option<Scene> {
+        let build = self.build.as_ref()?;
+        let mut scene = scene.clone();
+        if let Some(id) = self.card.as_ref().and_then(|c| c.id) {
+            scene.delete_entity_recursive(id);
+        }
+        if let Some(old) = scene
+            .entities
+            .iter_mut()
+            .find(|e| Some(e.id) == build.replaces)
+        {
+            old.visible = true;
+        }
+        Some(scene)
+    }
+
     /// Sends a message as if the user had typed it.
     pub fn ask(&mut self, text: impl Into<String>) {
         self.requests.push_back(text.into());
@@ -302,19 +324,19 @@ impl Assistant {
     }
 
     fn start(&mut self, prompt: &str, context: &str) -> Result<()> {
-        // The tools depend on the settings.
-        let meshy = meshy::key().is_some();
-        if self.server.as_ref().is_none_or(|(_, with)| *with != meshy) {
-            self.server = Some((Server::start(tools::list(meshy))?, meshy));
-        }
-        let folder = std::env::temp_dir().join("cairn-assistant");
+        let server = Server::start(tools::list(meshy::key().is_some()))?;
+        // The folder belongs to the user and stays the same, as the programs find earlier
+        // conversations by it.
+        let folder = crate::prefs_store::PreferencesIndex::default_path();
+        ensure!(folder.is_absolute(), "There is no folder for settings.");
+        let folder = folder.with_file_name("assistant");
         let session = self
             .session
             .as_ref()
             .filter(|(p, _)| *p == self.choice.program);
         let prompt = format!("{prompt}\n\n[{context}]");
         let run = Run::start(
-            &self.server.as_ref().context("tools")?.0,
+            &server,
             &cli::Request {
                 program: self.choice.program,
                 prompt: &prompt,
@@ -325,6 +347,7 @@ impl Assistant {
             },
         )?;
         self.run = Some(run);
+        self.server = Some(server);
         self.started = Some(Instant::now());
         (self.paragraph, self.recorded, self.hidden) = (true, false, false);
         self.log.clear();
@@ -333,6 +356,7 @@ impl Assistant {
 
     fn end(&mut self) {
         self.run = None;
+        self.server = None;
         self.draft = None;
         self.queue.clear();
         self.took = self.started.map_or(Duration::ZERO, |s| s.elapsed());
@@ -440,15 +464,35 @@ pub fn poll(state: &mut EditorState, dt: f32) {
     state.assistant = a;
 }
 
+/// Ends all work on the present scene. Call it before another scene takes its place, as the work
+/// knows objects by numbers that mean something else there.
+pub fn leave_scene(state: &mut EditorState) {
+    let mut a = std::mem::take(&mut state.assistant);
+    a.requests.clear();
+    if let Some(build) = a.build.take() {
+        discard(&mut a, state, &build);
+    }
+    if a.busy() {
+        a.end();
+        a.say(Who::Note, "Stopped, because another scene was opened.");
+    }
+    (a.card, a.flight, a.stop) = (None, None, false);
+    state.assistant = a;
+}
+
 fn step(a: &mut Assistant, state: &mut EditorState) {
-    if std::mem::take(&mut a.stop) {
+    if a.stop {
         a.requests.clear();
-        if let Some(build) = a.build.take() {
-            discard(a, state, &build);
-        }
         if a.busy() {
             a.end();
             a.say(Who::Note, "Stopped.");
+        }
+        // The running game is a copy, and the unfinished model is in the original.
+        if !state.is_playing {
+            a.stop = false;
+            if let Some(build) = a.build.take() {
+                discard(a, state, &build);
+            }
         }
     }
     if !a.busy()
@@ -462,13 +506,21 @@ fn step(a: &mut Assistant, state: &mut EditorState) {
     while let Some(event) = a.run.as_ref().and_then(Run::next_event) {
         a.hear(event);
     }
-    while let Some(call) = a.server.as_ref().and_then(|s| s.0.next_call()) {
-        // A call of a program that was stopped has nobody left to answer.
-        if a.busy() {
-            a.queue.push(call);
-        }
+    while let Some(call) = a.server.as_ref().and_then(Server::next_call) {
+        a.queue.push(call);
     }
-    if let Some(build) = a.build.take() {
+    // The program is gone, so nobody waits for a model that the user has not agreed to pay.
+    let unpaid = a.card.as_ref().is_some_and(|c| c.price.is_some());
+    if unpaid
+        && !a.busy()
+        && !state.is_playing
+        && let Some(build) = a.build.take()
+    {
+        discard(a, state, &build);
+    }
+    if !state.is_playing
+        && let Some(build) = a.build.take()
+    {
         a.build = grow(a, state, build);
     }
     let over = a.card.as_ref().and_then(|c| c.finished);
@@ -545,6 +597,8 @@ fn view_text(camera: &FlyCamera) -> String {
 }
 
 fn record(a: &mut Assistant, state: &mut EditorState) {
+    // The user may have saved since the first change of this turn.
+    state.dirty = true;
     if !a.recorded {
         state.push_undo();
         a.recorded = true;
@@ -709,8 +763,17 @@ fn picture(state: &mut EditorState, camera: &FlyCamera) -> Result<Vec<u8>> {
 
 fn vec3(args: &Value, key: &str) -> Result<Vec3> {
     let v: Vec3 = serde_json::from_value(args[key].clone()).with_context(|| key.to_owned())?;
-    ensure!(v.is_finite(), "{key} must be finite");
+    ensure!(
+        v.is_finite() && v.abs().max_element() <= 1e5,
+        "{key} is out of range"
+    );
     Ok(v)
+}
+
+fn angle(args: &Value, key: &str) -> Result<f32> {
+    let v = args[key].as_f64().unwrap_or(0.0);
+    ensure!(v.abs() <= 36_000.0, "{key} is out of range");
+    Ok(v as f32)
 }
 
 fn model_name(args: &Value) -> Result<String> {
@@ -731,12 +794,13 @@ fn build(
     let root = root(state)?;
     let name = model_name(args)?;
     let position = vec3(args, "position")?;
+    let turn = angle(args, "rotation_y")?;
     let parts: Vec<forge::Part> = serde_json::from_value(args["parts"].clone()).context("parts")?;
     let replaces = args["replace"].as_u64();
     if let Some(id) = replaces {
         frame(&state.scene, &state.scene_renderer, id)?;
     }
-    let radius = forge::radius(&parts);
+    let radius = forge::radius(&parts)?;
     let forge = Forge::start(parts)?;
     record(a, state);
     if let Some(old) = state
@@ -757,7 +821,7 @@ fn build(
         path: new_path(&root, &name),
         name,
         position,
-        turn: args["rotation_y"].as_f64().unwrap_or(0.0) as f32,
+        turn,
         solid: args["solid"].as_bool().unwrap_or(true),
         replaces,
         reply: reply.clone(),
@@ -845,6 +909,12 @@ fn grow(a: &mut Assistant, state: &mut EditorState, mut build: Build) -> Option<
                     return None;
                 }
             }
+            let waits = a.card.as_ref().is_some_and(|c| c.price.is_some());
+            if waits && build.last.elapsed() > CONSENT {
+                let text = "The user did not answer, so no credits were spent.";
+                fail(a, state, &build, text.into());
+                return None;
+            }
             job.next()
         }
     };
@@ -896,6 +966,30 @@ fn grow(a: &mut Assistant, state: &mut EditorState, mut build: Build) -> Option<
     }
 }
 
+/// Writes a new model into the project. Links that lead out of it are refused, and so is a file
+/// that appeared in the meantime.
+fn store(root: &Path, path: &str, bytes: &[u8]) -> Result<()> {
+    let root = root.canonicalize()?;
+    let file = root.join(path);
+    let mut folder = root.clone();
+    for name in Path::new(path).parent().into_iter().flatten() {
+        folder.push(name);
+        match std::fs::create_dir(&folder) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+            _ => {}
+        }
+        let real = folder.canonicalize()?;
+        ensure!(
+            real.is_dir() && real.starts_with(&root),
+            "{} leads out of the project",
+            folder.display()
+        );
+    }
+    std::fs::File::create_new(&file)
+        .and_then(|mut f| f.write_all(bytes))
+        .with_context(|| format!("cannot write {}", file.display()))
+}
+
 fn finish(
     a: &mut Assistant,
     state: &mut EditorState,
@@ -903,9 +997,11 @@ fn finish(
     glb: &[u8],
     mesh: ImportedMesh,
 ) -> Result<u64> {
-    let file = root(state)?.join(&build.path);
-    std::fs::create_dir_all(file.parent().context("folder")?)?;
-    std::fs::write(&file, glb).with_context(|| format!("cannot write {}", file.display()))?;
+    if let Some(id) = a.card.as_ref().and_then(|c| c.id) {
+        frame(&state.scene, &state.scene_renderer, id)
+            .context("the model was deleted while it was built")?;
+    }
+    store(&root(state)?, &build.path, glb)?;
     record(a, state);
     present(a, state, build, mesh, true);
     let id = a
@@ -992,6 +1088,78 @@ mod tests {
         assert_eq!(new_path(&root, "House"), "assets/ai/house_2.glb");
         assert_eq!(models(&root), ["assets/ai/house.glb"]);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn models_stay_in_the_project_and_never_replace_a_file() {
+        let base = std::env::temp_dir().join(format!("cairn-ai-store-{}", std::process::id()));
+        let (root, outside) = (base.join("project"), base.join("outside"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        store(&root, "assets/ai/a.glb", b"one").unwrap();
+        assert!(store(&root, "assets/ai/a.glb", b"two").is_err());
+        assert_eq!(std::fs::read(root.join("assets/ai/a.glb")).unwrap(), b"one");
+        std::fs::remove_dir_all(root.join("assets")).unwrap();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&outside, root.join("assets")).is_ok();
+        // A junction needs no special rights on Windows.
+        #[cfg(windows)]
+        let linked = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("assets"))
+            .arg(&outside)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        assert!(linked);
+        assert!(store(&root, "assets/ai/a.glb", b"one").is_err());
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+        #[cfg(windows)]
+        std::fs::remove_dir(root.join("assets")).unwrap();
+        #[cfg(unix)]
+        std::fs::remove_file(root.join("assets")).unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_saved_scene_never_contains_an_unfinished_model() {
+        let mut scene = Scene::default_demo();
+        let old = scene.add_cube("Old house", Vec3::ZERO);
+        let preview = scene.add_cube("House", Vec3::ZERO);
+        for e in &mut scene.entities {
+            e.visible = e.id != old;
+        }
+        let mut a = Assistant::default();
+        assert!(a.settled(&scene).is_none(), "nothing is being made");
+        let (reply, _answer) = std::sync::mpsc::channel();
+        let parts = serde_json::from_value(json!([{"shape": "box", "size": [1, 1, 1]}])).unwrap();
+        a.build = Some(Build {
+            work: Work::Forge(Forge::start(parts).unwrap()),
+            name: "House".into(),
+            path: "assets/ai/house.glb".into(),
+            position: Vec3::ZERO,
+            turn: 0.0,
+            solid: true,
+            replaces: Some(old),
+            reply,
+            last: Instant::now(),
+        });
+        let mut card = Card::new("House", &forge::STEPS);
+        card.id = Some(preview);
+        a.card = Some(card);
+        let saved = a.settled(&scene).unwrap();
+        assert!(saved.entities.iter().all(|e| e.id != preview));
+        assert!(saved.entities.iter().any(|e| e.id == old && e.visible));
+    }
+
+    #[test]
+    fn numbers_from_the_model_are_checked() {
+        let args = json!({"a": 1e39, "b": 90.0, "p": [0, 1e39, 0], "q": [1, 2, 3]});
+        assert!(angle(&args, "a").is_err() && vec3(&args, "p").is_err());
+        assert_eq!(
+            (angle(&args, "b").unwrap(), angle(&args, "none").unwrap()),
+            (90.0, 0.0)
+        );
+        assert_eq!(vec3(&args, "q").unwrap(), Vec3::new(1.0, 2.0, 3.0));
     }
 
     #[test]
